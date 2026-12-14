@@ -1,0 +1,190 @@
+//! Checks the engine against the community teams on the wiki.
+//!
+//! The wiki's teams are a second opinion, not the answer. For each one we score
+//! it with our own formula, build our own team from the same pool of pieces,
+//! and explain every difference with numbers:
+//! - the wiki piece scores higher by our own math  -> the engine picked wrong;
+//! - our model can't read part of the wiki piece   -> a coverage gap to close;
+//! - our pick scores higher and we read everything -> we say so, with the gap.
+
+use std::collections::HashMap;
+
+use rusqlite::Connection;
+use serde::Serialize;
+
+use crate::engine::{evaluate, load_weapons_for, optimize, summon_auras, Breakdown, Context, GridWeapon};
+use crate::error::Result;
+use crate::model::Element;
+use crate::party::{evaluate_party, load_members, optimize_party, Member};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PieceNote {
+    pub name: String,
+    pub kind: &'static str, // "weapon" | "character"
+    /// Change in our score if this wiki piece replaces our best slot for it, in %.
+    pub swap_delta: f64,
+    /// Effects on the piece our model can't read yet.
+    pub unread: u32,
+    pub verdict: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TeamComparison {
+    pub title: String,
+    pub setup: String,
+    pub clear_time: String,
+    pub wiki_grid: Vec<String>,
+    pub wiki_party: Vec<String>,
+    pub our_grid: Vec<String>,
+    pub our_party: Vec<String>,
+    /// Damage per turn, ours vs theirs, both scored by our formula.
+    pub wiki_score: f64,
+    pub our_score: f64,
+    pub notes: Vec<PieceNote>,
+    /// Wiki pieces we couldn't match to the data pack.
+    pub unknown: Vec<String>,
+}
+
+fn element_of(s: &str) -> Option<Element> {
+    serde_json::from_value(serde_json::Value::String(s.to_string())).ok()
+}
+
+fn json_list(s: &str) -> Vec<serde_json::Value> {
+    serde_json::from_str::<serde_json::Value>(s).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()
+}
+
+fn mc() -> Member {
+    Member { id: "mc".into(), name: "MC".into(), atk: 8_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, effects: vec![], unmodelled: 0 }
+}
+
+fn verdict(delta: f64, unread: u32) -> String {
+    if delta > 0.5 {
+        format!("Better by our own math (+{delta:.1}%): the engine should have picked it.")
+    } else if unread > 0 {
+        format!("Scores {delta:.1}% here, but {unread} of its effects aren't readable yet, so it's probably underrated.")
+    } else if delta > -2.0 {
+        format!("About the same job ({delta:.1}%): a fair swap if that's what you own.")
+    } else {
+        format!("{delta:.1}% weaker here by our math, with everything on it read.")
+    }
+}
+
+/// Compares the engine with every wiki team for a raid.
+pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparison>> {
+    let foe: Option<Element> = game
+        .query_row("SELECT element FROM raids WHERE id = ?1", [raid_id], |r| r.get::<_, Option<String>>(0))?
+        .and_then(|e| element_of(&e));
+    let mut stmt = game.prepare(
+        "SELECT title, setup, clear_time, element, characters, weapons, main_summon, support_summon
+         FROM reference_teams WHERE raid_id = ?1 AND element IS NOT NULL ORDER BY id",
+    )?;
+    let refs: Vec<(String, String, String, String, String, String, String, String)> = stmt
+        .query_map([raid_id], |r| {
+            Ok((r.get::<_, Option<String>>(0)?.unwrap_or_default(), r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                r.get::<_, Option<String>>(2)?.unwrap_or_default(), r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
+        })?
+        .collect::<std::result::Result<_, _>>()?;
+
+    let mut cache: HashMap<String, (Vec<GridWeapon>, Vec<Member>)> = HashMap::new();
+    struct Resolved { title: String, setup: String, time: String, el: String, element: Element, weapons: Vec<GridWeapon>, members: Vec<Member>, main: String, support: String, unknown: Vec<String> }
+    let mut teams: Vec<Resolved> = Vec::new();
+    for (title, setup, time, el, chars, weapons, main, support) in refs {
+        let Some(element) = element_of(&el) else { continue };
+        if !cache.contains_key(&el) {
+            cache.insert(el.clone(), (load_weapons_for(game, element, false)?, load_members(game, element)?));
+        }
+        let (all_weapons, all_members) = &cache[&el];
+        let w_by_id: HashMap<&str, &GridWeapon> = all_weapons.iter().map(|w| (w.id.as_str(), w)).collect();
+        let m_by_id: HashMap<&str, &Member> = all_members.iter().map(|m| (m.id.as_str(), m)).collect();
+        let mut unknown = Vec::new();
+        let ws: Vec<GridWeapon> = json_list(&weapons).iter().filter_map(|w| {
+            let f = w["id"].as_str().and_then(|id| w_by_id.get(id)).map(|g| (*g).clone());
+            if f.is_none() { unknown.push(w["name"].as_str().unwrap_or("?").to_string()); }
+            f
+        }).collect();
+        let ms: Vec<Member> = json_list(&chars).iter().filter_map(|c| {
+            let f = c["id"].as_str().and_then(|id| m_by_id.get(id)).map(|m| (*m).clone());
+            if f.is_none() { unknown.push(c["name"].as_str().unwrap_or("?").to_string()); }
+            f
+        }).collect();
+        teams.push(Resolved { title, setup, time, el, element, weapons: ws, members: ms, main, support, unknown });
+    }
+
+    // The pool per element: every weapon the wiki teams use here (as many copies
+    // as the team that uses the most), and every character they use.
+    let mut pools: HashMap<String, (Vec<GridWeapon>, Vec<Member>)> = HashMap::new();
+    for t in &teams {
+        let pool = pools.entry(t.el.clone()).or_default();
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        for w in &t.weapons { *counts.entry(w.id.as_str()).or_default() += 1; }
+        for (id, n) in counts {
+            let have = pool.0.iter().filter(|w| w.id == id).count();
+            if let Some(w) = t.weapons.iter().find(|w| w.id == id) {
+                for _ in have..n { pool.0.push(w.clone()); }
+            }
+        }
+        for m in &t.members {
+            if !pool.1.iter().any(|p| p.id == m.id) { pool.1.push(m.clone()); }
+        }
+    }
+
+    let mut out = Vec::new();
+    for t in teams {
+        let Resolved { title, setup, time, el, element, weapons: wiki_weapons, members: wiki_members, main, support, unknown } = t;
+        let (pool_weapons, pool_members) = pools[&el].clone();
+        let summon = |s: &str| serde_json::from_str::<serde_json::Value>(s).ok().and_then(|v| v["id"].as_str().map(String::from));
+        let mut auras = Vec::new();
+        if let Some(id) = summon(&main) { auras.extend(summon_auras(game, &id, "main")?); }
+        if let Some(id) = summon(&support) { auras.extend(summon_auras(game, &id, "main")?); }
+        let ctx = Context { element, foe, base_atk: 9_000.0, summon_atk: 6_000.0, hp: 1.0, auras, main_types: vec![], enemy_def: 10.0 };
+
+        // Their team, scored our way.
+        let wiki_grid_refs: Vec<&GridWeapon> = wiki_weapons.iter().collect();
+        let wiki_gb = evaluate(&wiki_grid_refs, &ctx);
+        let mc = mc();
+        let mut wiki_party: Vec<&Member> = vec![&mc];
+        wiki_party.extend(wiki_members.iter().take(3));
+        let wiki_score = evaluate_party(&wiki_party, &wiki_gb, ctx.enemy_def).per_turn;
+
+        // Our team, built from the shared pool.
+        let (our_grid, our_gb) = optimize(&pool_weapons, &ctx);
+        let (our_party, our_pb) = optimize_party(&mc, &pool_members, &our_gb, ctx.enemy_def, 0.0);
+        let our_score = our_pb.per_turn;
+
+        // Every wiki piece we left out: what if it took our best slot for it?
+        let mut notes = Vec::new();
+        let our_ids: Vec<&str> = our_grid.iter().map(|w| w.id.as_str()).collect();
+        for w in wiki_weapons.iter().filter(|w| !our_ids.contains(&w.id.as_str())) {
+            if notes.iter().any(|n: &PieceNote| n.name == w.name) { continue; }
+            let mut best = f64::MIN;
+            for slot in 0..our_grid.len() {
+                let mut g: Vec<&GridWeapon> = our_grid.clone();
+                g[slot] = w;
+                let gb: Breakdown = evaluate(&g, &ctx);
+                best = best.max(evaluate_party(&our_party, &gb, ctx.enemy_def).per_turn);
+            }
+            let delta = (best / our_score - 1.0) * 100.0;
+            notes.push(PieceNote { name: w.name.clone(), kind: "weapon", swap_delta: delta, unread: w.unread_skills, verdict: verdict(delta, w.unread_skills) });
+        }
+        for m in wiki_members.iter().filter(|m| !our_party.iter().any(|o| o.id == m.id)) {
+            let mut best = f64::MIN;
+            for slot in 1..our_party.len() {
+                let mut p = our_party.clone();
+                p[slot] = m;
+                best = best.max(evaluate_party(&p, &our_gb, ctx.enemy_def).per_turn);
+            }
+            let delta = (best / our_score - 1.0) * 100.0;
+            notes.push(PieceNote { name: m.name.clone(), kind: "character", swap_delta: delta, unread: m.unmodelled, verdict: verdict(delta, m.unmodelled) });
+        }
+
+        out.push(TeamComparison {
+            title, setup, clear_time: time,
+            wiki_grid: wiki_weapons.iter().map(|w| w.name.clone()).collect(),
+            wiki_party: wiki_members.iter().map(|m| m.name.clone()).collect(),
+            our_grid: our_grid.iter().map(|w| w.name.clone()).collect(),
+            our_party: our_party.iter().skip(1).map(|m| m.name.clone()).collect(),
+            wiki_score, our_score, notes, unknown,
+        });
+    }
+    Ok(out)
+}

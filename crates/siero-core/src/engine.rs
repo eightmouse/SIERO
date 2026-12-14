@@ -108,13 +108,19 @@ fn value_at(levels: &[f64], values: &[Option<f64>], level: f64) -> Option<f64> {
 
 /// Loads every weapon of `element` (and element-less ones) with its readable skill numbers.
 pub fn load_weapons(game: &Connection, element: Element) -> Result<Vec<GridWeapon>> {
+    load_weapons_for(game, element, true)
+}
+
+/// Like [`load_weapons`]; with `same_element_only` false, weapons of every element are
+/// loaded too (teams sometimes run off-element weapons for their element-free skills).
+pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: bool) -> Result<Vec<GridWeapon>> {
     let el = serde_json::to_value(element).unwrap().as_str().unwrap().to_string();
     let mut stmt = game.prepare(
         "SELECT id, name, weapon_type, COALESCE(atk_max, 0), max_uncap FROM weapons
-         WHERE (element = ?1 OR element = 'any') AND rarity = 'SSR' AND id NOT LIKE '%\\_%' ESCAPE '\\'",
+         WHERE (?2 = 0 OR element = ?1 OR element = 'any') AND rarity = 'SSR' AND id NOT LIKE '%\\_%' ESCAPE '\\'",
     )?;
     let rows: Vec<(String, String, String, i64, i64)> = stmt
-        .query_map([&el], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .query_map(rusqlite::params![&el, same_element_only as i32], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
         .collect::<std::result::Result<_, _>>()?;
 
     let mut skills: HashMap<String, (u32, u32)> = HashMap::new(); // weapon -> (skills, read)

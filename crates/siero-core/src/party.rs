@@ -120,13 +120,18 @@ const OUGI_EVERY: f64 = 3.5;
 /// Fraction of the fight an effect is active.
 pub fn uptime(e: &CharEffect) -> f64 {
     let turns = e.turns.unwrap_or(1.0);
+    let every = match e.source.as_str() {
+        "ougi" => OUGI_EVERY,
+        "support" => OUGI_EVERY, // passive triggers: assume they come round like a charge attack
+        _ => e.cooldown.unwrap_or(7.0).max(1.0),
+    };
+    // Assassin-type and "(1 time)" boosts are spent by the next attack: one use per trigger.
+    if e.group == "assassin" || e.name.contains("(1 time)") {
+        return (1.0 / every).min(1.0);
+    }
     if turns < 0.0 || e.source == "support" {
         return 1.0; // indefinite, or always on
     }
-    let every = match e.source.as_str() {
-        "ougi" => OUGI_EVERY,
-        _ => e.cooldown.unwrap_or(7.0).max(1.0),
-    };
     (turns.max(1.0) / every).min(1.0)
 }
 

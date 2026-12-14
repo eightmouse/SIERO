@@ -1,0 +1,165 @@
+"""Community teams from the wiki's raid grid pages, used to check the engine.
+
+"<Raid>/Grids" pages pull in "Advanced_Grids/<Summon>/<Raid>" pages, where each
+team is a {{TeamSpread ...}} block: class, MC skills, characters, main hand,
+nine weapons with uncap levels, summons, clear time and setup (full auto,
+speed, ...). Names are resolved to pack ids through the wiki's page names.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+from .build_util import clean, text
+
+
+def _blocks(src: str, name: str) -> list[str]:
+    """Top-level {{name ...}} blocks, with nested templates intact."""
+    out, i = [], 0
+    key = "{{" + name
+    while True:
+        start = src.find(key, i)
+        if start == -1:
+            return out
+        depth, j = 0, start
+        while j < len(src):
+            if src.startswith("{{", j):
+                depth += 1
+                j += 2
+            elif src.startswith("}}", j):
+                depth -= 1
+                j += 2
+                if depth == 0:
+                    break
+            else:
+                j += 1
+        out.append(src[start:j])
+        i = j
+
+
+def _top_fields(block: str) -> dict[str, str]:
+    """key=value fields of a template, splitting only on its own top-level pipes."""
+    body = block[2:-2]
+    segments, depth, cur = [], 0, []
+    i = 0
+    while i < len(body):
+        two = body[i:i + 2]
+        if two in ("{{", "[["):
+            depth += 1
+            cur.append(two)
+            i += 2
+        elif two in ("}}", "]]"):
+            depth -= 1
+            cur.append(two)
+            i += 2
+        elif body[i] == "|" and depth == 0:
+            segments.append("".join(cur))
+            cur = []
+            i += 1
+        else:
+            cur.append(body[i])
+            i += 1
+    segments.append("".join(cur))
+    fields = {}
+    for seg in segments[1:]:
+        m = re.match(r"\s*([A-Za-z0-9_]+)\s*=(.*)", seg, re.S)
+        if m:
+            fields[m.group(1)] = m.group(2).strip()
+    return fields
+
+
+def _setups(page: str) -> list[tuple[str, str]]:
+    """(setup tab, content) pairs: blue = speed, fa = full auto, and so on."""
+    parts = re.split(r"\|-\|\{\{setuptab\|([^}|]+)[^}]*\}\}\s*=", page)
+    return [(parts[i].strip(), parts[i + 1]) for i in range(1, len(parts) - 1, 2)] or [("", page)]
+
+
+def parse_grid_page(page: str) -> list[dict]:
+    teams = []
+    for setup, content in _setups(page):
+        for tabber in _blocks(content, "TeamTabber"):
+            tf = _top_fields(tabber)
+            for n in range(1, 15):
+                body = tf.get(str(n))
+                if not body:
+                    continue
+                spreads = _blocks(body, "TeamSpread")
+                if not spreads:
+                    continue
+                f = _top_fields(spreads[0])
+                weapons = []
+                if text(f.get("mh")):
+                    weapons.append({"name": f["mh"], "uncap": text(f.get("umh")), "main": True})
+                for i in range(1, 13):
+                    w = text(f.get(f"wp{i}"))
+                    if w:
+                        weapons.append({"name": w, "uncap": text(f.get(f"u{i}"))})
+                teams.append({
+                    "setup": setup,
+                    "title": clean(tf.get(f"title{n}")),
+                    "time": text(tf.get(f"time{n}")),
+                    "class": text(f.get("class")),
+                    "skills": [s for s in (text(f.get(f"skill{i}")) for i in (1, 2, 3)) if s],
+                    "characters": [c for c in (text(f.get(f"char{i}")) for i in range(1, 6)) if c and not c.lower().startswith("any")],
+                    "weapons": weapons,
+                    "main_summon": text(f.get("main")),
+                    "support_summon": text(f.get("support")),
+                    "subs": [s for s in (text(f.get(k)) for k in ("s1", "s2", "s3", "s4", "sub1", "sub2")) if s],
+                })
+    return teams
+
+
+def write(db, wiki) -> int:
+    """Imports the community teams of every raid in the pack that has a Grids page."""
+    raids = {page: rid for rid, page in db.execute("SELECT id, page FROM raids")}
+    grid_pages = {f"{p}/Grids": rid for p, rid in raids.items()}
+    texts = wiki.wikitext(sorted(grid_pages))
+    subpages: dict[str, tuple[str, str]] = {}
+    for title, src in texts.items():
+        rid = grid_pages.get(title)
+        if not rid:
+            continue
+        for sub in re.findall(r"\{\{:(Advanced[ _]Grids/[^}|]+)\}\}", src):
+            sub = sub.replace("_", " ")
+            subpages[sub] = (rid, sub.split("/")[1])
+    sub_texts = wiki.wikitext(sorted(subpages))
+
+    # wiki page name -> pack id, for resolving the names used in the grids
+    weapon_ids: dict[str, list[tuple[str, str]]] = {}
+    for r in wiki.cargo("weapons", ["_pageName=page", "id", "element"]):
+        if "_" in (r.get("id") or ""):
+            continue
+        weapon_ids.setdefault((r.get("page") or "").lower(), []).append((r["id"], (r.get("element") or "").lower()))
+    char_ids = {(r.get("page") or "").lower(): r["id"] for r in wiki.cargo("characters", ["_pageName=page", "id"])}
+    summon_ids = {(r.get("page") or "").lower(): r["id"] for r in wiki.cargo("summons", ["_pageName=page", "id"])}
+
+    n = 0
+    for sub, (rid, style) in subpages.items():
+        src = sub_texts.get(sub)
+        if not src:
+            continue
+        for t in parse_grid_page(src):
+            # the team's element is the most common element among its weapons
+            els = [e for w in t["weapons"] for _, e in weapon_ids.get(w["name"].lower(), []) if e in {"fire", "water", "earth", "wind", "light", "dark"}]
+            team_el = max(set(els), key=els.count) if els else None
+
+            def weapon_id(name: str) -> str | None:
+                opts = weapon_ids.get(name.lower()) or weapon_ids.get(f"{name} ({team_el})".lower() if team_el else "", [])
+                if not opts:
+                    return None
+                same = [i for i, e in opts if e == team_el]
+                return (same or [opts[0][0]])[0]
+
+            weapons = [dict(w, id=weapon_id(w["name"])) for w in t["weapons"]]
+            chars = [{"name": c, "id": char_ids.get(c.lower())} for c in t["characters"]]
+            summon = lambda s: {"name": s, "id": summon_ids.get(s.lower()) if s else None}
+            db.execute(
+                "INSERT INTO reference_teams (raid_id, style, setup, title, clear_time, element, class, mc_skills, characters, weapons, main_summon, support_summon, subs)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (rid, style, t["setup"], t["title"], t["time"], team_el, t["class"], json.dumps(t["skills"]), json.dumps(chars),
+                 json.dumps(weapons), json.dumps(summon(t["main_summon"])), json.dumps(summon(t["support_summon"])),
+                 json.dumps([summon(s) for s in t["subs"]])),
+            )
+            n += 1
+    return n

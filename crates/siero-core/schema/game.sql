@@ -127,6 +127,24 @@ CREATE TABLE IF NOT EXISTS raid_enemies (
     PRIMARY KEY (raid_id, ix)
 );
 
+-- Community teams from the wiki's raid grid pages, to check the engine against.
+CREATE TABLE IF NOT EXISTS reference_teams (
+    id             INTEGER PRIMARY KEY,
+    raid_id        TEXT NOT NULL REFERENCES raids(id),
+    style          TEXT,                   -- grid family: "Colossus", "Agni", ...
+    setup          TEXT,                   -- "fa" full auto, "blue" speed, ...
+    title          TEXT,
+    clear_time     TEXT,
+    element        TEXT,
+    class          TEXT,
+    mc_skills      TEXT,                   -- JSON list
+    characters     TEXT,                   -- JSON list of {name, id}
+    weapons        TEXT,                   -- JSON list of {name, id, uncap, main}
+    main_summon    TEXT,                   -- JSON {name, id}
+    support_summon TEXT,
+    subs           TEXT                    -- JSON list of {name, id}
+);
+
 -- Everything that changes a number. Filled by the annotation layer.
 CREATE TABLE IF NOT EXISTS effects (
     id             INTEGER PRIMARY KEY,

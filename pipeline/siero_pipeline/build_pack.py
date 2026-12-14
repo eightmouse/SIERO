@@ -18,11 +18,11 @@ from pathlib import Path
 
 from .wiki import Wiki
 from .build_util import ELEMENTS, clean, element, integer, last, text  # noqa: F401 (re-exported for tests)
-from . import character_effects, content, effects
+from . import character_effects, content, effects, references
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "crates" / "siero-core" / "schema" / "game.sql"
-SCHEMA_VERSION = 2  # keep in step with GAME_SCHEMA_VERSION in db.rs
+SCHEMA_VERSION = 3  # keep in step with GAME_SCHEMA_VERSION in db.rs
 OUT_DIR = ROOT / "pipeline" / "out"
 CACHE_DIR = ROOT / "pipeline" / ".cache"
 
@@ -52,8 +52,8 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
 
     weapons = wiki.cargo("weapons", WEAPON_FIELDS)
     for w in weapons:
-        if not text(w.get("id")) or not text(w.get("name")):
-            continue
+        if not text(w.get("id")) or not text(w.get("name")) or "_" in w["id"]:
+            continue  # "_note" rows are wiki stand-ins, not real weapons
         db.execute(
             "INSERT OR IGNORE INTO weapons VALUES (?,?,?,?,?,?,?,?,?,?)",
             (
@@ -99,6 +99,7 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
     char_effects = character_effects.write(db, wiki)
     class_skills = content.classes(db, wiki)
     raid_count = content.raids(db, wiki)
+    reference_count = references.write(db, wiki)
 
     now = dt.datetime.now(dt.timezone.utc)
     db.executemany(
@@ -115,7 +116,7 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
     counts = {
         t: db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
         for t in ("weapons", "weapon_skills", "summons", "characters", "character_skills", "classes",
-                  "class_skills", "raids", "raid_enemies", "effects")
+                  "class_skills", "raids", "raid_enemies", "reference_teams", "effects")
     }
     counts["weapon skills read"] = f"{ws_matched}/{ws_total}"
     counts["character effects modelled"] = f"{char_effects['modelled']}/{char_effects['effects']} ({char_effects['characters']} characters)"
