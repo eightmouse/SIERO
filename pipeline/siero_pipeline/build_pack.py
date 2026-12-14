@@ -18,7 +18,7 @@ from pathlib import Path
 
 from .wiki import Wiki
 from .build_util import ELEMENTS, clean, element, integer, last, text  # noqa: F401 (re-exported for tests)
-from . import content, effects
+from . import character_effects, content, effects
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "crates" / "siero-core" / "schema" / "game.sql"
@@ -96,6 +96,7 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
     aura_rows = effects.summon_aura_effects(db)
 
     skill_counts = content.characters(db, wiki)
+    char_effects = character_effects.write(db, wiki)
     class_skills = content.classes(db, wiki)
     raid_count = content.raids(db, wiki)
 
@@ -117,6 +118,7 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
                   "class_skills", "raids", "raid_enemies", "effects")
     }
     counts["weapon skills read"] = f"{ws_matched}/{ws_total}"
+    counts["character effects modelled"] = f"{char_effects['modelled']}/{char_effects['effects']} ({char_effects['characters']} characters)"
     db.execute("VACUUM")
     db.close()
     tmp.replace(out)

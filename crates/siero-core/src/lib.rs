@@ -7,6 +7,7 @@ pub mod db;
 pub mod engine;
 pub mod error;
 pub mod model;
+pub mod party;
 
 pub use db::{Database, Raid, Status, GAME_SCHEMA_VERSION};
 pub use error::{Error, Result};

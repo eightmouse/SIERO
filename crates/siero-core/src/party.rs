@@ -1,0 +1,336 @@
+//! Picking characters: what each one brings, and the best three for a fight.
+//!
+//! A character's value is the damage the whole party deals with them in it,
+//! averaged over a fight: buffs count by how often they're up (duration ÷
+//! cooldown), team buffs reach all four members, self buffs only the caster,
+//! and debuffs on the boss (DEF Down above all) help everyone. Survival tools
+//! are scored separately, so harder fights can weigh them more.
+
+use std::collections::HashMap;
+
+use rusqlite::Connection;
+use serde::Serialize;
+
+use crate::engine::{normal_soft_cap, Breakdown};
+use crate::error::Result;
+use crate::model::Element;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CharEffect {
+    pub source: String, // "skill" | "ougi" | "support"
+    pub name: String,
+    pub stat: String,
+    pub group: String,
+    pub value: Option<f64>,
+    pub rate: Option<f64>,
+    pub turns: Option<f64>,
+    pub cooldown: Option<f64>,
+    pub target: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Member {
+    pub id: String,
+    pub name: String,
+    pub atk: f64,
+    pub base_da: f64,
+    pub base_ta: f64,
+    pub ougi_multiplier: f64,
+    pub effects: Vec<CharEffect>,
+    /// Statuses on this character the engine doesn't model yet.
+    pub unmodelled: u32,
+}
+
+/// One line of "what X brings", ready for the Reasoning screen.
+#[derive(Debug, Clone, Serialize)]
+pub struct Contribution {
+    pub label: String,
+    pub value: f64,
+    /// "%" for percentage effects; "" for flat amounts (shields, healing, drain).
+    pub unit: &'static str,
+    pub uptime: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct PartyBreakdown {
+    pub per_turn: f64,
+    pub survival: f64,
+    pub def_down: f64,
+    pub team_atk_normal: f64,
+    pub team_atk_unique: f64,
+    pub team_da: f64,
+    pub team_ta: f64,
+    pub echo: f64,
+    pub damage_cap: f64,
+    /// Share of party damage each member deals, in member order.
+    pub shares: Vec<f64>,
+    pub unmodelled: u32,
+}
+
+pub fn load_members(game: &Connection, element: Element) -> Result<Vec<Member>> {
+    let el = serde_json::to_value(element).unwrap().as_str().unwrap().to_string();
+    let mut stmt = game.prepare(
+        "SELECT id, name, COALESCE(atk_max, 0), COALESCE(base_da, 7), COALESCE(base_ta, 3) FROM characters
+         WHERE element = ?1 AND rarity = 'SSR'",
+    )?;
+    let mut members: Vec<Member> = stmt
+        .query_map([&el], |r| {
+            Ok(Member {
+                id: r.get(0)?, name: r.get(1)?, atk: r.get::<_, i64>(2)? as f64,
+                base_da: r.get(3)?, base_ta: r.get(4)?, ougi_multiplier: 450.0, effects: vec![], unmodelled: 0,
+            })
+        })?
+        .collect::<std::result::Result<_, _>>()?;
+    let index: HashMap<String, usize> = members.iter().enumerate().map(|(i, m)| (m.id.clone(), i)).collect();
+
+    let mut s = game.prepare(
+        "SELECT source_kind, source_id, stat, modifier_group, value_json, condition, note FROM effects
+         WHERE source_kind IN ('character_skill', 'ougi', 'support_skill')",
+    )?;
+    let rows = s.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?,
+            r.get::<_, String>(4)?, r.get::<_, Option<String>>(5)?, r.get::<_, Option<String>>(6)?))
+    })?;
+    for row in rows {
+        let (kind, src, stat, group, json, cond, note) = row?;
+        let Some(&i) = index.get(src.split(':').next().unwrap_or("")) else { continue };
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+        if stat == "ougi_multiplier" {
+            members[i].ougi_multiplier = v["value"].as_f64().unwrap_or(450.0);
+            continue;
+        }
+        if stat == "status" {
+            members[i].unmodelled += 1;
+            continue;
+        }
+        members[i].effects.push(CharEffect {
+            source: match kind.as_str() { "ougi" => "ougi", "support_skill" => "support", _ => "skill" }.into(),
+            name: note.unwrap_or_default(),
+            stat, group,
+            value: v["value"].as_f64(), rate: v["rate"].as_f64(), turns: v["turns"].as_f64(), cooldown: v["cooldown"].as_f64(),
+            target: cond.unwrap_or_default().trim_start_matches("target:").to_string(),
+        });
+    }
+    Ok(members)
+}
+
+/// Charge attacks come round roughly every few turns on auto.
+const OUGI_EVERY: f64 = 3.5;
+
+/// Fraction of the fight an effect is active.
+pub fn uptime(e: &CharEffect) -> f64 {
+    let turns = e.turns.unwrap_or(1.0);
+    if turns < 0.0 || e.source == "support" {
+        return 1.0; // indefinite, or always on
+    }
+    let every = match e.source.as_str() {
+        "ougi" => OUGI_EVERY,
+        _ => e.cooldown.unwrap_or(7.0).max(1.0),
+    };
+    (turns.max(1.0) / every).min(1.0)
+}
+
+fn reaches(e: &CharEffect, member: usize, caster: usize) -> bool {
+    match e.target.as_str() {
+        "team" | "ally" => true,
+        "self" => member == caster,
+        _ => false,
+    }
+}
+
+/// Party damage per turn with these members (MC first), on top of a grid.
+pub fn evaluate_party(members: &[&Member], grid: &Breakdown, enemy_def: f64) -> PartyBreakdown {
+    let mut b = PartyBreakdown::default();
+    let n = members.len();
+    // Debuffs on the boss: DEF Down caps at -50% in total.
+    let mut def_down = 0.0f64;
+    for m in members {
+        for e in &m.effects {
+            if e.target == "foe" && (e.stat == "def_down" || e.stat == "def_down_stack") {
+                def_down += e.value.unwrap_or(10.0) * uptime(e);
+            }
+            if e.group == "survival" {
+                b.survival += uptime(e) * if e.target == "team" { 2.0 } else { 1.0 };
+            }
+        }
+        b.unmodelled += m.unmodelled;
+    }
+    b.def_down = def_down.min(50.0);
+    let def = enemy_def * (1.0 - b.def_down / 100.0);
+
+    let mut per_member = vec![0.0; n];
+    for (i, m) in members.iter().enumerate() {
+        let (mut normal, mut unique, mut assassin, mut da, mut ta, mut echo, mut cap, mut crit) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let mut guaranteed_ta = 0.0f64;
+        for (c, caster) in members.iter().enumerate() {
+            for e in &caster.effects {
+                if !reaches(e, i, c) {
+                    continue;
+                }
+                let up = uptime(e);
+                let v = e.value.unwrap_or(0.0) * up;
+                match (e.stat.as_str(), e.group.as_str()) {
+                    ("atk_up", "normal") => normal += v,
+                    ("atk_up", "assassin") => assassin += v,
+                    ("atk_up", _) => unique += v,
+                    ("da_up", _) => da += v,
+                    ("ta_up", _) => ta += v,
+                    ("guaranteed_ta", _) => guaranteed_ta = guaranteed_ta.max(up),
+                    ("echo", _) => echo += v,
+                    ("damage_cap_up", _) => cap += v,
+                    ("crit_up", _) => crit += e.rate.unwrap_or(50.0) / 100.0 * e.value.unwrap_or(20.0) * up,
+                    _ => {}
+                }
+            }
+        }
+        if i == 0 {
+            b.team_atk_normal = normal;
+            b.team_atk_unique = unique;
+            b.team_da = da;
+            b.team_ta = ta;
+            b.echo = echo;
+            b.damage_cap = cap;
+        }
+        // Normal ATK buffs share the grid's normal bucket; the rest multiply on their own.
+        let pct = |p: f64| 1.0 + p / 100.0;
+        let atk = (grid.base_atk - members[0].atk + m.atk).max(1.0)
+            * pct(grid.normal + normal) * pct(grid.omega) * pct(grid.odious) * pct(grid.ex) * pct(grid.elemental)
+            * pct(unique) * pct(assassin) * pct(crit);
+        let raw = atk / def.max(1.0);
+        let capped = normal_soft_cap(raw / pct(cap)) * pct(cap);
+        let pta = ((m.base_ta + grid.triple_attack - 3.0 + ta) / 100.0).clamp(0.0, 1.0).max(guaranteed_ta);
+        let pda = ((m.base_da + grid.double_attack - 6.5 + da) / 100.0).clamp(0.0, 1.0);
+        let hits = 3.0 * pta + 2.0 * (1.0 - pta) * pda + (1.0 - pta) * (1.0 - pda);
+        let normal_dmg = capped * hits * pct(echo);
+        let ougi = capped * (m.ougi_multiplier / 100.0) / OUGI_EVERY;
+        per_member[i] = normal_dmg + ougi;
+    }
+    b.per_turn = per_member.iter().sum();
+    b.shares = per_member.iter().map(|d| if b.per_turn > 0.0 { d / b.per_turn } else { 0.0 }).collect();
+    b
+}
+
+/// What one member brings, in plain lines (for "What X brings").
+pub fn contributions(m: &Member) -> Vec<Contribution> {
+    let mut out: Vec<Contribution> = m
+        .effects
+        .iter()
+        .filter(|e| e.value.is_some() || e.stat == "guaranteed_ta" || e.stat == "delay")
+        .map(|e| {
+            let who = match e.target.as_str() { "team" => "Team", "foe" => "Boss", _ => "Own" };
+            let flat = e.group == "survival" || e.stat == "supplemental";
+            Contribution { label: format!("{who} {}", e.name), value: e.value.unwrap_or(0.0), unit: if flat { "" } else { "%" }, uptime: uptime(e) }
+        })
+        .collect();
+    // Percentage effects first, strongest (value × uptime) on top; flat amounts after.
+    out.sort_by(|a, b| (b.unit == "%").cmp(&(a.unit == "%")).then((b.value * b.uptime).partial_cmp(&(a.value * a.uptime)).unwrap()));
+    out
+}
+
+/// Best three characters (plus the main character first) for a grid.
+/// `survival_weight` turns survival tools into damage-equivalent value.
+pub fn optimize_party<'a>(mc: &'a Member, owned: &'a [Member], grid: &Breakdown, enemy_def: f64, survival_weight: f64) -> (Vec<&'a Member>, PartyBreakdown) {
+    let score = |team: &[&Member]| {
+        let b = evaluate_party(team, grid, enemy_def);
+        b.per_turn * (1.0 + survival_weight * b.survival.min(6.0) / 6.0)
+    };
+    let mut team: Vec<&Member> = vec![mc];
+    while team.len() < 4 && team.len() <= owned.len() {
+        let best = owned
+            .iter()
+            .filter(|m| !team.iter().any(|t| t.id == m.id))
+            .max_by(|a, b| {
+                let mut ta = team.clone();
+                ta.push(a);
+                let mut tb = team.clone();
+                tb.push(b);
+                score(&ta).partial_cmp(&score(&tb)).unwrap()
+            });
+        match best {
+            Some(m) => team.push(m),
+            None => break,
+        }
+    }
+    let mut current = score(&team);
+    loop {
+        let mut improved = false;
+        for slot in 1..team.len() {
+            for cand in owned {
+                if team.iter().any(|t| t.id == cand.id) {
+                    continue;
+                }
+                let old = team[slot];
+                team[slot] = cand;
+                let s = score(&team);
+                if s > current + 1e-6 {
+                    current = s;
+                    improved = true;
+                } else {
+                    team[slot] = old;
+                }
+            }
+        }
+        if !improved {
+            break;
+        }
+    }
+    let b = evaluate_party(&team, grid, enemy_def);
+    (team, b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn eff(stat: &str, group: &str, value: f64, turns: f64, cd: f64, target: &str) -> CharEffect {
+        CharEffect { source: "skill".into(), name: stat.into(), stat: stat.into(), group: group.into(), value: Some(value),
+                     rate: None, turns: Some(turns), cooldown: Some(cd), target: target.into() }
+    }
+
+    fn member(id: &str, effects: Vec<CharEffect>) -> Member {
+        Member { id: id.into(), name: id.into(), atk: 10_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, effects, unmodelled: 0 }
+    }
+
+    fn grid() -> Breakdown {
+        Breakdown { base_atk: 40_000.0, normal: 50.0, omega: 150.0, elemental: 50.0, double_attack: 10.0, triple_attack: 5.0, ..Default::default() }
+    }
+
+    #[test]
+    fn uptime_is_duration_over_cooldown() {
+        assert_eq!(uptime(&eff("atk_up", "normal", 20.0, 3.0, 6.0, "team")), 0.5);
+        assert_eq!(uptime(&eff("atk_up", "normal", 20.0, -1.0, 6.0, "team")), 1.0);
+    }
+
+    #[test]
+    fn team_buffs_beat_self_buffs() {
+        let mc = member("mc", vec![]);
+        let team_buffer = member("t", vec![eff("atk_up", "unique", 20.0, 3.0, 3.0, "team")]);
+        let self_buffer = member("s", vec![eff("atk_up", "unique", 20.0, 3.0, 3.0, "self")]);
+        let a = evaluate_party(&[&mc, &team_buffer], &grid(), 10.0).per_turn;
+        let b = evaluate_party(&[&mc, &self_buffer], &grid(), 10.0).per_turn;
+        assert!(a > b);
+    }
+
+    #[test]
+    fn def_down_helps_and_caps_at_fifty() {
+        let mc = member("mc", vec![]);
+        let d1 = member("d1", vec![eff("def_down", "other", 40.0, 9.0, 1.0, "foe")]);
+        let d2 = member("d2", vec![eff("def_down", "other", 40.0, 9.0, 1.0, "foe")]);
+        let plain = evaluate_party(&[&mc], &grid(), 10.0).per_turn;
+        let both = evaluate_party(&[&mc, &d1, &d2], &grid(), 10.0);
+        assert_eq!(both.def_down, 50.0);
+        assert!(evaluate_party(&[&mc, &d1], &grid(), 10.0).per_turn > plain);
+    }
+
+    #[test]
+    fn optimizer_prefers_the_buffer() {
+        let mc = member("mc", vec![]);
+        let owned = vec![
+            member("plain1", vec![]), member("plain2", vec![]), member("plain3", vec![]),
+            member("buffer", vec![eff("atk_up", "unique", 30.0, 3.0, 3.0, "team"), eff("def_down", "other", 25.0, 9.0, 1.0, "foe")]),
+        ];
+        let (team, _) = optimize_party(&mc, &owned, &grid(), 10.0, 0.0);
+        assert!(team.iter().any(|m| m.id == "buffer"));
+        assert_eq!(team.len(), 4);
+    }
+}
