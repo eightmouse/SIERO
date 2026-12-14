@@ -17,7 +17,7 @@ Tell it what you own and which fight you are preparing for. SIERO works out a te
 
 ![SIERO: pick a fight and watch your team come together](docs/media/siero-flow.webp)
 
-<sub>Interface preview with a sample team. The building step is staged for now; the real engine will drive the same screen once it is connected.</sub>
+<sub>Interface preview with a sample collection: your profile, picking a raid, the build, and the finished team with its stats, sources and reasoning. The build step is staged for now; the real engine will drive the same screen once it is connected.</sub>
 
 ## What it does
 
