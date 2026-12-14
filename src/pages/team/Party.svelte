@@ -1,0 +1,79 @@
+<script lang="ts">
+  import { art } from "../../lib/art";
+  import { face } from "../../lib/fit";
+  import { ui, toast } from "../../lib/state.svelte";
+  import { PARTY, HEADLINE, NUMBERS } from "../../lib/sample";
+
+  const active = $derived(ui.screen === "team" && ui.teamTab === 0);
+  let shown = $state(false);
+  // Replay the lineup's entrance each time the party comes into view.
+  $effect(() => {
+    if (!active) { shown = false; return; }
+    const t = setTimeout(() => (shown = true), 80);
+    return () => clearTimeout(t);
+  });
+  const mains = PARTY.filter((m) => !m.sub), subs = PARTY.filter((m) => m.sub);
+  const why = (line?: string) => { if (line) { ui.whyLine = line; ui.teamTab = 2; } };
+</script>
+
+{#snippet slot(m: (typeof PARTY)[number], i: number)}
+  <button class="slot" class:s={m.sub} class:in={shown} style:transition-delay="{i * 70}ms" onclick={() => why(m.line)}>
+    <span class="ph"><img class="face" src={art(m.img)} alt="" use:face={m.crop} /></span>
+    <span class="sh"></span><span class="edge"></span>
+    {#if m.line}<span class="whyq">?</span>{/if}
+    <span class="cap"><small>{m.code}</small><b>{m.name}</b><span>{m.role}</span></span>
+  </button>
+{/snippet}
+
+<div class="sub" class:on={ui.teamTab === 0} class:left={ui.teamTab > 0}>
+  <div class="verdict"><h2>{HEADLINE.title}</h2><p>{HEADLINE.text}<button onclick={() => (ui.teamTab = 2)}>Read the reasoning</button></p></div>
+  <div class="acts">
+    <button class="btn dark" onclick={() => toast('✓ Saved as "Tiamat farm"')}>Save team</button>
+    <button class="btn" onclick={() => toast("Share codes are coming soon")}>Share code</button>
+    <button class="btn" onclick={() => toast("More options are coming with the builder")}>Another option ↻</button>
+  </div>
+  <div class="lineup">
+    {#each mains as m, i}{@render slot(m, i)}{/each}
+    <div class="subsl"><span>SUBS</span><div>{#each subs as m, i}{@render slot(m, mains.length + i)}{/each}</div></div>
+  </div>
+  <div class="nums card">
+    {#each NUMBERS as n}
+      <div class="num"><b class:hot={n.hot}>{n.v}<small>{n.u}</small></b><div><b>{n.t}</b><span>{n.s}</span></div></div>
+    {/each}
+  </div>
+</div>
+
+<style>
+  .verdict { position: absolute; left: 40px; top: 6px; }
+  .verdict h2 { font-size: 28px; font-weight: 850; letter-spacing: -.03em; }
+  .verdict p { color: var(--ink-2); font-size: 13px; margin-top: 3px; font-weight: 550; }
+  .verdict button { margin-left: 8px; font-weight: 750; color: var(--ink); border-bottom: 2px solid var(--fire); }
+  .acts { position: absolute; right: 40px; top: 14px; display: flex; gap: 8px; }
+  .lineup { position: absolute; left: 0; right: 0; top: 84px; display: flex; justify-content: center; align-items: flex-end; gap: 8px; }
+  .slot { position: relative; display: block; width: 172px; height: 372px; transform: skewX(-10deg); border-radius: 14px; overflow: hidden; flex: none; text-align: left;
+    background: linear-gradient(180deg, #ffe4d6, #e8643f); border: 2px solid #ffffffd9; box-shadow: 0 1px 0 #fff inset, 0 18px 34px var(--shadow);
+    opacity: 0; translate: 0 30px; transition: translate .7s var(--ease), opacity .5s, box-shadow .3s; }
+  .slot.in { opacity: 1; translate: 0 0; }
+  .slot.s { width: 128px; height: 300px; }
+  .ph { position: absolute; top: 0; bottom: 0; left: -34px; right: -34px; transform: skewX(10deg); }
+  .ph img { transition: transform .7s var(--ease); }
+  .slot:hover .ph img { transform: scale(1.05); }
+  .slot:hover { box-shadow: 0 20px 40px var(--shadow), 0 0 0 2px #fff; }
+  .sh { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 48%, #0a1422c0 80%, #0a1422f0); }
+  .edge { position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--fire); }
+  .cap { position: absolute; left: 18px; right: 10px; bottom: 16px; transform: skewX(10deg); color: #fff; }
+  .cap small { font-size: 10px; font-weight: 850; letter-spacing: .14em; opacity: .8; }
+  .cap b { display: block; font-size: 21px; font-weight: 850; letter-spacing: -.02em; line-height: 1.1; }
+  .cap span { display: inline-block; margin-top: 5px; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; background: #ffffff2b; border: 1px solid #ffffff55; }
+  .slot.s .cap b { font-size: 16px; }
+  .whyq { position: absolute; right: 12px; top: 12px; transform: skewX(10deg); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: #fff; color: #0f1f33; font-weight: 850; opacity: 0; transition: .25s; }
+  .slot:hover .whyq { opacity: 1; }
+  .subsl { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-left: 22px; }
+  .subsl > span { font-size: 10px; font-weight: 850; letter-spacing: .24em; color: var(--ink-3); }
+  .subsl > div { display: flex; gap: 8px; }
+  .nums { position: absolute; left: 50%; transform: translateX(-50%); bottom: 26px; display: flex; padding: 12px 8px; }
+  .num { display: flex; align-items: center; gap: 10px; padding: 0 24px; white-space: nowrap; }
+  .num + .num { border-left: 1px solid var(--edge-2); }
+  .num > b { font-size: 30px; font-weight: 850; letter-spacing: -.04em; line-height: 1; } .num > b small { font-size: 16px; } .num > b.hot { color: var(--warn); }
+  .num div b { display: block; font-size: 12px; font-weight: 800; } .num div span { color: var(--ink-2); font-size: 10.5px; font-weight: 550; }
+</style>

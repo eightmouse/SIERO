@@ -28,3 +28,12 @@ Thumbs.db
 
 # Tauri generated
 src-tauri/gen/
+
+# Design lab (personal mockups, never committed)
+design/
+
+# Standalone build output
+standalone/
+
+# Local standalone builder (not published until there is a release)
+build_standalone.bat

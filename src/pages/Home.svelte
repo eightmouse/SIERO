@@ -1,184 +1,118 @@
 <script lang="ts">
-  import ArrowRight from "@lucide/svelte/icons/arrow-right";
-  import Swords from "@lucide/svelte/icons/swords";
-  import Target from "@lucide/svelte/icons/target";
-  import Users from "@lucide/svelte/icons/users";
-  import Database from "@lucide/svelte/icons/database";
-  import Card from "../lib/components/Card.svelte";
-  import Button from "../lib/components/Button.svelte";
-  import ElementPicker from "../lib/components/ElementPicker.svelte";
-  import { ui, go, focusElement } from "../lib/state.svelte";
-  import type { Status } from "../lib/api";
+  import { art } from "../lib/art";
+  import { ui, go, useSample, toast } from "../lib/state.svelte";
+  import { COLLECTION_BY_ELEMENT, RECENT, bossThumb } from "../lib/sample";
 
-  let { status }: { status: Status | null } = $props();
-
-  const owned = $derived(
-    status ? status.owned_characters + status.owned_weapons + status.owned_summons : 0,
-  );
-
-  const steps = [
-    { icon: Target, label: "Pick the fight" },
-    { icon: Users, label: "Set your goal" },
-    { icon: Swords, label: "Get teams you can build" },
-  ];
+  let { fresh }: { fresh: boolean } = $props();
+  const greeting = (() => {
+    const h = new Date().getHours();
+    return h < 5 ? "Up late, Captain" : h < 12 ? "Good morning, Captain" : h < 18 ? "Good afternoon, Captain" : "Good evening, Captain";
+  })();
+  const soon = () => toast("Importing is coming soon");
 </script>
 
-<div class="home">
-  <div class="intro">
-    <h1>What are we building today?</h1>
-    <p>SIERO finds the strongest team you can build from what you own, and tells you why it works.</p>
+<!-- first launch -->
+<section class="screen" class:on={ui.screen === "home" && fresh}>
+  <div class="welcome">
+    <span class="eye">Welcome aboard</span>
+    <h1>Hi Captain, I'm SIERO.</h1>
+    <p>Show me what you own, pick a fight, and I'll put together the best team you can make.</p>
+    <div class="steps3">
+      <div class="st card"><div class="n">01</div><b>Add your collection</b>
+        <p>Screenshot your characters, weapons and summons in the game and drop them here. Skins are fine. Nothing leaves your computer.</p>
+        <div class="row"><button class="btn dark" onclick={soon}>Import screenshots</button><button class="btn" onclick={soon}>Add by hand</button></div></div>
+      <div class="st card dim"><div class="n">02</div><b>Pick a fight</b><p>Every raid, sorted by difficulty, from everyday Omegas to endgame.</p><small>After step 1</small></div>
+      <div class="st card dim"><div class="n">03</div><b>Get your team</b><p>Class, characters, grid and summons, each with a short reason why.</p><small>After step 2</small></div>
+    </div>
+    <div class="just">Just looking? <button onclick={() => useSample(true)}>Try a sample collection</button></div>
   </div>
+  <div class="siero"><img src={art("siero_chibi.png")} alt="" /></div>
+</section>
 
-  <div class="grid">
-    <Card span={2} accent>
-      <div class="hero">
-        <div class="flow">
-          {#each steps as step, i}
-            {@const Icon = step.icon}
-            <div class="step">
-              <span class="step-ic"><Icon size={16} strokeWidth={1.9} /></span>
-              <span>{step.label}</span>
-            </div>
-            {#if i < steps.length - 1}<span class="arrow"><ArrowRight size={14} /></span>{/if}
-          {/each}
-        </div>
-        <Button variant="primary" onclick={() => go("build")}>
-          Build a team <ArrowRight size={14} strokeWidth={2.2} />
-        </Button>
+<!-- returning -->
+<section class="screen" class:on={ui.screen === "home" && !fresh}>
+  <div class="h-left">
+    <span class="eye">{greeting}</span>
+    <h1>What are we fighting today?</h1>
+    <p>Pick a fight and SIERO builds the best team you can make right now, with a reason for every piece.</p>
+    <div class="cta">
+      <button class="bigcard main" onclick={() => go("fights")}><b>Pick a fight</b><p>24 raids, sorted by difficulty.</p>
+        <span class="strip">{#each ["tiamat", "grimnir", "wilnas", "belial"] as k}<span><img src={art(bossThumb(k))} alt="" /></span>{/each}</span>
+        <span class="go">→</span></button>
+      <button class="bigcard card" onclick={() => go("team")}><span class="eye">Continue</span><b>Tiamat Omega team</b><p>Fire Omega · saved 2 days ago</p>
+        <span class="team-mini">{#each ["zeta", "shiva", "michael", "percival", "yuel"] as k}<span><img src={art(`s_${k}.jpg`)} alt="" /></span>{/each}</span>
+        <span class="go">→</span></button>
+    </div>
+    <div class="snap">
+      <span class="eye">Your collection · characters · weapons</span>
+      <div class="els">
+        {#each COLLECTION_BY_ELEMENT as e}
+          <div class="el card"><b><i style:background="var(--{e.el})"></i>{e.name}</b><span>{e.chars} · {e.weapons}</span><div class="m"><i style:width="{e.fill}%" style:background="var(--{e.el})"></i></div></div>
+        {/each}
       </div>
-    </Card>
-
-    <Card title="Your collection" caption={owned ? `${owned} items` : "Nothing added yet"}>
-      <div class="stats">
-        <div><span class="n num">{status?.owned_characters ?? 0}</span><span class="k">Characters</span></div>
-        <div><span class="n num">{status?.owned_weapons ?? 0}</span><span class="k">Weapons</span></div>
-        <div><span class="n num">{status?.owned_summons ?? 0}</span><span class="k">Summons</span></div>
-      </div>
-      <div class="foot">
-        <Button variant="ghost" onclick={() => go("collection")}>Open collection <ArrowRight size={13} /></Button>
-      </div>
-    </Card>
-
-    <Card title="Game data" caption={status?.pack_version ? `Pack ${status.pack_version}` : "No data pack installed"}>
-      <div class="pack">
-        <span class="pack-ic"><Database size={18} strokeWidth={1.7} /></span>
-        <div class="pack-text">
-          {#if status?.pack_version}
-            <span class="num">{status.weapons} weapons · {status.summons} summons · {status.characters} characters</span>
-          {:else}
-            <span>Game data arrives as a pack built from gbf.wiki. Packs install automatically once releases start.</span>
-          {/if}
-        </div>
-      </div>
-    </Card>
-
-    <Card span={2} title="Element focus" caption="Tints SIERO to the element you are working on.">
-      <ElementPicker value={ui.element} onchange={focusElement} />
-    </Card>
+    </div>
+    {#if ui.sample}<button class="leave" onclick={() => useSample(false)}>You're browsing the sample collection · <u>Leave sample</u></button>{/if}
   </div>
-</div>
+  <div class="h-right">
+    <div class="news"><img src={art("bg_event_115.jpg")} alt="" /><em>SKY NEWS · SAMPLE</em><div><b>New characters added to SIERO</b><span>The data pack updated today. 3 new characters, 12 weapons.</span></div></div>
+    <div class="recent card">
+      <span class="eye">Recently</span>
+      {#each RECENT as a}
+        <div class="act"><span class="ic" style:background="var(--{a.el})">{a.ic}</span><div><b>{a.t}</b><span>{a.s}</span></div><small>{a.when}</small></div>
+      {/each}
+    </div>
+  </div>
+  <div class="siero"><img src={art("siero_chibi.png")} alt="" /><div class="say">Your Fire is looking strong. <b>Tiamat</b> and <b>Grimnir</b> would be easy wins!</div></div>
+</section>
 
 <style>
-  .home {
-    max-width: 1080px;
-  }
+  .welcome { position: absolute; left: 0; right: 0; top: 64px; text-align: center; }
+  .welcome h1 { font-size: 44px; font-weight: 850; letter-spacing: -.035em; margin: 8px 0; }
+  .welcome > p { font-size: 14px; color: var(--ink-2); }
+  .steps3 { display: flex; justify-content: center; gap: 14px; margin-top: 34px; }
+  .st { width: 310px; height: 280px; border-radius: 24px; padding: 22px; text-align: left; position: relative; }
+  .st .n { font-size: 46px; font-weight: 850; letter-spacing: -.04em; line-height: 1; color: var(--fire); }
+  .st b { display: block; font-size: 17px; font-weight: 850; margin: 10px 0 6px; } .st p { color: var(--ink-2); line-height: 1.5; }
+  .st .row { position: absolute; left: 22px; right: 22px; bottom: 22px; display: flex; gap: 8px; }
+  .st .row .btn { padding: 9px 14px; }
+  .st.dim { opacity: .55; } .st.dim .n { color: var(--ink-3); }
+  .st small { position: absolute; left: 22px; bottom: 26px; color: var(--ink-3); font-weight: 650; }
+  .just { margin-top: 18px; color: var(--ink-3); font-weight: 600; }
+  .just button, .leave u { color: var(--ink); font-weight: 650; text-decoration: underline; text-decoration-color: var(--fire); text-underline-offset: 3px; }
 
-  .intro {
-    margin: var(--sp-4) 0 var(--sp-8);
-  }
-  h1 {
-    margin: 0;
-    font-size: 32px;
-    font-weight: 650;
-    letter-spacing: -0.025em;
-    line-height: var(--lh-tight);
-  }
-  .intro p {
-    margin: var(--sp-3) 0 0;
-    font-size: 15px;
-    color: var(--text-2);
-    max-width: 520px;
-  }
-
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--sp-4);
-  }
-
-  .hero {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--sp-6);
-    padding: var(--sp-2) 0;
-  }
-  .flow {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-3);
-    flex-wrap: wrap;
-  }
-  .step {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    font-weight: 500;
-  }
-  .step-ic {
-    width: 32px;
-    height: 32px;
-    display: grid;
-    place-items: center;
-    border-radius: var(--r-md);
-    background: var(--accent-soft);
-    color: var(--accent-text);
-  }
-  .arrow {
-    color: var(--text-4);
-    display: grid;
-  }
-
-  .stats {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: var(--sp-3);
-  }
-  .stats div {
-    display: flex;
-    flex-direction: column;
-  }
-  .n {
-    font-size: 26px;
-    font-weight: 600;
-    letter-spacing: -0.02em;
-  }
-  .k {
-    font-size: var(--fs-caption);
-    color: var(--text-3);
-  }
-  .foot {
-    margin: auto calc(-1 * var(--sp-3)) calc(-1 * var(--sp-2));
-  }
-
-  .pack {
-    display: flex;
-    gap: var(--sp-3);
-    align-items: flex-start;
-  }
-  .pack-ic {
-    flex: none;
-    width: 36px;
-    height: 36px;
-    display: grid;
-    place-items: center;
-    border-radius: var(--r-md);
-    background: var(--surface-2);
-    color: var(--text-2);
-  }
-  .pack-text {
-    color: var(--text-2);
-    font-size: var(--fs-caption);
-    padding-top: 2px;
-  }
+  .h-left { position: absolute; left: 40px; top: 34px; width: 600px; }
+  .h-left h1 { font-size: 40px; font-weight: 850; letter-spacing: -.035em; line-height: 1.05; margin: 8px 0 10px; }
+  .h-left > p { font-size: 14px; color: var(--ink-2); line-height: 1.5; max-width: 460px; }
+  .cta { display: flex; gap: 12px; margin-top: 24px; }
+  .bigcard { position: relative; flex: 1; height: 196px; border-radius: 22px; padding: 18px; overflow: hidden; text-align: left; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; transition: transform .3s var(--ease); }
+  .bigcard:hover { transform: translateY(-3px); }
+  .bigcard b { display: block; font-size: 18px; font-weight: 850; letter-spacing: -.01em; margin-top: 2px; } .bigcard p { color: var(--ink-2); margin-top: 4px; line-height: 1.45; }
+  .bigcard .go { position: absolute; right: 16px; bottom: 16px; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--btn); color: var(--btn-ink); font-size: 16px; }
+  .strip { position: absolute; left: 18px; bottom: 16px; display: flex; gap: 6px; }
+  .strip span { width: 58px; height: 32px; border-radius: 8px; overflow: hidden; border: 1.5px solid #ffffffaa; }
+  .strip img { width: 100%; height: 100%; object-fit: cover; object-position: center 28%; display: block; transform: scale(1.18); }
+  .bigcard.main { background: linear-gradient(135deg, #ff6a3d, #ff9a5c); color: #fff; box-shadow: 0 16px 36px #ff6a3d55; }
+  .bigcard.main p { color: #fffd; } .bigcard.main .go { background: #fff; color: #ff6a3d; }
+  .team-mini { position: absolute; left: 18px; bottom: 16px; display: flex; }
+  .team-mini span { width: 36px; height: 36px; border-radius: 50%; overflow: hidden; border: 2px solid var(--panel); margin-right: -8px; background: #fff; }
+  .team-mini img { width: 100%; height: 100%; object-fit: cover; }
+  .snap { margin-top: 30px; }
+  .els { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-top: 10px; }
+  .el { padding: 10px 12px; border-radius: 14px; }
+  .el b { display: flex; align-items: center; gap: 6px; font-weight: 800; } .el b i { width: 9px; height: 9px; border-radius: 50%; }
+  .el span { display: block; color: var(--ink-2); margin-top: 3px; font-weight: 550; font-size: 11px; }
+  .el .m { height: 4px; border-radius: 2px; background: var(--edge-2); margin-top: 8px; overflow: hidden; } .el .m i { display: block; height: 100%; border-radius: 2px; }
+  .leave { margin-top: 14px; color: var(--ink-3); font-weight: 600; }
+  .h-right { position: absolute; right: 40px; top: 34px; width: 520px; bottom: 34px; display: flex; flex-direction: column; gap: 14px; }
+  .news { position: relative; height: 210px; border-radius: 22px; overflow: hidden; box-shadow: 0 14px 34px var(--shadow); }
+  .news img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .news::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 35%, #000b); }
+  .news div { position: absolute; left: 18px; right: 18px; bottom: 16px; color: #fff; z-index: 1; }
+  .news b { font-size: 18px; font-weight: 850; display: block; } .news span { opacity: .85; }
+  .news em { position: absolute; left: 14px; top: 14px; z-index: 1; font-style: normal; font-size: 10px; font-weight: 800; letter-spacing: .12em; padding: 4px 8px; border-radius: 6px; background: #fff; color: #0f1f33; }
+  .recent { flex: 1; padding: 16px 18px; }
+  .act { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--edge-2); }
+  .act:last-child { border: 0; }
+  .act .ic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-weight: 800; flex: none; color: #fff; }
+  .act b { font-weight: 750; } .act span { display: block; color: var(--ink-2); font-size: 11px; margin-top: 1px; } .act small { margin-left: auto; color: var(--ink-3); font-weight: 600; }
 </style>

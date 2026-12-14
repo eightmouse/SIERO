@@ -1,140 +1,93 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import Search from "@lucide/svelte/icons/search";
-  import Minus from "@lucide/svelte/icons/minus";
-  import Square from "@lucide/svelte/icons/square";
-  import Copy from "@lucide/svelte/icons/copy";
-  import X from "@lucide/svelte/icons/x";
   import { inApp } from "../api";
-  import { ui } from "../state.svelte";
+  import { art } from "../art";
+  import { ui, go, setLook, toast, type Look, type Screen } from "../state.svelte";
 
+  const NAV: [Screen, string][] = [["home", "Home"], ["fights", "Fights"], ["team", "Team"], ["collection", "Collection"]];
+  const LOOKS: [Look, string, string][] = [
+    ["glass", "Glass", "linear-gradient(135deg,#ffffffaa,#ffffff40)"],
+    ["glass-dark", "Dark glass", "linear-gradient(135deg,#0a121dcc,#0a121d80)"],
+    ["solid", "Solid", "#eef2f7"],
+    ["solid-dark", "Solid dark", "#10171f"],
+  ];
+
+  const navIndex = $derived(Math.max(0, NAV.findIndex(([s]) => s === (ui.screen === "think" ? "team" : ui.screen))));
+  let lookOpen = $state(false);
   let maximized = $state(false);
 
   async function win() {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     return getCurrentWindow();
   }
-
   onMount(() => {
     if (!inApp) return;
     let unlisten: (() => void) | undefined;
     (async () => {
       const w = await win();
       maximized = await w.isMaximized();
-      unlisten = await w.onResized(async () => {
-        maximized = await w.isMaximized();
-      });
+      unlisten = await w.onResized(async () => (maximized = await w.isMaximized()));
     })();
     return () => unlisten?.();
   });
-
-  const minimize = async () => (await win()).minimize();
-  const toggleMaximize = async () => (await win()).toggleMaximize();
-  const close = async () => (await win()).close();
 </script>
 
-<header class="titlebar" data-tauri-drag-region>
-  <div class="brand" data-tauri-drag-region>
-    <svg class="mark" viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 2.5c.7 4.6 2.3 6.2 6.9 6.9-4.6.7-6.2 2.3-6.9 6.9-.7-4.6-2.3-6.2-6.9-6.9 4.6-.7 6.2-2.3 6.9-6.9Z" transform="translate(0 2.6)" />
-    </svg>
-    <span class="name" data-tauri-drag-region>SIERO</span>
-  </div>
+<svelte:window onclick={() => (lookOpen = false)} />
 
-  <button class="search" onclick={() => (ui.paletteOpen = true)} aria-label="Open command palette">
-    <Search size={14} strokeWidth={2} />
-    <span>Search or jump to…</span>
-    <kbd>Ctrl K</kbd>
-  </button>
-
-  <div class="controls">
+<header class="bar" data-tauri-drag-region>
+  <button class="home" onclick={() => go("home")}><img src={art("siero_square.jpg")} alt="" />SIERO</button>
+  <nav class="nav">
+    <span class="pill" style:transform="translateX({96 * navIndex}px)"></span>
+    {#each NAV as [screen, label], i}
+      <button class:on={i === navIndex} onclick={() => go(screen)}>{label}</button>
+    {/each}
+  </nav>
+  <div class="right" data-tauri-drag-region>
+    <button class="ib" title="Search" onclick={() => toast("Search is coming soon")}>⌕</button>
+    <button class="ib" title="Look" onclick={(e) => { e.stopPropagation(); lookOpen = !lookOpen; }}>◐</button>
+    <button class="ib" title="Settings" onclick={() => toast("Settings are coming soon")}>⚙</button>
     {#if inApp}
-      <button class="ctl" onclick={minimize} aria-label="Minimize"><Minus size={15} strokeWidth={1.5} /></button>
-      <button class="ctl" onclick={toggleMaximize} aria-label={maximized ? "Restore" : "Maximize"}>
-        {#if maximized}<Copy size={12} strokeWidth={1.5} />{:else}<Square size={12} strokeWidth={1.5} />{/if}
-      </button>
-      <button class="ctl close" onclick={close} aria-label="Close"><X size={16} strokeWidth={1.5} /></button>
+      <div class="wc">
+        <button onclick={async () => (await win()).minimize()} aria-label="Minimize">–</button>
+        <button onclick={async () => (await win()).toggleMaximize()} aria-label={maximized ? "Restore" : "Maximize"}>{maximized ? "❐" : "▢"}</button>
+        <button class="x" onclick={async () => (await win()).close()} aria-label="Close">✕</button>
+      </div>
     {/if}
   </div>
 </header>
 
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div class="pop card" class:on={lookOpen} onclick={(e) => e.stopPropagation()}>
+  <h5>Window look</h5>
+  <div class="sw">
+    {#each LOOKS as [look, label, swatch]}
+      <button class:on={ui.look === look} onclick={() => setLook(look)}><i style:background={swatch}></i>{label}</button>
+    {/each}
+  </div>
+  <p>Glass looks let your desktop show through. Solid looks don't.</p>
+</div>
+
 <style>
-  .titlebar {
-    height: var(--titlebar-h);
-    display: grid;
-    grid-template-columns: 1fr minmax(240px, 420px) 1fr;
-    align-items: center;
-    padding-left: var(--sp-4);
-  }
-
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-  }
-  .mark {
-    width: 16px;
-    height: 16px;
-    fill: var(--accent);
-    transition: fill var(--dur-slow) var(--ease-out);
-  }
-  .name {
-    font-size: var(--fs-caption);
-    font-weight: 600;
-    letter-spacing: 0.14em;
-    color: var(--text-2);
-  }
-
-  .search {
-    height: 28px;
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    padding: 0 var(--sp-2) 0 var(--sp-3);
-    border-radius: var(--r-sm);
-    background: var(--surface-1);
-    border: 1px solid var(--border-1);
-    color: var(--text-3);
-    font-size: var(--fs-caption);
-    transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
-  }
-  .search:hover {
-    background: var(--surface-2);
-    border-color: var(--border-2);
-    color: var(--text-2);
-  }
-  .search span {
-    flex: 1;
-    text-align: left;
-  }
-  kbd {
-    font-family: inherit;
-    font-size: var(--fs-micro);
-    color: var(--text-3);
-    padding: 1px 6px;
-    border-radius: var(--r-xs);
-    background: var(--surface-2);
-  }
-
-  .controls {
-    justify-self: end;
-    display: flex;
-    height: 100%;
-  }
-  .ctl {
-    width: 46px;
-    height: 100%;
-    display: grid;
-    place-items: center;
-    color: var(--text-2);
-    transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
-  }
-  .ctl:hover {
-    background: var(--surface-2);
-    color: var(--text-1);
-  }
-  .ctl.close:hover {
-    background: #c42b1c;
-    color: white;
-  }
+  .bar { position: absolute; left: 0; right: 0; top: 0; height: 52px; display: flex; align-items: center; padding-left: 14px; z-index: 20; }
+  .home { display: flex; align-items: center; gap: 9px; font-weight: 850; letter-spacing: .26em; font-size: 12.5px; }
+  .home img { width: 28px; height: 28px; border-radius: 50%; border: 2px solid #fff; }
+  .nav { position: absolute; left: 50%; transform: translateX(-50%); display: flex; padding: 3px; border-radius: 999px; background: var(--card-2); border: 1px solid var(--edge-2); }
+  .nav button { position: relative; z-index: 1; width: 96px; padding: 7px 0; border-radius: 999px; font-weight: 700; color: var(--ink-2); transition: color .3s; }
+  .nav button.on { color: var(--btn-ink); }
+  .pill { position: absolute; top: 3px; left: 3px; width: 96px; height: calc(100% - 6px); border-radius: 999px; background: var(--btn); transition: transform .5s var(--ease); }
+  .right { margin-left: auto; height: 100%; display: flex; align-items: center; gap: 4px; }
+  .ib { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; color: var(--ink-2); }
+  .ib:hover { background: var(--card-2); }
+  .wc { display: flex; height: 100%; margin-left: 6px; }
+  .wc button { width: 46px; height: 100%; display: grid; place-items: center; color: var(--ink-2); font-size: 13px; }
+  .wc button:hover { background: var(--card-2); color: var(--ink); }
+  .wc button.x:hover { background: #c42b1c; color: #fff; }
+  .pop { position: absolute; right: 150px; top: 50px; width: 300px; padding: 14px; z-index: 40; opacity: 0; transform: translateY(-6px); pointer-events: none; transition: .3s; }
+  .pop.on { opacity: 1; transform: none; pointer-events: auto; }
+  .pop h5 { font-size: 12px; font-weight: 800; margin: 2px 0 8px; }
+  .pop p { color: var(--ink-2); font-size: 11px; line-height: 1.4; }
+  .sw { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+  .sw button { font-weight: 650; font-size: 10.5px; color: var(--ink-2); }
+  .sw i { display: block; height: 44px; border-radius: 10px; margin-bottom: 5px; border: 2px solid var(--edge); }
+  .sw .on { color: var(--ink); } .sw .on i { border-color: var(--fire); }
 </style>

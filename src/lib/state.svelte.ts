@@ -1,35 +1,58 @@
-import type { Element } from "./elements";
+export type Screen = "home" | "fights" | "think" | "team" | "collection";
+export type Look = "glass" | "glass-dark" | "solid" | "solid-dark";
 
-export type Page = "home" | "collection" | "build" | "saved";
+const LOOK_KEY = "siero.look";
+const SAMPLE_KEY = "siero.sample";
 
-const ELEMENT_KEY = "siero.element";
-
-function storedElement(): Element | null {
+function stored<T extends string>(key: string, fallback: T): T {
   try {
-    return (localStorage.getItem(ELEMENT_KEY) as Element | null) || null;
+    return (localStorage.getItem(key) as T | null) || fallback;
   } catch {
-    return null;
+    return fallback;
+  }
+}
+
+function save(key: string, value: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    /* storage unavailable: lasts for this session only */
   }
 }
 
 export const ui = $state({
-  page: "home" as Page,
-  element: storedElement(),
-  paletteOpen: false,
+  screen: "home" as Screen,
+  look: stored<Look>(LOOK_KEY, "glass"),
+  /** Browsing with the sample collection instead of the user's own. */
+  sample: stored<string>(SAMPLE_KEY, "") === "1",
+  /** Boss picked on the Fights screen (its file key). */
+  pick: "tiamat",
+  teamTab: 0,
+  /** Line selected on the reasoning slip. */
+  whyLine: "zeta",
+  /** Current stage scale, for converting screen pixels to stage pixels. */
+  scale: 1,
+  toast: "",
 });
 
-export function go(page: Page) {
-  ui.page = page;
-  ui.paletteOpen = false;
+export function go(screen: Screen) {
+  ui.screen = screen;
 }
 
-/** Tints the whole interface with the element's colour; null returns to neutral. */
-export function focusElement(element: Element | null) {
-  ui.element = element;
-  try {
-    if (element) localStorage.setItem(ELEMENT_KEY, element);
-    else localStorage.removeItem(ELEMENT_KEY);
-  } catch {
-    /* storage unavailable: the choice lasts for this session only */
-  }
+export function setLook(look: Look) {
+  ui.look = look;
+  save(LOOK_KEY, look);
+}
+
+export function useSample(on: boolean) {
+  ui.sample = on;
+  save(SAMPLE_KEY, on ? "1" : null);
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+export function toast(message: string) {
+  ui.toast = message;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (ui.toast = ""), 2000);
 }

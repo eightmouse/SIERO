@@ -39,11 +39,12 @@ SIERO never connects to the game, reads game traffic or automates anything. It o
 | Version | What it adds | Status |
 |---|---|---|
 | 0.1 | Foundation: the app window, game data, storage | Done |
-| 0.2 | Your collection: guided tour, screenshot import, browsing | Next |
-| 0.3 | Custom teams and sharing by code or link | Planned |
-| 0.4 | Weapon grid optimizer | Planned |
-| 0.5 | Team suggestions for any fight, with reasons | Planned |
-| 0.6 | Fight companion | Planned |
+| 0.2 | The interface: home, fight picker and team view, shown with a sample team | Done |
+| 0.3 | Your collection: guided tour, screenshot import, browsing | Next |
+| 0.4 | Custom teams and sharing by code or link | Planned |
+| 0.5 | Weapon grid optimizer | Planned |
+| 0.6 | Team suggestions for any fight, with reasons | Planned |
+| 0.7 | Fight companion | Planned |
 | 1.0 | Polish and first public release | Planned |
 
 ## Support

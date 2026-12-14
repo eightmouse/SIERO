@@ -1,7 +1,10 @@
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use siero_core::{Database, Status};
-use tauri::{Manager, State, WebviewWindow};
+use tauri::http::{Request, Response, StatusCode};
+use tauri::{Manager, State, UriSchemeContext, WebviewWindow};
 
 struct AppState {
     db: Mutex<Database>,
@@ -20,17 +23,18 @@ fn window_material(state: State<'_, AppState>) -> &'static str {
     state.material
 }
 
-/// Puts the OS blur behind the window. The interface falls back to an opaque
-/// background when nothing could be applied.
+/// Puts the OS blur behind the window. Acrylic comes first because it blurs the
+/// desktop itself, which is what the glass looks are built on. The interface
+/// falls back to an opaque background when nothing could be applied.
 fn apply_material(window: &WebviewWindow) -> &'static str {
     #[cfg(target_os = "windows")]
     {
         use window_vibrancy::{apply_acrylic, apply_mica};
-        if apply_mica(window, Some(true)).is_ok() {
-            return "mica";
-        }
-        if apply_acrylic(window, Some((14, 16, 22, 200))).is_ok() {
+        if apply_acrylic(window, Some((16, 20, 28, 40))).is_ok() {
             return "acrylic";
+        }
+        if apply_mica(window, None).is_ok() {
+            return "mica";
         }
     }
     #[cfg(target_os = "macos")]
@@ -46,15 +50,15 @@ fn apply_material(window: &WebviewWindow) -> &'static str {
     "none"
 }
 
-/// Development only: copies a freshly built pack from `pipeline/out/` over the
-/// installed one, so `npm run tauri dev` always runs on the latest local data.
-#[cfg(debug_assertions)]
-fn install_dev_pack(data_dir: &std::path::Path) -> std::io::Result<()> {
-    let built = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../pipeline/out")
-        .join(siero_core::db::GAME_FILE);
+/// The folder the running executable sits in.
+fn exe_dir() -> Option<PathBuf> {
+    std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
+}
+
+/// Copies a data pack over the installed one when it is newer.
+fn install_pack_from(built: &Path, data_dir: &Path) -> std::io::Result<()> {
     let installed = data_dir.join(siero_core::db::GAME_FILE);
-    let Ok(built_meta) = std::fs::metadata(&built) else {
+    let Ok(built_meta) = std::fs::metadata(built) else {
         return Ok(());
     };
     let stale = match std::fs::metadata(&installed) {
@@ -63,18 +67,85 @@ fn install_dev_pack(data_dir: &std::path::Path) -> std::io::Result<()> {
     };
     if stale {
         std::fs::create_dir_all(data_dir)?;
-        std::fs::copy(&built, &installed)?;
+        std::fs::copy(built, &installed)?;
     }
     Ok(())
+}
+
+/// Where art is looked up, in order. A folder named `art` next to the
+/// executable wins (portable builds), then the installed art pack in app data.
+/// Development builds also read the local design folder, which is never committed.
+fn art_dirs(data_dir: Option<PathBuf>) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(d) = exe_dir() {
+        dirs.push(d.join("art"));
+    }
+    if let Some(d) = data_dir {
+        dirs.push(d.join("art"));
+    }
+    #[cfg(debug_assertions)]
+    dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../design/art"));
+    dirs
+}
+
+fn mime_for(name: &str) -> &'static str {
+    match name.rsplit('.').next().unwrap_or("") {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Serves `art://<file>` from the art folders. Only plain file names are
+/// accepted, so a request can never reach outside those folders.
+fn serve_art<R: tauri::Runtime>(
+    ctx: UriSchemeContext<'_, R>,
+    request: Request<Vec<u8>>,
+) -> Response<Cow<'static, [u8]>> {
+    let name = request.uri().path().trim_start_matches('/').to_string();
+    let safe = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        && !name.contains("..");
+    if safe {
+        let data_dir = ctx.app_handle().path().app_data_dir().ok();
+        for dir in art_dirs(data_dir) {
+            if let Ok(bytes) = std::fs::read(dir.join(&name)) {
+                return Response::builder()
+                    .header("Content-Type", mime_for(&name))
+                    .header("Cache-Control", "max-age=31536000, immutable")
+                    .body(Cow::Owned(bytes))
+                    .expect("valid response");
+            }
+        }
+    }
+    Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .body(Cow::Borrowed(&[][..]))
+        .expect("valid response")
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .register_uri_scheme_protocol("art", serve_art)
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
+            // Development: always run on the freshly built local pack.
             #[cfg(debug_assertions)]
-            install_dev_pack(&data_dir)?;
+            install_pack_from(
+                &Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../pipeline/out")
+                    .join(siero_core::db::GAME_FILE),
+                &data_dir,
+            )?;
+            // Portable builds: a pack next to the executable is picked up too.
+            if let Some(dir) = exe_dir() {
+                install_pack_from(&dir.join(siero_core::db::GAME_FILE), &data_dir)?;
+            }
             let db = Database::open(&data_dir)?;
 
             let window = app

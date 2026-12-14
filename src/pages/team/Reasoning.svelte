@@ -1,0 +1,172 @@
+<script lang="ts">
+  import { tick } from "svelte";
+  import { art } from "../../lib/art";
+  import { face, blade } from "../../lib/fit";
+  import { ui } from "../../lib/state.svelte";
+  import { NEEDS, SLIP, WHY, ALT_ART, PARTY, weaponArt, summonArt } from "../../lib/sample";
+
+  const active = $derived(ui.screen === "team" && ui.teamTab === 2);
+  /** The character whose details are showing (stays put when a non-character line is hovered). */
+  let person = $state("zeta");
+  const why = $derived(WHY[ui.whyLine]);
+  const detail = $derived(WHY[person]);
+
+  let root: HTMLDivElement;
+  const pieces: Record<string, HTMLElement> = {};
+  const lines: Record<string, HTMLElement> = {};
+  let thread = $state("");
+
+  const target = $derived(SLIP.find((l) => l.id === ui.whyLine)?.target);
+
+  function pick(id: string) {
+    ui.whyLine = id;
+    if (WHY[id]) person = id;
+  }
+  $effect(() => { if (WHY[ui.whyLine]) person = ui.whyLine; });
+
+  // Redraw the thread from the slip line to its piece whenever either changes.
+  $effect(() => {
+    const id = ui.whyLine, t = target, on = active;
+    if (!on || !t) { thread = ""; return; }
+    const timer = setTimeout(async () => {
+      await tick();
+      const line = lines[id], piece = pieces[t];
+      if (!line || !piece || !root) return;
+      const r = root.getBoundingClientRect(), a = line.getBoundingClientRect(), b = piece.getBoundingClientRect(), s = ui.scale;
+      const x1 = (a.right - r.left) / s, y1 = (a.top + a.height / 2 - r.top) / s;
+      const x2 = (b.left + b.width / 2 - r.left) / s, y2 = (b.top - r.top) / s;
+      thread = `M${x1},${y1} C${x1 + 120},${y1} ${x2},${y2 - 120} ${x2},${y2}`;
+    }, 560);
+    return () => clearTimeout(timer);
+  });
+
+  const member = (key: string) => PARTY.find((m) => m.line === key)!;
+</script>
+
+<div class="sub" class:on={ui.teamTab === 2} bind:this={root}>
+  <div class="slip">
+    <h3>SIERO'S KNICKKNACK SHACK</h3><div class="s2">Appraisal No. 0147 · Tiamat Omega</div>
+    <div class="hr"></div>
+    {#each SLIP as l}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="ln" class:on={ui.whyLine === l.id} class:na={l.na} bind:this={lines[l.id]} onmouseenter={() => pick(l.id)}>
+        <span class="k">{l.k}</span><span class="d"></span><span class="v">{l.v}</span>
+      </div>
+      {#if ui.whyLine === l.id}
+        <div class="whyl">{why ? why.why : "Hover a character line to see what they bring and what happens if you swap them."}</div>
+      {/if}
+    {/each}
+    <div class="hr"></div>
+    <div class="tot"><span>MVP CHANCE</span><span>high</span></div>
+    <div class="tot small"><span>vs. your last team</span><span>+18% damage</span></div>
+    <div class="stamp"><div><small>APPRAISED</small>FULL<br />AUTO<small>OK</small></div></div>
+  </div>
+
+  <div class="panel rn"><div class="pnh"><b>What this fight needs</b><span>Tiamat Omega</span></div>
+    <div class="needs">
+      {#each NEEDS as n}<div class="nd" class:warn={n.warn}><i>{n.warn ? "!" : "✓"}</i><div><b>{n.t}</b><span>{n.s}</span></div></div>{/each}
+    </div>
+  </div>
+
+  <div class="panel rp"><div class="pnh"><b>The pieces</b><span>hover a line on the slip</span></div>
+    <div class="pieces">
+      {#each ["mc", "zeta", "shiva", "michael"] as key}
+        {@const m = member(key)}
+        <div class="tl pc" class:lit={active && target === key} bind:this={pieces[key]}><div class="fc"><div class="in">
+          <img class="face" src={art(m.img)} alt="" use:face={{ ...m.crop, ay: .32 }} /><span>{m.name}</span>
+        </div></div></div>
+      {/each}
+      <div class="tl pc wide wpn" class:lit={active && target === "grid"} bind:this={pieces.grid}><div class="fc"><div class="in">
+        <img class="wf" src={art(weaponArt("1040902700"))} alt="" use:blade={{}} /><span>Grid</span>
+      </div></div></div>
+      <div class="tl pc wide" class:lit={active && target === "sum"} bind:this={pieces.sum}><div class="fc"><div class="in">
+        <img class="cov" src={art(summonArt("2040034000"))} alt="" /><span>Summons</span>
+      </div></div></div>
+    </div>
+  </div>
+
+  <div class="panel rb"><div class="pnh"><b>What {detail.name} brings</b></div>
+    <div class="pnb">
+      {#each detail.brings as [v, t]}<div class="br"><b class:t={v.length > 4 && !v.endsWith("%")}>{v}</b><span>{t}</span></div>{/each}
+    </div>
+  </div>
+
+  <div class="panel ra"><div class="pnh"><b>{detail.classes ? "Other classes you could use" : `If you swap ${detail.name} out`}</b><span>damage change</span></div>
+    <div class="alts">
+      {#each detail.alts as [key, delta] (person + key)}
+        {#if detail.classes}
+          <div class="tl at txt"><div class="fc"><div class="in">✦<span class="cap"><b>{key}</b><em>{delta} damage</em></span></div></div></div>
+        {:else}
+          {@const a = ALT_ART[key]}
+          <div class="tl at" class:no={delta === "no"}><div class="fc"><div class="in">
+            <img class="face" src={art(a.img)} alt="" use:face={a.crop} /><span class="sh"></span>
+            <span class="cap"><b>{a.name}</b><em>{delta === "no" ? "NOT OWNED" : `${delta} damage`}</em></span>
+          </div></div></div>
+        {/if}
+      {/each}
+    </div>
+  </div>
+
+  <div class="panel rj">
+    <b>How SIERO judged it</b>
+    <div class="stack"><i class="a" style:width="50%">Damage for MVP · 50%</i><i class="b" style:width="35%">Safety on auto · 35%</i><i class="c" style:width="15%">Cost</i></div>
+    <span class="always">✓ Only what you own</span>
+  </div>
+
+  <svg class="thread"><path d={thread} /></svg>
+</div>
+
+<style>
+  .slip { position: absolute; left: 50px; top: 8px; width: 370px; height: 540px; background: #fbf6ea; padding: 22px; transform: rotate(-.8deg);
+    font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; line-height: 1.65; color: #2a2320; box-shadow: 0 2px 4px #0002, 0 24px 50px #0004;
+    mask: conic-gradient(from 135deg at top, transparent 90deg, #000 0) top / 14px 7px repeat-x, linear-gradient(#000 0 0) 0 7px / 100% calc(100% - 14px) no-repeat, conic-gradient(from -45deg at bottom, transparent 90deg, #000 0) bottom / 14px 7px repeat-x; }
+  .slip h3 { text-align: center; font-size: 12px; letter-spacing: .18em; } .s2 { text-align: center; font-size: 10.5px; color: #2a232099; }
+  .hr { border-top: 1.5px dashed #2a232050; margin: 10px 0; }
+  .ln { display: flex; gap: 4px; padding: 1px 5px; margin: 0 -5px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+  .k { font-weight: 700; } .d { flex: 1; overflow: hidden; color: #2a232050; } .d::before { content: "......................................................."; }
+  .ln:hover, .ln.on { background: #ff6a3d2e; } .ln.na .v { color: #c8432f; }
+  .whyl { margin: 3px 0 4px 8px; padding-left: 8px; border-left: 2px solid #c8432f; font-size: 10.5px; line-height: 1.45; color: #2a2320b0; white-space: normal; }
+  .tot { display: flex; justify-content: space-between; font-weight: 800; font-size: 13px; } .tot.small { font-size: 11.5px; font-weight: 700; }
+  .stamp { position: absolute; right: 26px; bottom: 26px; width: 92px; height: 92px; border-radius: 50%; border: 3px double #c8432f; color: #c8432f; display: grid; place-items: center; text-align: center;
+    font-family: "Inter Variable", sans-serif; font-weight: 850; font-size: 11px; letter-spacing: .1em; line-height: 1.15; transform: rotate(-14deg); opacity: .8; mix-blend-mode: multiply; }
+  .stamp small { display: block; font-size: 8px; letter-spacing: .16em; }
+
+  .rn { left: 470px; right: 40px; top: 0; height: 104px; }
+  .needs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; padding: 12px 18px; }
+  .nd { display: flex; gap: 9px; align-items: flex-start; }
+  .nd i { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 11px; font-weight: 900; color: #fff; background: var(--good); }
+  .nd.warn i { background: var(--warn); }
+  .nd b { display: block; font-weight: 800; font-size: 12px; } .nd span { color: var(--ink-2); font-size: 10.5px; font-weight: 550; }
+  .rp { left: 470px; right: 40px; top: 114px; height: 180px; }
+  .pieces { display: flex; gap: 2px; padding: 12px 18px; }
+  .pc { width: 106px; height: 108px; }
+  .pc.wide { width: 140px; }
+  .pc .in { background: linear-gradient(180deg, #ffe1d2, #d9603e); }
+  .pc.wpn .in { background: radial-gradient(70% 100% at 50% 55%, #ff6a3d3a, transparent 75%), var(--card-2); }
+  .pc img.cov { width: 100%; height: 100%; object-fit: cover; object-position: center 18%; transform: scale(1.25); transform-origin: center 25%; }
+  .pc .in > span { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 14px 6px; font-size: 10.5px; font-weight: 850; color: #fff; background: linear-gradient(180deg, transparent, #0a1422cc); }
+  .pc.wpn .in > span { color: var(--ink); background: none; text-shadow: 0 0 6px var(--panel); }
+  .rb { left: 470px; width: 330px; top: 304px; height: 196px; }
+  .br { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--edge-2); }
+  .br:last-child { border: 0; }
+  .br b { width: 70px; flex: none; font-size: 20px; font-weight: 850; letter-spacing: -.02em; } .br b.t { font-size: 14px; letter-spacing: 0; color: var(--warn); }
+  .br span { font-weight: 650; color: var(--ink-2); }
+  .ra { left: 812px; right: 40px; top: 304px; height: 196px; }
+  .alts { display: flex; gap: 4px; padding: 12px 18px; }
+  .at { width: 124px; height: 120px; animation: pop .35s var(--ease); }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px); } }
+  .at .in { background: linear-gradient(180deg, #ffe1d2, #d9603e); }
+  .sh { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 40%, #0a1422d9); }
+  .cap { position: absolute; left: 14px; right: 12px; bottom: 7px; color: #fff; }
+  .cap b { display: block; font-size: 12px; font-weight: 850; } .cap em { font-style: normal; font-size: 11px; font-weight: 850; color: #ffb36b; }
+  .at.txt .in { background: linear-gradient(160deg, var(--hi), transparent 60%), var(--card-2); display: grid; place-items: center; font-size: 26px; color: var(--ink-3); }
+  .at.txt .cap { color: var(--ink); } .at.txt .cap em { color: var(--warn); }
+  .at.no { filter: grayscale(1) drop-shadow(0 8px 12px var(--shadow)); opacity: .55; }
+  .at.no .cap em { color: #fff; padding: 1px 6px; border: 1px solid #fff9; border-radius: 5px; font-size: 9px; letter-spacing: .06em; }
+  .rj { left: 470px; right: 40px; top: 510px; height: 62px; display: flex; align-items: center; gap: 16px; padding: 0 18px; }
+  .rj > b { font-size: 13px; font-weight: 850; white-space: nowrap; }
+  .stack { flex: 1; display: flex; height: 28px; border-radius: 9px; overflow: hidden; }
+  .stack i { display: flex; align-items: center; padding-left: 12px; font-style: normal; font-weight: 750; font-size: 11px; color: #fff; white-space: nowrap; overflow: hidden; }
+  .stack .a { background: linear-gradient(90deg, #ff8a5c, var(--fire)); } .stack .b { background: linear-gradient(90deg, #3fcf8e, var(--good)); } .stack .c { background: var(--ink-3); }
+  .always { font-weight: 750; color: var(--good); white-space: nowrap; }
+</style>

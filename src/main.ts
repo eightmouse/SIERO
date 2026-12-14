@@ -1,6 +1,5 @@
 import "@fontsource-variable/inter";
-import "./lib/styles/tokens.css";
-import "./lib/styles/base.css";
+import "./lib/styles/app.css";
 
 import { mount } from "svelte";
 import App from "./App.svelte";

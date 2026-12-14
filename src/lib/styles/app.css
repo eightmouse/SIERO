@@ -1,0 +1,73 @@
+/*
+ * SIERO interface styles.
+ * One fixed 1280x720 stage, scaled to the window. Four looks set on <html data-style>.
+ */
+
+/* ---------- looks ---------- */
+:root {
+  --fire: #ff6a3d; --water: #3d9bff; --earth: #d0913f; --wind: #25b874; --light: #e8b923; --dark: #9b6bff;
+  --good: #19a463; --warn: #e08a1e;
+  --ease: cubic-bezier(.2, .85, .2, 1);
+}
+:root[data-style="glass"] { --panel: #ffffff9e; --hi: #ffffffcc; --win: #ffffff52; --ink: #0f1f33; --ink-2: #0f1f33b3; --ink-3: #0f1f3370; --card: #ffffff6b; --card-2: #ffffff40; --edge: #ffffffb0; --edge-2: #ffffff5c; --btn: #0f1f33; --btn-ink: #fff; --shadow: #0f1f331f; }
+:root[data-style="glass-dark"] { --panel: #0e1826d6; --hi: #ffffff1f; --win: #0a121dad; --ink: #eef4fb; --ink-2: #eef4fbb3; --ink-3: #eef4fb70; --card: #ffffff12; --card-2: #ffffff0a; --edge: #ffffff24; --edge-2: #ffffff14; --btn: #eef4fb; --btn-ink: #0a121d; --shadow: #0006; }
+:root[data-style="solid"] { --panel: #ffffff; --hi: #ffffff; --win: #eef2f7; --ink: #0f1f33; --ink-2: #0f1f33b3; --ink-3: #0f1f3370; --card: #ffffff; --card-2: #f6f8fb; --edge: #dde4ee; --edge-2: #e7ecf3; --btn: #0f1f33; --btn-ink: #fff; --shadow: #0f1f3314; }
+:root[data-style="solid-dark"] { --panel: #18212c; --hi: #ffffff14; --win: #10171f; --ink: #eef4fb; --ink-2: #eef4fbb3; --ink-3: #eef4fb70; --card: #18212c; --card-2: #141c25; --edge: #26323f; --edge-2: #1f2a36; --btn: #eef4fb; --btn-ink: #10171f; --shadow: #0006; }
+/* No OS blur available: glass looks get a fallback backdrop so text stays readable. */
+:root[data-material="none"][data-style="glass"] { --win: linear-gradient(160deg, #dfe8f3, #c9d6e6); }
+:root[data-material="none"][data-style="glass-dark"] { --win: linear-gradient(160deg, #18222f, #0c121a); }
+
+/* ---------- base ---------- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body, #app { width: 100%; height: 100%; overflow: hidden; background: transparent; }
+body { font-family: "Inter Variable", "Segoe UI", system-ui, sans-serif; font-size: 12px; color: var(--ink); -webkit-font-smoothing: antialiased; user-select: none; cursor: default; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+img { -webkit-user-drag: none; }
+.winbg { position: fixed; inset: 0; background: var(--win); transition: background .5s; }
+.stage { position: absolute; left: 50%; top: 50%; width: 1280px; height: 720px; transform-origin: center; overflow: hidden; }
+.boot, .boot * { transition: none !important; }
+
+/* ---------- shared pieces ---------- */
+.card, .panel { background: var(--panel); border: 1px solid var(--edge); border-radius: 20px; transition: background .5s, border-color .5s;
+  box-shadow: inset 0 1px 0 var(--hi), 0 1px 2px #0000001f, 0 14px 34px var(--shadow); }
+.panel { position: absolute; }
+.pnh { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 18px; border-bottom: 1px solid var(--edge-2); }
+.pnh::before { content: ""; width: 4px; height: 18px; border-radius: 2px; background: var(--fire); }
+.pnh b { font-size: 14px; font-weight: 850; letter-spacing: -.01em; }
+.pnh span { margin-left: auto; font-size: 10px; letter-spacing: .14em; font-weight: 800; color: var(--ink-3); text-transform: uppercase; }
+.pnb { padding: 14px 18px; }
+.eye { font-size: 10px; letter-spacing: .16em; font-weight: 800; color: var(--ink-2); text-transform: uppercase; }
+.btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 999px; font-weight: 750; cursor: pointer; background: var(--card); border: 1px solid var(--edge); transition: transform .2s, background .3s; white-space: nowrap; }
+.btn:hover { transform: translateY(-1px); }
+.btn.dark { background: var(--btn); color: var(--btn-ink); border-color: transparent; }
+.btn.big { padding: 13px 22px; font-size: 13px; }
+.tag { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-weight: 700; font-size: 10.5px; background: var(--card-2); border: 1px solid var(--edge-2); }
+.tag i { width: 7px; height: 7px; border-radius: 50%; }
+.rd { width: 7px; height: 7px; border-radius: 50%; flex: none; display: inline-block; }
+.rd.g { background: var(--good); box-shadow: 0 0 6px var(--good); } .rd.a { background: var(--warn); } .rd.x { background: var(--ink-3); }
+
+/* parallelogram tile: fixed slant, so neighbours never overlap */
+.tl { --k: 12px; position: relative; filter: drop-shadow(0 8px 12px var(--shadow)); transition: transform .35s var(--ease); cursor: pointer; }
+.tl:hover { transform: translateY(-3px); }
+.tl > .fc { position: absolute; inset: 0; background: var(--edge); clip-path: polygon(var(--k) 0, 100% 0, calc(100% - var(--k)) 100%, 0 100%); transition: background .25s; }
+.tl > .fc > .in { position: absolute; inset: 2px; overflow: hidden; clip-path: polygon(var(--k) 0, 100% 0, calc(100% - var(--k)) 100%, 0 100%); }
+.tl:hover > .fc, .tl.lit > .fc { background: var(--fire); }
+.tl.lit { transform: translateY(-5px); }
+img.face { position: absolute; max-width: none; }
+img.wf { position: absolute; left: 50%; top: 50%; max-width: none; filter: drop-shadow(0 4px 6px #0005); }
+
+/* ---------- screens ---------- */
+.screen { position: absolute; left: 0; right: 0; top: 52px; bottom: 0; opacity: 0; transform: translateY(14px) scale(.985); filter: blur(6px); pointer-events: none;
+  transition: opacity .45s ease, transform .6s var(--ease), filter .45s ease; }
+.screen.on { opacity: 1; transform: none; filter: none; pointer-events: auto; transition-delay: .12s; }
+.siero { position: absolute; left: 30px; bottom: 6px; display: flex; align-items: flex-end; gap: 8px; pointer-events: none; }
+.siero img { width: 90px; filter: drop-shadow(0 8px 10px #0004); }
+.say { margin-bottom: 40px; max-width: 280px; padding: 10px 12px; border-radius: 14px 14px 14px 4px; background: #fff; color: #0f1f33; font-size: 11.5px; line-height: 1.45; font-weight: 550; box-shadow: 0 8px 20px #0003; }
+.say b { color: var(--fire); }
+
+.toast { position: absolute; left: 50%; bottom: 26px; transform: translate(-50%, 12px); padding: 10px 18px; border-radius: 999px; background: var(--btn); color: var(--btn-ink); font-weight: 700; z-index: 50; opacity: 0; transition: .35s; pointer-events: none; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+svg.thread { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 30; }
+svg.thread path { fill: none; stroke: var(--fire); stroke-width: 2; stroke-dasharray: 5 5; animation: march .8s linear infinite; }
+@keyframes march { to { stroke-dashoffset: -10; } }
+@keyframes spin { to { transform: rotate(360deg); } }
