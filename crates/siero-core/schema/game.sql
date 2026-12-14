@@ -46,16 +46,85 @@ CREATE TABLE IF NOT EXISTS summons (
 );
 
 CREATE TABLE IF NOT EXISTS characters (
-    id        TEXT PRIMARY KEY,
-    name      TEXT NOT NULL,
-    title     TEXT,
-    rarity    TEXT NOT NULL,
-    element   TEXT NOT NULL,
-    style     TEXT,                        -- attack | defense | heal | balanced | special
-    race      TEXT,
-    specialty TEXT,                        -- weapon proficiencies, comma separated
-    max_uncap INTEGER NOT NULL DEFAULT 4,
-    image     TEXT
+    id           TEXT PRIMARY KEY,
+    name         TEXT NOT NULL,
+    title        TEXT,
+    rarity       TEXT NOT NULL,
+    element      TEXT NOT NULL,
+    style        TEXT,                     -- attack | defense | heal | balanced | special
+    race         TEXT,
+    specialty    TEXT,                     -- weapon proficiencies, comma separated
+    max_uncap    INTEGER NOT NULL DEFAULT 4,
+    image        TEXT,
+    atk_max      INTEGER,                  -- at the highest uncap
+    hp_max       INTEGER,
+    base_da      REAL,                     -- base double attack rate, %
+    base_ta      REAL,                     -- base triple attack rate, %
+    release_date TEXT
+);
+
+-- Skills, support skills (passives) and charge attacks, as the wiki words them.
+CREATE TABLE IF NOT EXISTS character_skills (
+    character_id TEXT NOT NULL REFERENCES characters(id),
+    kind         TEXT NOT NULL,            -- skill | support | ougi
+    ix           INTEGER NOT NULL,
+    variant      TEXT NOT NULL DEFAULT '', -- upgrade or alternative form, '' for the base
+    name         TEXT NOT NULL,
+    description  TEXT,
+    cooldown     TEXT,
+    duration     TEXT,
+    icon         TEXT,
+    obtain       TEXT,                     -- level or uncap that unlocks it
+    PRIMARY KEY (character_id, kind, ix, variant)
+);
+
+CREATE TABLE IF NOT EXISTS classes (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    family      TEXT,
+    row         TEXT,                      -- I .. V, EX, Origin
+    style       TEXT,
+    weapons     TEXT,                      -- proficiencies, comma separated
+    description TEXT
+);
+
+CREATE TABLE IF NOT EXISTS class_skills (
+    class_id    TEXT,
+    class_name  TEXT,
+    ix          INTEGER NOT NULL,
+    name        TEXT NOT NULL,
+    description TEXT,
+    cooldown    TEXT,
+    duration    TEXT,
+    icon        TEXT,
+    is_sub      INTEGER NOT NULL DEFAULT 0, -- usable as a sub-skill on other classes
+    is_ex       INTEGER NOT NULL DEFAULT 0
+);
+
+-- Raids from the Impossible tier upward, newest included.
+CREATE TABLE IF NOT EXISTS raids (
+    id         TEXT PRIMARY KEY,           -- slug, e.g. "tiamat-omega-impossible"
+    name       TEXT NOT NULL,
+    category   TEXT NOT NULL,              -- "Omega", "Omega II", "Six-Dragon", ...
+    sort_order INTEGER NOT NULL,
+    level      INTEGER,
+    element    TEXT,                       -- main boss element, "any" when mixed
+    hp         INTEGER,                    -- main boss HP
+    image      TEXT,                       -- raid thumbnail file on the wiki
+    page       TEXT                        -- wiki page
+);
+
+CREATE TABLE IF NOT EXISTS raid_enemies (
+    raid_id  TEXT NOT NULL REFERENCES raids(id),
+    ix       INTEGER NOT NULL,
+    name     TEXT NOT NULL,
+    level    INTEGER,
+    element  TEXT,
+    hp       INTEGER,
+    charge   INTEGER,                      -- charge diamonds
+    specials TEXT,                         -- special attacks, plain text
+    notes    TEXT,                         -- triggers and mechanics, plain text
+    PRIMARY KEY (raid_id, ix)
 );
 
 -- Everything that changes a number. Filled by the annotation layer.
@@ -78,3 +147,5 @@ CREATE INDEX IF NOT EXISTS idx_weapons_element ON weapons(element);
 CREATE INDEX IF NOT EXISTS idx_summons_element ON summons(element);
 CREATE INDEX IF NOT EXISTS idx_characters_element ON characters(element);
 CREATE INDEX IF NOT EXISTS idx_effects_source ON effects(source_kind, source_id);
+CREATE INDEX IF NOT EXISTS idx_character_skills ON character_skills(character_id);
+CREATE INDEX IF NOT EXISTS idx_raids_category ON raids(category, sort_order);

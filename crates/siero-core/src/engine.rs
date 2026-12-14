@@ -1,0 +1,440 @@
+//! The first slice of the team engine: picking a weapon grid.
+//!
+//! It follows the wiki's damage formula:
+//!
+//! ```text
+//! raw = base ATK × Π (1 + bucket)        buckets: normal, omega, odious, EX, elemental
+//! normal bucket = Σ normal weapon skills × (1 + normal summon boost) + normal ATK auras
+//! omega bucket  = Σ omega weapon skills  × (1 + omega summon boost)
+//! elemental     = element advantage (+50%) + elemental ATK auras
+//! ```
+//!
+//! then multiplies by the expected number of hits per turn (double and triple
+//! attacks) and applies the normal-attack soft cap. Effects the pack doesn't
+//! describe yet are simply not counted, and are reported as such.
+
+use std::collections::HashMap;
+
+use rusqlite::Connection;
+use serde::Serialize;
+
+use crate::error::Result;
+use crate::model::Element;
+
+/// One resolved number from a weapon skill or aura.
+#[derive(Debug, Clone, Serialize)]
+pub struct Bonus {
+    pub stat: String,
+    pub group: String,
+    /// Percent, or the formula coefficient for HP-based skills.
+    pub value: f64,
+    pub formula: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GridWeapon {
+    pub id: String,
+    pub name: String,
+    pub weapon_type: String,
+    pub atk: f64,
+    pub skill_level: u32,
+    pub bonuses: Vec<Bonus>,
+    /// Skills on this weapon the engine can't read yet.
+    pub unread_skills: u32,
+}
+
+/// Fight and party context the grid is scored in.
+#[derive(Debug, Clone)]
+pub struct Context {
+    pub element: Element,
+    pub foe: Option<Element>,
+    /// Party base ATK before weapons and summons (MC + character, roughly).
+    pub base_atk: f64,
+    pub summon_atk: f64,
+    /// Current HP as a fraction of max, for Enmity and Stamina.
+    pub hp: f64,
+    /// Main and support summon aura bonuses, already resolved.
+    pub auras: Vec<Bonus>,
+    /// Weapon types the main character can use as the main weapon.
+    pub main_types: Vec<String>,
+    /// Enemy defence (10 = the party screen's estimate).
+    pub enemy_def: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Breakdown {
+    pub base_atk: f64,
+    pub normal: f64,
+    pub omega: f64,
+    pub odious: f64,
+    pub ex: f64,
+    pub elemental: f64,
+    pub stamina: f64,
+    pub enmity: f64,
+    pub double_attack: f64,
+    pub triple_attack: f64,
+    pub raw_per_hit: f64,
+    pub capped_per_hit: f64,
+    pub expected_hits: f64,
+    /// Expected normal-attack damage per turn: what the optimizer maximises.
+    pub per_turn: f64,
+    pub unread_skills: u32,
+}
+
+/// Skill level a weapon reaches at its highest uncap.
+pub fn skill_level_for_uncap(max_uncap: u32) -> u32 {
+    match max_uncap {
+        0..=3 => 10,
+        4 => 15,
+        5 => 20,
+        _ => 25,
+    }
+}
+
+fn value_at(levels: &[f64], values: &[Option<f64>], level: f64) -> Option<f64> {
+    let pts: Vec<(f64, f64)> = levels.iter().zip(values).filter_map(|(l, v)| v.map(|v| (*l, v))).collect();
+    let (first, last) = (pts.first()?, pts.last()?);
+    if level <= first.0 {
+        return Some(first.1);
+    }
+    for w in pts.windows(2) {
+        let ((l1, v1), (l2, v2)) = (w[0], w[1]);
+        if level >= l1 && level <= l2 {
+            return Some(v1 + (v2 - v1) * (level - l1) / (l2 - l1));
+        }
+    }
+    Some(last.1)
+}
+
+/// Loads every weapon of `element` (and element-less ones) with its readable skill numbers.
+pub fn load_weapons(game: &Connection, element: Element) -> Result<Vec<GridWeapon>> {
+    let el = serde_json::to_value(element).unwrap().as_str().unwrap().to_string();
+    let mut stmt = game.prepare(
+        "SELECT id, name, weapon_type, COALESCE(atk_max, 0), max_uncap FROM weapons
+         WHERE (element = ?1 OR element = 'any') AND rarity = 'SSR' AND id NOT LIKE '%\\_%' ESCAPE '\\'",
+    )?;
+    let rows: Vec<(String, String, String, i64, i64)> = stmt
+        .query_map([&el], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+
+    let mut skills: HashMap<String, (u32, u32)> = HashMap::new(); // weapon -> (skills, read)
+    {
+        let mut s = game.prepare(
+            "SELECT ws.weapon_id, COUNT(*), SUM(EXISTS(SELECT 1 FROM effects e WHERE e.source_kind='weapon_skill'
+               AND e.source_id = ws.weapon_id || ':' || ws.slot || ':' || ws.unlock_level))
+             FROM weapon_skills ws WHERE lower(coalesce(ws.icon,'')) NOT LIKE '%blank%' GROUP BY ws.weapon_id",
+        )?;
+        for r in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, u32>(2)?)))? {
+            let (id, total, read) = r?;
+            skills.insert(id, (total, read));
+        }
+    }
+
+    let mut effects: HashMap<String, Vec<(String, String, String, Option<String>, String)>> = HashMap::new();
+    {
+        let mut s = game.prepare(
+            "SELECT source_id, stat, modifier_group, value_json, condition FROM effects WHERE source_kind = 'weapon_skill'",
+        )?;
+        for r in s.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?))
+        })? {
+            let (src, stat, group, json, cond) = r?;
+            let weapon = src.split(':').next().unwrap_or("").to_string();
+            effects.entry(weapon).or_default().push((src, stat, group, cond, json));
+        }
+    }
+
+    let mut out = Vec::new();
+    for (id, name, wtype, atk, uncap) in rows {
+        let sl = skill_level_for_uncap(uncap as u32);
+        // A skill that unlocks later replaces the one in the same slot: keep the latest per slot.
+        let mut by_slot: HashMap<String, (i64, Vec<Bonus>)> = HashMap::new();
+        for (src, stat, group, cond, json) in effects.get(&id).map(|v| v.as_slice()).unwrap_or(&[]) {
+            if let Some(c) = cond {
+                if c.starts_with("element:") && c != &format!("element:{el}") {
+                    continue;
+                }
+            }
+            let mut parts = src.split(':');
+            let (_, slot, unlock) = (parts.next(), parts.next().unwrap_or("0").to_string(), parts.next().unwrap_or("0").parse::<i64>().unwrap_or(0));
+            let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+            let bonus = if let Some(f) = v.get("formula").and_then(|f| f.as_str()) {
+                Bonus { stat: stat.clone(), group: group.clone(), value: v["coefficient"].as_f64().unwrap_or(0.0), formula: Some(f.to_string()) }
+            } else {
+                let levels: Vec<f64> = v["levels"].as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).collect()).unwrap_or_default();
+                let values: Vec<Option<f64>> = v["values"].as_array().map(|a| a.iter().map(|x| x.as_f64()).collect()).unwrap_or_default();
+                match value_at(&levels, &values, sl as f64) {
+                    Some(val) => Bonus { stat: stat.clone(), group: group.clone(), value: val, formula: None },
+                    None => continue,
+                }
+            };
+            let e = by_slot.entry(slot).or_insert((unlock, Vec::new()));
+            if unlock > e.0 {
+                *e = (unlock, Vec::new());
+            }
+            if unlock == e.0 {
+                e.1.push(bonus);
+            }
+        }
+        let (total, read) = skills.get(&id).copied().unwrap_or((0, 0));
+        out.push(GridWeapon {
+            id,
+            name,
+            weapon_type: wtype,
+            atk: atk as f64,
+            skill_level: sl,
+            bonuses: by_slot.into_values().flat_map(|(_, b)| b).collect(),
+            unread_skills: total.saturating_sub(read),
+        });
+    }
+    Ok(out)
+}
+
+/// Stamina strength per the wiki: (HP% / (coefficient - SL))^2.9 + 2.1, for SL ≤ 15.
+fn stamina(coef: f64, sl: u32, hp: f64) -> f64 {
+    let hp_pct = (hp * 100.0).clamp(25.0, 100.0);
+    let slv = match sl {
+        0..=15 => sl as f64,
+        16..=20 => 15.0 + 0.4 * (sl as f64 - 15.0),
+        _ => 17.0 + 0.34 * (sl as f64 - 20.0),
+    };
+    (hp_pct / (coef - slv)).powf(2.9) + 2.1
+}
+
+/// Normal attacks: damage beyond each threshold is reduced (wiki, Damage Cap).
+pub fn normal_soft_cap(raw: f64) -> f64 {
+    const TIERS: [(f64, f64); 5] = [(300_000.0, 1.0), (400_000.0, 0.8), (500_000.0, 0.6), (600_000.0, 0.05), (f64::INFINITY, 0.01)];
+    let (mut out, mut prev) = (0.0, 0.0);
+    for (upper, keep) in TIERS {
+        if raw <= prev {
+            break;
+        }
+        out += (raw.min(upper) - prev) * keep;
+        prev = upper;
+    }
+    out
+}
+
+pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
+    let mut b = Breakdown::default();
+    let boost = |group: &str| -> f64 {
+        ctx.auras.iter().filter(|a| a.stat == "aura_boost" && a.group == group).map(|a| a.value).sum::<f64>() / 100.0
+    };
+    let (normal_boost, omega_boost) = (boost("normal"), boost("omega"));
+    let mut normal = 0.0;
+    let mut omega = 0.0;
+    let mut odious = 0.0;
+    let mut ex = 0.0;
+    let mut da = 0.0;
+    let mut ta = 0.0;
+    for w in grid {
+        b.unread_skills += w.unread_skills;
+        for bonus in &w.bonuses {
+            let mult = match bonus.group.as_str() {
+                "normal" => 1.0 + normal_boost,
+                "omega" => 1.0 + omega_boost,
+                _ => 1.0,
+            };
+            let v = match bonus.formula.as_deref() {
+                Some("stamina") => stamina(bonus.value, w.skill_level, ctx.hp),
+                _ => bonus.value,
+            } * mult;
+            match (bonus.stat.as_str(), bonus.group.as_str()) {
+                ("atk", "normal") => normal += v,
+                ("atk", "omega") => omega += v,
+                ("atk", "odious") => odious += v,
+                ("atk", "ex") => ex += v,
+                ("stamina", g) => {
+                    b.stamina += v;
+                    if g == "omega" { omega += v } else { normal += v }
+                }
+                ("enmity", g) => {
+                    let e = v * (1.0 - ctx.hp); // proportional to missing HP (estimate)
+                    b.enmity += e;
+                    if g == "omega" { omega += e } else { normal += e }
+                }
+                ("double_attack_rate", _) => da += v,
+                ("triple_attack_rate", _) => ta += v,
+                _ => {}
+            }
+        }
+    }
+    for a in &ctx.auras {
+        match (a.stat.as_str(), a.group.as_str()) {
+            ("atk", "normal") => normal += a.value,
+            ("atk", "elemental") => b.elemental += a.value,
+            _ => {}
+        }
+    }
+    let advantage = match (ctx.foe, ctx.element.advantage()) {
+        (Some(f), Some(strong)) if f == strong => 50.0,
+        _ => 0.0,
+    };
+    b.elemental += advantage;
+    b.normal = normal;
+    b.omega = omega;
+    b.odious = odious;
+    b.ex = ex;
+    b.double_attack = (6.5 + da).min(75.0); // base rates from the wiki: DA 6.5%, TA 3%
+    b.triple_attack = (3.0 + ta).min(75.0);
+    b.base_atk = ctx.base_atk + ctx.summon_atk + grid.iter().map(|w| w.atk).sum::<f64>();
+    let mult = |p: f64| 1.0 + p / 100.0;
+    let raw = b.base_atk * mult(normal) * mult(omega) * mult(odious) * mult(ex) * mult(b.elemental) / ctx.enemy_def.max(1.0);
+    b.raw_per_hit = raw;
+    b.capped_per_hit = normal_soft_cap(raw);
+    let (pta, pda) = (b.triple_attack / 100.0, b.double_attack / 100.0);
+    b.expected_hits = 3.0 * pta + 2.0 * (1.0 - pta) * pda + (1.0 - pta) * (1.0 - pda);
+    b.per_turn = b.capped_per_hit * b.expected_hits;
+    b
+}
+
+/// Picks a main weapon and nine subs from `owned` that maximise expected damage.
+/// Greedy fill, then swap-improve until nothing helps.
+pub fn optimize<'a>(owned: &'a [GridWeapon], ctx: &Context) -> (Vec<&'a GridWeapon>, Breakdown) {
+    const SLOTS: usize = 10;
+    let mains: Vec<usize> = (0..owned.len())
+        .filter(|&i| ctx.main_types.is_empty() || ctx.main_types.contains(&owned[i].weapon_type))
+        .collect();
+    let score = |idx: &[usize]| {
+        let g: Vec<&GridWeapon> = idx.iter().map(|&i| &owned[i]).collect();
+        evaluate(&g, ctx).per_turn
+    };
+
+    let mut best: Option<(Vec<usize>, f64)> = None;
+    // Try the strongest few main-weapon candidates on their own, then build around each.
+    let mut main_order = mains.clone();
+    main_order.sort_by(|&a, &b| score(&[b]).partial_cmp(&score(&[a])).unwrap());
+    for &main in main_order.iter().take(6) {
+        let mut grid = vec![main];
+        while grid.len() < SLOTS.min(owned.len()) {
+            let next = (0..owned.len())
+                .filter(|i| !grid.contains(i))
+                .max_by(|&a, &b| {
+                    let mut ga = grid.clone();
+                    ga.push(a);
+                    let mut gb = grid.clone();
+                    gb.push(b);
+                    score(&ga).partial_cmp(&score(&gb)).unwrap()
+                });
+            match next {
+                Some(n) => grid.push(n),
+                None => break,
+            }
+        }
+        // Swap pass: replace any sub with any unused weapon while it improves the score.
+        let mut current = score(&grid);
+        loop {
+            let mut improved = false;
+            for slot in 1..grid.len() {
+                for cand in 0..owned.len() {
+                    if grid.contains(&cand) {
+                        continue;
+                    }
+                    let old = grid[slot];
+                    grid[slot] = cand;
+                    let s = score(&grid);
+                    if s > current + 1e-6 {
+                        current = s;
+                        improved = true;
+                    } else {
+                        grid[slot] = old;
+                    }
+                }
+            }
+            if !improved {
+                break;
+            }
+        }
+        if best.as_ref().map_or(true, |(_, s)| current > *s) {
+            best = Some((grid, current));
+        }
+    }
+    let idx = best.map(|(g, _)| g).unwrap_or_default();
+    let grid: Vec<&GridWeapon> = idx.iter().map(|&i| &owned[i]).collect();
+    let breakdown = evaluate(&grid, ctx);
+    (grid, breakdown)
+}
+
+/// Main-summon aura bonuses for a summon, from the pack.
+pub fn summon_auras(game: &Connection, summon_id: &str, kind: &str) -> Result<Vec<Bonus>> {
+    let mut s = game.prepare(
+        "SELECT stat, modifier_group, value_json FROM effects WHERE source_kind = 'summon_aura' AND source_id = ?1",
+    )?;
+    let rows = s.query_map([format!("{summon_id}:{kind}")], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
+    let mut out = Vec::new();
+    for r in rows {
+        let (stat, group, json) = r?;
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+        out.push(Bonus { stat, group, value: v["value"].as_f64().unwrap_or(0.0), formula: None });
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn weapon(id: &str, group: &str, stat: &str, value: f64) -> GridWeapon {
+        GridWeapon {
+            id: id.into(), name: id.into(), weapon_type: "sabre".into(), atk: 3000.0, skill_level: 20,
+            bonuses: vec![Bonus { stat: stat.into(), group: group.into(), value, formula: None }], unread_skills: 0,
+        }
+    }
+
+    fn ctx(auras: Vec<Bonus>) -> Context {
+        Context { element: Element::Fire, foe: Some(Element::Wind), base_atk: 9000.0, summon_atk: 6000.0,
+                  hp: 1.0, auras, main_types: vec![], enemy_def: 10.0 }
+    }
+
+    fn aura(group: &str, value: f64) -> Bonus {
+        Bonus { stat: "aura_boost".into(), group: group.into(), value, formula: None }
+    }
+
+    #[test]
+    fn soft_cap_matches_the_wiki_table() {
+        assert_eq!(normal_soft_cap(250_000.0), 250_000.0);
+        assert_eq!(normal_soft_cap(400_000.0), 380_000.0);
+        // 300k + 100k×0.8 + 100k×0.6 + 100k×0.05 = 445k, the documented soft cap
+        assert!((normal_soft_cap(600_000.0) - 445_000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn summon_boost_multiplies_its_own_group_only() {
+        let g = [weapon("a", "omega", "atk", 20.0), weapon("b", "normal", "atk", 20.0)];
+        let refs: Vec<&GridWeapon> = g.iter().collect();
+        let b = evaluate(&refs, &ctx(vec![aura("omega", 140.0)]));
+        assert!((b.omega - 48.0).abs() < 1e-9); // 20% × (1 + 1.4)
+        assert!((b.normal - 20.0).abs() < 1e-9);
+        assert_eq!(b.elemental, 50.0); // fire against wind
+    }
+
+    #[test]
+    fn buckets_multiply_so_spreading_beats_stacking() {
+        let stacked = [weapon("a", "normal", "atk", 40.0), weapon("b", "normal", "atk", 40.0)];
+        let spread = [weapon("a", "normal", "atk", 40.0), weapon("c", "omega", "atk", 40.0)];
+        let c = ctx(vec![]);
+        let s1 = evaluate(&stacked.iter().collect::<Vec<_>>(), &c).raw_per_hit;
+        let s2 = evaluate(&spread.iter().collect::<Vec<_>>(), &c).raw_per_hit;
+        assert!(s2 > s1);
+    }
+
+    #[test]
+    fn optimizer_follows_the_summon() {
+        let mut owned = Vec::new();
+        for i in 0..10 {
+            owned.push(weapon(&format!("omega{i}"), "omega", "atk", 20.0));
+            owned.push(weapon(&format!("normal{i}"), "normal", "atk", 20.0));
+        }
+        let count = |grid: &[&GridWeapon], group: &str| grid.iter().filter(|w| w.bonuses[0].group == group).count();
+        let (omega_grid, _) = optimize(&owned, &ctx(vec![aura("omega", 280.0)]));
+        let (normal_grid, _) = optimize(&owned, &ctx(vec![aura("normal", 300.0)]));
+        assert_eq!(omega_grid.len(), 10);
+        assert!(count(&omega_grid, "omega") > count(&omega_grid, "normal"));
+        assert!(count(&normal_grid, "normal") > count(&normal_grid, "omega"));
+    }
+
+    #[test]
+    fn stamina_is_strongest_at_full_hp() {
+        assert!(stamina(65.0, 15, 1.0) > stamina(65.0, 15, 0.5));
+    }
+}

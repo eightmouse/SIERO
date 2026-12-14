@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::error::{Error, Result};
 
 /// Version of `schema/game.sql`. Packs built for another version are refused.
-pub const GAME_SCHEMA_VERSION: u32 = 1;
+pub const GAME_SCHEMA_VERSION: u32 = 2;
 
 const GAME_SCHEMA: &str = include_str!("../schema/game.sql");
 
@@ -37,6 +37,18 @@ pub struct Status {
     pub owned_weapons: u32,
     pub owned_summons: u32,
     pub owned_characters: u32,
+}
+
+/// A raid as the fight picker shows it.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Raid {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub level: Option<u32>,
+    pub element: Option<String>,
+    pub hp: Option<i64>,
+    pub image: Option<String>,
 }
 
 impl Database {
@@ -67,6 +79,25 @@ impl Database {
 
     pub fn user(&self) -> &Connection {
         &self.user
+    }
+
+    /// Every raid in the pack, in the order the wiki lists them (easiest group first).
+    pub fn raids(&self) -> Result<Vec<Raid>> {
+        let mut stmt = self.game.prepare(
+            "SELECT id, name, category, level, element, hp, image FROM raids ORDER BY sort_order",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Raid {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                category: r.get(2)?,
+                level: r.get(3)?,
+                element: r.get(4)?,
+                hp: r.get(5)?,
+                image: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     pub fn status(&self) -> Result<Status> {

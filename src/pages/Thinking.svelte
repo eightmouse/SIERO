@@ -1,12 +1,15 @@
 <script lang="ts">
   import { art } from "../lib/art";
   import { ui, go } from "../lib/state.svelte";
-  import { BOSSES, BEATS, bossThumb } from "../lib/sample";
+  import { BEATS, type El } from "../lib/sample";
+  import { raidById, raids, raidThumb } from "../lib/raids.svelte";
 
-  const boss = $derived(BOSSES.find((b) => b.key === ui.pick) ?? BOSSES[0]);
+  const boss = $derived(raidById(ui.pick) ?? raids.list[0]);
+  const el = $derived(((boss?.element ?? "any") === "any" ? "none" : boss!.element) as El);
+  const name = $derived((boss?.name ?? "this fight").replace(/ \((Impossible|Hard)\)$/, ""));
   const lines = $derived([
     "Read your characters, weapons and summons",
-    boss.el === "none" ? "No element weakness, so your strongest element leads" : `${boss.el[0].toUpperCase() + boss.el.slice(1)} boss, so ${BEATS[boss.el]} hits hardest`,
+    el === "none" ? "No single element, so your strongest element leads" : `${el[0].toUpperCase() + el.slice(1)} boss, so ${BEATS[el]} hits hardest`,
     "Compared the grids you can build",
     "Picked a class and four characters",
   ]);
@@ -25,10 +28,10 @@
 <section class="screen think" class:on={ui.screen === "think"}>
   <div class="tk">
     <div class="orb">
-      <img src={art(bossThumb(boss.key))} alt="" />
+      {#if boss?.image}<img src={art(raidThumb(boss))} alt="" />{/if}
       <svg viewBox="0 0 150 150"><circle cx="75" cy="75" r="72" fill="none" stroke="var(--gold)" stroke-width="3" stroke-dasharray="80 400" stroke-linecap="round" /></svg>
     </div>
-    <h2>Building your team for {boss.name}</h2>
+    <h2>Building your team for {name}</h2>
     <div class="lines">
       {#each lines as line, i}<div class:on={i < shown}><i>✓</i>{line}</div>{/each}
     </div>

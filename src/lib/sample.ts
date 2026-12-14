@@ -31,7 +31,7 @@ export const TIERS: Tier[] = [
 export const BOSSES = TIERS.flatMap((t) => t.bosses);
 export const bossThumb = (key: string) => `battleraid_${key}_impossible.png`;
 /** Wide key art, where we have it. */
-export const BOSS_ART: Record<string, string> = { tiamat: "tiamat_impossible_twitter.jpg" };
+export const BOSS_ART: Record<string, string> = { "tiamat-impossible": "tiamat_impossible_twitter.jpg" };
 
 /** The element each one beats. */
 export const BEATS: Record<El, string> = { fire: "Water", water: "Earth", earth: "Wind", wind: "Fire", light: "Dark", dark: "Light", none: "Your best" };

@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use siero_core::{Database, Status};
+use siero_core::{Database, Raid, Status};
 use tauri::http::{Request, Response, StatusCode};
 use tauri::{Manager, State, UriSchemeContext, WebviewWindow};
 
@@ -16,6 +16,12 @@ struct AppState {
 fn status(state: State<'_, AppState>) -> Result<Status, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     db.status().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn raids(state: State<'_, AppState>) -> Result<Vec<Raid>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.raids().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -204,7 +210,7 @@ pub fn run() {
             window.show()?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status, window_material])
+        .invoke_handler(tauri::generate_handler![status, raids, window_material])
         .run(tauri::generate_context!())
         .expect("error while running SIERO");
 }

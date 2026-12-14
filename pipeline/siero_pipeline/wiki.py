@@ -47,7 +47,7 @@ class Wiki:
         cached.write_text(json.dumps(data), encoding="utf-8")
         return data
 
-    def cargo(self, table: str, fields: list[str], where: str | None = None) -> list[dict]:
+    def cargo(self, table: str, fields: list[str], where: str | None = None, order_by: str = "id") -> list[dict]:
         """All rows of `table`, with keys as the field names asked for."""
         rows: list[dict] = []
         offset = 0
@@ -59,7 +59,7 @@ class Wiki:
                 "fields": ",".join(fields),
                 "limit": str(PAGE_SIZE),
                 "offset": str(offset),
-                "order_by": "id",
+                "order_by": order_by,
             }
             if where:
                 params["where"] = where
@@ -69,3 +69,42 @@ class Wiki:
             if len(page) < PAGE_SIZE:
                 return rows
             offset += PAGE_SIZE
+
+    def query(self, **params: str) -> dict:
+        """A raw `action=query` call (cached like everything else)."""
+        return self._get({"action": "query", "format": "json", **params})
+
+    def page_titles(self, namespace: int, prefix: str) -> list[str]:
+        """Titles of every page in `namespace` whose title starts with `prefix`."""
+        titles: list[str] = []
+        cont: dict[str, str] = {}
+        while True:
+            data = self.query(list="allpages", apnamespace=str(namespace), apprefix=prefix, aplimit="500", **cont)
+            titles += [p["title"] for p in data["query"]["allpages"]]
+            if "continue" not in data:
+                return titles
+            cont = {"apcontinue": data["continue"]["apcontinue"]}
+
+    def wikitext(self, titles: list[str]) -> dict[str, str]:
+        """Source of many pages at once, 50 per request. Redirects are followed;
+        results are keyed by the title asked for."""
+        out: dict[str, str] = {}
+        for i in range(0, len(titles), 50):
+            batch = titles[i:i + 50]
+            data = self.query(prop="revisions", rvprop="content", rvslots="main", redirects="1", titles="|".join(batch))
+            q = data.get("query", {})
+            alias = {}
+            for r in q.get("normalized", []) + q.get("redirects", []):
+                alias[r["to"]] = alias.get(r["from"], r["from"])
+            for page in q.get("pages", {}).values():
+                if "revisions" not in page:
+                    continue
+                text = page["revisions"][0]["slots"]["main"]["*"]
+                title = page["title"]
+                out[title] = text
+                src = title
+                while src in alias:
+                    src = alias[src]
+                    out[src] = text
+        return out
+

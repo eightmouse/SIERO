@@ -36,3 +36,23 @@ export async function getMaterial(): Promise<Material> {
   if (!inApp) return "none";
   return invoke<Material>("window_material");
 }
+
+export interface Raid {
+  id: string;
+  name: string;
+  category: string;
+  level: number | null;
+  element: string | null;
+  hp: number | null;
+  image: string | null;
+}
+
+/** Every raid in the data pack. In a browser preview, a local export stands in. */
+export async function getRaids(): Promise<Raid[]> {
+  if (inApp) return invoke<Raid[]>("raids");
+  try {
+    return await (await fetch("/design/raids.json")).json();
+  } catch {
+    return [];
+  }
+}

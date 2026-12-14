@@ -17,14 +17,14 @@ import sqlite3
 from pathlib import Path
 
 from .wiki import Wiki
+from .build_util import ELEMENTS, clean, element, integer, last, text  # noqa: F401 (re-exported for tests)
+from . import content, effects
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "crates" / "siero-core" / "schema" / "game.sql"
-SCHEMA_VERSION = 1  # keep in step with GAME_SCHEMA_VERSION in db.rs
+SCHEMA_VERSION = 2  # keep in step with GAME_SCHEMA_VERSION in db.rs
 OUT_DIR = ROOT / "pipeline" / "out"
 CACHE_DIR = ROOT / "pipeline" / ".cache"
-
-ELEMENTS = {"fire", "water", "earth", "wind", "light", "dark"}
 
 WEAPON_FIELDS = [
     "id", "name", "series", "rarity", "element", "type", "evo_max", "img_square",
@@ -40,56 +40,6 @@ SUMMON_FIELDS = [
     *[f"aura{i}" for i in range(1, 6)],
     *[f"subaura{i}" for i in range(1, 6)],
 ]
-
-
-def text(v: str | None) -> str | None:
-    v = (v or "").strip()
-    return v or None
-
-
-def integer(v: str | None) -> int | None:
-    try:
-        return int(str(v).replace(",", ""))
-    except (TypeError, ValueError):
-        return None
-
-
-def last(row: dict, prefix: str, count: int = 5):
-    """Value at the highest uncap stage that has one: atk5, then atk4, and so on.
-    The wiki fills unused stages with "0", which counts as missing."""
-    for i in range(count, 0, -1):
-        v = text(row.get(f"{prefix}{i}"))
-        if v and v != "0":
-            return v
-    return None
-
-
-_REF_MARKER = re.compile("\x7f'\"`UNIQ--[^\x7f]*\x7f")
-_LINK = re.compile(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]")
-_TEMPLATE = re.compile(r"\{\{[^{}]*\}\}")
-_TAG = re.compile(r"<(?!br)[^>]+>")
-
-
-def clean(v: str | None) -> str | None:
-    """Wikitext to plain text: links keep their label, markup and references go,
-    line breaks stay as newlines."""
-    v = text(v)
-    if not v:
-        return None
-    v = _REF_MARKER.sub("", v)
-    v = re.sub(r"<br\s*/?>", "\n", v, flags=re.I)
-    v = _LINK.sub(r"\1", v)
-    v = _TEMPLATE.sub("", v)
-    v = _TAG.sub("", v)
-    v = v.replace("'''", "").replace("''", "")
-    v = re.sub(r"[ \t]+", " ", v)
-    v = re.sub(r"\n\s*", "\n", v)
-    return text(v)
-
-
-def element(v: str | None) -> str:
-    v = (v or "").strip().lower()
-    return v if v in ELEMENTS else "any"
 
 
 def build(out: Path, wiki: Wiki) -> dict[str, int]:
@@ -140,6 +90,15 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
             ),
         )
 
+    # Numbers behind the text: weapon skills and summon auras become effects.
+    index = effects.load_index(wiki)
+    ws_matched, ws_total = effects.weapon_skill_effects(db, index)
+    aura_rows = effects.summon_aura_effects(db)
+
+    skill_counts = content.characters(db, wiki)
+    class_skills = content.classes(db, wiki)
+    raid_count = content.raids(db, wiki)
+
     now = dt.datetime.now(dt.timezone.utc)
     db.executemany(
         "INSERT INTO meta VALUES (?, ?)",
@@ -154,8 +113,10 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
 
     counts = {
         t: db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
-        for t in ("weapons", "weapon_skills", "summons")
+        for t in ("weapons", "weapon_skills", "summons", "characters", "character_skills", "classes",
+                  "class_skills", "raids", "raid_enemies", "effects")
     }
+    counts["weapon skills read"] = f"{ws_matched}/{ws_total}"
     db.execute("VACUUM")
     db.close()
     tmp.replace(out)
@@ -171,7 +132,7 @@ def main() -> None:
     counts = build(args.out, Wiki(CACHE_DIR, use_cache=not args.refresh))
     print(f"Wrote {args.out}")
     for table, n in counts.items():
-        print(f"  {table:<14} {n:>6}")
+        print(f"  {table:<20} {n:>10}")
 
 
 if __name__ == "__main__":

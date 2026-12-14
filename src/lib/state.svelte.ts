@@ -27,7 +27,7 @@ export const ui = $state({
   /** Browsing with the sample collection instead of the user's own. */
   sample: stored<string>(SAMPLE_KEY, "") === "1",
   /** Boss picked on the Fights screen (its file key). */
-  pick: "tiamat",
+  pick: "tiamat-impossible",
   teamTab: 0,
   /** Line selected on the reasoning slip. */
   whyLine: "zeta",

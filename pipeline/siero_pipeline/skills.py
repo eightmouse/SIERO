@@ -1,0 +1,134 @@
+"""Weapon skill values from gbf.wiki's skill templates.
+
+Each "Template:Weapon Skills/<Name>" page holds value tables. Every row lists
+the skill icons it applies to (with `*` standing for the element digit), the
+skill size, the stats it changes, and its value at a few skill levels:
+
+    ! {{WeaponSkillIconLink|icon=ws_skill_atk_m_*_3.png|...}}
+    ! class="wsmod-tier" | Big
+    ! class="wsmod-stat" rowspan="3" | {{Label|Omega Might}}
+    | 6.0% || 15.0% || 18.0% || 20.0%
+
+A weapon's own skill carries its icon (for example Ws_skill_atk_m_1_3.png), so
+matching the icon against these patterns gives the skill's numbers.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+_ICON = re.compile(r"icon=([^|}\s]+\.png)", re.I)
+_LABEL = re.compile(r"\{\{Label\|([^}|]+)", re.I)
+_LEVELS = re.compile(r"^!\s*1\s*!!(.*)$", re.M)
+_REF = re.compile(r"<ref[^>]*/>|<ref[^>]*>.*?</ref>", re.S)
+
+
+@dataclass
+class SkillRow:
+    skill: str                 # template name, e.g. "Might"
+    table: str                 # table title, e.g. "Normal & Omega"
+    icons: list[str]           # lower-case icon patterns with `*` for the element digit
+    tier: str                  # "Small", "Big II", ...
+    labels: list[str]          # stat labels, e.g. ["Omega Might"] or ["Might", "HP"]
+    levels: list[int]          # skill levels the values are given at
+    values: list[float | None] # one per level; None where unknown
+    unit: str = "%"            # "%" for percentages, "" for flat numbers
+
+    def patterns(self) -> list[re.Pattern]:
+        return [re.compile("^" + re.escape(i).replace(r"\*", r"\d") + "$") for i in self.icons]
+
+
+def _number(cell: str) -> tuple[float | None, str]:
+    cell = re.sub(r"\{\{verify\|([^}]*)\}\}", r"\1", cell, flags=re.I)
+    cell = re.sub(r"\{\{[^}]*\}\}", "", cell).strip()
+    m = re.search(r"-?\d+(?:\.\d+)?", cell.replace(",", ""))
+    if not m or cell in {"-", "?"}:
+        return None, ""
+    return float(m.group(0)), "%" if "%" in cell else ""
+
+
+def parse_template(name: str, wikitext: str) -> list[SkillRow]:
+    """All value rows in one skill template."""
+    text = _REF.sub("", wikitext)
+    rows: list[SkillRow] = []
+    for table in re.findall(r"\{\|(.*?)\n\|\}", text, re.S):
+        if "wsmod" not in table:
+            continue
+        title_m = re.search(r'wsmod-title"\s*\|\s*(.*)', table)
+        title = re.sub(r"\{\{icon\|[^}]*\}\}", "", title_m.group(1)).strip() if title_m else ""
+        lv_m = _LEVELS.search(table)
+        if not lv_m:
+            continue
+        levels = [1] + [int(x) for x in re.findall(r"\d+", lv_m.group(1))]
+        labels: list[str] = []
+        for chunk in table.split("\n|-")[1:]:
+            icons = [i.lower() for i in _ICON.findall(chunk)]
+            if not icons:
+                continue
+            tier_m = re.search(r'wsmod-tier"\s*\|\s*([^\n{<]*)', chunk)
+            tier = tier_m.group(1).strip() if tier_m else ""
+            if "wsmod-stat" in chunk:
+                stat_line = chunk[chunk.index("wsmod-stat"):].split("\n", 1)[0]
+                labels = [l.strip() for l in _LABEL.findall(stat_line)] or labels
+            value_lines = [l for l in chunk.splitlines() if l.startswith("|") and not l.startswith(("|-", "|}"))]
+            if not value_lines:
+                continue
+            cells = [c for l in value_lines for c in l[1:].split("||")]
+            parsed = [_number(c) for c in cells][: len(levels)]
+            values = [v for v, _ in parsed] + [None] * (len(levels) - len(parsed))
+            unit = next((u for _, u in parsed if u), "")
+            rows.append(SkillRow(name, title, icons, tier, list(labels), levels, values, unit))
+    rows.extend(_coefficient_tables(name, text))
+    return rows
+
+
+def _coefficient_tables(name: str, text: str) -> list[SkillRow]:
+    """Formula skills (Stamina and similar) list one coefficient per skill size
+    in a transposed table: a header row of icons, then a "Coefficient" row."""
+    rows: list[SkillRow] = []
+    for table in re.findall(r"\{\|(.*?)\n\|\}", text, re.S):
+        if "wsmod" in table or "Coefficient" not in table:
+            continue
+        parts = table.split("\n|-")
+        icon_part = next((p for p in parts if _ICON.search(p)), "")
+        icons = [i.lower() for i in _ICON.findall(icon_part)]
+        tiers_part = parts[parts.index(icon_part) + 1] if icon_part in parts and parts.index(icon_part) + 1 < len(parts) else ""
+        tiers = [re.sub(r"\[\[[^|\]]*\|([^\]]*)\]\]", r"\1", t).strip() for t in re.findall(r"^!([^\n]*)", tiers_part, re.M)]
+        coef_part = next((p for p in parts if "Coefficient" in p), "")
+        coefs = [_number(l[1:])[0] for l in coef_part.splitlines() if l.startswith("|") and not l.startswith(("|-", "|}"))]
+        for i, icon in enumerate(icons):
+            if i < len(coefs) and coefs[i] is not None:
+                rows.append(SkillRow(name, "formula", [icon], tiers[i] if i < len(tiers) else "", [name], [0], [coefs[i]], "coef"))
+    return rows
+
+
+@dataclass
+class SkillIndex:
+    rows: list[SkillRow] = field(default_factory=list)
+
+    def __post_init__(self):
+        self._compiled = [(r, r.patterns()) for r in self.rows]
+
+    def match(self, icon: str | None) -> SkillRow | None:
+        """The value row for a weapon skill's icon, if any."""
+        if not icon:
+            return None
+        icon = icon.strip().lower().replace(" ", "_")
+        for row, pats in self._compiled:
+            if any(p.match(icon) for p in pats):
+                return row
+        return None
+
+
+def value_at(row: SkillRow, level: int) -> float | None:
+    """Value at a skill level, interpolating linearly between known points."""
+    pts = [(l, v) for l, v in zip(row.levels, row.values) if v is not None]
+    if not pts:
+        return None
+    if level <= pts[0][0]:
+        return pts[0][1]
+    for (l1, v1), (l2, v2) in zip(pts, pts[1:]):
+        if l1 <= level <= l2:
+            return v1 + (v2 - v1) * (level - l1) / (l2 - l1)
+    return pts[-1][1] if level >= pts[-1][0] else None
