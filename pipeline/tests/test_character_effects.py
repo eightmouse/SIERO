@@ -25,3 +25,41 @@ class StatusTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StatusListTest(unittest.TestCase):
+    def test_description_names_the_stats(self):
+        from pipeline.siero_pipeline.character_effects import detail_stats
+        self.assertEqual(detail_stats("ATK, DMG cap, and charge bar gain are boosted based on lvl (Max: 5)"), ["atk_up", "damage_cap_up", "charge_gain"])
+        self.assertEqual(detail_stats("All wind allies' DEF and multiattack rate are boosted"), ["def_up", "da_up"])
+        self.assertEqual(detail_stats("Multiattack rate is lowered based on lvl"), ["da_down"])
+        self.assertEqual(detail_stats("Consumed by Gabriel's skills (Max: 8)"), [])
+
+    def test_compound_and_m_code_values(self):
+        from pipeline.siero_pipeline.character_effects import statuses
+        got = statuses("Gain {{status|Thunderbolt of Disaster|a=10% ATK Up / 10% Skill accuracy|m=p}} and {{status|Salted Wound (Arvess Fermare)|a=230%|t=1T|m=ass}}.")
+        self.assertEqual([(e["stat"], e["group"], e["value"]) for e in got], [("atk_up", "perpetuity", 10.0), ("atk_up", "assassin", 230.0)])
+
+    def test_prose_actions_count_as_unread(self):
+        from pipeline.siero_pipeline.character_effects import prose_effects
+        got = prose_effects("Gaze into crystal ball.<br />All Earth allies gain 1 random buff.<br />200% Earth damage to a foe.<br />(Can't recast.)")
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["stat"], "status")
+
+    def test_prose_with_numbers_is_calculated(self):
+        from pipeline.siero_pipeline.character_effects import classify_prose, recast_once, prose_effects
+        self.assertEqual(classify_prose("3-turn cut to Water allies' skill cooldowns")["target"], "team")
+        self.assertEqual(classify_prose("1-turn cut to skill cooldowns")["stat"], "cooldown_cut")
+        self.assertEqual(classify_prose("End cooldown for caster's other skills")["stat"], "cooldown_reset")
+        self.assertEqual(classify_prose("2-turn cut to Earth allies' debuff durations")["group"], "survival")
+        self.assertEqual(classify_prose("1-turn extension to all allies' buffs")["value"], 1.0)
+        self.assertTrue(recast_once("Gain X. (Can't recast.)"))
+        self.assertFalse(recast_once("Gain X. (Can't recast.)|level1=95|des1=Can now be recast."))
+        self.assertEqual(prose_effects("Gain {{status|ATK Up|a=20%}} and 2-turn cut to debuffs."), [])
+
+    def test_modes_are_kept_apart(self):
+        from pipeline.siero_pipeline.character_effects import effects_by_mode
+        text = ("All allies gain {{status|Charge Bar|a=30%}}.<br />'''When in Blade mode:'''<br />"
+                "All allies also gain {{status|ATK Up|a=20%|t=3T}}.<br />'''When in Shield mode:'''<br />"
+                "All allies also gain {{status|DEF Up|a=20%|t=3T}}.")
+        self.assertEqual([e.get("mode") for e in effects_by_mode(text)], [None, "Blade", "Shield"])

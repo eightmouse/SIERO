@@ -17,7 +17,7 @@ Tell it what you own and which fight you are preparing for. SIERO works out a te
 
 ![SIERO: pick a fight and watch your team come together](docs/media/siero-flow.webp)
 
-<sub>Version 0.2, shown with a sample team. The colourful background stands in for your own desktop, which shows through the glass.</sub>
+<sub>Interface preview with a sample team. The building step is staged for now; the real engine will drive the same screen once it is connected.</sub>
 
 ## What it does
 
@@ -38,16 +38,34 @@ Tell it what you own and which fight you are preparing for. SIERO works out a te
 
 SIERO never connects to the game, reads game traffic or automates anything. It only knows what you tell it, and everything stays on your computer.
 
+## How SIERO checks itself
+
+The community's best teams are a useful second opinion, not the rules: they are built for players who own specific pieces, and SIERO builds for whatever you own. So the engine is regularly run against every team on the wiki's raid grid pages (50 raids so far) and every difference is sorted:
+
+- **better by SIERO's own math:** a pick the engine should have made but didn't. This is the number that must stay at zero, and it does.
+- **not readable yet:** the piece does something the engine can't calculate yet. SIERO says so instead of guessing.
+- **weaker, fully read:** both pieces are fully understood and SIERO prefers its own, with the numbers to show why.
+
+What the engine can read today:
+
+| | Read |
+|---|---|
+| Weapon skills, weighted by how often they are used | 68% |
+| Character skills and buffs, weighted by how often they are used | 49% |
+| Class skills | 462 skills across 81 classes |
+
+These numbers go up with every update.
+
 ## Progress
 
 | Version | What it adds | Status |
 |---|---|---|
 | 0.1 | Foundation: the app window, game data, storage | Done |
 | 0.2 | The interface: home, fight picker and team view, shown with a sample team | Done |
-| 0.3 | Your collection: guided tour, screenshot import, browsing | Next |
-| 0.4 | Custom teams and sharing by code or link | Planned |
-| 0.5 | Weapon grid optimizer | Planned |
-| 0.6 | Team suggestions for any fight, with reasons | Planned |
+| 0.3 | The engine: grid, characters, class and summons chosen by the damage formula, checked against community teams | In progress |
+| 0.4 | Your collection: guided tour, screenshot import, browsing | Next |
+| 0.5 | Team suggestions for any fight in the app, with reasons | Planned |
+| 0.6 | Custom teams and sharing by code or link | Planned |
 | 0.7 | Fight companion | Planned |
 | 1.0 | Polish and first public release | Planned |
 

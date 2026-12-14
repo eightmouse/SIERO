@@ -8,7 +8,7 @@ fn main() {
     let raids: Vec<String> = game.prepare("SELECT DISTINCT raid_id FROM reference_teams").unwrap()
         .query_map([], |r| r.get(0)).unwrap().filter_map(Result::ok).collect();
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
-    let (mut teams, mut misses) = (0, Vec::new());
+    let (mut teams, mut misses, mut weaker) = (0, Vec::new(), Vec::new());
     for raid in &raids {
         // one full-auto and one speed team per raid keeps this quick
         let report = compare_raid(&game, raid).unwrap();
@@ -21,10 +21,12 @@ fn main() {
                     else { "weaker, fully read" };
                 *kinds.entry(format!("{} / {}", n.kind, k)).or_default() += 1;
                 if k == "engine missed a better pick" { misses.push(format!("{raid}: {} ({:+.1}%)", n.name, n.swap_delta)); }
+                if n.kind == "character" && k == "weaker, fully read" { weaker.push(format!("{raid} [{}]: {} ({:+.1}%) {} | ours: {:?}", t.setup, n.name, n.swap_delta, n.verdict, t.our_party)); }
             }
         }
     }
     println!("{} raids, {} teams compared", raids.len(), teams);
     for (k, n) in &kinds { println!("  {k:<45} {n}"); }
+    println!("characters judged weaker:"); for w in &weaker { println!("  {w}"); }
     println!("missed picks:"); for m in misses.iter().take(15) { println!("  {m}"); }
 }

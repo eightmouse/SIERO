@@ -95,7 +95,129 @@ STATUS.update({
     "counters on dodge/dmg": ("counter", "survival"),
     "dmg taken amplified": ("damage_taken_up", "other"),
     "supplemental dmg (taken)": ("supplemental_taken", "other"),
+    "def lowered": ("def_down", "other"),
+    "atk lowered": ("atk_down", "other"),
+    "double attack rate lowered": ("da_down", "other"),
+    "triple attack rate lowered": ("ta_down", "other"),
 })
+
+# ---------------------------------------------------------------------------
+# The wiki's status list (Module:StatusList) describes every status in one line,
+# e.g. "ATK is boosted based on number of Rubrum / Gains Bonus Earth DMG effect".
+# Those words say WHICH stat a status moves; the character page says by HOW MUCH
+# (a=). A status is only modelled when both are known: no made-up numbers.
+
+# description clause -> stat (first match wins, checked per clause)
+DETAIL_STATS = [
+    (r"(maximum amount of dmg .* per hit|dmg cap) (is|are) boosted|boost to dmg cap", "damage_cap_up"),
+    (r"c\.a\. dmg (and c\.a\. dmg cap )?(is|are) boosted|charge attack dmg is boosted|boost to c\.a\. specs|c\.a\. specs are boosted", "ougi_damage_up"),
+    (r"bonus (fire |water |earth |wind |light |dark )?dmg", "echo"),
+    (r"(dmg dealt|dmg|skill dmg dealt) is supplemented", "supplemental"),
+    (r"(normal attack )?dmg (dealt )?is amplified|amplify normal attack dmg", "damage_amplify"),
+    (r"deals? triple attacks", "guaranteed_ta"),
+    (r"attacks twice each turn", "double_strike"),
+    (r"triple attack rate is boosted", "ta_up"),
+    (r"double attack rate is boosted", "da_up"),
+    (r"multiattack rate is boosted", "da_up"),
+    (r"critical hit rate|keen effect", "crit_up"),
+    (r"charge bar is boosted", "charge_gain"),
+    (r"^(fire |water |earth |wind |light |dark )?atk (is|are) (sharply )?boosted|^atk and (?!def).* are boosted|boost to atk|^based on lvl: atk", "atk_up"),
+    (r"multiattack rate is lowered|double attack rate is lowered", "da_down"),
+    (r"triple attack rate is lowered", "ta_down"),
+    (r"^(fire |water |earth |wind |light |dark )?def (is|are) (sharply )?lowered|^atk and def are lowered|hit to def", "def_down"),
+    (r"^atk (is|are) (sharply )?lowered", "atk_down"),
+    (r"dmg taken is (boosted|amplified)", "damage_taken_up"),
+    (r"dmg (taken )?is (cut|reduced|lowered)|taking \d+% less dmg|dmg taken is lowered", "mitigation"),
+    (r"^def (is|are) (sharply )?boosted|boost to def|atk and def are boosted", "def_up"),
+    (r"ineffective|dodge|mirror image", "dodge_all"),
+    (r"withstand lethal|won't lower below", "undying"),
+    (r"receives all attacks", "substitute"),
+]
+SURVIVAL_STATS = {"def_up", "mitigation", "dodge_all", "undying", "substitute", "shield", "veil", "dodge_rate", "refresh", "drain"}
+
+_STATUS_LIST: dict[str, str] = {}
+
+
+def load_status_list(wiki) -> int:
+    """Name -> one-line description, for every status the wiki knows."""
+    text = next(iter(wiki.wikitext(["Module:StatusList"]).values()), "")
+    _STATUS_LIST.clear()
+    for name, body in re.findall(r"\[\s*'((?:[^'\\]|\\.)+)'\s*\]\s*=\s*\{(.*?)\n\s*\}", text, re.S):
+        d = re.search(r"\bdetail\s*=\s*'((?:[^'\\]|\\.)*)'", body)
+        if d and d.group(1):
+            _STATUS_LIST[name.replace("\\'", "'").lower()] = d.group(1).replace("\\'", "'")
+    return len(_STATUS_LIST)
+
+
+# "<subjects> is/are (sharply) boosted/lowered": subject -> (stat if boosted, stat if lowered)
+SUBJECTS = [
+    (r"c\.a\. dmg cap", ("ougi_cap_up", None)),
+    (r"c\.a\. dmg|charge attack dmg|c\.a\. specs", ("ougi_damage_up", None)),
+    (r"dmg cap|maximum amount of dmg", ("damage_cap_up", None)),
+    (r"triple attack rate", ("ta_up", "ta_down")),
+    (r"double attack rate|multiattack rate", ("da_up", "da_down")),
+    (r"critical hit rate", ("crit_up", None)),
+    (r"charge bar gain", ("charge_gain", None)),
+    (r"^(fire |water |earth |wind |light |dark )?atk$", ("atk_up", "atk_down")),
+    (r"^(fire |water |earth |wind |light |dark )?def$", ("def_up", "def_down")),
+]
+
+
+def _subject_stats(clause: str) -> list[str] | None:
+    m = re.match(r"^(.*?) (?:is|are) (?:sharply |greatly |slightly |massively )?(boosted|lowered)\b", clause)
+    if not m:
+        return None
+    out = []
+    for subj in re.split(r",\s*(?:and\s+)?|\s+and\s+", m.group(1)):
+        subj = subj.strip()
+        for pat, (up, down) in SUBJECTS:
+            if re.search(pat, subj):
+                st = up if m.group(2) == "boosted" else down
+                if st:
+                    out.append(st)
+                break
+    return out
+
+
+def detail_stats(detail: str) -> list[str]:
+    """Stats a status description says it moves, in order, without duplicates."""
+    out: list[str] = []
+    for clause in re.split(r"\s*/\s*|\s*\(", detail.lower()):
+        clause = re.sub(r"^(when at lvl \d+: |based on lvl: |gains? effects in order based on lvl: )", "", clause.strip())
+        clause = re.sub(r"^.*?\b(?:allies|foes|ally|foe)'s?\s+", "", clause)  # "all wind allies' def ..." -> "def ..."
+        subj = _subject_stats(clause)
+        if subj:
+            out += [st for st in subj if st not in out]
+            continue
+        for pat, stat in DETAIL_STATS:
+            if re.search(pat, clause):
+                if stat not in out:
+                    out.append(stat)
+                break
+    return out
+
+
+def _described(raw: str) -> list[str]:
+    """Stats for a status name, from the wiki's status list."""
+    low = raw.lower().strip()
+    for key in (low, re.sub(r"\s+\d+$", "", low), re.sub(r"\s*\(.*\)$", "", low)):
+        if key in _STATUS_LIST:
+            return detail_stats(_STATUS_LIST[key])
+    return []
+
+
+def _compound(a: str) -> list[tuple[str, float]]:
+    """'10% ATK Up / 10% Skill accuracy' -> [(atk_up, 10)] (parts we can't place are dropped)."""
+    out = []
+    for part in re.split(r"\s*/\s*", a):
+        m = re.match(r"\s*(-?\d+(?:\.\d+)?)%?\s+(.+)", part)
+        if not m:
+            continue
+        label = m.group(2).lower()
+        stat = STATUS.get(label, (None,))[0] or next(iter(detail_stats(label.replace(" up", " is boosted").replace(" down", " is lowered"))), None)
+        if stat:
+            out.append((stat, float(m.group(1))))
+    return out
 
 # Header words in a status table -> (stat, group); the ATK column's group comes from its m= code.
 TABLE_STATS = [
@@ -217,14 +339,112 @@ def statuses(text: str) -> list[dict]:
         key = re.sub(r"\s+\d+$", "", raw.lower())  # "Dodge All 1" -> "dodge all"
         stat, group = STATUS.get(key, ("status", "other"))
         mcode = _param(args, "m")
-        if stat == "atk_up" and mcode:
+        a = _param(args, "a")
+        base = {"name": raw, "rate": _percent(_param(args, "p")), "turns": _turns(_param(args, "t")),
+                "target": _target(text[:m.start()], raw)}
+        if stat == "status" and a and "/" in a:
+            # several numbers in one status: place each one by its own label
+            parts = _compound(a)
+            if parts:
+                for st, v in parts:
+                    g = M_GROUPS.get((mcode or "").lower(), "unique") if st == "atk_up" else ("survival" if st in SURVIVAL_STATS else "other")
+                    out.append(dict(base, stat=st, group=g, value=v))
+                continue
+        if stat == "status" and _percent(a) is not None:
+            if mcode and mcode.lower() in M_GROUPS:
+                # an m= code only ever marks an ATK modifier group
+                stat, group = "atk_up", M_GROUPS[mcode.lower()]
+            else:
+                # one number: only place it if the description names exactly one damage stat
+                kinds = _described(raw)
+                damage = [k for k in kinds if k not in SURVIVAL_STATS]
+                if len(damage) == 1 or (not damage and len(kinds) == 1):
+                    stat = (damage or kinds)[0]
+                    group = "unique" if stat == "atk_up" else ("survival" if stat in SURVIVAL_STATS else "other")
+        elif stat == "atk_up" and mcode:
             group = M_GROUPS.get(mcode.lower(), group)
-        out.append({
-            "name": raw, "stat": stat, "group": group,
-            "value": _percent(_param(args, "a")), "rate": _percent(_param(args, "p")),
-            "turns": _turns(_param(args, "t")), "target": _target(text[:m.start()], raw),
-        })
+        out.append(dict(base, stat=stat, group=group, value=_percent(a)))
     return out
+
+
+# Things a skill can do in plain words, with no status template to read a number from.
+PROSE_ACTION = re.compile(
+    r"\b(\d+-turn (cut|extension)|cut to .*(cooldown|duration)|extend|random buff|end cooldown|"
+    r"activate[sd]? |remove \d+|removes? all|dispel|restore|heal|reset|switch|mode\b|"
+    r"lower .*(charge|diamond)|boost to .*(specs|dmg)|summon cooldown)", re.I)
+# Skill notes, not effects ("Can't recast.", "Ends on recast.")
+NOTE_ONLY = re.compile(r"recast", re.I)
+
+
+def _whose(text: str) -> str:
+    t = text.lower()
+    if re.search(r"\ball\b.*allies|allies'", t):
+        return "team"
+    if re.search(r"\ban ally|ally's|target", t):
+        return "ally"
+    return "self"
+
+
+def classify_prose(text: str) -> dict | None:
+    """Plain-words effects the engine can calculate from the skill's own numbers."""
+    t = text.lower()
+    m = re.search(r"(\d+)-turn cut to (.*?)debuff durations", t)
+    if m:
+        return {"stat": "debuff_cut", "group": "survival", "value": float(m.group(1)), "target": _whose(m.group(2))}
+    m = re.search(r"(\d+)-turn cut to (.*?)skill cooldowns?", t)
+    if m:
+        return {"stat": "cooldown_cut", "group": "other", "value": float(m.group(1)), "target": _whose(m.group(2))}
+    if re.search(r"end cooldown for (the )?(caster's|own|all of [a-z]+'s|all own|[a-z' ]*'s)? ?other skills|end (all )?skill cooldowns", t):
+        return {"stat": "cooldown_reset", "group": "other", "value": None, "target": "self"}
+    m = re.search(r"(\d+)-turn extension to (.*?)buffs?|extend (.*?)buff durations? by (\d+) turns?", t)
+    if m:
+        n = m.group(1) or m.group(4)
+        return {"stat": "buff_extension", "group": "other", "value": float(n), "target": _whose(m.group(2) or m.group(3) or "")}
+    if re.search(r"remove (\d+|all) debuffs?|removes? all debuffs|cure", t) and "foe" not in t:
+        return {"stat": "cleanse", "group": "survival", "value": None, "target": _whose(t)}
+    if re.search(r"\b(restore|heal)", t) and "foe" not in t:
+        return {"stat": "heal", "group": "survival", "value": None, "target": _whose(t)}
+    return None
+
+
+def prose_effects(desc: str) -> list[dict]:
+    """Sentences that act without a status template: calculated where the skill's
+    own words give the numbers, otherwise kept as unread so a character is never
+    called 'fully read' when they aren't."""
+    out = []
+    flat = re.sub(r"<ref[^>]*>.*?</ref>|<ref[^>]*/>", " ", desc or "", flags=re.S)
+    flat = re.sub(r"\|des\d+=.*|\|level\d+=.*", "", flat)  # level-up notes repeat the skill
+    for sentence in re.split(r"<br\s*/?>|\n|(?<=\.)\s+", flat):
+        if "{{status" in sentence.lower() or NOTE_ONLY.search(sentence) or not PROSE_ACTION.search(sentence):
+            continue
+        text = (clean(sentence) or "").strip(" .()")
+        if not text or re.match(r"^(when|if|upon|after|during)\b[^:]*:?$", text, re.I):
+            continue
+        base = {"name": f"(text) {text[:90]}", "rate": None, "turns": None}
+        known = classify_prose(text)
+        out.append(dict(base, **known) if known else dict(base, stat="status", group="other", value=None, target="self"))
+    return out
+
+
+MODE_SPLIT = re.compile(r"(?:''')?\s*When in ([A-Z][^:<\n]{1,40}?) mode:\s*(?:''')?", re.I)
+
+
+def effects_by_mode(desc: str) -> list[dict]:
+    """Every effect in a skill text, tagged with the mode it belongs to (if any).
+    Characters with modes (Elea's Chivalrous Blade / Inspiring Justice) only have
+    one mode's effects at a time, so each mode's lines are kept apart."""
+    parts = MODE_SPLIT.split(desc or "")
+    out = statuses(parts[0]) + prose_effects(parts[0])
+    for mode, text in zip(parts[1::2], parts[2::2]):
+        for e in statuses(text) + prose_effects(text):
+            out.append(dict(e, mode=mode.strip()))
+    return out
+
+
+def recast_once(desc: str) -> bool:
+    """A skill usable once per fight (at its best level)."""
+    d = (desc or "").lower()
+    return bool(re.search(r"can't (be )?recast", d)) and "can now be recast" not in d
 
 
 def _field(page: str, name: str) -> str | None:
@@ -257,14 +477,14 @@ def parse_page(page: str) -> dict:
             continue
         desc = _field(page, f"a{n}_effdesc") or ""
         skills.append({"kind": "skill", "ix": n, "name": clean(name), "cooldown": _cooldown(_field(page, f"a{n}_cd")),
-                       "effects": statuses(desc)})
+                       "once": recast_once(desc), "effects": effects_by_mode(desc)})
     # the strongest charge attack is the last one listed (5★/6★ upgrades come later)
     ougi = None
     for key in ("ougi4", "ougi3", "ougi2", "ougi"):
         d = _field(page, f"{key}_desc")
         if d:
             ougi = {"kind": "ougi", "ix": 1, "name": clean(_field(page, f"{key}_name")), "cooldown": None,
-                    "multiplier": _ougi_multiplier(d), "effects": statuses(d)}
+                    "multiplier": _ougi_multiplier(d), "effects": effects_by_mode(d)}
             break
     if ougi:
         skills.append(ougi)
@@ -272,7 +492,7 @@ def parse_page(page: str) -> dict:
         d = _field(page, f"{key}_desc")
         if d:
             skills.append({"kind": "support", "ix": i, "name": clean(_field(page, f"{key}_name")), "cooldown": None,
-                           "text": clean(d), "effects": statuses(d)})
+                           "text": clean(d), "effects": effects_by_mode(d)})
     # Unique statuses without a value: use the page's own table for that status.
     # A status raised by several skills is still one buff: count its table once per
     # character, on the passive if it has one (that's usually where it lives).
@@ -292,11 +512,20 @@ def parse_page(page: str) -> dict:
                                          name=f"{e['name']} ({note})", estimated=True))
             else:
                 expanded.append(e)
-        s["effects"] = expanded
+        # A skill page often lists alternate forms of the same skill (Arvess Prelude /
+        # Arvess Fugue); the same effect in one skill is one buff, not several.
+        seen, unique = set(), []
+        for e in expanded:
+            k = (e["name"].lower(), e["stat"], e["value"], e["target"], e.get("mode"))
+            if k not in seen:
+                seen.add(k)
+                unique.append(e)
+        s["effects"] = unique
     return {"id": (_field(page, "id") or "").strip(), "skills": skills}
 
 
 def write(db, wiki) -> dict[str, int]:
+    load_status_list(wiki)
     rows = wiki.cargo("characters", ["_pageName=page", "id", "rarity"])
     pages = sorted({r["page"] for r in rows if (r.get("rarity") or "").upper() in {"SSR", "SR"} and r.get("page")})
     texts = wiki.wikitext(pages)
@@ -321,6 +550,10 @@ def write(db, wiki) -> dict[str, int]:
                     (kind, src, json.dumps({"value": s["multiplier"]}), s["name"]))
             for e in s["effects"]:
                 value = {"value": e["value"], "rate": e["rate"], "turns": e["turns"], "cooldown": s["cooldown"]}
+                if s.get("once"):
+                    value["once"] = True
+                if e.get("mode"):
+                    value["mode"] = e["mode"]
                 db.execute(
                     "INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition, duration, certainty, note)"
                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",

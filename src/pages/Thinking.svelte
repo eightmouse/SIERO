@@ -111,7 +111,7 @@
           {@const st = slot(charLocked, i, 3)}
           <div class="pc {st}" class:bench={m.sub}>
             <div class="fr">
-              {#if st === "lock"}<span class="un"><img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: m.sub ? 1.05 : 1 }} /></span>{:else if st === "seek"}<span class="un"><img class="ghost gface" src={art(pick(CHAR_POOL, i))} alt="" /></span>{/if}
+              {#if st === "lock"}<span class="un"><img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: .82, lift: -.02 }} /></span>{:else if st === "seek"}<span class="un"><img class="ghost gface" src={art(pick(CHAR_POOL, i))} alt="" /></span>{/if}
             </div>
             <span>{st === "lock" ? m.name : m.code.replace(" · LEAD", "")}</span>
           </div>
@@ -177,38 +177,38 @@
   /* right: the team filling in */
   .loadout { position: relative; display: flex; flex-direction: column; }
   .body { padding: 2px 22px 18px; }
-  .label { font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); margin: 12px 0 8px; }
+  .label { text-align: center; font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); margin: 10px 0 7px; }
   .lock { animation: settle .45s var(--ease); }
   @keyframes settle { 0% { transform: scale(1.08); filter: brightness(1.5); } 100% { transform: none; filter: none; } }
   .ghost { opacity: .35; filter: grayscale(.6); }
   .wait { opacity: .5; }
 
-  .party { display: flex; align-items: flex-end; gap: 12px; padding-left: 8px; }
+  .party { display: flex; align-items: flex-end; justify-content: center; gap: 12px; }
   .pc { width: 94px; text-align: center; }
   .pc.bench { width: 78px; }
-  .fr { position: relative; height: 118px; overflow: hidden; transform: skewX(-8deg); border-radius: 6px; background: var(--tile); border: 1.5px solid var(--edge); }
-  .pc.bench .fr { height: 98px; }
+  .fr { position: relative; height: 124px; overflow: hidden; transform: skewX(-8deg); border-radius: 6px; background: var(--tile); border: 1.5px solid var(--edge); }
+  .pc.bench .fr { height: 104px; }
   .pc.lock .fr { border-color: var(--gold); box-shadow: inset 0 0 0 1px #fff8, 0 6px 14px var(--shadow); }
-  .un { position: absolute; inset: 0 -10px; transform: skewX(8deg); }
+  .un { position: absolute; inset: 0 -12px; transform: skewX(8deg); }
   .face { position: absolute; max-width: none; }
-  .gface { position: absolute; left: 0; top: 0; width: 100%; }
+  .gface { position: absolute; left: 9%; top: 0; width: 82%; }
   .pc.seek .fr::after, .w.seek::after, .s.seek::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, #fff7 50%, transparent 70%); background-size: 250% 100%; animation: sweep 1.1s linear infinite; }
   @keyframes sweep { from { background-position: 120% 0; } to { background-position: -120% 0; } }
   .pc span { display: block; margin-top: 6px; font-size: 11px; font-weight: 750; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pc.lock span { color: var(--ink); }
 
-  .grid { display: flex; gap: 10px; }
+  .grid { display: flex; justify-content: center; gap: 10px; }
   .w { position: relative; overflow: hidden; border-radius: 8px; background: var(--tile); border: 1.5px solid var(--edge); }
   .w img.ghost { position: absolute; inset: 10%; width: 80%; height: 80%; object-fit: contain; }
-  .w img.bl { position: absolute; left: 50%; top: 50%; max-width: none; }
+  .w img.bl { position: absolute; left: 50%; top: 50%; max-width: none; height: auto; }
   .w.lock { border-color: color-mix(in srgb, var(--gold) 70%, var(--edge)); }
-  .main { width: 92px; height: 186px; flex: none; }
-  .nine { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .nine .w { height: 56px; }
+  .main { width: 100px; height: 196px; flex: none; }
+  .nine { display: grid; grid-template-columns: repeat(3, 122px); gap: 8px; }
+  .nine .w { height: 60px; }
 
-  .sums { display: grid; grid-template-columns: repeat(8, 1fr); gap: 7px; }
-  .s { position: relative; height: 46px; overflow: hidden; border-radius: 8px; background: var(--tile); border: 1.5px solid var(--edge); }
-  .s img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .sums { display: grid; grid-template-columns: repeat(8, 66px); justify-content: center; gap: 8px; }
+  .s { position: relative; height: 66px; overflow: hidden; border-radius: 8px; background: var(--tile); border: 1.5px solid var(--edge); }
+  .s img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 20%; transform: scale(1.2); transform-origin: center 25%; }
   .s.lock { border-color: color-mix(in srgb, var(--gold) 70%, var(--edge)); }
 
   .check { margin-top: 16px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; font-size: 11px; font-weight: 750; color: var(--ink-3); opacity: .5; transition: opacity .3s; }

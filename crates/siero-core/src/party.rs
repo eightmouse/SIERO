@@ -26,6 +26,15 @@ pub struct CharEffect {
     pub turns: Option<f64>,
     pub cooldown: Option<f64>,
     pub target: String,
+    /// The skill this comes from ("<character id>:skill:<n>"), so skill-level rules can find it.
+    #[serde(default)]
+    pub skill: String,
+    /// Usable once per fight ("Can't recast").
+    #[serde(default)]
+    pub once: bool,
+    /// The mode this belongs to, for characters that switch between modes.
+    #[serde(default)]
+    pub mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -113,30 +122,110 @@ pub fn load_members(game: &Connection, element: Element) -> Result<Vec<Member>> 
             stat, group,
             value: v["value"].as_f64(), rate: v["rate"].as_f64(), turns: v["turns"].as_f64(), cooldown: v["cooldown"].as_f64(),
             target: cond.unwrap_or_default().trim_start_matches("target:").to_string(),
+            skill: src.clone(),
+            once: v["once"].as_bool().unwrap_or(false),
+            mode: v["mode"].as_str().map(str::to_string),
         });
     }
-    Ok(members)
+    Ok(with_modes(members))
+}
+
+/// A character with modes becomes one option per mode (same id, so a party
+/// never holds two of them): shared effects plus that mode's own.
+pub fn with_modes(members: Vec<Member>) -> Vec<Member> {
+    let mut out = Vec::with_capacity(members.len());
+    for m in members {
+        let mut modes: Vec<String> = m.effects.iter().filter_map(|e| e.mode.clone()).collect();
+        modes.sort();
+        modes.dedup();
+        if modes.is_empty() {
+            out.push(m);
+            continue;
+        }
+        for mode in modes {
+            let mut v = m.clone();
+            v.name = format!("{} ({mode})", m.name);
+            v.effects.retain(|e| e.mode.as_deref().map_or(true, |x| x == mode));
+            out.push(v);
+        }
+    }
+    out
 }
 
 /// Charge attacks come round roughly every few turns on auto.
 const OUGI_EVERY: f64 = 3.5;
 
-/// Fraction of the fight an effect is active.
-pub fn uptime(e: &CharEffect) -> f64 {
-    let turns = e.turns.unwrap_or(1.0);
-    let every = match e.source.as_str() {
+/// The length of fight uptimes are averaged over, for skills that can't be recast.
+const FIGHT_TURNS: f64 = 20.0;
+
+/// How the rest of the party speeds up one member's skills and stretches their buffs.
+#[derive(Debug, Clone, Default)]
+pub struct Tempo {
+    /// Extra cooldown turns removed per turn (from "N-turn cut to skill cooldowns").
+    pub cd_rate: f64,
+    /// A skill of this member that ends the cooldown of the others, and how often it comes round.
+    pub reset: Option<(String, f64)>,
+    /// Extra buff turns gained per buff turn (from "N-turn extension to buffs").
+    pub extension: f64,
+}
+
+/// How often a skill comes round, in turns.
+fn cadence(e: &CharEffect, tempo: &Tempo) -> f64 {
+    let base = match e.source.as_str() {
         "ougi" => OUGI_EVERY,
         "support" => OUGI_EVERY, // passive triggers: assume they come round like a charge attack
-        _ => e.cooldown.unwrap_or(7.0).max(1.0),
+        _ => e.cooldown.unwrap_or(7.0).max(1.0) / (1.0 + tempo.cd_rate),
     };
+    match &tempo.reset {
+        Some((skill, every)) if e.source == "skill" && *skill != e.skill => base.min(*every).max(1.0),
+        _ => base.max(1.0),
+    }
+}
+
+/// Fraction of the fight an effect is active.
+pub fn uptime(e: &CharEffect) -> f64 {
+    uptime_with(e, &Tempo::default(), 0.0)
+}
+
+/// Uptime with the caster's tempo and the recipient's buff extensions.
+pub fn uptime_with(e: &CharEffect, tempo: &Tempo, extension: f64) -> f64 {
+    let turns = e.turns.unwrap_or(1.0);
+    let every = if e.once { FIGHT_TURNS } else { cadence(e, tempo) };
     // Assassin-type and "(1 time)" boosts are spent by the next attack: one use per trigger.
     if e.group == "assassin" || e.name.contains("(1 time)") {
         return (1.0 / every).min(1.0);
     }
-    if turns < 0.0 || e.source == "support" {
+    if turns < 0.0 || (e.source == "support" && !e.once) {
         return 1.0; // indefinite, or always on
     }
-    (turns.max(1.0) / every).min(1.0)
+    let stretched = if e.target == "foe" { turns } else { turns * (1.0 + extension) };
+    (stretched.max(1.0) / every).min(1.0)
+}
+
+/// Each member's tempo, and the buff extension each one receives, from the whole party.
+pub fn tempos(members: &[&Member]) -> (Vec<Tempo>, Vec<f64>) {
+    let n = members.len();
+    let mut t = vec![Tempo::default(); n];
+    let mut ext = vec![0.0; n];
+    for (c, caster) in members.iter().enumerate() {
+        for e in &caster.effects {
+            let per_turn = 1.0 / if e.once { FIGHT_TURNS } else { cadence(e, &Tempo::default()) };
+            let reach: Vec<usize> = (0..n).filter(|&i| reaches(e, i, c)).collect();
+            match e.stat.as_str() {
+                "cooldown_cut" => reach.iter().for_each(|&i| t[i].cd_rate += e.value.unwrap_or(1.0) * per_turn),
+                "buff_extension" => reach.iter().for_each(|&i| ext[i] += e.value.unwrap_or(1.0) * per_turn),
+                "cooldown_reset" => t[c].reset = Some((e.skill.clone(), 1.0 / per_turn)),
+                _ => {}
+            }
+        }
+    }
+    for x in &mut t {
+        x.cd_rate = x.cd_rate.min(1.0); // at most twice as many casts
+    }
+    for x in &mut ext {
+        *x = x.min(1.0);
+    }
+    (t, ext)
 }
 
 fn reaches(e: &CharEffect, member: usize, caster: usize) -> bool {
@@ -151,15 +240,16 @@ fn reaches(e: &CharEffect, member: usize, caster: usize) -> bool {
 pub fn evaluate_party(members: &[&Member], grid: &Breakdown, enemy_def: f64) -> PartyBreakdown {
     let mut b = PartyBreakdown::default();
     let n = members.len();
+    let (tempo, ext) = tempos(members);
     // Debuffs on the boss: DEF Down caps at -50% in total.
     let mut def_down = 0.0f64;
-    for m in members {
+    for (c, m) in members.iter().enumerate() {
         for e in &m.effects {
             if e.target == "foe" && (e.stat == "def_down" || e.stat == "def_down_stack") {
-                def_down += e.value.unwrap_or(10.0) * uptime(e);
+                def_down += e.value.unwrap_or(10.0) * uptime_with(e, &tempo[c], 0.0);
             }
             if e.group == "survival" {
-                b.survival += uptime(e) * if e.target == "team" { 2.0 } else { 1.0 };
+                b.survival += uptime_with(e, &tempo[c], ext[c]) * if e.target == "team" { 2.0 } else { 1.0 };
             }
         }
         b.unmodelled += m.unmodelled;
@@ -171,12 +261,15 @@ pub fn evaluate_party(members: &[&Member], grid: &Breakdown, enemy_def: f64) -> 
     for (i, m) in members.iter().enumerate() {
         let (mut normal, mut unique, mut assassin, mut da, mut ta, mut echo, mut cap, mut crit) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         let mut guaranteed_ta = 0.0f64;
+        // amplify (% on top of capped damage), flat supplemental per hit, C.A. damage %,
+        // charge gain % (more charge attacks), and double strike (share of turns attacking twice)
+        let (mut amplify, mut supplemental, mut ougi_up, mut charge, mut double_strike) = (0.0, 0.0, 0.0, 0.0, 0.0f64);
         for (c, caster) in members.iter().enumerate() {
             for e in &caster.effects {
                 if !reaches(e, i, c) {
                     continue;
                 }
-                let up = uptime(e);
+                let up = uptime_with(e, &tempo[c], ext[i]);
                 let v = e.value.unwrap_or(0.0) * up;
                 match (e.stat.as_str(), e.group.as_str()) {
                     ("atk_up", "normal") => normal += v,
@@ -188,6 +281,11 @@ pub fn evaluate_party(members: &[&Member], grid: &Breakdown, enemy_def: f64) -> 
                     ("echo", _) => echo += v,
                     ("damage_cap_up", _) => cap += v,
                     ("crit_up", _) => crit += e.rate.unwrap_or(50.0) / 100.0 * e.value.unwrap_or(20.0) * up,
+                    ("damage_amplify", _) => amplify += v,
+                    ("supplemental", _) => supplemental += v,
+                    ("ougi_damage_up", _) => ougi_up += v,
+                    ("charge_gain", _) => charge += v,
+                    ("double_strike", _) => double_strike = double_strike.max(up),
                     _ => {}
                 }
             }
@@ -222,12 +320,15 @@ pub fn evaluate_party(members: &[&Member], grid: &Breakdown, enemy_def: f64) -> 
             * pct(unique) * pct(assassin) * pct(crit + grid.crit);
         let raw = atk / def.max(1.0);
         let cap = cap + grid.damage_cap;
-        let capped = normal_soft_cap(raw / pct(cap)) * pct(cap) * pct(grid.amplify) + grid.supplemental;
+        let capped = normal_soft_cap(raw / pct(cap)) * pct(cap) * pct(grid.amplify + amplify) + grid.supplemental + supplemental;
         let pta = ((m.base_ta + grid.triple_attack - 3.0 + ta) / 100.0).clamp(0.0, 1.0).max(guaranteed_ta);
         let pda = ((m.base_da + grid.double_attack - 6.5 + da) / 100.0).clamp(0.0, 1.0);
         let hits = 3.0 * pta + 2.0 * (1.0 - pta) * pda + (1.0 - pta) * (1.0 - pda);
-        let normal_dmg = capped * hits * pct(echo + grid.echo);
-        let ougi = capped * (m.ougi_multiplier / 100.0) / OUGI_EVERY;
+        let normal_dmg = capped * hits * pct(echo + grid.echo) * (1.0 + double_strike.min(1.0));
+        // C.A. damage boosts are read but not counted yet: charge attacks have their own
+        // damage cap, which isn't modelled, so counting them would overrate big boosts.
+        let _ = ougi_up;
+        let ougi = capped * (m.ougi_multiplier / 100.0) / OUGI_EVERY * pct(charge.min(100.0));
         per_member[i] = normal_dmg + ougi;
     }
     b.per_turn = per_member.iter().sum();
@@ -309,7 +410,7 @@ mod tests {
 
     fn eff(stat: &str, group: &str, value: f64, turns: f64, cd: f64, target: &str) -> CharEffect {
         CharEffect { source: "skill".into(), name: stat.into(), stat: stat.into(), group: group.into(), value: Some(value),
-                     rate: None, turns: Some(turns), cooldown: Some(cd), target: target.into() }
+                     rate: None, turns: Some(turns), cooldown: Some(cd), target: target.into(), skill: String::new(), once: false, mode: None }
     }
 
     fn member(id: &str, effects: Vec<CharEffect>) -> Member {
@@ -318,6 +419,33 @@ mod tests {
 
     fn grid() -> Breakdown {
         Breakdown { base_atk: 40_000.0, normal: 50.0, omega: 150.0, elemental: 50.0, double_attack: 10.0, triple_attack: 5.0, ..Default::default() }
+    }
+
+    #[test]
+    fn modes_become_separate_options() {
+        let mut a = eff("atk_up", "normal", 20.0, 3.0, 6.0, "team");
+        a.mode = Some("Blade".into());
+        let mut d = eff("def_up", "survival", 20.0, 3.0, 6.0, "team");
+        d.mode = Some("Shield".into());
+        let shared = eff("da_up", "other", 10.0, 3.0, 6.0, "team");
+        let out = with_modes(vec![member("elea", vec![shared, a, d])]);
+        assert_eq!(out.len(), 2);
+        assert!(out.iter().all(|m| m.id == "elea" && m.effects.len() == 2));
+    }
+
+    #[test]
+    fn cooldown_cuts_and_extensions_raise_uptime() {
+        let atk = eff("atk_up", "normal", 20.0, 3.0, 6.0, "team");
+        let mut cutter = eff("cooldown_cut", "other", 2.0, 1.0, 4.0, "team");
+        cutter.skill = "b:skill:1".into();
+        let a = member("a", vec![atk.clone()]);
+        let b = member("b", vec![cutter]);
+        let (t, _) = tempos(&[&a, &b]);
+        assert!(uptime_with(&atk, &t[0], 0.0) > uptime(&atk));
+        assert!(uptime_with(&atk, &Tempo::default(), 0.5) > uptime(&atk));
+        let mut once = atk.clone();
+        once.once = true;
+        assert!(uptime(&once) < uptime(&atk));
     }
 
     #[test]
@@ -397,6 +525,7 @@ pub fn load_classes(game: &Connection) -> Result<Vec<ClassDef>> {
             name: note.unwrap_or_default(), stat, group,
             value: v["value"].as_f64(), rate: v["rate"].as_f64(), turns: v["turns"].as_f64(), cooldown: v["cooldown"].as_f64(),
             target: cond.unwrap_or_default().trim_start_matches("target:").to_string(),
+            skill: src.clone(), once: v["once"].as_bool().unwrap_or(false), mode: None,
         });
         let c = &mut classes[i];
         // EX skills (and own skills marked as sub-able) can be taken by any class.

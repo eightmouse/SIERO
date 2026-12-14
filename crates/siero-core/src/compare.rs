@@ -107,7 +107,9 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
         }
         let (all_weapons, all_members) = &cache[&el];
         let w_by_id: HashMap<&str, &GridWeapon> = all_weapons.iter().map(|w| (w.id.as_str(), w)).collect();
-        let m_by_id: HashMap<&str, &Member> = all_members.iter().map(|m| (m.id.as_str(), m)).collect();
+        // A character with modes has one entry per mode; keep them all.
+        let mut m_by_id: HashMap<&str, Vec<&Member>> = HashMap::new();
+        for m in all_members { m_by_id.entry(m.id.as_str()).or_default().push(m); }
         let mut unknown = Vec::new();
         let ws: Vec<GridWeapon> = json_list(&weapons).iter().filter_map(|w| {
             let f = w["id"].as_str().and_then(|id| w_by_id.get(id)).map(|g| {
@@ -117,9 +119,9 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
             if f.is_none() { unknown.push(w["name"].as_str().unwrap_or("?").to_string()); }
             f
         }).collect();
-        let ms: Vec<Member> = json_list(&chars).iter().filter_map(|c| {
-            let f = c["id"].as_str().and_then(|id| m_by_id.get(id)).map(|m| (*m).clone());
-            if f.is_none() { unknown.push(c["name"].as_str().unwrap_or("?").to_string()); }
+        let ms: Vec<Member> = json_list(&chars).iter().flat_map(|c| {
+            let f: Vec<Member> = c["id"].as_str().and_then(|id| m_by_id.get(id)).map(|v| v.iter().map(|m| (*m).clone()).collect()).unwrap_or_default();
+            if f.is_empty() { unknown.push(c["name"].as_str().unwrap_or("?").to_string()); }
             f
         }).collect();
         teams.push(Resolved { title, setup, time, el, element, weapons: ws, members: ms, main, support, unknown, class, skills });
@@ -139,7 +141,7 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
             }
         }
         for m in &t.members {
-            if !pool.1.iter().any(|p| p.id == m.id) { pool.1.push(m.clone()); }
+            if !pool.1.iter().any(|p| p.id == m.id && p.name == m.name) { pool.1.push(m.clone()); }
         }
     }
 
@@ -158,8 +160,28 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
         // Their team, scored our way: their MC is their class with the sub-skills they list.
         let wiki_mc = wiki_mc(&classes, &class, &skills).unwrap_or_else(mc);
         let wiki_grid_refs: Vec<&GridWeapon> = wiki_weapons.iter().collect();
+        // Their characters in order, each with every mode it has.
+        let mut groups: Vec<Vec<&Member>> = Vec::new();
+        for m in &wiki_members {
+            match groups.iter_mut().find(|g| g[0].id == m.id) {
+                Some(g) => g.push(m),
+                None => groups.push(vec![m]),
+            }
+        }
         let mut wiki_party: Vec<&Member> = vec![&wiki_mc];
-        wiki_party.extend(wiki_members.iter().take(3));
+        wiki_party.extend(groups.iter().take(3).map(|g| g[0]));
+        // Give each of their characters its best mode for this team.
+        for (k, g) in groups.iter().take(3).enumerate() {
+            if g.len() < 2 { continue; }
+            let mut best = (team_score(&wiki_grid_refs, &wiki_party, &ctx).0, wiki_party[k + 1]);
+            for v in g.iter().skip(1) {
+                let mut p = wiki_party.clone();
+                p[k + 1] = v;
+                let sc = team_score(&wiki_grid_refs, &p, &ctx).0;
+                if sc > best.0 { best = (sc, v); }
+            }
+            wiki_party[k + 1] = best.1;
+        }
         let (wiki_score, _) = team_score(&wiki_grid_refs, &wiki_party, &ctx);
 
         // Our team, built from the shared pool (MC class and sub-skills included).
@@ -182,15 +204,20 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
             let delta = (best / our_score - 1.0) * 100.0;
             notes.push(PieceNote { name: w.name.clone(), kind: "weapon", swap_delta: delta, unread: w.unread_skills, verdict: verdict(delta, w.unread_skills) });
         }
-        for m in wiki_members.iter().filter(|m| !our_party.iter().any(|o| o.id == m.id)) {
+        for g in groups.iter().filter(|g| !our_party.iter().any(|o| o.id == g[0].id)) {
             let mut best = f64::MIN;
-            for slot in 1..our_party.len() {
-                let mut p = our_party.clone();
-                p[slot] = m;
-                best = best.max(team_score(&our_grid, &p, &ctx).0);
+            for m in g {
+                for slot in 1..our_party.len() {
+                    let mut p = our_party.clone();
+                    p[slot] = m;
+                    best = best.max(team_score(&our_grid, &p, &ctx).0);
+                }
             }
+            let m = g[0];
+            // drop the " (Mode)" suffix only for characters that have modes
+            let name = if g.len() > 1 { m.name.rsplit_once(" (").map_or(m.name.clone(), |(n, _)| n.to_string()) } else { m.name.clone() };
             let delta = (best / our_score - 1.0) * 100.0;
-            notes.push(PieceNote { name: m.name.clone(), kind: "character", swap_delta: delta, unread: m.unmodelled, verdict: verdict(delta, m.unmodelled) });
+            notes.push(PieceNote { name, kind: "character", swap_delta: delta, unread: m.unmodelled, verdict: verdict(delta, m.unmodelled) });
         }
 
         out.push(TeamComparison {
@@ -200,7 +227,7 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
                 if k.is_empty() { w.name.clone() } else { format!("{} [{}]", w.name, k.join(", ")) }
             }).collect(),
             wiki_mc: wiki_mc.name.clone(),
-            wiki_party: wiki_members.iter().map(|m| m.name.clone()).collect(),
+            wiki_party: wiki_party.iter().skip(1).map(|m| m.name.clone()).collect(),
             our_grid: our_grid.iter().map(|w| {
                 let k = w.key_names();
                 if k.is_empty() { w.name.clone() } else { format!("{} [{}]", w.name, k.join(", ")) }

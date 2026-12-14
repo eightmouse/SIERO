@@ -1,28 +1,48 @@
 <script lang="ts">
   import { art } from "../lib/art";
-  import { ui, go, useSample, toast } from "../lib/state.svelte";
-  import { onMount } from "svelte";
-  import { COLLECTION_BY_ELEMENT, RECENT, bossThumb } from "../lib/sample";
-  import { raids, loadRaids, readiness, groupLabel, raidThumb } from "../lib/raids.svelte";
+  import { ui, useSample, toast } from "../lib/state.svelte";
+  import { COLLECTION_BY_ELEMENT, summonArt } from "../lib/sample";
+  import { portrait } from "../lib/fit";
+  import { profile, saveProfile, move, toggle, charOf, mcOf, summonOf, CHAR_POOL, SUMMON_POOL, BACKGROUNDS, SLOTS, ELEMENTS } from "../lib/profile.svelte";
   import type { Status } from "../lib/api";
 
   let { fresh, status }: { fresh: boolean; status: Status | null } = $props();
-  onMount(loadRaids);
-  const short = (n: string) => n.replace(/ \((Impossible|Hard)\)$/, "");
-  /** Fights the collection handles well, hardest first, then the workable ones. */
-  const good = $derived(
-    [...raids.list]
-      .filter((r) => readiness(r) !== "x")
-      .sort((a, b) => (readiness(a) === readiness(b) ? (b.level ?? 0) - (a.level ?? 0) : readiness(a) === "g" ? -1 : 1))
-      .slice(0, 4),
-  );
-  const pickFight = (id: string) => { ui.pick = id; go("fights"); };
-  const fmt = (n: number) => n.toLocaleString("en-US");
   const greeting = (() => {
     const h = new Date().getHours();
-    return h < 5 ? "Up late, Captain" : h < 12 ? "Good morning, Captain" : h < 18 ? "Good afternoon, Captain" : "Good evening, Captain";
+    return h < 5 ? "Up late" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
   })();
   const soon = () => toast("Importing is coming soon");
+  const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+  // name, edited in place in the greeting
+  let editing = $state(false);
+  let nameInput: HTMLInputElement | undefined = $state();
+  function startEdit() { editing = true; queueMicrotask(() => { nameInput?.focus(); nameInput?.select(); }); }
+  function endEdit() { profile.name = profile.name.trim().slice(0, 24) || "Captain"; saveProfile(); editing = false; }
+
+  // drag to reorder (the MC always stays first)
+  let drag: { list: "chars" | "summons"; from: number } | null = $state(null);
+  let over = $state("");
+  function drop(list: "chars" | "summons", to: number) {
+    if (drag && drag.list === list) move(profile[list], drag.from, to);
+    drag = null; over = "";
+  }
+
+  let picking: "chars" | "summons" | null = $state(null);
+  let bgOpen = $state(false);
+
+  // collection totals
+  const totals = COLLECTION_BY_ELEMENT.reduce((t, e) => ({ chars: t.chars + e.chars, weapons: t.weapons + e.weapons }), { chars: 0, weapons: 0 });
+  const maxW = Math.max(...COLLECTION_BY_ELEMENT.map((e) => e.weapons));
+  const maxC = Math.max(...COLLECTION_BY_ELEMENT.map((e) => e.chars));
+
+  let copied = $state(false);
+  async function copyId() {
+    if (!profile.playerId) return;
+    await navigator.clipboard?.writeText(profile.playerId);
+    copied = true; setTimeout(() => (copied = false), 1400);
+  }
+  function toggleMain(el: string) { toggle(profile.mains, el, 6); }
 </script>
 
 <!-- first launch -->
@@ -43,60 +63,137 @@
   <div class="siero"><img src={art("siero_chibi.png")} alt="" /><div class="say">Hi! Start by showing me your collection, or <b>look around</b> first.</div></div>
 </section>
 
-<!-- returning -->
+<!-- returning: the player's profile -->
 <section class="screen" class:on={ui.screen === "home" && !fresh}>
-  <div class="h-left">
-    <span class="eye">{greeting}</span>
-    <h1>What are we fighting today?</h1>
-    <p>Pick a fight and SIERO builds the best team you can make right now, with a reason for every piece.</p>
-    <div class="cta">
-      <button class="bigcard main" onclick={() => go("fights")}><b>Pick a fight</b><p>{raids.list.length || "All the"} raids, from everyday Omegas to endgame.</p>
-        <span class="strip">{#each ["tiamat", "grimnir", "wilnas", "belial"] as k}<span><img src={art(bossThumb(k))} alt="" /></span>{/each}</span>
-        <span class="go">→</span></button>
-      <button class="bigcard card" onclick={() => go("team")}><span class="eye">Continue</span><b>Tiamat Omega team</b><p>Fire Omega · saved 2 days ago</p>
-        <span class="team-mini">{#each ["kengo", "zeta", "shiva", "michael", "percival", "yuel"] as k}<span><img src={art(`t_${k}.png`)} alt="" /></span>{/each}</span>
-        <span class="go">→</span></button>
+  <h1 class="hello">{greeting},
+    {#if editing}
+      <input class="nm" bind:this={nameInput} bind:value={profile.name} style:width="{Math.max(4, profile.name.length + 1)}ch"
+        onblur={endEdit} onkeydown={(e) => { if (e.key === "Enter" || e.key === "Escape") endEdit(); }} maxlength="24" />
+    {:else}
+      <button class="nm" title="Click to change your name" onclick={startEdit}>{profile.name}</button>
+    {/if}
+  </h1>
+
+  <!-- showcase -->
+  <div class="show" style:background-image="url('{art(profile.bg)}')">
+    <div class="veilbg"></div>
+    <div class="sh-head">
+      <b>Showcase</b>
+      <button class="bgbtn" onclick={(e) => { e.stopPropagation(); bgOpen = !bgOpen; }}>Background</button>
     </div>
-    <div class="snap">
-      <span class="eye">Your collection · characters · weapons</span>
-      <div class="els">
-        {#each COLLECTION_BY_ELEMENT as e}
-          <div class="el card"><b><i style:background="var(--{e.el})"></i>{e.name}</b><span>{e.chars} · {e.weapons}</span><div class="m"><i style:width="{e.fill}%" style:background="var(--{e.el})"></i></div></div>
+    {#if bgOpen}
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div class="bgpick" onclick={(e) => e.stopPropagation()}>
+        {#each BACKGROUNDS as [file, label]}
+          <button class:on={profile.bg === file} title={label} onclick={() => { profile.bg = file; saveProfile(); }}><img src={art(file)} alt="" /><span>{label}</span></button>
         {/each}
       </div>
+    {/if}
+
+    <div class="cards">
+      {#each [mcOf(profile.mc)] as mc}
+        <div class="fc mc">
+          <div class="fr"><span class="un"><img src={art(mc.img)} alt="" draggable="false" use:portrait={{ zoom: 1, lift: .03 }} /></span><span class="shd"></span></div>
+          <i class="gem" style:background="var(--{mc.el})"></i><em class="tag">MC</em>
+          <b class="plate">{mc.name}</b>
+        </div>
+      {/each}
+      {#each Array(SLOTS.chars) as _, i}
+        {@const c = charOf(profile.chars[i] ?? "")}
+        {#if c}
+          <div class="fc" class:over={over === `c${i}`} draggable="true" role="listitem"
+            ondragstart={() => (drag = { list: "chars", from: i })} ondragover={(e) => { e.preventDefault(); over = `c${i}`; }}
+            ondragleave={() => (over = "")} ondrop={() => drop("chars", i)} ondragend={() => { drag = null; over = ""; }}>
+            <div class="fr"><span class="un"><img src={art(c.img)} alt="" draggable="false" use:portrait={{ zoom: 1, lift: .03 }} /></span><span class="shd"></span></div>
+            <i class="gem" style:background="var(--{c.el})"></i>
+            <b class="plate">{c.name}</b>
+            <button class="x" title="Remove" onclick={() => toggle(profile.chars, c.key, SLOTS.chars)}>×</button>
+          </div>
+        {:else}
+          <button class="fc empty" onclick={() => (picking = "chars")}><span class="fr"><span class="plus">+</span></span><b class="plate">Add</b></button>
+        {/if}
+      {/each}
     </div>
-    <div class="pack">
-      {#if status?.pack_version}
-        <span class="eye">Data pack</span> <b>{status.pack_version}</b> · {fmt(status.characters)} characters · {fmt(status.weapons)} weapons · {fmt(status.summons)} summons
-      {:else}
-        <span class="eye">Data pack</span> preview mode, no pack loaded
-      {/if}
-    </div>
-  </div>
-  <div class="h-right">
-    <div class="panel goodp">
-      <div class="pnh"><b>Good fights for you</b><span>your collection</span></div>
-      <div class="goods">
-        {#each good as r}
-          {@const ready = readiness(r)}
-          <button class="gf" onclick={() => pickFight(r.id)}>
-            <span class="th">{#if r.image}<img src={art(raidThumb(r))} alt="" />{/if}</span>
-            <span class="gn"><b>{short(r.name)}</b><small>{groupLabel(r.category)}{r.level ? ` · Lv ${r.level}` : ""}</small></span>
-            <span class="gr"><span class="rd {ready}"></span>{ready === "g" ? "Ready" : "Workable"}</span>
-            <span class="gchev">›</span>
-          </button>
-        {/each}
-      </div>
-    </div>
-    <div class="recent card">
-      <span class="eye">Recently</span>
-      {#each RECENT.slice(0, 3) as a}
-        <div class="act"><span class="ic" style:background="var(--{a.el})">{a.ic}</span><div><b>{a.t}</b><span>{a.s}</span></div><small>{a.when}</small></div>
+
+    <div class="sums">
+      {#each Array(SLOTS.summons) as _, i}
+        {@const sm = summonOf(profile.summons[i] ?? "")}
+        {#if sm}
+          <div class="stile" class:over={over === `s${i}`} draggable="true" role="listitem" title={sm.name}
+            ondragstart={() => (drag = { list: "summons", from: i })} ondragover={(e) => { e.preventDefault(); over = `s${i}`; }}
+            ondragleave={() => (over = "")} ondrop={() => drop("summons", i)} ondragend={() => { drag = null; over = ""; }}>
+            <img src={art(summonArt(sm.id))} alt="" draggable="false" />
+            <span class="sname">{sm.name}</span>
+            <button class="x" title="Remove" onclick={() => toggle(profile.summons, sm.id, SLOTS.summons)}>×</button>
+          </div>
+        {:else}
+          <button class="stile empty" onclick={() => (picking = "summons")}>+</button>
+        {/if}
       {/each}
     </div>
   </div>
-  <div class="siero"><img src={art("siero_chibi.png")} alt="" /><div class="say">{#if good[0]}Your Fire is looking strong. <b>{short(good[0].name)}</b> would be a great one to start with!{:else}Pick a fight and I'll see what we can do.{/if}</div></div>
+
+  <div class="side">
+    <div class="panel coll">
+      <div class="pnh"><b>Collection</b><span>{ui.sample ? "sample" : "yours"}</span></div>
+      <div class="tot">
+        <div><b>{totals.chars}</b><span>characters</span></div>
+        <div><b>{totals.weapons}</b><span>weapons</span></div>
+        <div><b>{status?.owned_summons || "–"}</b><span>summons</span></div>
+      </div>
+      <div class="rows">
+        {#each COLLECTION_BY_ELEMENT as e}
+          <div class="er">
+            <span class="en"><i style:background="var(--{e.el})"></i>{e.name}</span>
+            <span class="bars">
+              <span class="bar" title="{e.chars} characters"><i style:width="{(e.chars / maxC) * 100}%" style:background="var(--{e.el})"></i></span>
+              <span class="bar w" title="{e.weapons} weapons"><i style:width="{(e.weapons / maxW) * 100}%" style:background="var(--{e.el})"></i></span>
+            </span>
+            <span class="num">{e.chars} <small>·</small> {e.weapons}</span>
+          </div>
+        {/each}
+        <p class="leg">characters · weapons per element</p>
+      </div>
+    </div>
+
+    <div class="panel prof">
+      <div class="pnh"><b>Profile</b><span>only on this computer</span></div>
+      <div class="fields">
+        <label><span>Name</span><input bind:value={profile.name} onchange={saveProfile} maxlength="24" /></label>
+        <label><span>Player ID</span>
+          <span class="idrow"><input bind:value={profile.playerId} onchange={saveProfile} placeholder="your in-game ID" maxlength="12" inputmode="numeric" />
+            <button class="copy" disabled={!profile.playerId} onclick={copyId}>{copied ? "Copied" : "Copy"}</button></span></label>
+        <label><span>Rank</span><input bind:value={profile.rank} onchange={saveProfile} placeholder="–" maxlength="4" inputmode="numeric" /></label>
+        <div class="mains"><span>Mains</span>
+          <span class="chips">{#each ELEMENTS as el}<button class:on={profile.mains.includes(el)} style:--c="var(--{el})" onclick={() => toggleMain(el)}><i></i>{cap(el)}</button>{/each}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {#if picking}
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="veil" onclick={() => (picking = null)}>
+      <div class="picker card" onclick={(e) => e.stopPropagation()}>
+        <div class="ph"><b>{picking === "chars" ? "Favourite characters" : "Favourite summons"}</b><span>{picking === "chars" ? profile.chars.length : profile.summons.length} / {picking === "chars" ? SLOTS.chars : SLOTS.summons}</span><button onclick={() => (picking = null)}>Done</button></div>
+        <div class="pool">
+          {#if picking === "chars"}
+            {#each CHAR_POOL as c}
+              <button class="pi" class:on={profile.chars.includes(c.key)} onclick={() => toggle(profile.chars, c.key, SLOTS.chars)}><span class="pf"><img src={art(c.img)} alt="" use:portrait={{ zoom: .9 }} /></span><b>{c.name}</b></button>
+            {/each}
+          {:else}
+            {#each SUMMON_POOL as sm}
+              <button class="pi" class:on={profile.summons.includes(sm.id)} onclick={() => toggle(profile.summons, sm.id, SLOTS.summons)}><span class="pf sq"><img src={art(summonArt(sm.id))} alt="" /></span><b>{sm.name}</b></button>
+            {/each}
+          {/if}
+        </div>
+        <p class="note">Picking from the sample collection for now; your own collection shows here once import lands.</p>
+      </div>
+    </div>
+  {/if}
 </section>
+
+<svelte:window onclick={() => (bgOpen = false)} />
 
 <style>
   .welcome { position: absolute; left: 0; right: 0; top: 64px; text-align: center; }
@@ -113,44 +210,96 @@
   .just { margin-top: 18px; color: var(--ink-3); font-weight: 600; }
   .just button { color: var(--ink); font-weight: 650; text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; }
 
-  .h-left { position: absolute; left: 40px; top: 34px; width: 600px; }
-  .h-left h1 { font-size: 40px; font-weight: 850; letter-spacing: -.035em; line-height: 1.05; margin: 8px 0 10px; }
-  .h-left > p { font-size: 14px; color: var(--ink-2); line-height: 1.5; max-width: 460px; }
-  .cta { display: flex; gap: 12px; margin-top: 24px; }
-  .bigcard { position: relative; flex: 1; height: 196px; border-radius: 22px; padding: 18px; overflow: hidden; text-align: left; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; transition: transform .3s var(--ease); }
-  .bigcard:hover { transform: translateY(-3px); }
-  .bigcard b { display: block; font-size: 18px; font-weight: 850; letter-spacing: -.01em; margin-top: 2px; } .bigcard p { color: var(--ink-2); margin-top: 4px; line-height: 1.45; }
-  .bigcard .go { position: absolute; right: 16px; bottom: 16px; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--btn); color: var(--btn-ink); font-size: 16px; border: 1px solid var(--btn-edge); box-shadow: inset 0 1px 0 #ffffff8c; }
-  .strip { position: absolute; left: 18px; bottom: 16px; display: flex; gap: 6px; }
-  .strip span { width: 58px; height: 32px; border-radius: 8px; overflow: hidden; border: 1.5px solid #ffffffaa; }
-  .strip img { width: 100%; height: 100%; object-fit: cover; object-position: center 28%; display: block; transform: scale(1.18); }
-  .bigcard.main { background: radial-gradient(120% 90% at 85% 0%, #ffffff40, transparent 60%), var(--btn); color: #fff; border: 1px solid var(--btn-edge); box-shadow: inset 0 0 0 2px #f6d27e80, inset 0 1px 0 #ffffffa0, 0 16px 36px #2a7fd455; text-shadow: 0 1px 0 #1f62ad; }
-  .bigcard.main p { color: #fffd; } .bigcard.main .go { background: linear-gradient(180deg, var(--gold-2), var(--gold)); color: #5a3a06; text-shadow: none; box-shadow: inset 0 1px 0 #fff9; }
-  .team-mini { position: absolute; left: 18px; bottom: 16px; display: flex; }
-  .team-mini span { width: 38px; height: 38px; border-radius: 50%; overflow: hidden; border: 2px solid var(--gold-2); margin-right: -8px; background: linear-gradient(180deg, #ffe4d6, #e8643f); }
-  .team-mini img { width: 150%; margin: -52% 0 0 -25%; }
-  .snap { margin-top: 30px; }
-  .els { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-top: 10px; }
-  .el { padding: 10px 12px; border-radius: 14px; }
-  .el b { display: flex; align-items: center; gap: 6px; font-weight: 800; } .el b i { width: 9px; height: 9px; border-radius: 50%; }
-  .el span { display: block; color: var(--ink-2); margin-top: 3px; font-weight: 550; font-size: 11px; }
-  .el .m { height: 4px; border-radius: 2px; background: var(--edge-2); margin-top: 8px; overflow: hidden; } .el .m i { display: block; height: 100%; border-radius: 2px; }
-  .h-right { position: absolute; right: 40px; top: 34px; width: 520px; bottom: 34px; display: flex; flex-direction: column; gap: 14px; }
-  .pack { margin-top: 16px; color: var(--ink-2); font-weight: 600; }
-  .pack b { color: var(--ink); }
-  .goodp { position: relative; height: 322px; flex: none; }
-  .goods { padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; }
-  .gf { display: flex; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 12px; text-align: left; transition: background .2s; }
-  .gf:hover { background: var(--card-2); }
-  .gf .th { position: relative; width: 92px; height: 50px; flex: none; border-radius: 10px; overflow: hidden; border: 2px solid var(--edge); }
-  .gf .th img { position: absolute; width: 120px; left: -24px; top: -4px; }
-  .gn { flex: 1; min-width: 0; } .gn b { display: block; font-size: 13px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .gn small { color: var(--ink-2); font-weight: 600; }
-  .gr { display: flex; align-items: center; gap: 6px; font-weight: 700; color: var(--ink-2); }
-  .gchev { font-size: 20px; color: var(--gold); padding: 0 4px; }
-  .recent { flex: 1; padding: 16px 18px; }
-  .act { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--edge-2); }
-  .act:last-child { border: 0; }
-  .act .ic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-weight: 800; flex: none; color: #fff; }
-  .act b { font-weight: 750; } .act span { display: block; color: var(--ink-2); font-size: 11px; margin-top: 1px; } .act small { margin-left: auto; color: var(--ink-3); font-weight: 600; }
+  /* profile */
+  .hello { position: absolute; left: 44px; top: 22px; font-size: 30px; font-weight: 850; letter-spacing: -.03em; display: flex; align-items: baseline; gap: .3em; }
+  .nm { font: inherit; color: var(--ink); border-bottom: 2px dashed transparent; transition: border-color .2s; padding: 0; }
+  button.nm:hover { border-bottom-color: var(--gold); }
+  input.nm { background: none; border: 0; border-bottom: 2px solid var(--gold); outline: none; }
+
+  .show { position: absolute; left: 40px; top: 84px; width: 756px; bottom: 28px; border-radius: 20px; overflow: hidden; background-size: cover; background-position: center;
+    border: 1.5px solid color-mix(in srgb, var(--gold) 60%, transparent); box-shadow: inset 0 0 0 1px #fff3, 0 14px 34px var(--shadow); display: flex; flex-direction: column; }
+  .veilbg { position: absolute; inset: 0; background: linear-gradient(180deg, #0b142c55, #0b142c22 40%, #0b142c99); pointer-events: none; }
+  .sh-head { position: relative; display: flex; align-items: center; gap: 10px; padding: 14px 18px 0; color: #fff; text-shadow: 0 1px 3px #0008; }
+  .sh-head b { font-size: 14px; font-weight: 850; letter-spacing: .14em; text-transform: uppercase; display: flex; align-items: center; gap: 9px; }
+  .sh-head b::before { content: ""; width: 9px; height: 9px; transform: rotate(45deg); border-radius: 2px; background: linear-gradient(135deg, var(--gold-2), var(--gold)); }
+  .bgbtn { margin-left: auto; padding: 6px 13px; border-radius: 999px; font-size: 11px; font-weight: 750; color: #fff; background: #0b142c80; border: 1px solid #ffffff55; backdrop-filter: blur(6px); }
+  .bgbtn:hover { background: #0b142cb0; }
+  .bgpick { position: absolute; right: 16px; top: 50px; z-index: 5; width: 420px; padding: 10px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    border-radius: 16px; background: var(--overlay); box-shadow: 0 20px 50px #0006; }
+  .bgpick button { position: relative; height: 58px; border-radius: 10px; overflow: hidden; border: 2px solid transparent; }
+  .bgpick button.on { border-color: var(--gold); }
+  .bgpick img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .bgpick span { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 5px; font-size: 9.5px; font-weight: 750; color: #fff; background: linear-gradient(transparent, #000a); text-align: left; }
+
+  .cards { position: relative; flex: 1; display: flex; justify-content: center; align-items: center; gap: 18px; padding: 0 20px; }
+  .fc { position: relative; width: 124px; text-align: center; cursor: grab; transition: transform .3s var(--ease); }
+  .fc:hover, .fc.over { transform: translateY(-5px); }
+  .fc.mc { cursor: default; width: 138px; }
+  .fc .fr { position: relative; display: block; height: 250px; overflow: hidden; transform: skewX(-8deg); border-radius: 8px; background: var(--tile);
+    border: 1.5px solid var(--gold); box-shadow: inset 0 0 0 1px #fff8, 0 12px 26px #0006; }
+  .fc.mc .fr { height: 276px; border-width: 2px; }
+  .fc .un { position: absolute; inset: 0 -22px; transform: skewX(8deg); }
+  .fc .un img { position: absolute; max-width: none; }
+  .fc .shd { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 70%, #0006); pointer-events: none; }
+  .fc .gem { position: absolute; top: -6px; left: 50%; width: 12px; height: 12px; transform: translateX(-50%) rotate(45deg); border: 2px solid var(--gold-2); box-shadow: 0 2px 6px #0004; }
+  .fc .tag { position: absolute; left: 6px; top: 10px; font-style: normal; font-size: 10px; font-weight: 850; letter-spacing: .08em; padding: 2px 7px; border-radius: 6px;
+    color: #5a3a06; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
+  .plate { display: inline-block; margin-top: 9px; padding: 3px 11px; border-radius: 999px; font-size: 12px; font-weight: 800; color: #fff; background: #0b142cb3; border: 1px solid #ffffff33; backdrop-filter: blur(4px); }
+  .fc .x, .stile .x { position: absolute; top: 6px; right: 2px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; line-height: 1; background: #000a; color: #fff; opacity: 0; transition: opacity .2s; }
+  .fc:hover .x, .stile:hover .x { opacity: 1; }
+  .fc.empty { cursor: pointer; }
+  .fc.empty .fr { border: 1.5px dashed #ffffffaa; box-shadow: none; background: #0b142c55; display: grid; place-items: center; }
+  .fc.empty .plus { transform: skewX(8deg); font-size: 30px; color: #fff; }
+
+  .sums { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; padding: 0 20px 20px; }
+  .stile { position: relative; height: 92px; border-radius: 12px; overflow: hidden; background: var(--tile); border: 1.5px solid var(--gold); box-shadow: 0 8px 18px #0005; cursor: grab; }
+  .stile img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 22%; }
+  .stile .sname { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 6px 4px; font-size: 10.5px; font-weight: 800; color: #fff; text-align: center; background: linear-gradient(transparent, #000b); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stile.over { outline: 2px solid var(--gold-2); }
+  .stile.empty { border: 1.5px dashed #ffffffaa; background: #0b142c55; font-size: 24px; color: #fff; cursor: pointer; box-shadow: none; }
+
+  .side { position: absolute; right: 40px; top: 84px; width: 410px; bottom: 28px; display: flex; flex-direction: column; gap: 14px; }
+  .side .panel { position: relative; }
+  .coll { flex: 1; min-height: 0; }
+  .tot { display: grid; grid-template-columns: repeat(3, 1fr); padding: 12px 18px 4px; }
+  .tot b { display: block; font-size: 24px; font-weight: 850; letter-spacing: -.02em; }
+  .tot span { font-size: 11px; font-weight: 650; color: var(--ink-3); }
+  .rows { padding: 6px 18px 12px; }
+  .er { display: grid; grid-template-columns: 70px 1fr 60px; align-items: center; gap: 10px; padding: 5px 0; }
+  .en { display: flex; align-items: center; gap: 7px; font-weight: 800; } .en i { width: 9px; height: 9px; border-radius: 50%; }
+  .bars { display: flex; flex-direction: column; gap: 3px; }
+  .bar { height: 5px; border-radius: 3px; background: var(--card-2); overflow: hidden; } .bar i { display: block; height: 100%; border-radius: 3px; }
+  .bar.w i { opacity: .5; }
+  .num { text-align: right; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; } .num small { color: var(--ink-3); }
+  .leg { margin-top: 4px; font-size: 10.5px; color: var(--ink-3); font-weight: 600; text-align: right; }
+
+  .prof { flex: none; }
+  .fields { padding: 10px 18px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .fields label, .mains { display: grid; grid-template-columns: 74px 1fr; align-items: center; gap: 10px; }
+  .fields label > span:first-child, .mains > span:first-child { font-size: 11px; font-weight: 750; color: var(--ink-3); }
+  .fields input { font: inherit; font-weight: 700; color: var(--ink); padding: 6px 10px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--edge-2); outline: none; width: 100%; }
+  .fields input:focus { border-color: var(--gold); }
+  .idrow { display: flex; gap: 6px; }
+  .copy { padding: 0 12px; border-radius: 10px; font-weight: 750; font-size: 11px; background: var(--btn); color: var(--btn-ink); border: 1px solid var(--btn-edge); }
+  .copy:disabled { opacity: .4; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chips button { display: flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 750; color: var(--ink-3); border: 1px solid var(--edge-2); }
+  .chips button i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); opacity: .4; }
+  .chips button.on { color: var(--ink); border-color: var(--c); background: var(--card-2); } .chips button.on i { opacity: 1; }
+
+  /* picker */
+  .veil { position: absolute; inset: 0; z-index: 50; background: #0a14228c; backdrop-filter: blur(3px); display: grid; place-items: center; }
+  .picker { width: 640px; padding: 16px 18px; background: var(--overlay); box-shadow: 0 30px 70px #0007; }
+  .ph { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .ph b { font-size: 15px; font-weight: 850; } .ph span { color: var(--ink-3); font-weight: 700; }
+  .ph button { margin-left: auto; padding: 6px 14px; border-radius: 999px; font-weight: 750; background: var(--btn); color: var(--btn-ink); border: 1px solid var(--btn-edge); }
+  .pool { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+  .pi { text-align: center; border-radius: 12px; padding: 6px; border: 1.5px solid transparent; transition: background .2s; }
+  .pi:hover { background: var(--card-2); }
+  .pi.on { border-color: var(--gold); background: var(--card-2); }
+  .pf { position: relative; display: block; height: 120px; border-radius: 8px; overflow: hidden; background: var(--tile); }
+  .pf img { position: absolute; max-width: none; }
+  .pf.sq { height: 84px; } .pf.sq img { inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 20%; }
+  .pi b { display: block; margin-top: 5px; font-size: 11px; font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .note { margin-top: 12px; font-size: 11px; color: var(--ink-3); font-weight: 600; }
 </style>
