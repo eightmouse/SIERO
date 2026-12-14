@@ -132,3 +132,42 @@ def value_at(row: SkillRow, level: int) -> float | None:
         if l1 <= level <= l2:
             return v1 + (v2 - v1) * (level - l1) / (l2 - l1)
     return pts[-1][1] if level >= pts[-1][0] else None
+
+
+def parse_level_table(name: str, wikitext: str) -> list[SkillRow]:
+    """WpnSkill<Name> templates: a "Skill Level" header with stat labels, then one
+    row per level, for example
+
+        !Skill Level!!{{Label|DMG Cap}}
+        |-
+        !1
+        |3.0%
+    """
+    text = _REF.sub("", wikitext)
+    rows: list[SkillRow] = []
+    for table in re.findall(r"\{\|(.*?)\n\|\}", text, re.S):
+        head = re.search(r"Skill Level\s*!!(.*)", table)
+        if not head:
+            continue
+        labels = [l.strip() for l in _LABEL.findall(head.group(1))]
+        if not labels:
+            continue
+        levels, cols = [], [[] for _ in labels]
+        for chunk in table.split("\n|-")[1:]:
+            lv = re.search(r"^!\s*(\d+)\s*$", chunk.strip().split("\n")[0].strip())
+            if not lv:
+                continue
+            cells = [c for l in chunk.splitlines() if l.startswith("|") and not l.startswith(("|-", "|}")) for c in l[1:].split("||")]
+            levels.append(int(lv.group(1)))
+            for i in range(len(labels)):
+                cols[i].append(_number(cells[i])[0] if i < len(cells) else None)
+        if not levels:
+            continue
+        cap = re.search(r"maximum of (\d+(?:\.\d+)?)%", text)
+        for label, values in zip(labels, cols):
+            row = SkillRow(name, "level", [], "", [label], levels, values, "%")
+            if cap:
+                row.tier = f"cap {cap.group(1)}"
+            rows.append(row)
+    return rows
+

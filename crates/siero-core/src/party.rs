@@ -161,7 +161,7 @@ pub fn evaluate_party(members: &[&Member], grid: &Breakdown, enemy_def: f64) -> 
         b.unmodelled += m.unmodelled;
     }
     b.def_down = def_down.min(50.0);
-    let def = enemy_def * (1.0 - b.def_down / 100.0);
+    let def = enemy_def * (1.0 - b.def_down / 100.0) * (1.0 - grid.def_ignore / 100.0);
 
     let mut per_member = vec![0.0; n];
     for (i, m) in members.iter().enumerate() {
@@ -200,13 +200,14 @@ pub fn evaluate_party(members: &[&Member], grid: &Breakdown, enemy_def: f64) -> 
         let pct = |p: f64| 1.0 + p / 100.0;
         let atk = (grid.base_atk - members[0].atk + m.atk).max(1.0)
             * pct(grid.normal + normal) * pct(grid.omega) * pct(grid.odious) * pct(grid.ex) * pct(grid.elemental)
-            * pct(unique) * pct(assassin) * pct(crit);
+            * pct(unique) * pct(assassin) * pct(crit + grid.crit);
         let raw = atk / def.max(1.0);
-        let capped = normal_soft_cap(raw / pct(cap)) * pct(cap);
+        let cap = cap + grid.damage_cap;
+        let capped = normal_soft_cap(raw / pct(cap)) * pct(cap) * pct(grid.amplify) + grid.supplemental;
         let pta = ((m.base_ta + grid.triple_attack - 3.0 + ta) / 100.0).clamp(0.0, 1.0).max(guaranteed_ta);
         let pda = ((m.base_da + grid.double_attack - 6.5 + da) / 100.0).clamp(0.0, 1.0);
         let hits = 3.0 * pta + 2.0 * (1.0 - pta) * pda + (1.0 - pta) * (1.0 - pda);
-        let normal_dmg = capped * hits * pct(echo);
+        let normal_dmg = capped * hits * pct(echo + grid.echo);
         let ougi = capped * (m.ougi_multiplier / 100.0) / OUGI_EVERY;
         per_member[i] = normal_dmg + ougi;
     }

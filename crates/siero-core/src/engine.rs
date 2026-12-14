@@ -29,6 +29,12 @@ pub struct Bonus {
     /// Percent, or the formula coefficient for HP-based skills.
     pub value: f64,
     pub formula: Option<String>,
+    /// Extra requirement, e.g. "weapon_type:staff" (counts weapons of a type) or "mc_only".
+    #[serde(default)]
+    pub condition: Option<String>,
+    /// Upper limit for stacking effects (Voltage), in the same unit as `value`.
+    #[serde(default)]
+    pub cap: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -79,6 +85,21 @@ pub struct Breakdown {
     /// Expected normal-attack damage per turn: what the optimizer maximises.
     pub per_turn: f64,
     pub unread_skills: u32,
+    /// Bonus elemental damage on normal attacks (echo), %.
+    pub echo: f64,
+    /// Damage cap raised by, %.
+    pub damage_cap: f64,
+    /// Flat damage added to each hit after the cap.
+    pub supplemental: f64,
+    /// Final normal-attack damage amplified by, %.
+    pub amplify: f64,
+    /// Share of the boss's DEF ignored, %.
+    pub def_ignore: f64,
+    /// Critical hits: expected extra damage, %.
+    pub crit: f64,
+    /// Weapon skills boosted by weapons themselves (Exalto), % per group.
+    pub weapon_boost_normal: f64,
+    pub weapon_boost_omega: f64,
 }
 
 /// Skill level a weapon reaches at its highest uncap.
@@ -128,7 +149,11 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
         let mut s = game.prepare(
             "SELECT ws.weapon_id, COUNT(*), SUM(EXISTS(SELECT 1 FROM effects e WHERE e.source_kind='weapon_skill'
                AND e.source_id = ws.weapon_id || ':' || ws.slot || ':' || ws.unlock_level))
-             FROM weapon_skills ws WHERE lower(coalesce(ws.icon,'')) NOT LIKE '%blank%' GROUP BY ws.weapon_id",
+             FROM weapon_skills ws
+             WHERE lower(coalesce(ws.icon,'')) NOT LIKE '%blank%'
+                -- Ultima and Opus key slots: their effect depends on the key chosen, not modelled yet
+                OR lower(coalesce(ws.description,'')) LIKE '%gauph key%' OR lower(coalesce(ws.description,'')) LIKE '%pendulum%'
+             GROUP BY ws.weapon_id",
         )?;
         for r in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, u32>(2)?)))? {
             let (id, total, read) = r?;
@@ -156,21 +181,33 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
         // A skill that unlocks later replaces the one in the same slot: keep the latest per slot.
         let mut by_slot: HashMap<String, (i64, Vec<Bonus>)> = HashMap::new();
         for (src, stat, group, cond, json) in effects.get(&id).map(|v| v.as_slice()).unwrap_or(&[]) {
+            let mut extra: Option<String> = None;
             if let Some(c) = cond {
-                if c.starts_with("element:") && c != &format!("element:{el}") {
+                let mut ok = true;
+                for part in c.split(';') {
+                    if part.starts_with("element:") {
+                        ok &= part == format!("element:{el}");
+                    } else {
+                        extra = Some(part.to_string());
+                    }
+                }
+                if !ok {
                     continue;
                 }
             }
             let mut parts = src.split(':');
             let (_, slot, unlock) = (parts.next(), parts.next().unwrap_or("0").to_string(), parts.next().unwrap_or("0").parse::<i64>().unwrap_or(0));
             let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+            let cap = v.get("cap").and_then(|c| c.as_f64());
             let bonus = if let Some(f) = v.get("formula").and_then(|f| f.as_str()) {
-                Bonus { stat: stat.clone(), group: group.clone(), value: v["coefficient"].as_f64().unwrap_or(0.0), formula: Some(f.to_string()) }
+                Bonus { stat: stat.clone(), group: group.clone(), value: v["coefficient"].as_f64().unwrap_or(0.0), formula: Some(f.to_string()), condition: extra.clone(), cap }
+            } else if let Some(flat) = v.get("value").and_then(|x| x.as_f64()) {
+                Bonus { stat: stat.clone(), group: group.clone(), value: flat, formula: None, condition: extra.clone(), cap }
             } else {
                 let levels: Vec<f64> = v["levels"].as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).collect()).unwrap_or_default();
                 let values: Vec<Option<f64>> = v["values"].as_array().map(|a| a.iter().map(|x| x.as_f64()).collect()).unwrap_or_default();
                 match value_at(&levels, &values, sl as f64) {
-                    Some(val) => Bonus { stat: stat.clone(), group: group.clone(), value: val, formula: None },
+                    Some(val) => Bonus { stat: stat.clone(), group: group.clone(), value: val, formula: None, condition: extra.clone(), cap },
                     None => continue,
                 }
             };
@@ -223,16 +260,33 @@ pub fn normal_soft_cap(raw: f64) -> f64 {
 
 pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
     let mut b = Breakdown::default();
+    // Weapon skills are boosted by summon auras and by Exalto-type weapon skills.
+    for w in grid {
+        for x in w.bonuses.iter().filter(|x| x.stat == "aura_boost") {
+            match x.group.as_str() {
+                "normal" => b.weapon_boost_normal += x.value,
+                "omega" => b.weapon_boost_omega += x.value,
+                _ => {}
+            }
+        }
+    }
     let boost = |group: &str| -> f64 {
         ctx.auras.iter().filter(|a| a.stat == "aura_boost" && a.group == group).map(|a| a.value).sum::<f64>() / 100.0
     };
-    let (normal_boost, omega_boost) = (boost("normal"), boost("omega"));
+    // Exalto boosts stack across copies up to their caps (wiki: Optimus 90%, Omega 100%).
+    b.weapon_boost_normal = b.weapon_boost_normal.min(90.0);
+    b.weapon_boost_omega = b.weapon_boost_omega.min(100.0);
+    let (normal_boost, omega_boost) = (boost("normal") + b.weapon_boost_normal / 100.0, boost("omega") + b.weapon_boost_omega / 100.0);
     let mut normal = 0.0;
     let mut omega = 0.0;
     let mut odious = 0.0;
     let mut ex = 0.0;
     let mut da = 0.0;
     let mut ta = 0.0;
+    let mut crit_rate = 0.0;
+    let mut crit_amp = 0.0;
+    let mut amp = 0.0;
+    let mut per_type: HashMap<String, (f64, f64)> = HashMap::new(); // type -> (sum per weapon, cap)
     for w in grid {
         b.unread_skills += w.unread_skills;
         for bonus in &w.bonuses {
@@ -261,14 +315,32 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
                 }
                 ("double_attack_rate", _) => da += v,
                 ("triple_attack_rate", _) => ta += v,
+                ("critical_rate", _) => crit_rate += v,
+                ("crit_damage", _) => crit_amp += v,
+                ("echo", _) => b.echo += v,
+                ("damage_cap", _) => b.damage_cap += v,
+                ("supplemental", _) => b.supplemental += v,
+                ("normal_amp" | "damage_amp", _) => amp += v,
+                ("def_ignore", _) => b.def_ignore += v,
+                ("atk_per_type", _) => {
+                    if let Some(t) = bonus.condition.as_deref().and_then(|c| c.strip_prefix("weapon_type:")) {
+                        let e = per_type.entry(t.to_string()).or_insert((0.0, bonus.cap.unwrap_or(80.0)));
+                        e.0 = e.0.max(bonus.value); // the strongest Voltage of a type applies, per weapon of that type
+                    }
+                }
                 _ => {}
             }
         }
+    }
+    for (t, (per, cap)) in &per_type {
+        let count = grid.iter().filter(|w| &w.weapon_type == t).count() as f64;
+        ex += (per * count).min(*cap);
     }
     for a in &ctx.auras {
         match (a.stat.as_str(), a.group.as_str()) {
             ("atk", "normal") => normal += a.value,
             ("atk", "elemental") => b.elemental += a.value,
+            ("damage_cap", _) => b.damage_cap += a.value,
             _ => {}
         }
     }
@@ -281,16 +353,23 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
     b.omega = omega;
     b.odious = odious;
     b.ex = ex;
+    b.damage_cap = b.damage_cap.min(20.0 + 50.0); // weapon DMG cap tops out; summons/others add on top (rough)
+    b.def_ignore = b.def_ignore.min(50.0);
+    b.amplify = amp;
+    // Base critical hits deal +50%; Stratagem-type skills amplify that.
+    b.crit = crit_rate.min(100.0) / 100.0 * (50.0 + crit_amp);
     b.double_attack = (6.5 + da).min(75.0); // base rates from the wiki: DA 6.5%, TA 3%
     b.triple_attack = (3.0 + ta).min(75.0);
     b.base_atk = ctx.base_atk + ctx.summon_atk + grid.iter().map(|w| w.atk).sum::<f64>();
     let mult = |p: f64| 1.0 + p / 100.0;
-    let raw = b.base_atk * mult(normal) * mult(omega) * mult(odious) * mult(ex) * mult(b.elemental) / ctx.enemy_def.max(1.0);
+    let def = ctx.enemy_def.max(1.0) * (1.0 - b.def_ignore / 100.0);
+    let raw = b.base_atk * mult(normal) * mult(omega) * mult(odious) * mult(ex) * mult(b.elemental) * mult(b.crit) / def.max(1.0);
     b.raw_per_hit = raw;
-    b.capped_per_hit = normal_soft_cap(raw);
+    let cap = mult(b.damage_cap);
+    b.capped_per_hit = normal_soft_cap(raw / cap) * cap * mult(b.amplify) + b.supplemental;
     let (pta, pda) = (b.triple_attack / 100.0, b.double_attack / 100.0);
     b.expected_hits = 3.0 * pta + 2.0 * (1.0 - pta) * pda + (1.0 - pta) * (1.0 - pda);
-    b.per_turn = b.capped_per_hit * b.expected_hits;
+    b.per_turn = b.capped_per_hit * b.expected_hits * mult(b.echo);
     b
 }
 
@@ -371,7 +450,7 @@ pub fn summon_auras(game: &Connection, summon_id: &str, kind: &str) -> Result<Ve
     for r in rows {
         let (stat, group, json) = r?;
         let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
-        out.push(Bonus { stat, group, value: v["value"].as_f64().unwrap_or(0.0), formula: None });
+        out.push(Bonus { stat, group, value: v["value"].as_f64().unwrap_or(0.0), formula: None, condition: None, cap: None });
     }
     Ok(out)
 }
@@ -383,7 +462,7 @@ mod tests {
     fn weapon(id: &str, group: &str, stat: &str, value: f64) -> GridWeapon {
         GridWeapon {
             id: id.into(), name: id.into(), weapon_type: "sabre".into(), atk: 3000.0, skill_level: 20,
-            bonuses: vec![Bonus { stat: stat.into(), group: group.into(), value, formula: None }], unread_skills: 0,
+            bonuses: vec![Bonus { stat: stat.into(), group: group.into(), value, formula: None, condition: None, cap: None }], unread_skills: 0,
         }
     }
 
@@ -393,7 +472,7 @@ mod tests {
     }
 
     fn aura(group: &str, value: f64) -> Bonus {
-        Bonus { stat: "aura_boost".into(), group: group.into(), value, formula: None }
+        Bonus { stat: "aura_boost".into(), group: group.into(), value, formula: None, condition: None, cap: None }
     }
 
     #[test]
