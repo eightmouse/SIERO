@@ -113,7 +113,9 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
             ("schema_version", str(SCHEMA_VERSION)),
             ("pack_version", now.strftime("%Y.%m.%d")),
             ("built_at", now.isoformat(timespec="seconds")),
-            ("source", "gbf.wiki (CC BY-SA 3.0)"),
+            ("source", "Adapted from gbf.wiki (https://gbf.wiki), licensed CC BY-NC-SA 4.0"),
+            ("license", "CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/)"),
+            ("changes", "Wiki pages and tables parsed and restructured into SQLite; skill text turned into numeric effects"),
         ],
     )
     db.commit()

@@ -62,6 +62,6 @@ How SIERO is built, and how to run it from source: [docs/](docs/).
 ## License and credits
 
 - SIERO's code is released under the [MIT License](LICENSE).
-
-- Game data comes from [gbf.wiki](https://gbf.wiki), used under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). Thank you to its editors.
-- Granblue Fantasy, its characters and its art are the property of Cygames, Inc. SIERO is a fan-made project and is not affiliated with or endorsed by Cygames.
+- SIERO's game data (stats, skills, raids, community teams) is adapted from [gbf.wiki](https://gbf.wiki), whose text and data are licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). SIERO reworks the wiki's pages and tables into its own data pack, which is shared under the same licence. Details in [docs/data-license.md](docs/data-license.md). Thank you to the wiki's editors.
+- Granblue Fantasy, its characters, art and story are the property of Cygames, Inc. Images shown in SIERO come from the game by way of gbf.wiki and remain Cygames' property; they are not covered by the wiki's licence. SIERO is a fan-made project and is not affiliated with or endorsed by Cygames.
+- SIERO is free and non-commercial. Support on Ko-fi is optional and never unlocks anything.
