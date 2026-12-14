@@ -38,9 +38,9 @@
       <div class="st card dim"><div class="n">02</div><b>Pick a fight</b><p>Every raid, sorted by difficulty, from everyday Omegas to endgame.</p><small>After step 1</small></div>
       <div class="st card dim"><div class="n">03</div><b>Get your team</b><p>Class, characters, grid and summons, each with a short reason why.</p><small>After step 2</small></div>
     </div>
-    <div class="just">Just looking? <button onclick={() => useSample(true)}>Try a sample collection</button></div>
+    <div class="just">Just looking? <button onclick={() => useSample(true)}>Look around first</button></div>
   </div>
-  <div class="siero"><img src={art("siero_chibi.png")} alt="" /><div class="say">Hi! Start by showing me your collection, or <b>try the sample</b> to look around first.</div></div>
+  <div class="siero"><img src={art("siero_chibi.png")} alt="" /><div class="say">Hi! Start by showing me your collection, or <b>look around</b> first.</div></div>
 </section>
 
 <!-- returning -->
@@ -72,11 +72,10 @@
         <span class="eye">Data pack</span> preview mode, no pack loaded
       {/if}
     </div>
-    {#if ui.sample}<button class="leave" onclick={() => useSample(false)}>You're browsing the sample collection · <u>Leave sample</u></button>{/if}
   </div>
   <div class="h-right">
     <div class="panel goodp">
-      <div class="pnh"><b>Good fights for you</b><span>{ui.sample ? "sample collection" : "your collection"}</span></div>
+      <div class="pnh"><b>Good fights for you</b><span>your collection</span></div>
       <div class="goods">
         {#each good as r}
           {@const ready = readiness(r)}
@@ -90,7 +89,7 @@
       </div>
     </div>
     <div class="recent card">
-      <span class="eye">Recently · sample</span>
+      <span class="eye">Recently</span>
       {#each RECENT.slice(0, 3) as a}
         <div class="act"><span class="ic" style:background="var(--{a.el})">{a.ic}</span><div><b>{a.t}</b><span>{a.s}</span></div><small>{a.when}</small></div>
       {/each}
@@ -112,7 +111,7 @@
   .st.dim { opacity: .55; } .st.dim .n { color: var(--ink-3); }
   .st small { position: absolute; left: 22px; bottom: 26px; color: var(--ink-3); font-weight: 650; }
   .just { margin-top: 18px; color: var(--ink-3); font-weight: 600; }
-  .just button, .leave u { color: var(--ink); font-weight: 650; text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; }
+  .just button { color: var(--ink); font-weight: 650; text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; }
 
   .h-left { position: absolute; left: 40px; top: 34px; width: 600px; }
   .h-left h1 { font-size: 40px; font-weight: 850; letter-spacing: -.035em; line-height: 1.05; margin: 8px 0 10px; }
@@ -136,7 +135,6 @@
   .el b { display: flex; align-items: center; gap: 6px; font-weight: 800; } .el b i { width: 9px; height: 9px; border-radius: 50%; }
   .el span { display: block; color: var(--ink-2); margin-top: 3px; font-weight: 550; font-size: 11px; }
   .el .m { height: 4px; border-radius: 2px; background: var(--edge-2); margin-top: 8px; overflow: hidden; } .el .m i { display: block; height: 100%; border-radius: 2px; }
-  .leave { margin-top: 14px; color: var(--ink-3); font-weight: 600; }
   .h-right { position: absolute; right: 40px; top: 34px; width: 520px; bottom: 34px; display: flex; flex-direction: column; gap: 14px; }
   .pack { margin-top: 16px; color: var(--ink-2); font-weight: 600; }
   .pack b { color: var(--ink); }

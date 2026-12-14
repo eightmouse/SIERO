@@ -1,52 +1,219 @@
 <script lang="ts">
   import { art } from "../lib/art";
   import { ui, go } from "../lib/state.svelte";
-  import { BEATS, type El } from "../lib/sample";
+  import { BEATS, PARTY, GRID, SUMMON_GROUPS, weaponArt, summonArt, type El } from "../lib/sample";
   import { raidById, raids, raidThumb } from "../lib/raids.svelte";
+  import { blade, portrait } from "../lib/fit";
+
+  /*
+   * The build screen. The real build time is unknown (it depends on the
+   * collection and the fight), so nothing here runs on a fixed clock: the
+   * builder reports which stage it is in and which slot it just settled, and
+   * the screen follows. Until the engine is wired in, `fakeRun` plays the
+   * same stages with made-up timings.
+   */
 
   const boss = $derived(raidById(ui.pick) ?? raids.list[0]);
   const el = $derived(((boss?.element ?? "any") === "any" ? "none" : boss!.element) as El);
   const name = $derived((boss?.name ?? "this fight").replace(/ \((Impossible|Hard)\)$/, ""));
-  const lines = $derived([
-    "Read your characters, weapons and summons",
-    el === "none" ? "No single element, so your strongest element leads" : `${el[0].toUpperCase() + el.slice(1)} boss, so ${BEATS[el]} hits hardest`,
-    "Compared the grids you can build",
-    "Picked a class and four characters",
-  ]);
-  let shown = $state(0);
+  const lead = $derived(el === "none" ? "your strongest" : BEATS[el]);
 
-  // Each time this screen opens, tick the steps off and then show the team.
+  const STAGES = $derived([
+    { t: "Reading your collection", unit: "pieces checked", max: 1186 },
+    { t: `Scoring ${lead} weapons`, unit: "grids compared", max: 24310 },
+    { t: "Choosing summons", unit: "auras weighed", max: 212 },
+    { t: "Picking a class and characters", unit: "parties tried", max: 3920 },
+    { t: "Checking the whole team together", unit: "swaps tested", max: 486 },
+  ]);
+
+  const WEAPONS = GRID.slice(0, 9);
+  const MAIN_ID = "1040906400";
+  const SUMMONS = SUMMON_GROUPS.flatMap((g) => g.items);
+  // Candidates the slots flick through while a stage is still searching.
+  const WPN_POOL = [...new Set([MAIN_ID, ...GRID.map((w) => w.id)])];
+  const CHAR_POOL = ["t_kengo.png", "t_zeta.png", "t_shiva.png", "t_michael.png", "t_percival.png", "t_yuel.png", "t_metera.png", "t_wilnas.png"];
+  const SUM_POOL = SUMMONS.map((s) => s.id);
+
+  let stage = $state(0); // index of the stage in progress; STAGES.length when done
+  let count = $state(0); // live counter for the current stage
+  let wpnLocked = $state(0); // main weapon + grid tiles settled (0..10)
+  let sumLocked = $state(0); // summons settled (0..8)
+  let charLocked = $state(0); // party members settled (0..6)
+  let score = $state(0); // whole-team check, 0..1
+  let tick = $state(0); // drives the candidate flicker
+
+  function reset() {
+    stage = 0; count = 0; wpnLocked = 0; sumLocked = 0; charLocked = 0; score = 0;
+  }
+
+  /** Stand-in for the engine: same stages, made-up timings. */
+  function fakeRun(): () => void {
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    let t = 350;
+    const at = (ms: number, f: () => void) => { t += ms; timers.push(setTimeout(f, t)); };
+    const next = () => { stage += 1; count = 0; };
+    at(850, next);
+    for (let i = 0; i < 10; i++) at(i === 0 ? 420 : 190, () => (wpnLocked = i + 1));
+    at(260, next);
+    for (let i = 0; i < SUMMONS.length; i++) at(i === 0 ? 300 : 110, () => (sumLocked = i + 1));
+    at(220, next);
+    for (let i = 0; i < 6; i++) at(i === 0 ? 380 : 210, () => (charLocked = i + 1));
+    at(220, next);
+    at(1050, next);
+    at(800, () => { ui.teamTab = 0; go("team"); });
+    return () => timers.forEach(clearTimeout);
+  }
+
   $effect(() => {
     if (ui.screen !== "think") return;
-    shown = 0;
-    const timers = [0, 1, 2, 3].map((i) => setTimeout(() => (shown = i + 1), 450 + i * 420));
-    timers.push(setTimeout(() => { ui.teamTab = 0; go("team"); }, 450 + 4 * 420 + 500));
-    return () => timers.forEach(clearTimeout);
+    reset();
+    const stop = fakeRun();
+    const flick = setInterval(() => {
+      tick += 1;
+      const s = STAGES[stage];
+      if (s) count = Math.min(s.max, Math.round(count + s.max / 16 + Math.random() * (s.max / 30)));
+      if (stage === 4) score = Math.min(1, score + 0.05);
+      if (stage >= 5) score = 1;
+    }, 70);
+    return () => { stop(); clearInterval(flick); };
   });
+
+  const fmt = (n: number) => n.toLocaleString("en-US");
+  const pick = <T,>(pool: T[], i: number) => pool[(tick + i * 3) % pool.length];
+  // Slot state: settled, searching (its stage is running) or waiting.
+  const slot = (locked: number, i: number, stageIdx: number) => (i < locked ? "lock" : stage === stageIdx ? "seek" : "wait");
 </script>
 
 <section class="screen think" class:on={ui.screen === "think"}>
-  <div class="tk">
-    <div class="orb">
+  <div class="left">
+    <div class="boss" class:still={stage >= STAGES.length}>
       {#if boss?.image}<img src={art(raidThumb(boss))} alt="" />{/if}
-      <svg viewBox="0 0 150 150"><circle cx="75" cy="75" r="72" fill="none" stroke="var(--gold)" stroke-width="3" stroke-dasharray="80 400" stroke-linecap="round" /></svg>
     </div>
-    <h2>Building your team for {name}</h2>
-    <div class="lines">
-      {#each lines as line, i}<div class:on={i < shown}><i>✓</i>{line}</div>{/each}
+    <span class="eye">Building your team for</span>
+    <h2>{name}</h2>
+    <ol class="stages">
+      {#each STAGES as s, i}
+        <li class:done={i < stage} class:now={i === stage}>
+          <i>{#if i < stage}✓{:else}{i + 1}{/if}</i>
+          <div><b>{s.t}</b>{#if i === stage}<small>{fmt(count)} {s.unit}</small>{:else if i < stage}<small>{fmt(s.max)} {s.unit}</small>{/if}</div>
+        </li>
+      {/each}
+    </ol>
+    <p class="note">Takes as long as your collection needs: the more you own, the more there is to compare.</p>
+  </div>
+
+  <div class="loadout panel">
+    <div class="pnh"><b>Your team</b><span>{stage >= STAGES.length ? "ready" : "taking shape"}</span></div>
+    <div class="body">
+      <div class="label">Party</div>
+      <div class="party">
+        {#each PARTY as m, i}
+          {@const st = slot(charLocked, i, 3)}
+          <div class="pc {st}" class:bench={m.sub}>
+            <div class="fr">
+              {#if st === "lock"}<span class="un"><img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: m.sub ? 1.05 : 1 }} /></span>{:else if st === "seek"}<span class="un"><img class="ghost gface" src={art(pick(CHAR_POOL, i))} alt="" /></span>{/if}
+            </div>
+            <span>{st === "lock" ? m.name : m.code.replace(" · LEAD", "")}</span>
+          </div>
+        {/each}
+      </div>
+
+      <div class="label">Weapon grid</div>
+      <div class="grid">
+        <div class="w main {slot(wpnLocked, 0, 1)}">
+          {#if wpnLocked > 0}<img class="bl" src={art(weaponArt(MAIN_ID))} alt="" use:blade={{ angle: 64, inset: 4 }} />{:else if stage === 1}<img class="ghost" src={art(weaponArt(pick(WPN_POOL, 0)))} alt="" />{/if}
+        </div>
+        <div class="nine">
+          {#each WEAPONS as w, i}
+            {@const st = slot(wpnLocked, i + 1, 1)}
+            <div class="w {st}">
+              {#if st === "lock"}<img class="bl" src={art(weaponArt(w.id))} alt="" use:blade={{ blob: w.blob, inset: 4 }} />{:else if st === "seek"}<img class="ghost" src={art(weaponArt(pick(WPN_POOL, i + 1)))} alt="" />{/if}
+            </div>
+          {/each}
+        </div>
+      </div>
+
+      <div class="label">Summons</div>
+      <div class="sums">
+        {#each SUMMONS as s, i}
+          {@const st = slot(sumLocked, i, 2)}
+          <div class="s {st}">
+            {#if st === "lock"}<img src={art(summonArt(s.id))} alt="" />{:else if st === "seek"}<img class="ghost" src={art(summonArt(pick(SUM_POOL, i)))} alt="" />{/if}
+          </div>
+        {/each}
+      </div>
+
+      <div class="check" class:on={stage >= 4}>
+        <span>Whole-team check</span>
+        <div class="m"><i style:width="{score * 100}%"></i></div>
+        <b>{stage >= STAGES.length ? "Best you can make" : stage === 4 ? "Testing swaps…" : "Waiting"}</b>
+      </div>
     </div>
   </div>
 </section>
 
 <style>
-  .think { display: grid; place-items: center; }
-  .tk { text-align: center; width: 520px; }
-  .orb { position: relative; width: 150px; height: 150px; margin: 0 auto 22px; }
-  .orb img { position: absolute; inset: 10px; width: 130px; height: 130px; border-radius: 50%; object-fit: cover; object-position: 30% 30%; }
-  .orb svg { position: absolute; inset: 0; animation: spin 1.6s linear infinite; }
-  .tk h2 { font-size: 24px; font-weight: 850; letter-spacing: -.02em; }
-  .lines { margin-top: 16px; text-align: left; display: inline-block; }
-  .lines div { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-weight: 600; color: var(--ink-2); opacity: 0; transform: translateY(6px); transition: .35s; }
-  .lines div.on { opacity: 1; transform: none; }
-  .lines i { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 10px; font-weight: 900; color: #fff; background: var(--good); }
+  .think { display: grid; grid-template-columns: 360px 1fr; gap: 36px; padding: 78px 56px 36px; }
+
+  /* left: the fight and the stages */
+  .left { display: flex; flex-direction: column; min-height: 0; }
+  /* the raid banner, with a light running along its edge while the build runs */
+  .boss { position: relative; width: 216px; height: 150px; margin-bottom: 18px; padding: 3px; border-radius: 16px; overflow: hidden; box-shadow: 0 12px 26px var(--shadow); }
+  .boss::before { content: ""; position: absolute; inset: -50%; background: conic-gradient(from 0deg, transparent 0 70%, var(--gold) 85%, transparent 100%); animation: spin 1.6s linear infinite; }
+  .boss.still::before { animation: none; background: var(--good); }
+  .boss img { position: relative; display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 13px; background: var(--card); }
+  .left h2 { font-size: 30px; font-weight: 850; letter-spacing: -.03em; margin: 2px 0 16px; }
+  .stages { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; }
+  .stages li { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 12px; color: var(--ink-3); transition: background .3s, color .3s, box-shadow .3s; }
+  .stages li i { width: 24px; height: 24px; flex: none; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 11px; font-weight: 850; border: 1.5px solid var(--edge); }
+  .stages li b { display: block; font-weight: 750; }
+  .stages li small { display: block; font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--ink-3); }
+  .stages li.now { background: var(--card); color: var(--ink); box-shadow: 0 6px 16px var(--shadow), inset 3px 0 0 var(--gold); }
+  .stages li.now i { border: 2px solid var(--gold); border-top-color: transparent; animation: spin .9s linear infinite; color: transparent; }
+  .stages li.done { color: var(--ink-2); }
+  .stages li.done i { background: var(--good); border-color: var(--good); color: #fff; }
+  .note { margin-top: auto; font-size: 11px; color: var(--ink-3); font-weight: 600; line-height: 1.4; }
+
+  /* right: the team filling in */
+  .loadout { position: relative; display: flex; flex-direction: column; }
+  .body { padding: 2px 22px 18px; }
+  .label { font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); margin: 12px 0 8px; }
+  .lock { animation: settle .45s var(--ease); }
+  @keyframes settle { 0% { transform: scale(1.08); filter: brightness(1.5); } 100% { transform: none; filter: none; } }
+  .ghost { opacity: .35; filter: grayscale(.6); }
+  .wait { opacity: .5; }
+
+  .party { display: flex; align-items: flex-end; gap: 12px; padding-left: 8px; }
+  .pc { width: 94px; text-align: center; }
+  .pc.bench { width: 78px; }
+  .fr { position: relative; height: 118px; overflow: hidden; transform: skewX(-8deg); border-radius: 6px; background: var(--tile); border: 1.5px solid var(--edge); }
+  .pc.bench .fr { height: 98px; }
+  .pc.lock .fr { border-color: var(--gold); box-shadow: inset 0 0 0 1px #fff8, 0 6px 14px var(--shadow); }
+  .un { position: absolute; inset: 0 -10px; transform: skewX(8deg); }
+  .face { position: absolute; max-width: none; }
+  .gface { position: absolute; left: 0; top: 0; width: 100%; }
+  .pc.seek .fr::after, .w.seek::after, .s.seek::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, #fff7 50%, transparent 70%); background-size: 250% 100%; animation: sweep 1.1s linear infinite; }
+  @keyframes sweep { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+  .pc span { display: block; margin-top: 6px; font-size: 11px; font-weight: 750; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pc.lock span { color: var(--ink); }
+
+  .grid { display: flex; gap: 10px; }
+  .w { position: relative; overflow: hidden; border-radius: 8px; background: var(--tile); border: 1.5px solid var(--edge); }
+  .w img.ghost { position: absolute; inset: 10%; width: 80%; height: 80%; object-fit: contain; }
+  .w img.bl { position: absolute; left: 50%; top: 50%; max-width: none; }
+  .w.lock { border-color: color-mix(in srgb, var(--gold) 70%, var(--edge)); }
+  .main { width: 92px; height: 186px; flex: none; }
+  .nine { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .nine .w { height: 56px; }
+
+  .sums { display: grid; grid-template-columns: repeat(8, 1fr); gap: 7px; }
+  .s { position: relative; height: 46px; overflow: hidden; border-radius: 8px; background: var(--tile); border: 1.5px solid var(--edge); }
+  .s img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .s.lock { border-color: color-mix(in srgb, var(--gold) 70%, var(--edge)); }
+
+  .check { margin-top: 16px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; font-size: 11px; font-weight: 750; color: var(--ink-3); opacity: .5; transition: opacity .3s; }
+  .check.on { opacity: 1; color: var(--ink-2); }
+  .check .m { height: 6px; border-radius: 99px; background: var(--card-2); overflow: hidden; }
+  .check .m i { display: block; height: 100%; background: linear-gradient(90deg, var(--gold), var(--good)); transition: width .1s linear; }
+  .check b { color: var(--ink); }
 </style>

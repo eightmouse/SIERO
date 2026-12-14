@@ -56,3 +56,27 @@ export async function getRaids(): Promise<Raid[]> {
     return [];
   }
 }
+
+export const REPO = "https://github.com/eightmouse/SIERO";
+export const KOFI = "https://ko-fi.com/eightmouse";
+
+/** Opens one of SIERO's own pages in the default browser. */
+export async function openLink(url: string): Promise<void> {
+  if (inApp) await invoke("open_link", { url });
+  else window.open(url, "_blank", "noopener");
+}
+
+/**
+ * A pre-filled GitHub bug report. Only technical details are filled in
+ * (app and data pack version, system, screen); never anything personal.
+ */
+export function bugReportUrl(info: { app: string; pack: string | null; screen: string }): string {
+  const system = typeof navigator !== "undefined" ? (navigator.userAgent.match(/\(([^)]+)\)/)?.[1] ?? "") : "";
+  const q = new URLSearchParams({
+    template: "bug_report.yml",
+    version: `SIERO ${info.app} · data pack ${info.pack ?? "none"}`,
+    system,
+    screen: info.screen,
+  });
+  return `${REPO}/issues/new?${q}`;
+}

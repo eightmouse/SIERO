@@ -15,7 +15,6 @@
   <div class="t-head">
     <span class="tmini"><img src={art(bossThumb(boss.key))} alt="" /></span>
     <div class="who"><b>{boss.name}</b><span>Lv {boss.lv} · Wind <button onclick={() => go("fights")}>Change fight</button></span></div>
-    <span class="sample">Sample team</span>
     <nav class="seg">
       <span class="pill" style:transform="translateX({112 * ui.teamTab}px)"></span>
       {#each TABS as label, i}<button class:on={ui.teamTab === i} onclick={() => (ui.teamTab = i)}>{label}</button>{/each}
@@ -33,7 +32,6 @@
   .who b { display: block; font-weight: 850; font-size: 15px; letter-spacing: -.01em; }
   .who span { color: var(--ink-2); font-weight: 600; }
   .who button { margin-left: 6px; color: var(--ink); font-weight: 650; text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; }
-  .sample { margin-left: 8px; padding: 3px 9px; border-radius: 999px; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--warn); border: 1px solid var(--warn); }
   .seg { margin-left: auto; position: relative; display: flex; padding: 3px; border-radius: 999px; background: var(--card-2); border: 1px solid var(--edge-2); }
   .seg button { position: relative; z-index: 1; width: 112px; padding: 7px 0; border-radius: 999px; font-weight: 700; color: var(--ink-2); transition: color .3s; }
   .seg button.on { color: var(--btn-ink); text-shadow: 0 1px 0 #1f62ad; }

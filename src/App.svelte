@@ -36,7 +36,7 @@
 
 <div class="winbg"></div>
 <div class="stage" class:boot={booting} style:transform="translate(-50%, -50%) scale({ui.scale})">
-  <TitleBar />
+  <TitleBar {status} />
   <Home {fresh} {status} />
   <Fights />
   <Thinking />

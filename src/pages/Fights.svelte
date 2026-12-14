@@ -55,7 +55,7 @@
         </div>
       {/each}
     </div>
-    <div class="legend"><span><span class="rd g"></span>You can clear this well</span><span><span class="rd a"></span>Workable, a few gaps</span><span><span class="rd x"></span>Not yet</span><em>Sample collection</em></div>
+    <div class="legend"><span><span class="rd g"></span>You can clear this well</span><span><span class="rd a"></span>Workable, a few gaps</span><span><span class="rd x"></span>Not yet</span></div>
   </div>
 
   {#if boss}
@@ -108,7 +108,6 @@
   .bs.off { opacity: .22; transform: scale(.96); }
   .legend { display: flex; gap: 16px; padding: 10px 20px 12px 124px; border-top: 1px solid var(--edge-2); color: var(--ink-2); font-weight: 600; }
   .legend span { display: flex; align-items: center; gap: 6px; }
-  .legend em { margin-left: auto; font-style: normal; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--warn); }
   .dossier { right: 40px; top: 92px; width: 296px; bottom: 24px; border-radius: 24px; overflow: hidden; display: flex; flex-direction: column; }
   .dart { position: relative; height: 170px; flex: none; overflow: hidden; }
   .dart img { position: absolute; animation: fade .35s ease; }

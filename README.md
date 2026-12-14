@@ -15,7 +15,7 @@ Tell it what you own and which fight you are preparing for. SIERO works out a te
 
 > **In development.** SIERO has no public release yet; the first one will be version 1.0. Until then, this page shows progress, with previews added as each feature lands.
 
-![SIERO 0.2: from home to a full team](docs/media/siero-flow.gif)
+![SIERO: pick a fight and watch your team come together](docs/media/siero-flow.webp)
 
 <sub>Version 0.2, shown with a sample team. The colourful background stands in for your own desktop, which shows through the glass.</sub>
 

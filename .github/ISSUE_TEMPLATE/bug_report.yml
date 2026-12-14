@@ -1,0 +1,48 @@
+name: Bug report
+description: Something in SIERO doesn't work or looks wrong.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for helping fix SIERO! Fill in what you remember; every detail helps.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What went wrong, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How did it happen?
+      description: What were you doing right before? Steps to make it happen again, if you know them.
+      placeholder: |
+        1. Picked Tiamat Omega
+        2. Pressed Build my team
+        3. ...
+  - type: input
+    id: error
+    attributes:
+      label: Error message or code
+      description: If SIERO showed an error, copy it here.
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: Drag images here if you have any.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Filled in by SIERO when you use its Report a bug button.
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Filled in by SIERO (Windows version).
+  - type: input
+    id: screen
+    attributes:
+      label: Screen
+      description: Filled in by SIERO (which screen you were on).

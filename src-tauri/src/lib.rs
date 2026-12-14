@@ -24,6 +24,42 @@ fn raids(state: State<'_, AppState>) -> Result<Vec<Raid>, String> {
     db.raids().map_err(|e| e.to_string())
 }
 
+/// Pages SIERO may open in the user's browser. Anything else is refused.
+const LINK_PREFIXES: &[&str] = &[
+    "https://github.com/eightmouse/SIERO",
+    "https://ko-fi.com/eightmouse",
+    "https://gbf.wiki/",
+];
+
+/// Opens one of SIERO's own pages (repo, bug report, Ko-fi, credits) in the default browser.
+#[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    let allowed = LINK_PREFIXES.iter().any(|p| url.starts_with(p))
+        && !url.chars().any(|c| c.is_control() || c == '"' || c == ' ');
+    if !allowed {
+        return Err("link not allowed".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let (verb, target) = (wide("open"), wide(&url));
+        let r = unsafe {
+            ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), target.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL)
+        };
+        if (r as isize) <= 32 {
+            return Err("could not open the browser".into());
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        std::process::Command::new(opener).arg(&url).spawn().map(|_| ()).map_err(|e| e.to_string())
+    }
+}
+
 #[tauri::command]
 fn window_material(state: State<'_, AppState>) -> &'static str {
     state.material
@@ -134,6 +170,25 @@ fn art_dirs(data_dir: Option<PathBuf>) -> Vec<PathBuf> {
     dirs
 }
 
+/// Decodes %XX escapes in a URL path segment.
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn mime_for(name: &str) -> &'static str {
     match name.rsplit('.').next().unwrap_or("") {
         "png" => "image/png",
@@ -150,11 +205,12 @@ fn serve_art<R: tauri::Runtime>(
     ctx: UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
 ) -> Response<Cow<'static, [u8]>> {
-    let name = request.uri().path().trim_start_matches('/').to_string();
+    let name = percent_decode(request.uri().path().trim_start_matches('/'));
+    // Plain file names only (some wiki names carry an apostrophe or a comma), never a path.
     let safe = !name.is_empty()
         && name
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '\'' | '!' | ',' | '(' | ')'))
         && !name.contains("..");
     if safe {
         let data_dir = ctx.app_handle().path().app_data_dir().ok();
@@ -210,7 +266,7 @@ pub fn run() {
             window.show()?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status, raids, window_material])
+        .invoke_handler(tauri::generate_handler![status, raids, window_material, open_link])
         .run(tauri::generate_context!())
         .expect("error while running SIERO");
 }
