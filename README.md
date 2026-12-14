@@ -1,0 +1,62 @@
+# SIERO
+
+![Status](https://img.shields.io/badge/status-in%20development-8ab4ff)
+![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
+![Game](https://img.shields.io/badge/game-Granblue%20Fantasy-3fa9ff)
+![Built with](https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri-orange?logo=tauri&logoColor=white)
+![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
+[![Support me on Ko-fi](https://img.shields.io/badge/Support%20Me-Ko--fi-F16061?logo=ko-fi&logoColor=white)](https://ko-fi.com/eightmouse)
+
+**The strongest team you can build, not the strongest team in the game.**
+
+SIERO is a free desktop app for Granblue Fantasy that helps you figure out what to bring to a fight. It is the answer to the questions everyone ends up asking: *"I don't have that character, what works instead?"*, *"Is this weapon worth using here?"*, *"Why isn't my team clearing?"*
+
+Tell it what you own and which fight you are preparing for. SIERO works out a team that fits your collection (class and skills, party, weapon grid and summons) and shows its reasoning, so you can understand it, change it and make it yours.
+
+> **In development.** SIERO has no public release yet; the first one will be version 1.0. Until then, this page shows progress, with previews added as each feature lands.
+
+## What it does
+
+- **Starts from the fight.** New Guild War, a raid you have never cleared, an event boss: choose the fight and SIERO suggests a full team for it, from class and sub-skills to characters, weapons and summons.
+- **Works with what you have.** Add your characters, weapons and summons once, from screenshots or by hand. Missing a key piece? SIERO finds the closest option you do own and tells you what changes.
+- **Explains every choice.** The result starts as a clean overview of the team. Tap any piece to see why it is there: what that character brings, what that weapon adds, which cap a grid reaches. Swap something out and SIERO tells you what you gain or lose.
+- **Thinks in game mechanics, not tier lists.** Teams come from damage formulas, skill effects, caps and the fight's own threats, not from copying popular builds. When something is not modelled yet, SIERO says so rather than guessing.
+- **Shares teams.** Send a team to a friend as a code or link. Anything they are missing shows greyed out, with the closest replacement from their own collection.
+- **Helps during the fight** *(later)*. Reminders for key moments ("at 50%, use this skill"), raid callouts ready to copy, and a small always-on-top companion window.
+
+## Who it is for
+
+- Players who want a team that works, and want to understand why it works.
+- Returning players who want to know what to bring to an event.
+- Veterans who want to test ideas with their own collection, or see which upgrade would help most.
+
+## Safe to use
+
+SIERO never connects to the game, reads game traffic or automates anything. It only knows what you tell it, and everything stays on your computer.
+
+## Progress
+
+| Version | What it adds | Status |
+|---|---|---|
+| 0.1 | Foundation: the app window, game data, storage | Done |
+| 0.2 | Your collection: guided tour, screenshot import, browsing | Next |
+| 0.3 | Custom teams and sharing by code or link | Planned |
+| 0.4 | Weapon grid optimizer | Planned |
+| 0.5 | Team suggestions for any fight, with reasons | Planned |
+| 0.6 | Fight companion | Planned |
+| 1.0 | Polish and first public release | Planned |
+
+## Support
+
+SIERO is free and always will be. If it helps you, you can support development on [Ko-fi](https://ko-fi.com/eightmouse).
+
+## For developers
+
+How SIERO is built, and how to run it from source: [docs/](docs/).
+
+## License and credits
+
+- SIERO's code is released under the [MIT License](LICENSE).
+
+- Game data comes from [gbf.wiki](https://gbf.wiki), used under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). Thank you to its editors.
+- Granblue Fantasy, its characters and its art are the property of Cygames, Inc. SIERO is a fan-made project and is not affiliated with or endorsed by Cygames.

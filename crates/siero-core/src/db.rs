@@ -1,0 +1,207 @@
+//! Storage: one SQLite file for the game data pack, one for the player's data.
+//!
+//! The pack is replaced wholesale when a newer one is downloaded. The user
+//! database is never replaced; it is migrated in place.
+
+use std::path::Path;
+
+use rusqlite::{Connection, OptionalExtension};
+use serde::Serialize;
+
+use crate::error::{Error, Result};
+
+/// Version of `schema/game.sql`. Packs built for another version are refused.
+pub const GAME_SCHEMA_VERSION: u32 = 1;
+
+const GAME_SCHEMA: &str = include_str!("../schema/game.sql");
+
+/// User migrations, applied in order. Index + 1 = the `user_version` it brings the file to.
+const USER_MIGRATIONS: &[&str] = &[include_str!("../schema/user_v1.sql")];
+
+pub const GAME_FILE: &str = "game.sqlite";
+pub const USER_FILE: &str = "user.sqlite";
+
+pub struct Database {
+    game: Connection,
+    user: Connection,
+}
+
+/// What the interface shows about the data on hand.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Status {
+    pub pack_version: Option<String>,
+    pub pack_built_at: Option<String>,
+    pub weapons: u32,
+    pub summons: u32,
+    pub characters: u32,
+    pub owned_weapons: u32,
+    pub owned_summons: u32,
+    pub owned_characters: u32,
+}
+
+impl Database {
+    /// Opens (or creates) both databases inside `dir`.
+    pub fn open(dir: &Path) -> Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        let game = Connection::open(dir.join(GAME_FILE))?;
+        let user = Connection::open(dir.join(USER_FILE))?;
+        Self::init(game, user)
+    }
+
+    /// Both databases in memory; for tests and previews.
+    pub fn open_in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?, Connection::open_in_memory()?)
+    }
+
+    fn init(game: Connection, user: Connection) -> Result<Self> {
+        user.pragma_update(None, "journal_mode", "WAL")?;
+        user.pragma_update(None, "foreign_keys", "ON")?;
+        prepare_game(&game)?;
+        migrate_user(&user)?;
+        Ok(Self { game, user })
+    }
+
+    pub fn game(&self) -> &Connection {
+        &self.game
+    }
+
+    pub fn user(&self) -> &Connection {
+        &self.user
+    }
+
+    pub fn status(&self) -> Result<Status> {
+        Ok(Status {
+            pack_version: meta(&self.game, "pack_version")?,
+            pack_built_at: meta(&self.game, "built_at")?,
+            weapons: count(&self.game, "weapons")?,
+            summons: count(&self.game, "summons")?,
+            characters: count(&self.game, "characters")?,
+            owned_weapons: count(&self.user, "owned_weapons")?,
+            owned_summons: count(&self.user, "owned_summons")?,
+            owned_characters: count(&self.user, "owned_characters")?,
+        })
+    }
+}
+
+/// An empty file becomes an empty pack; an existing pack must match our schema.
+fn prepare_game(conn: &Connection) -> Result<()> {
+    let has_meta: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')",
+        [],
+        |r| r.get(0),
+    )?;
+
+    if !has_meta {
+        conn.execute_batch(GAME_SCHEMA)?;
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)",
+            [GAME_SCHEMA_VERSION.to_string()],
+        )?;
+        return Ok(());
+    }
+
+    let found: u32 = meta(conn, "schema_version")?
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    if found != GAME_SCHEMA_VERSION {
+        return Err(Error::PackSchemaMismatch {
+            found,
+            expected: GAME_SCHEMA_VERSION,
+        });
+    }
+    Ok(())
+}
+
+fn migrate_user(conn: &Connection) -> Result<()> {
+    let current: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    for (i, sql) in USER_MIGRATIONS.iter().enumerate().skip(current as usize) {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", (i + 1) as u32)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+fn meta(conn: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+        .optional()?)
+}
+
+/// `table` is always one of our own constants, never user input.
+fn count(conn: &Connection, table: &str) -> Result<u32> {
+    Ok(conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_databases_are_empty_and_current() {
+        let db = Database::open_in_memory().unwrap();
+        let s = db.status().unwrap();
+        assert_eq!(s.weapons, 0);
+        assert_eq!(s.owned_weapons, 0);
+        assert_eq!(s.pack_version, None);
+
+        let v: u32 = db
+            .user()
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, USER_MIGRATIONS.len() as u32);
+    }
+
+    #[test]
+    fn status_counts_rows() {
+        let db = Database::open_in_memory().unwrap();
+        db.game()
+            .execute_batch(
+                "INSERT INTO meta VALUES ('pack_version', '2026.12.13');
+                 INSERT INTO weapons (id, name, rarity, element, weapon_type)
+                 VALUES ('1040000000', 'Dainsleif', 'SSR', 'fire', 'sabre');",
+            )
+            .unwrap();
+        db.user()
+            .execute(
+                "INSERT INTO owned_weapons (weapon_id, uncap) VALUES ('1040000000', 4)",
+                [],
+            )
+            .unwrap();
+
+        let s = db.status().unwrap();
+        assert_eq!(s.pack_version.as_deref(), Some("2026.12.13"));
+        assert_eq!(s.weapons, 1);
+        assert_eq!(s.owned_weapons, 1);
+    }
+
+    #[test]
+    fn reopening_keeps_data_and_skips_applied_migrations() {
+        let dir = std::env::temp_dir().join(format!("siero-test-{}", std::process::id()));
+        {
+            let db = Database::open(&dir).unwrap();
+            db.user()
+                .execute("INSERT INTO owned_summons (summon_id) VALUES ('2040000000')", [])
+                .unwrap();
+        }
+        let db = Database::open(&dir).unwrap();
+        assert_eq!(db.status().unwrap().owned_summons, 1);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refuses_pack_from_another_schema() {
+        let game = Connection::open_in_memory().unwrap();
+        game.execute_batch(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO meta VALUES ('schema_version', '999');",
+        )
+        .unwrap();
+        let err = Database::init(game, Connection::open_in_memory().unwrap())
+            .err()
+            .unwrap();
+        assert!(matches!(err, Error::PackSchemaMismatch { found: 999, .. }));
+    }
+}

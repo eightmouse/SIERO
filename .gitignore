@@ -1,0 +1,30 @@
+# Dependencies and builds
+node_modules/
+dist/
+target/
+
+# Generated data (built by the pipeline, published as releases)
+pipeline/out/
+pipeline/.cache/
+*.sqlite
+*.sqlite-journal
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Editors and OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local settings and secrets
+.env
+.env.*
+.claude/
+
+# Tauri generated
+src-tauri/gen/

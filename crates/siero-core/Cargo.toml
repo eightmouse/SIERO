@@ -1,0 +1,13 @@
+[package]
+name = "siero-core"
+description = "SIERO engine: game data model, storage, damage calculation and optimization"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+rusqlite.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
