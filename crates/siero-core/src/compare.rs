@@ -12,10 +12,11 @@ use std::collections::HashMap;
 use rusqlite::Connection;
 use serde::Serialize;
 
-use crate::engine::{evaluate, load_weapons_for, optimize, summon_auras, Breakdown, Context, GridWeapon};
+use crate::engine::{apply_wiki_keys, evaluate, load_weapons_for, summon_auras, Breakdown, Context, GridWeapon};
+use crate::team::build_team;
 use crate::error::Result;
 use crate::model::Element;
-use crate::party::{evaluate_party, load_members, optimize_party, Member};
+use crate::party::{evaluate_party, load_members, Member};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PieceNote {
@@ -54,7 +55,7 @@ fn json_list(s: &str) -> Vec<serde_json::Value> {
 }
 
 fn mc() -> Member {
-    Member { id: "mc".into(), name: "MC".into(), atk: 8_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, effects: vec![], unmodelled: 0 }
+    Member { id: "mc".into(), name: "MC".into(), atk: 8_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, specialty: vec![], effects: vec![], unmodelled: 0 }
 }
 
 fn verdict(delta: f64, unread: u32) -> String {
@@ -75,20 +76,25 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
         .query_row("SELECT element FROM raids WHERE id = ?1", [raid_id], |r| r.get::<_, Option<String>>(0))?
         .and_then(|e| element_of(&e));
     let mut stmt = game.prepare(
-        "SELECT title, setup, clear_time, element, characters, weapons, main_summon, support_summon
+        "SELECT title, setup, clear_time, element, characters, weapons, main_summon, support_summon, COALESCE(weapon_keys, '{}')
          FROM reference_teams WHERE raid_id = ?1 AND element IS NOT NULL ORDER BY id",
     )?;
-    let refs: Vec<(String, String, String, String, String, String, String, String)> = stmt
+    let refs: Vec<(String, String, String, String, String, String, String, String, String)> = stmt
         .query_map([raid_id], |r| {
             Ok((r.get::<_, Option<String>>(0)?.unwrap_or_default(), r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                r.get::<_, Option<String>>(2)?.unwrap_or_default(), r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
+                r.get::<_, Option<String>>(2)?.unwrap_or_default(), r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
         })?
         .collect::<std::result::Result<_, _>>()?;
 
     let mut cache: HashMap<String, (Vec<GridWeapon>, Vec<Member>)> = HashMap::new();
     struct Resolved { title: String, setup: String, time: String, el: String, element: Element, weapons: Vec<GridWeapon>, members: Vec<Member>, main: String, support: String, unknown: Vec<String> }
     let mut teams: Vec<Resolved> = Vec::new();
-    for (title, setup, time, el, chars, weapons, main, support) in refs {
+    for (title, setup, time, el, chars, weapons, main, support, keys) in refs {
+        let keys: serde_json::Value = serde_json::from_str(&keys).unwrap_or_default();
+        let codes = |series: &str| -> Vec<String> {
+            let k = if series == "dark opus" { "opus" } else { series };
+            keys[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+        };
         let Some(element) = element_of(&el) else { continue };
         if !cache.contains_key(&el) {
             cache.insert(el.clone(), (load_weapons_for(game, element, false)?, load_members(game, element)?));
@@ -98,7 +104,10 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
         let m_by_id: HashMap<&str, &Member> = all_members.iter().map(|m| (m.id.as_str(), m)).collect();
         let mut unknown = Vec::new();
         let ws: Vec<GridWeapon> = json_list(&weapons).iter().filter_map(|w| {
-            let f = w["id"].as_str().and_then(|id| w_by_id.get(id)).map(|g| (*g).clone());
+            let f = w["id"].as_str().and_then(|id| w_by_id.get(id)).map(|g| {
+                let c = codes(g.series.as_deref().unwrap_or(""));
+                if c.is_empty() { (*g).clone() } else { apply_wiki_keys(g, &c) }
+            });
             if f.is_none() { unknown.push(w["name"].as_str().unwrap_or("?").to_string()); }
             f
         }).collect();
@@ -136,7 +145,9 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
         let mut auras = Vec::new();
         if let Some(id) = summon(&main) { auras.extend(summon_auras(game, &id, "main")?); }
         if let Some(id) = summon(&support) { auras.extend(summon_auras(game, &id, "main")?); }
-        let ctx = Context { element, foe, base_atk: 9_000.0, summon_atk: 6_000.0, hp: 1.0, auras, main_types: vec![], enemy_def: 10.0 };
+        // Full-auto setups need to survive; speed setups only care about damage.
+        let survival_weight = if setup == "fa" { 0.35 } else { 0.0 };
+        let ctx = Context { element, foe, base_atk: 9_000.0, summon_atk: 6_000.0, hp: 1.0, auras, main_types: vec![], enemy_def: 10.0, survival_weight, party_specialties: vec![] };
 
         // Their team, scored our way.
         let wiki_grid_refs: Vec<&GridWeapon> = wiki_weapons.iter().collect();
@@ -144,12 +155,16 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
         let mc = mc();
         let mut wiki_party: Vec<&Member> = vec![&mc];
         wiki_party.extend(wiki_members.iter().take(3));
-        let wiki_score = evaluate_party(&wiki_party, &wiki_gb, ctx.enemy_def).per_turn;
+        // Survival weighting (full auto) from the grid's HP, applied the same way to both teams.
+        let sv = |gb: &Breakdown| if gb.per_turn > 0.0 { gb.score / gb.per_turn } else { 1.0 };
+        let wiki_score = evaluate_party(&wiki_party, &wiki_gb, ctx.enemy_def).per_turn * sv(&wiki_gb);
 
         // Our team, built from the shared pool.
-        let (our_grid, our_gb) = optimize(&pool_weapons, &ctx);
-        let (our_party, our_pb) = optimize_party(&mc, &pool_members, &our_gb, ctx.enemy_def, 0.0);
-        let our_score = our_pb.per_turn;
+        let team = build_team(&pool_weapons, &mc, &pool_members, &ctx);
+        let our_grid: Vec<&GridWeapon> = team.grid.iter().collect();
+        let our_party = team.party.clone();
+        let our_gb = team.grid_breakdown.clone();
+        let our_score = team.score;
 
         // Every wiki piece we left out: what if it took our best slot for it?
         let mut notes = Vec::new();
@@ -161,7 +176,7 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
                 let mut g: Vec<&GridWeapon> = our_grid.clone();
                 g[slot] = w;
                 let gb: Breakdown = evaluate(&g, &ctx);
-                best = best.max(evaluate_party(&our_party, &gb, ctx.enemy_def).per_turn);
+                best = best.max(evaluate_party(&our_party, &gb, ctx.enemy_def).per_turn * sv(&gb));
             }
             let delta = (best / our_score - 1.0) * 100.0;
             notes.push(PieceNote { name: w.name.clone(), kind: "weapon", swap_delta: delta, unread: w.unread_skills, verdict: verdict(delta, w.unread_skills) });
@@ -171,7 +186,7 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
             for slot in 1..our_party.len() {
                 let mut p = our_party.clone();
                 p[slot] = m;
-                best = best.max(evaluate_party(&p, &our_gb, ctx.enemy_def).per_turn);
+                best = best.max(evaluate_party(&p, &our_gb, ctx.enemy_def).per_turn * sv(&our_gb));
             }
             let delta = (best / our_score - 1.0) * 100.0;
             notes.push(PieceNote { name: m.name.clone(), kind: "character", swap_delta: delta, unread: m.unmodelled, verdict: verdict(delta, m.unmodelled) });
@@ -179,9 +194,15 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
 
         out.push(TeamComparison {
             title, setup, clear_time: time,
-            wiki_grid: wiki_weapons.iter().map(|w| w.name.clone()).collect(),
+            wiki_grid: wiki_weapons.iter().map(|w| {
+                let k = w.key_names();
+                if k.is_empty() { w.name.clone() } else { format!("{} [{}]", w.name, k.join(", ")) }
+            }).collect(),
             wiki_party: wiki_members.iter().map(|m| m.name.clone()).collect(),
-            our_grid: our_grid.iter().map(|w| w.name.clone()).collect(),
+            our_grid: our_grid.iter().map(|w| {
+                let k = w.key_names();
+                if k.is_empty() { w.name.clone() } else { format!("{} [{}]", w.name, k.join(", ")) }
+            }).collect(),
             our_party: our_party.iter().skip(1).map(|m| m.name.clone()).collect(),
             wiki_score, our_score, notes, unknown,
         });

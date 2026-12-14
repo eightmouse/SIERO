@@ -31,6 +31,20 @@ CREATE TABLE IF NOT EXISTS weapon_skills (
     PRIMARY KEY (weapon_id, slot, unlock_level)
 );
 
+-- Skills chosen by the player: Ultima gauph keys, Opus pendulums and chains,
+-- Draconic and other selectable skills. One row per option (and per upgrade).
+CREATE TABLE IF NOT EXISTS weapon_skill_options (
+    weapon_id    TEXT NOT NULL REFERENCES weapons(id),
+    ix           INTEGER NOT NULL,         -- skill slot, 1..3
+    key          TEXT NOT NULL,            -- "a1".."a14" as on the wiki
+    upgrade      INTEGER NOT NULL DEFAULT 0,
+    unlock_level INTEGER NOT NULL DEFAULT 0,
+    name         TEXT NOT NULL,
+    icon         TEXT,
+    description  TEXT,
+    PRIMARY KEY (weapon_id, ix, key, upgrade)
+);
+
 CREATE TABLE IF NOT EXISTS summons (
     id        TEXT PRIMARY KEY,
     name      TEXT NOT NULL,
@@ -142,7 +156,8 @@ CREATE TABLE IF NOT EXISTS reference_teams (
     weapons        TEXT,                   -- JSON list of {name, id, uncap, main}
     main_summon    TEXT,                   -- JSON {name, id}
     support_summon TEXT,
-    subs           TEXT                    -- JSON list of {name, id}
+    subs           TEXT,                   -- JSON list of {name, id}
+    weapon_keys    TEXT                    -- JSON {"opus": [...], "ultima": [...], ...} as the wiki writes them
 );
 
 -- Everything that changes a number. Filled by the annotation layer.

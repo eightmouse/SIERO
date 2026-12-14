@@ -22,7 +22,7 @@ from . import character_effects, content, effects, references
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "crates" / "siero-core" / "schema" / "game.sql"
-SCHEMA_VERSION = 3  # keep in step with GAME_SCHEMA_VERSION in db.rs
+SCHEMA_VERSION = 4  # keep in step with GAME_SCHEMA_VERSION in db.rs
 OUT_DIR = ROOT / "pipeline" / "out"
 CACHE_DIR = ROOT / "pipeline" / ".cache"
 
@@ -90,10 +90,14 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
             ),
         )
 
+    # Player-chosen skills (Ultima keys, Opus pendulums/chains, ...): every option.
+    effects.weapon_options(db, wiki)
+
     # Numbers behind the text: weapon skills and summon auras become effects.
     index = effects.load_index(wiki)
     ws_matched, ws_total = effects.weapon_skill_effects(db, index)
     aura_rows = effects.summon_aura_effects(db)
+    option_rows = effects.option_effects(db, index)
 
     skill_counts = content.characters(db, wiki)
     char_effects = character_effects.write(db, wiki)
@@ -119,6 +123,7 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
                   "class_skills", "raids", "raid_enemies", "reference_teams", "effects")
     }
     counts["weapon skills read"] = f"{ws_matched}/{ws_total}"
+    counts["selectable skills read"] = f"{option_rows}/{db.execute('SELECT COUNT(*) FROM weapon_skill_options').fetchone()[0]}"
     counts["character effects modelled"] = f"{char_effects['modelled']}/{char_effects['effects']} ({char_effects['characters']} characters)"
     db.execute("VACUUM")
     db.close()

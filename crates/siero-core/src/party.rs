@@ -36,6 +36,8 @@ pub struct Member {
     pub base_da: f64,
     pub base_ta: f64,
     pub ougi_multiplier: f64,
+    /// Weapon specialties, lower-case ("sabre", "staff"...).
+    pub specialty: Vec<String>,
     pub effects: Vec<CharEffect>,
     /// Statuses on this character the engine doesn't model yet.
     pub unmodelled: u32,
@@ -70,14 +72,16 @@ pub struct PartyBreakdown {
 pub fn load_members(game: &Connection, element: Element) -> Result<Vec<Member>> {
     let el = serde_json::to_value(element).unwrap().as_str().unwrap().to_string();
     let mut stmt = game.prepare(
-        "SELECT id, name, COALESCE(atk_max, 0), COALESCE(base_da, 7), COALESCE(base_ta, 3) FROM characters
+        "SELECT id, name, COALESCE(atk_max, 0), COALESCE(base_da, 7), COALESCE(base_ta, 3), COALESCE(specialty, '') FROM characters
          WHERE element = ?1 AND rarity = 'SSR'",
     )?;
     let mut members: Vec<Member> = stmt
         .query_map([&el], |r| {
             Ok(Member {
                 id: r.get(0)?, name: r.get(1)?, atk: r.get::<_, i64>(2)? as f64,
-                base_da: r.get(3)?, base_ta: r.get(4)?, ougi_multiplier: 450.0, effects: vec![], unmodelled: 0,
+                base_da: r.get(3)?, base_ta: r.get(4)?, ougi_multiplier: 450.0,
+                specialty: r.get::<_, String>(5)?.to_lowercase().split(|c| c == ',' || c == '/').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
+                effects: vec![], unmodelled: 0,
             })
         })?
         .collect::<std::result::Result<_, _>>()?;
@@ -196,10 +200,25 @@ pub fn evaluate_party(members: &[&Member], grid: &Breakdown, enemy_def: f64) -> 
             b.echo = echo;
             b.damage_cap = cap;
         }
+        // Specialty-locked grid boosts: full for matching members, none for the rest
+        // (the grid's buckets hold them at the share it assumed).
+        let (mut g_normal, mut g_omega, mut g_ex) = (grid.normal, grid.omega, grid.ex);
+        for sb in &grid.specialty {
+            if sb.stat != "atk" {
+                continue;
+            }
+            let reach = if m.specialty.iter().any(|t| sb.types.contains(t)) { 1.0 } else { 0.0 };
+            let adj = sb.value * (reach - sb.share);
+            match sb.group.as_str() {
+                "normal" => g_normal += adj,
+                "omega" => g_omega += adj,
+                _ => g_ex += adj,
+            }
+        }
         // Normal ATK buffs share the grid's normal bucket; the rest multiply on their own.
         let pct = |p: f64| 1.0 + p / 100.0;
         let atk = (grid.base_atk - members[0].atk + m.atk).max(1.0)
-            * pct(grid.normal + normal) * pct(grid.omega) * pct(grid.odious) * pct(grid.ex) * pct(grid.elemental)
+            * pct(g_normal + normal) * pct(g_omega) * pct(grid.odious) * pct(g_ex) * pct(grid.elemental)
             * pct(unique) * pct(assassin) * pct(crit + grid.crit);
         let raw = atk / def.max(1.0);
         let cap = cap + grid.damage_cap;
@@ -294,7 +313,7 @@ mod tests {
     }
 
     fn member(id: &str, effects: Vec<CharEffect>) -> Member {
-        Member { id: id.into(), name: id.into(), atk: 10_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, effects, unmodelled: 0 }
+        Member { id: id.into(), name: id.into(), atk: 10_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, specialty: vec![], effects, unmodelled: 0 }
     }
 
     fn grid() -> Breakdown {

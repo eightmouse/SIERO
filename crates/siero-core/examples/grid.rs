@@ -18,7 +18,7 @@ fn main() {
         auras.extend(summon_auras(&game, summon, "main").unwrap()); // friend brings the same summon
         let ctx = Context {
             element: Element::Fire, foe: Some(Element::Wind), base_atk: 9_000.0, summon_atk: 6_000.0,
-            hp: 1.0, auras, main_types: vec![], enemy_def: 10.0,
+            hp: 1.0, auras, main_types: vec![], enemy_def: 10.0, survival_weight: 0.0, party_specialties: vec![],
         };
         let (grid, b) = optimize(&owned, &ctx);
         println!("\n== Main + support: {label}");

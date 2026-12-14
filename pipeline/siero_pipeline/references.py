@@ -106,6 +106,7 @@ def parse_grid_page(page: str) -> list[dict]:
                     "main_summon": text(f.get("main")),
                     "support_summon": text(f.get("support")),
                     "subs": [s for s in (text(f.get(k)) for k in ("s1", "s2", "s3", "s4", "sub1", "sub2")) if s],
+                    "keys": {k: [x.strip().lower() for x in f[k].split(",") if x.strip()] for k in ("opus", "ultima", "draconic", "ccw", "destroyer") if text(f.get(k))},
                 })
     return teams
 
@@ -155,11 +156,11 @@ def write(db, wiki) -> int:
             chars = [{"name": c, "id": char_ids.get(c.lower())} for c in t["characters"]]
             summon = lambda s: {"name": s, "id": summon_ids.get(s.lower()) if s else None}
             db.execute(
-                "INSERT INTO reference_teams (raid_id, style, setup, title, clear_time, element, class, mc_skills, characters, weapons, main_summon, support_summon, subs)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO reference_teams (raid_id, style, setup, title, clear_time, element, class, mc_skills, characters, weapons, main_summon, support_summon, subs, weapon_keys)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (rid, style, t["setup"], t["title"], t["time"], team_el, t["class"], json.dumps(t["skills"]), json.dumps(chars),
                  json.dumps(weapons), json.dumps(summon(t["main_summon"])), json.dumps(summon(t["support_summon"])),
-                 json.dumps([summon(s) for s in t["subs"]])),
+                 json.dumps([summon(s) for s in t["subs"]]), json.dumps(t["keys"])),
             )
             n += 1
     return n

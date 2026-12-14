@@ -9,7 +9,7 @@ fn main() {
     let pick = |names: &[&str]| -> Vec<GridWeapon> { names.iter().map(|n| all.iter().find(|w| w.name == *n).cloned().unwrap_or_else(|| { eprintln!("not loaded: {n}"); all[0].clone() })).collect() };
     let mut auras = summon_auras(&game, "2040034000", "main").unwrap();
     auras.extend(auras.clone());
-    let ctx = Context { element: Element::Fire, foe: Some(Element::Wind), base_atk: 9000.0, summon_atk: 6000.0, hp: 1.0, auras, main_types: vec![], enemy_def: 10.0 };
+    let ctx = Context { element: Element::Fire, foe: Some(Element::Wind), base_atk: 9000.0, summon_atk: 6000.0, hp: 1.0, auras, main_types: vec![], enemy_def: 10.0, survival_weight: 0.0, party_specialties: vec![] };
     let wiki = pick(&["Exo Maitrah Karuna", "Colossus Cane Ira", "Colossus Cane Ira", "Nilakantha", "Crimson Scale", "Crimson Scale", "Ultima Staff", "Scythe of Renunciation", "Altruism-Soul Staff", "Refrain of Blazing Vigor"]);
     let ours = pick(&["Scythe of Renunciation", "Ultima Sword", "Fist of Destruction", "Colossus Cane Omega", "Sol Remnant", "Benedia", "Colossus Cane Omega", "Ultima Claw", "Scythe of Repudiation", "Colossus Cane Ira"]);
     for (label, g) in [("wiki", &wiki), ("ours", &ours)] {

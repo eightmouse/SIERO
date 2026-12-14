@@ -12,13 +12,13 @@ fn main() {
     let mut auras = summon_auras(&game, "2040034000", "main").unwrap();
     auras.extend(summon_auras(&game, "2040034000", "main").unwrap());
     let ctx = Context { element: Element::Fire, foe: Some(Element::Wind), base_atk: 9_000.0, summon_atk: 6_000.0,
-                        hp: 1.0, auras, main_types: vec![], enemy_def: 10.0 };
+                        hp: 1.0, auras, main_types: vec![], enemy_def: 10.0, survival_weight: 0.0, party_specialties: vec![] };
     let (grid, gb) = optimize(&weapons, &ctx);
     println!("Grid: {}", grid.iter().map(|w| w.name.as_str()).collect::<Vec<_>>().join(", "));
 
     let members = load_members(&game, Element::Fire).unwrap();
     println!("{} fire SSR characters loaded", members.len());
-    let mc = Member { id: "mc".into(), name: "MC".into(), atk: 8_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, effects: vec![], unmodelled: 0 };
+    let mc = Member { id: "mc".into(), name: "MC".into(), atk: 8_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, specialty: vec![], effects: vec![], unmodelled: 0 };
     for (label, weight) in [("damage first", 0.0), ("safer on auto", 0.6)] {
         let (team, pb) = optimize_party(&mc, &members, &gb, 10.0, weight);
         println!("\n== Party, {label}: {:.0} dmg/turn, survival {:.1}, boss DEF down {:.0}%", pb.per_turn, pb.survival, pb.def_down);

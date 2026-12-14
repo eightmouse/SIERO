@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 
+from .build_util import clean
 from .skills import SkillIndex, SkillRow, parse_level_table, parse_template
 
 # Stat labels used in the wiki's skill tables -> (stat, fixed group or None).
@@ -105,6 +106,38 @@ def by_name(index: SkillIndex, skill_name: str) -> SkillRow | None:
     return next((r for r in rows if r.tier.strip() == want), max(rows, key=lambda r: tiers.get(r.tier.strip(), 0)))
 
 
+def _classify(phrase: str) -> tuple[str, str] | None:
+    """What a "N% boost to <phrase>" changes, as (stat, group)."""
+    p = phrase.strip().lower()
+    if "weapon skills" in p:
+        return None  # Exalto, handled separately
+    if re.search(r"(dmg|damage) cap", p):
+        if "chain" in p or "healing" in p:
+            return None
+        if "skill" in p:
+            return ("skill_damage_cap", "other")
+        if "c.a." in p or "charge attack" in p:
+            return ("ougi_damage_cap", "other")
+        return ("damage_cap", "other")
+    if "double attack rate" in p:
+        return ("double_attack_rate", "other")
+    if "triple attack rate" in p:
+        return ("triple_attack_rate", "other")
+    if "multiattack rate" in p:
+        return ("double_attack_rate", "other")
+    if "critical hit rate" in p:
+        return ("critical_rate", "other")
+    if "charge bar gain" in p:
+        return ("charge_gain", "other")
+    if re.search(r"\bc\.a\. dmg\b|charge attack (dmg|damage)", p):
+        return ("ougi_damage", "other")
+    if re.search(r"\bmax hp\b|\bhp\b", p) and "atk" not in p:
+        return ("hp", "normal")
+    if "def" in p.split() and "atk" not in p:
+        return ("defense", "other")
+    return None
+
+
 def sentence_effects(name: str, desc: str) -> list[tuple[str, str, dict, str | None]]:
     """(stat, group, value, condition) read straight from a skill's wording, for the
     patterns that state their numbers. Arcarum-only clauses are skipped."""
@@ -126,16 +159,28 @@ def sentence_effects(name: str, desc: str) -> list[tuple[str, str, dict, str | N
             mc_only = "mc's" in m.group(2) or "(mc only)" in low
             c2 = ";".join(x for x in (cond, "mc_only" if mc_only else None) if x) or None
             out.append(("atk", m.group(3), {"value": float(m.group(1)), "unit": "%"}, c2))
-        m = re.search(r"(\d+(?:\.\d+)?)% bonus [a-z ]*?dmg effect", low)
+        # every other "N% boost to X" phrase in the sentence
+        for m in re.finditer(r"(\d+(?:\.\d+)?)% boost to (.+?)(?=,|;| and \d|\. |\.$|$)", low):
+            if "multiplier" in m.group(2):
+                continue
+            kind = _classify(m.group(2))
+            if kind:
+                out.append((kind[0], kind[1], {"value": float(m.group(1)), "unit": "%"}, cond))
+        m = re.search(r"(\d+(?:\.\d+)?)% bonus [a-z ]*?(dmg|damage) effect", low)
         if m and "c.a." not in low:
             out.append(("echo", "other", {"value": float(m.group(1)), "unit": "%"}, cond))
-        m = re.search(r"(\d+(?:\.\d+)?)% boost to [a-z' ]*damage cap", low)
+        m = re.search(r"amplify[a-z ]*?superior elemental (dmg|damage) by (\d+(?:\.\d+)?)%", low)
         if m:
-            out.append(("damage_cap", "other", {"value": float(m.group(1)), "unit": "%"}, cond))
-        m = re.search(r"amplify (normal attack |charge attack |skill )?(?:damage|dmg)[a-z' ]* by (\d+(?:\.\d+)?)%", low)
-        if m:
-            stat = {"normal attack ": "normal_amp", "charge attack ": "ougi_amp", "skill ": "skill_amp"}.get(m.group(1) or "", "damage_amp")
-            out.append((stat, "other", {"value": float(m.group(2)), "unit": "%"}, cond))
+            out.append(("damage_amp", "other", {"value": float(m.group(2)), "unit": "%"}, "advantage"))
+        else:
+            m = re.search(r"amplify (normal attack |charge attack |skill )?(?:damage|dmg)[a-z' ]* by (\d+(?:\.\d+)?)%", low)
+            if m:
+                stat = {"normal attack ": "normal_amp", "charge attack ": "ougi_amp", "skill ": "skill_amp"}.get(m.group(1) or "", "damage_amp")
+                out.append((stat, "other", {"value": float(m.group(2)), "unit": "%"}, cond))
+    gate = re.search(r"boost of (\d+)% or above", (desc or "").lower())
+    if gate:
+        tag = f"boost_at_least:{gate.group(1)}"
+        out = [(st, g, v, ";".join(x for x in (c, tag) if x)) for st, g, v, c in out]
     fam, level = _family(name)
     if fam == "Voltage":
         m = re.search(r"many ([a-z]+?)s? (?:weapons )?are equipped", (desc or "").lower())
@@ -145,6 +190,79 @@ def sentence_effects(name: str, desc: str) -> list[tuple[str, str, dict, str | N
     return out
 
 
+def weapon_options(db, wiki) -> int:
+    """Every selectable skill (rows whose type isn't "base") from the wiki's weapon_skills table."""
+    known = {r[0] for r in db.execute("SELECT id FROM weapons")}
+    n = 0
+    for r in wiki.cargo("weapon_skills", ["weapon_id", "ix", "type", "upgrade", "icon", "name", "lvl", "text"], order_by="_ID"):
+        wid, key = (r.get("weapon_id") or "").strip(), (r.get("type") or "").strip()
+        if wid not in known or not key or key == "base" or not (r.get("name") or "").strip():
+            continue
+        db.execute("INSERT OR REPLACE INTO weapon_skill_options VALUES (?,?,?,?,?,?,?,?)",
+                   (wid, int(r.get("ix") or 0), key, int(r.get("upgrade") or 0), int(r.get("lvl") or 0),
+                    r["name"].strip(), (r.get("icon") or "").strip().replace(" ", "_"), clean(r.get("text"))))
+        n += 1
+    return n
+
+
+_SPECIALTY = {"sabre": "sabre", "sword": "sabre", "dagger": "dagger", "spear": "spear", "axe": "axe", "staff": "staff",
+               "gun": "gun", "melee": "melee", "bow": "bow", "harp": "harp", "katana": "katana"}
+
+
+def _specialty(desc: str | None) -> str | None:
+    """'...staff-specialty allies' ATK' -> 'specialty:staff' (or several, joined by '|')."""
+    found = [_SPECIALTY[w] for w in re.findall(r"([a-z]+)-(?:and |or )?(?:[a-z]+-)?specialty", (desc or "").lower()) if w in _SPECIALTY]
+    found += [_SPECIALTY[w] for w in re.findall(r"([a-z]+)- and [a-z]+-specialty", (desc or "").lower()) if w in _SPECIALTY]
+    found = sorted(set(found))
+    return "specialty:" + "|".join(found) if found else None
+
+
+def _with(cond: str | None, extra: str | None) -> str | None:
+    return ";".join(x for x in (cond, extra) if x) or None
+
+
+def _read_skill(index: SkillIndex, icon: str, skill_name: str, desc: str):
+    """(effects as (stat, group, value_json, condition), note) for one skill, or None."""
+    def usable(r):
+        if r is None:
+            return False
+        if r.unit == "coef":
+            return r.skill == "Stamina"
+        return any(l in LABEL_STATS for l in r.labels)
+    row = index.match(icon)
+    if not usable(row):
+        row = by_name(index, skill_name or "")
+    if usable(row):
+        stats = [("stamina", None)] if row.unit == "coef" else [LABEL_STATS[l] for l in row.labels if l in LABEL_STATS]
+        digit = re.search(r"_(\d)(?:_|\.)", (icon or "").lower())
+        cond = f"element:{ELEMENT_DIGIT[digit.group(1)]}" if digit and digit.group(1) in ELEMENT_DIGIT else None
+        value = ({"formula": "stamina", "coefficient": row.values[0]} if row.unit == "coef"
+                 else {"levels": row.levels, "values": row.values, "unit": row.unit})
+        spec = _specialty(desc)
+        return [(stat, group or icon_group(icon or ""), value, _with(cond, spec)) for stat, group in stats], f"{row.skill} {row.tier}".strip()
+    found = sentence_effects(skill_name or "", desc or "")
+    spec = _specialty(desc)
+    found = [(st, g, v, _with(c, spec)) for st, g, v, c in found]
+    return (found, f"{skill_name} (from text)") if found else None
+
+
+def option_effects(db, index: SkillIndex) -> int:
+    n = 0
+    for wid, ix, key, up, icon, name, desc in db.execute(
+            "SELECT weapon_id, ix, key, upgrade, icon, name, description FROM weapon_skill_options").fetchall():
+        read = _read_skill(index, icon, name, desc)
+        if not read:
+            continue
+        effs, note = read
+        for stat, group, value, cond in effs:
+            db.execute(
+                "INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition, certainty, note)"
+                " VALUES ('weapon_option', ?, ?, ?, ?, ?, 'documented', ?)",
+                (f"{wid}:{ix}:{key}:{up}", stat, group, json.dumps(value), cond, note))
+        n += 1
+    return n
+
+
 def weapon_skill_effects(db, index: SkillIndex) -> tuple[int, int]:
     """Writes effects for every weapon skill we can read. Returns (matched, total)."""
     matched = total = 0
@@ -152,45 +270,16 @@ def weapon_skill_effects(db, index: SkillIndex) -> tuple[int, int]:
         "SELECT weapon_id, slot, unlock_level, icon, name, description FROM weapon_skills WHERE icon IS NOT NULL AND lower(icon) NOT LIKE '%blank%'"
     ).fetchall():
         total += 1
-        def usable(r):
-            if r is None:
-                return False
-            if r.unit == "coef":
-                return r.skill == "Stamina"
-            return any(l in LABEL_STATS for l in r.labels)
-
-        row = index.match(icon)
-        if not usable(row):
-            row = by_name(index, skill_name or "")
-        if not usable(row):
-            found = sentence_effects(skill_name or "", desc or "")
-            if found:
-                matched += 1
-                for stat, group, value, cond in found:
-                    db.execute(
-                        "INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition, certainty, note)"
-                        " VALUES ('weapon_skill', ?, ?, ?, ?, ?, 'documented', ?)",
-                        (f"{weapon_id}:{slot}:{unlock}", stat, group, json.dumps(value), cond, f"{skill_name} (from text)"))
+        read = _read_skill(index, icon, skill_name, desc)
+        if not read:
             continue
-        stats = [LABEL_STATS[l] for l in row.labels if l in LABEL_STATS]
-        if row.unit == "coef":
-            stats = [("stamina", None)] if row.skill == "Stamina" else []
-        if not stats:
-            continue
+        effs, note = read
         matched += 1
-        digit = re.search(r"_(\d)(?:_|\.)", icon.lower())
-        cond = f"element:{ELEMENT_DIGIT[digit.group(1)]}" if digit and digit.group(1) in ELEMENT_DIGIT else None
-        if row.unit == "coef":
-            value = {"formula": row.skill.lower(), "coefficient": row.values[0]}
-        else:
-            value = {"levels": row.levels, "values": row.values, "unit": row.unit}
-        for stat, group in stats:
+        for stat, group, value, cond in effs:
             db.execute(
                 "INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition, certainty, note)"
                 " VALUES ('weapon_skill', ?, ?, ?, ?, ?, 'documented', ?)",
-                (f"{weapon_id}:{slot}:{unlock}", stat, group or icon_group(icon), json.dumps(value), cond,
-                 f"{row.skill} {row.tier}".strip()),
-            )
+                (f"{weapon_id}:{slot}:{unlock}", stat, group, json.dumps(value), cond, note))
     return matched, total
 
 

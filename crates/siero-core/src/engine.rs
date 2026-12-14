@@ -37,6 +37,14 @@ pub struct Bonus {
     pub cap: Option<f64>,
 }
 
+/// One choice for a selectable skill slot (an Ultima gauph key, an Opus pendulum or chain...).
+#[derive(Debug, Clone, Serialize)]
+pub struct KeyOption {
+    pub key: String,
+    pub name: String,
+    pub bonuses: Vec<Bonus>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct GridWeapon {
     pub id: String,
@@ -47,6 +55,59 @@ pub struct GridWeapon {
     pub bonuses: Vec<Bonus>,
     /// Skills on this weapon the engine can't read yet.
     pub unread_skills: u32,
+    pub series: Option<String>,
+    /// Bonuses that don't depend on any choice.
+    pub fixed: Vec<Bonus>,
+    /// Selectable skill slots: (skill slot, options).
+    pub key_slots: Vec<(u32, Vec<KeyOption>)>,
+    /// Chosen option index per key slot.
+    pub chosen: Vec<usize>,
+    /// Unread skills outside the key slots.
+    pub base_unread: u32,
+}
+
+impl GridWeapon {
+    /// This weapon with the given key choices applied.
+    pub fn with_choice(&self, chosen: Vec<usize>) -> GridWeapon {
+        let mut w = self.clone();
+        w.bonuses = self.fixed.clone();
+        let mut unread = self.base_unread;
+        for ((_, opts), &c) in self.key_slots.iter().zip(&chosen) {
+            if let Some(o) = opts.get(c) {
+                if o.bonuses.is_empty() {
+                    unread += 1;
+                }
+                w.bonuses.extend(o.bonuses.iter().cloned());
+            }
+        }
+        w.unread_skills = unread;
+        w.chosen = chosen;
+        w
+    }
+
+    /// Names of the chosen keys, e.g. ["Scandere Aggressio", "Fulgor Fortis"].
+    pub fn key_names(&self) -> Vec<String> {
+        self.key_slots.iter().zip(&self.chosen).filter_map(|((_, o), &c)| o.get(c).map(|k| k.name.clone())).collect()
+    }
+}
+
+/// Highest weapon level at an uncap stage (SSR): 3★ 100, 4★ 150, 5★ 200, 6★ 250.
+fn max_level(uncap: u32) -> i64 {
+    match uncap { 0..=3 => 100, 4 => 150, 5 => 200, _ => 250 }
+}
+
+fn bonus_from_json(stat: &str, group: &str, json: &str, sl: u32, condition: Option<String>) -> Option<Bonus> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let cap = v.get("cap").and_then(|c| c.as_f64());
+    if let Some(f) = v.get("formula").and_then(|f| f.as_str()) {
+        return Some(Bonus { stat: stat.into(), group: group.into(), value: v["coefficient"].as_f64().unwrap_or(0.0), formula: Some(f.into()), condition, cap });
+    }
+    if let Some(flat) = v.get("value").and_then(|x| x.as_f64()) {
+        return Some(Bonus { stat: stat.into(), group: group.into(), value: flat, formula: None, condition, cap });
+    }
+    let levels: Vec<f64> = v["levels"].as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).collect()).unwrap_or_default();
+    let values: Vec<Option<f64>> = v["values"].as_array().map(|a| a.iter().map(|x| x.as_f64()).collect()).unwrap_or_default();
+    value_at(&levels, &values, sl as f64).map(|val| Bonus { stat: stat.into(), group: group.into(), value: val, formula: None, condition, cap })
 }
 
 /// Fight and party context the grid is scored in.
@@ -65,6 +126,33 @@ pub struct Context {
     pub main_types: Vec<String>,
     /// Enemy defence (10 = the party screen's estimate).
     pub enemy_def: f64,
+    /// How much staying alive matters (0 = pure speed, ~0.35 = full auto).
+    pub survival_weight: f64,
+    /// Weapon specialties of each party member, when the party is known
+    /// (specialty-locked boosts then count for the members who match).
+    pub party_specialties: Vec<Vec<String>>,
+}
+
+impl Context {
+    /// Share of the party a specialty-locked boost reaches (a quarter if the party isn't known yet).
+    pub fn specialty_share(&self, types: &[String]) -> f64 {
+        if self.party_specialties.is_empty() {
+            return 0.25;
+        }
+        let n = self.party_specialties.iter().filter(|s| s.iter().any(|t| types.contains(t))).count();
+        n as f64 / self.party_specialties.len() as f64
+    }
+}
+
+/// A boost that only reaches members of some weapon specialties.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SpecialtyBonus {
+    pub types: Vec<String>,
+    pub stat: String,
+    pub group: String,
+    pub value: f64,
+    /// Share already counted in the grid's buckets.
+    pub share: f64,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -100,6 +188,12 @@ pub struct Breakdown {
     /// Weapon skills boosted by weapons themselves (Exalto), % per group.
     pub weapon_boost_normal: f64,
     pub weapon_boost_omega: f64,
+    /// Max HP boost from the grid, %.
+    pub hp: f64,
+    /// Specialty-locked boosts (counted in the buckets at `share`; members adjust).
+    pub specialty: Vec<SpecialtyBonus>,
+    /// What the optimizer maximises: damage, weighted by survival when it matters.
+    pub score: f64,
 }
 
 /// Skill level a weapon reaches at its highest uncap.
@@ -137,11 +231,11 @@ pub fn load_weapons(game: &Connection, element: Element) -> Result<Vec<GridWeapo
 pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: bool) -> Result<Vec<GridWeapon>> {
     let el = serde_json::to_value(element).unwrap().as_str().unwrap().to_string();
     let mut stmt = game.prepare(
-        "SELECT id, name, weapon_type, COALESCE(atk_max, 0), max_uncap FROM weapons
+        "SELECT id, name, weapon_type, COALESCE(atk_max, 0), max_uncap, series FROM weapons
          WHERE (?2 = 0 OR element = ?1 OR element = 'any') AND rarity = 'SSR' AND id NOT LIKE '%\\_%' ESCAPE '\\'",
     )?;
-    let rows: Vec<(String, String, String, i64, i64)> = stmt
-        .query_map(rusqlite::params![&el, same_element_only as i32], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+    let rows: Vec<(String, String, String, i64, i64, Option<String>)> = stmt
+        .query_map(rusqlite::params![&el, same_element_only as i32], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
         .collect::<std::result::Result<_, _>>()?;
 
     let mut skills: HashMap<String, (u32, u32)> = HashMap::new(); // weapon -> (skills, read)
@@ -175,8 +269,38 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
         }
     }
 
+    // Selectable skills: weapon -> slot -> key -> [(upgrade, unlock level, name)]
+    let mut options: HashMap<String, HashMap<u32, HashMap<String, Vec<(i64, i64, String)>>>> = HashMap::new();
+    {
+        let mut s = game.prepare("SELECT weapon_id, ix, key, upgrade, unlock_level, name FROM weapon_skill_options")?;
+        for r in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, String>(5)?)))? {
+            let (w, ix, key, up, lvl, name) = r?;
+            options.entry(w).or_default().entry(ix).or_default().entry(key).or_default().push((up, lvl, name));
+        }
+    }
+    let mut option_effects: HashMap<String, Vec<(String, String, String, Option<String>)>> = HashMap::new();
+    {
+        let mut s = game.prepare("SELECT source_id, stat, modifier_group, value_json, condition FROM effects WHERE source_kind = 'weapon_option'")?;
+        for r in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?)))? {
+            let (src, stat, group, json, cond) = r?;
+            option_effects.entry(src).or_default().push((stat, group, json, cond));
+        }
+    }
+    let keep = |cond: &Option<String>| -> (bool, Option<String>) {
+        let mut extra = None;
+        let mut ok = true;
+        if let Some(c) = cond {
+            let mut others: Vec<&str> = Vec::new();
+            for part in c.split(';') {
+                if part.starts_with("element:") { ok &= part == format!("element:{el}"); } else { others.push(part); }
+            }
+            if !others.is_empty() { extra = Some(others.join(";")); }
+        }
+        (ok, extra)
+    };
+
     let mut out = Vec::new();
-    for (id, name, wtype, atk, uncap) in rows {
+    for (id, name, wtype, atk, uncap, series) in rows {
         let sl = skill_level_for_uncap(uncap as u32);
         // A skill that unlocks later replaces the one in the same slot: keep the latest per slot.
         let mut by_slot: HashMap<String, (i64, Vec<Bonus>)> = HashMap::new();
@@ -184,12 +308,16 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
             let mut extra: Option<String> = None;
             if let Some(c) = cond {
                 let mut ok = true;
+                let mut others: Vec<&str> = Vec::new();
                 for part in c.split(';') {
                     if part.starts_with("element:") {
                         ok &= part == format!("element:{el}");
                     } else {
-                        extra = Some(part.to_string());
+                        others.push(part);
                     }
+                }
+                if !others.is_empty() {
+                    extra = Some(others.join(";"));
                 }
                 if !ok {
                     continue;
@@ -220,15 +348,43 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
             }
         }
         let (total, read) = skills.get(&id).copied().unwrap_or((0, 0));
-        out.push(GridWeapon {
-            id,
-            name,
-            weapon_type: wtype,
-            atk: atk as f64,
-            skill_level: sl,
-            bonuses: by_slot.into_values().flat_map(|(_, b)| b).collect(),
-            unread_skills: total.saturating_sub(read),
-        });
+        // Selectable slots replace whatever fixed skill sat in that slot.
+        let mut key_slots: Vec<(u32, Vec<KeyOption>)> = Vec::new();
+        if let Some(slots) = options.get(&id) {
+            let lvl_cap = max_level(uncap as u32);
+            let mut ixs: Vec<&u32> = slots.keys().collect();
+            ixs.sort();
+            for ix in ixs {
+                by_slot.remove(&ix.to_string());
+                let mut opts: Vec<KeyOption> = Vec::new();
+                let mut keys: Vec<&String> = slots[ix].keys().collect();
+                keys.sort_by_key(|k| k.trim_start_matches('a').parse::<u32>().unwrap_or(0));
+                for key in keys {
+                    let ups = &slots[ix][key];
+                    let Some((up, _, oname)) = ups.iter().filter(|(_, l, _)| *l <= lvl_cap).max_by_key(|(u, _, _)| *u) else { continue };
+                    let mut bonuses = Vec::new();
+                    for (stat, group, json, cond) in option_effects.get(&format!("{id}:{ix}:{key}:{up}")).map(|v| v.as_slice()).unwrap_or(&[]) {
+                        let (ok, extra) = keep(cond);
+                        if ok {
+                            if let Some(b) = bonus_from_json(stat, group, json, sl, extra) { bonuses.push(b); }
+                        }
+                    }
+                    opts.push(KeyOption { key: key.clone(), name: oname.clone(), bonuses });
+                }
+                if !opts.is_empty() {
+                    key_slots.push((*ix, opts));
+                }
+            }
+        }
+        let fixed: Vec<Bonus> = by_slot.into_values().flat_map(|(_, b)| b).collect();
+        let base_unread = total.saturating_sub(read).saturating_sub(key_slots.len() as u32);
+        let w = GridWeapon {
+            id, name, weapon_type: wtype, atk: atk as f64, skill_level: sl,
+            bonuses: fixed.clone(), unread_skills: base_unread, series, fixed, chosen: vec![0; key_slots.len()],
+            key_slots, base_unread,
+        };
+        let chosen = w.chosen.clone();
+        out.push(w.with_choice(chosen));
     }
     Ok(out)
 }
@@ -287,18 +443,36 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
     let mut crit_amp = 0.0;
     let mut amp = 0.0;
     let mut per_type: HashMap<String, (f64, f64)> = HashMap::new(); // type -> (sum per weapon, cap)
+    let has_advantage = matches!((ctx.foe, ctx.element.advantage()), (Some(f), Some(strong)) if f == strong);
+    // Skills that only switch on at a high enough Omega/Optimus/Taboo boost.
+    let top_boost = normal_boost.max(omega_boost) * 100.0;
+    let gated_off = |b: &Bonus| -> bool {
+        b.condition.as_deref().map_or(false, |c| c.split(';').any(|p| {
+            p.strip_prefix("boost_at_least:").and_then(|n| n.parse::<f64>().ok()).map_or(false, |n| top_boost < n)
+        }))
+    };
+    let mut hp = 0.0;
     for w in grid {
         b.unread_skills += w.unread_skills;
         for bonus in &w.bonuses {
+            if gated_off(bonus) {
+                continue;
+            }
             let mult = match bonus.group.as_str() {
                 "normal" => 1.0 + normal_boost,
                 "omega" => 1.0 + omega_boost,
                 _ => 1.0,
             };
-            let v = match bonus.formula.as_deref() {
+            let mut v = match bonus.formula.as_deref() {
                 Some("stamina") => stamina(bonus.value, w.skill_level, ctx.hp),
                 _ => bonus.value,
             } * mult;
+            if let Some(types) = bonus.condition.as_deref().and_then(|c| c.split(';').find_map(|p| p.strip_prefix("specialty:"))) {
+                let types: Vec<String> = types.split('|').map(String::from).collect();
+                let share = ctx.specialty_share(&types);
+                b.specialty.push(SpecialtyBonus { types, stat: bonus.stat.clone(), group: bonus.group.clone(), value: v, share });
+                v *= share;
+            }
             match (bonus.stat.as_str(), bonus.group.as_str()) {
                 ("atk", "normal") => normal += v,
                 ("atk", "omega") => omega += v,
@@ -315,12 +489,15 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
                 }
                 ("double_attack_rate", _) => da += v,
                 ("triple_attack_rate", _) => ta += v,
+                ("hp", _) => hp += v,
                 ("critical_rate", _) => crit_rate += v,
                 ("crit_damage", _) => crit_amp += v,
                 ("echo", _) => b.echo += v,
                 ("damage_cap", _) => b.damage_cap += v,
                 ("supplemental", _) => b.supplemental += v,
-                ("normal_amp" | "damage_amp", _) => amp += v,
+                ("normal_amp" | "damage_amp", _) => {
+                    if bonus.condition.as_deref() != Some("advantage") || has_advantage { amp += v }
+                }
                 ("def_ignore", _) => b.def_ignore += v,
                 ("atk_per_type", _) => {
                     if let Some(t) = bonus.condition.as_deref().and_then(|c| c.strip_prefix("weapon_type:")) {
@@ -370,6 +547,9 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
     let (pta, pda) = (b.triple_attack / 100.0, b.double_attack / 100.0);
     b.expected_hits = 3.0 * pta + 2.0 * (1.0 - pta) * pda + (1.0 - pta) * (1.0 - pda);
     b.per_turn = b.capped_per_hit * b.expected_hits * mult(b.echo);
+    // Staying alive on full auto: max HP counts, with diminishing returns past +80%.
+    b.hp = hp;
+    b.score = b.per_turn * (1.0 + ctx.survival_weight * (hp.max(0.0).min(80.0) / 80.0));
     b
 }
 
@@ -382,7 +562,7 @@ pub fn optimize<'a>(owned: &'a [GridWeapon], ctx: &Context) -> (Vec<&'a GridWeap
         .collect();
     let score = |idx: &[usize]| {
         let g: Vec<&GridWeapon> = idx.iter().map(|&i| &owned[i]).collect();
-        evaluate(&g, ctx).per_turn
+        evaluate(&g, ctx).score
     };
 
     let mut best: Option<(Vec<usize>, f64)> = None;
@@ -440,6 +620,85 @@ pub fn optimize<'a>(owned: &'a [GridWeapon], ctx: &Context) -> (Vec<&'a GridWeap
     (grid, breakdown)
 }
 
+/// Like [`optimize`], but also picks the keys (Ultima, Opus...) of every keyed
+/// weapon, in the context of the whole grid: build with each weapon's best key on
+/// its own, then try every key on every keyed weapon in place, until nothing improves.
+pub fn optimize_with_keys(owned: &[GridWeapon], ctx: &Context) -> (Vec<GridWeapon>, Breakdown) {
+    let solo_best = |w: &GridWeapon| -> GridWeapon {
+        let mut best = w.clone();
+        let mut best_score = evaluate(&[&best], ctx).score;
+        let mut choice = w.chosen.clone();
+        for slot in 0..w.key_slots.len() {
+            for opt in 0..w.key_slots[slot].1.len() {
+                let mut c = choice.clone();
+                c[slot] = opt;
+                let cand = w.with_choice(c.clone());
+                let sc = evaluate(&[&cand], ctx).score;
+                if sc > best_score { best_score = sc; best = cand; choice = c; }
+            }
+        }
+        best
+    };
+    let start: Vec<GridWeapon> = owned.iter().map(|w| if w.key_slots.is_empty() { w.clone() } else { solo_best(w) }).collect();
+    let (grid, _) = optimize(&start, ctx);
+    let mut grid: Vec<GridWeapon> = grid.into_iter().cloned().collect();
+    let score = |g: &[GridWeapon]| evaluate(&g.iter().collect::<Vec<_>>(), ctx).score;
+    let mut current = score(&grid);
+    for _ in 0..3 {
+        let mut improved = false;
+        for i in 0..grid.len() {
+            for slot in 0..grid[i].key_slots.len() {
+                for opt in 0..grid[i].key_slots[slot].1.len() {
+                    let mut c = grid[i].chosen.clone();
+                    c[slot] = opt;
+                    let old = grid[i].clone();
+                    grid[i] = old.with_choice(c);
+                    let sc = score(&grid);
+                    if sc > current + 1e-6 { current = sc; improved = true; } else { grid[i] = old; }
+                }
+            }
+        }
+        if !improved { break; }
+    }
+    let b = evaluate(&grid.iter().collect::<Vec<_>>(), ctx);
+    (grid, b)
+}
+
+/// Applies key choices written the wiki's way ("ma", "auto", "seraphic"...) to a keyed weapon.
+pub fn apply_wiki_keys(w: &GridWeapon, codes: &[String]) -> GridWeapon {
+    let ultima: [&[(&str, &str)]; 3] = [
+        &[("will", "a1"), ("atk", "a1"), ("strife", "a2"), ("ma", "a2"), ("vitality", "a3"), ("hp", "a3"), ("strength", "a4"), ("stamina", "a4"), ("zeal", "a5"), ("enmity", "a5"), ("courage", "a6"), ("crit", "a6")],
+        &[("alpha", "a1"), ("auto", "a1"), ("beta", "a2"), ("skill", "a2"), ("gamma", "a3"), ("ca", "a3"), ("ougi", "a3"), ("delta", "a4"), ("cb", "a4")],
+        &[("ena", "a1"), ("cap", "a1"), ("dio", "a2"), ("healing", "a2"), ("tria", "a3"), ("seraphic", "a3"), ("tessara", "a4"), ("cbgain", "a4")],
+    ];
+    let opus: [&[(&str, &str)]; 2] = [
+        &[("alpha", "a1"), ("auto", "a1"), ("beta", "a2"), ("skill", "a2"), ("gamma", "a3"), ("ca", "a3"), ("ougi", "a3"), ("delta", "a4"), ("cb", "a4")],
+        &[("strength", "a1"), ("stamina", "a1"), ("zeal", "a2"), ("enmity", "a2"), ("strife", "a3"), ("trium", "a3"), ("progression", "a4"), ("temperament", "a5"), ("celere", "a5"), ("restoration", "a6"), ("majesty", "a6"), ("glorification", "a7"), ("glory", "a7"), ("temptation", "a8"), ("freyr", "a8"), ("forbiddance", "a9"), ("apple", "a9"), ("depravity", "a10"), ("falsehood", "a11"), ("echo", "a11"), ("ruination", "a12"), ("honing", "a13"), ("fathoms", "a14")],
+    ];
+    let maps: Vec<&[(&str, &str)]> = match w.series.as_deref() {
+        Some("ultima") => ultima.to_vec(),
+        Some("dark opus") => opus.to_vec(),
+        _ => return w.clone(),
+    };
+    let mut chosen = w.chosen.clone();
+    let mut next_map = 0;
+    for code in codes {
+        while next_map < maps.len() {
+            let m = maps[next_map];
+            next_map += 1;
+            if let Some((_, key)) = m.iter().find(|(c, _)| *c == code.as_str()) {
+                // map i covers the i-th keyed slot from the end of the list for Opus (its first skill is fixed)
+                let slot = if maps.len() == w.key_slots.len() { next_map - 1 } else { w.key_slots.len().saturating_sub(maps.len()) + next_map - 1 };
+                if let Some(idx) = w.key_slots.get(slot).and_then(|(_, o)| o.iter().position(|k| k.key == *key)) {
+                    chosen[slot] = idx;
+                }
+                break;
+            }
+        }
+    }
+    w.with_choice(chosen)
+}
+
 /// Main-summon aura bonuses for a summon, from the pack.
 pub fn summon_auras(game: &Connection, summon_id: &str, kind: &str) -> Result<Vec<Bonus>> {
     let mut s = game.prepare(
@@ -460,15 +719,16 @@ mod tests {
     use super::*;
 
     fn weapon(id: &str, group: &str, stat: &str, value: f64) -> GridWeapon {
+        let bonuses = vec![Bonus { stat: stat.into(), group: group.into(), value, formula: None, condition: None, cap: None }];
         GridWeapon {
             id: id.into(), name: id.into(), weapon_type: "sabre".into(), atk: 3000.0, skill_level: 20,
-            bonuses: vec![Bonus { stat: stat.into(), group: group.into(), value, formula: None, condition: None, cap: None }], unread_skills: 0,
+            bonuses: bonuses.clone(), unread_skills: 0, series: None, fixed: bonuses, key_slots: vec![], chosen: vec![], base_unread: 0,
         }
     }
 
     fn ctx(auras: Vec<Bonus>) -> Context {
         Context { element: Element::Fire, foe: Some(Element::Wind), base_atk: 9000.0, summon_atk: 6000.0,
-                  hp: 1.0, auras, main_types: vec![], enemy_def: 10.0 }
+                  hp: 1.0, auras, main_types: vec![], enemy_def: 10.0, survival_weight: 0.0, party_specialties: vec![] }
     }
 
     fn aura(group: &str, value: f64) -> Bonus {
