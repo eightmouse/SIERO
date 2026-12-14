@@ -12,11 +12,11 @@ use std::collections::HashMap;
 use rusqlite::Connection;
 use serde::Serialize;
 
-use crate::engine::{apply_wiki_keys, evaluate, load_weapons_for, summon_auras, Breakdown, Context, GridWeapon};
-use crate::team::build_team;
+use crate::engine::{apply_wiki_keys, load_weapons_for, summon_auras, Context, GridWeapon};
+use crate::team::{build_team, team_score};
 use crate::error::Result;
 use crate::model::Element;
-use crate::party::{evaluate_party, load_members, Member};
+use crate::party::{load_classes, load_members, mc_member, ClassDef, Member};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PieceNote {
@@ -35,8 +35,10 @@ pub struct TeamComparison {
     pub setup: String,
     pub clear_time: String,
     pub wiki_grid: Vec<String>,
+    pub wiki_mc: String,
     pub wiki_party: Vec<String>,
     pub our_grid: Vec<String>,
+    pub our_mc: String,
     pub our_party: Vec<String>,
     /// Damage per turn, ours vs theirs, both scored by our formula.
     pub wiki_score: f64,
@@ -76,20 +78,24 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
         .query_row("SELECT element FROM raids WHERE id = ?1", [raid_id], |r| r.get::<_, Option<String>>(0))?
         .and_then(|e| element_of(&e));
     let mut stmt = game.prepare(
-        "SELECT title, setup, clear_time, element, characters, weapons, main_summon, support_summon, COALESCE(weapon_keys, '{}')
+        "SELECT title, setup, clear_time, element, characters, weapons, main_summon, support_summon, COALESCE(weapon_keys, '{}'),
+                COALESCE(class, ''), COALESCE(mc_skills, '[]')
          FROM reference_teams WHERE raid_id = ?1 AND element IS NOT NULL ORDER BY id",
     )?;
-    let refs: Vec<(String, String, String, String, String, String, String, String, String)> = stmt
+    #[allow(clippy::type_complexity)]
+    let refs: Vec<(String, String, String, String, String, String, String, String, String, String, String)> = stmt
         .query_map([raid_id], |r| {
             Ok((r.get::<_, Option<String>>(0)?.unwrap_or_default(), r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                r.get::<_, Option<String>>(2)?.unwrap_or_default(), r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
+                r.get::<_, Option<String>>(2)?.unwrap_or_default(), r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?))
         })?
         .collect::<std::result::Result<_, _>>()?;
 
     let mut cache: HashMap<String, (Vec<GridWeapon>, Vec<Member>)> = HashMap::new();
-    struct Resolved { title: String, setup: String, time: String, el: String, element: Element, weapons: Vec<GridWeapon>, members: Vec<Member>, main: String, support: String, unknown: Vec<String> }
+    struct Resolved { title: String, setup: String, time: String, el: String, element: Element, weapons: Vec<GridWeapon>, members: Vec<Member>, main: String, support: String, unknown: Vec<String>, class: String, skills: Vec<String> }
+    let classes = load_classes(game)?;
     let mut teams: Vec<Resolved> = Vec::new();
-    for (title, setup, time, el, chars, weapons, main, support, keys) in refs {
+    for (title, setup, time, el, chars, weapons, main, support, keys, class, skills) in refs {
+        let skills: Vec<String> = serde_json::from_str(&skills).unwrap_or_default();
         let keys: serde_json::Value = serde_json::from_str(&keys).unwrap_or_default();
         let codes = |series: &str| -> Vec<String> {
             let k = if series == "dark opus" { "opus" } else { series };
@@ -116,7 +122,7 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
             if f.is_none() { unknown.push(c["name"].as_str().unwrap_or("?").to_string()); }
             f
         }).collect();
-        teams.push(Resolved { title, setup, time, el, element, weapons: ws, members: ms, main, support, unknown });
+        teams.push(Resolved { title, setup, time, el, element, weapons: ws, members: ms, main, support, unknown, class, skills });
     }
 
     // The pool per element: every weapon the wiki teams use here (as many copies
@@ -139,7 +145,7 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
 
     let mut out = Vec::new();
     for t in teams {
-        let Resolved { title, setup, time, el, element, weapons: wiki_weapons, members: wiki_members, main, support, unknown } = t;
+        let Resolved { title, setup, time, el, element, weapons: wiki_weapons, members: wiki_members, main, support, unknown, class, skills } = t;
         let (pool_weapons, pool_members) = pools[&el].clone();
         let summon = |s: &str| serde_json::from_str::<serde_json::Value>(s).ok().and_then(|v| v["id"].as_str().map(String::from));
         let mut auras = Vec::new();
@@ -149,21 +155,17 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
         let survival_weight = if setup == "fa" { 0.35 } else { 0.0 };
         let ctx = Context { element, foe, base_atk: 9_000.0, summon_atk: 6_000.0, hp: 1.0, auras, main_types: vec![], enemy_def: 10.0, survival_weight, party_specialties: vec![] };
 
-        // Their team, scored our way.
+        // Their team, scored our way: their MC is their class with the sub-skills they list.
+        let wiki_mc = wiki_mc(&classes, &class, &skills).unwrap_or_else(mc);
         let wiki_grid_refs: Vec<&GridWeapon> = wiki_weapons.iter().collect();
-        let wiki_gb = evaluate(&wiki_grid_refs, &ctx);
-        let mc = mc();
-        let mut wiki_party: Vec<&Member> = vec![&mc];
+        let mut wiki_party: Vec<&Member> = vec![&wiki_mc];
         wiki_party.extend(wiki_members.iter().take(3));
-        // Survival weighting (full auto) from the grid's HP, applied the same way to both teams.
-        let sv = |gb: &Breakdown| if gb.per_turn > 0.0 { gb.score / gb.per_turn } else { 1.0 };
-        let wiki_score = evaluate_party(&wiki_party, &wiki_gb, ctx.enemy_def).per_turn * sv(&wiki_gb);
+        let (wiki_score, _) = team_score(&wiki_grid_refs, &wiki_party, &ctx);
 
-        // Our team, built from the shared pool.
-        let team = build_team(&pool_weapons, &mc, &pool_members, &ctx);
+        // Our team, built from the shared pool (MC class and sub-skills included).
+        let team = build_team(&pool_weapons, &mc(), &pool_members, &classes, &ctx);
         let our_grid: Vec<&GridWeapon> = team.grid.iter().collect();
-        let our_party = team.party.clone();
-        let our_gb = team.grid_breakdown.clone();
+        let our_party: Vec<&Member> = team.party.iter().collect();
         let our_score = team.score;
 
         // Every wiki piece we left out: what if it took our best slot for it?
@@ -175,8 +177,7 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
             for slot in 0..our_grid.len() {
                 let mut g: Vec<&GridWeapon> = our_grid.clone();
                 g[slot] = w;
-                let gb: Breakdown = evaluate(&g, &ctx);
-                best = best.max(evaluate_party(&our_party, &gb, ctx.enemy_def).per_turn * sv(&gb));
+                best = best.max(team_score(&g, &our_party, &ctx).0);
             }
             let delta = (best / our_score - 1.0) * 100.0;
             notes.push(PieceNote { name: w.name.clone(), kind: "weapon", swap_delta: delta, unread: w.unread_skills, verdict: verdict(delta, w.unread_skills) });
@@ -186,7 +187,7 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
             for slot in 1..our_party.len() {
                 let mut p = our_party.clone();
                 p[slot] = m;
-                best = best.max(evaluate_party(&p, &our_gb, ctx.enemy_def).per_turn * sv(&our_gb));
+                best = best.max(team_score(&our_grid, &p, &ctx).0);
             }
             let delta = (best / our_score - 1.0) * 100.0;
             notes.push(PieceNote { name: m.name.clone(), kind: "character", swap_delta: delta, unread: m.unmodelled, verdict: verdict(delta, m.unmodelled) });
@@ -198,14 +199,27 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
                 let k = w.key_names();
                 if k.is_empty() { w.name.clone() } else { format!("{} [{}]", w.name, k.join(", ")) }
             }).collect(),
+            wiki_mc: wiki_mc.name.clone(),
             wiki_party: wiki_members.iter().map(|m| m.name.clone()).collect(),
             our_grid: our_grid.iter().map(|w| {
                 let k = w.key_names();
                 if k.is_empty() { w.name.clone() } else { format!("{} [{}]", w.name, k.join(", ")) }
             }).collect(),
+            our_mc: our_party[0].name.clone(),
             our_party: our_party.iter().skip(1).map(|m| m.name.clone()).collect(),
             wiki_score, our_score, notes, unknown,
         });
     }
     Ok(out)
 }
+
+/// The MC a wiki team describes: its class plus the sub-skills it lists.
+fn wiki_mc(classes: &[ClassDef], class: &str, skills: &[String]) -> Option<Member> {
+    let c = classes.iter().find(|c| c.name.eq_ignore_ascii_case(class.trim()))?;
+    let subs: Vec<_> = skills
+        .iter()
+        .filter_map(|name| classes.iter().flat_map(|c| c.subs.iter()).find(|(n, _)| n.eq_ignore_ascii_case(name.trim())).cloned())
+        .collect();
+    Some(mc_member(c, &subs))
+}
+

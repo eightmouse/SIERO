@@ -77,7 +77,12 @@ impl GridWeapon {
                 if o.bonuses.is_empty() {
                     unread += 1;
                 }
-                w.bonuses.extend(o.bonuses.iter().cloned());
+                // Key skills don't stack with the same key on another weapon: tag them.
+                let tag = format!("unique:{}", o.name.trim_end_matches(" II").trim_end_matches(" III"));
+                w.bonuses.extend(o.bonuses.iter().cloned().map(|mut b| {
+                    b.condition = Some(match b.condition.take() { Some(c) => format!("{c};{tag}"), None => tag.clone() });
+                    b
+                }));
             }
         }
         w.unread_skills = unread;
@@ -452,11 +457,29 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
         }))
     };
     let mut hp = 0.0;
+    // Key skills (Ultima keys, Opus pendulums/chains) of the same name don't stack:
+    // only the strongest copy of each counts.
+    let mut best_unique: HashMap<(String, String), f64> = HashMap::new();
+    for w in grid {
+        for x in &w.bonuses {
+            if let Some(tag) = x.condition.as_deref().and_then(|c| c.split(';').find(|p| p.starts_with("unique:"))) {
+                let e = best_unique.entry((tag.to_string(), x.stat.clone())).or_insert(f64::MIN);
+                *e = e.max(x.value);
+            }
+        }
+    }
+    let mut used_unique: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     for w in grid {
         b.unread_skills += w.unread_skills;
         for bonus in &w.bonuses {
             if gated_off(bonus) {
                 continue;
+            }
+            if let Some(tag) = bonus.condition.as_deref().and_then(|c| c.split(';').find(|p| p.starts_with("unique:"))) {
+                let key = (tag.to_string(), bonus.stat.clone());
+                if bonus.value < best_unique[&key] || !used_unique.insert(key) {
+                    continue;
+                }
             }
             let mult = match bonus.group.as_str() {
                 "normal" => 1.0 + normal_boost,

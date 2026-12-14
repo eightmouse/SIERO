@@ -51,6 +51,7 @@ STATUS: dict[str, tuple[str, str]] = {
     "charge boost": ("charge_gain", "other"),
     "instant charge": ("charge_bar", "other"),
     "hype": ("hype", "other"),
+    "bonus dmg": ("echo", "other"),
     "def down": ("def_down", "other"),
     "def lowered (stackable)": ("def_down_stack", "other"),
     "atk down": ("atk_down", "other"),
@@ -78,6 +79,86 @@ STATUS: dict[str, tuple[str, str]] = {
 }
 for el in ("fire", "water", "earth", "wind", "light", "dark"):
     STATUS[f"bonus {el} dmg"] = ("echo", "other")
+    STATUS[f"{el} atk boosted"] = ("atk_up", "elemental")
+    STATUS[f"{el} atk up"] = ("atk_up", "elemental")
+    STATUS[f"{el} def lowered"] = ("def_down", "other")
+STATUS.update({
+    "triple strike": ("multistrike", "other"),
+    "quadruple strike": ("multistrike", "other"),
+    "double strike (can't be removed)": ("double_strike", "other"),
+    "c.a. reactivation (1 time)": ("ougi_again", "other"),
+    "dmg mitigation": ("mitigation", "survival"),
+    "def boosted (stackable / can't be removed)": ("def_up", "survival"),
+    "double attack rate lowered (stackable)": ("da_down", "other"),
+    "triple attack rate lowered (stackable)": ("ta_down", "other"),
+    "debuff resistance boosted": ("debuff_res_up", "survival"),
+    "counters on dodge/dmg": ("counter", "survival"),
+    "dmg taken amplified": ("damage_taken_up", "other"),
+    "supplemental dmg (taken)": ("supplemental_taken", "other"),
+})
+
+# Header words in a status table -> (stat, group); the ATK column's group comes from its m= code.
+TABLE_STATS = [
+    (r"dmg cap|damage cap", ("damage_cap_up", "other")),
+    (r"\bta\b|triple attack", ("ta_up", "other")),
+    (r"\bda\b|double attack", ("da_up", "other")),
+    (r"crit", ("crit_up", "other")),
+    (r"bonus .*dmg|echo", ("echo", "other")),
+    (r"def down|def lowered", ("def_down", "other")),
+    (r"dodge", ("dodge_rate", "survival")),
+    (r"\bdef\b", ("def_up", "survival")),
+    (r"atk", ("atk_up", "normal")),
+]
+
+
+def status_tables(page: str) -> dict[str, list[tuple[str, str, float, str]]]:
+    """Per-status value tables from a character page's notes:
+
+        !Lvl||Status||{{atkmod|ATK Up|m=p}}||TA Up||DMG Cap Up
+        !1  |{{Status|Heavenly Howl 1|icon}}  |35%  |15%  |3%
+
+    Returns status name (lower-case, no level) -> [(stat, group, value, note)],
+    using a middle level for levelled statuses so stacking buffs aren't overrated.
+    """
+    out: dict[str, list[tuple[str, str, float, str]]] = {}
+    for table in re.findall(r"\{\|(.*?)\n\|\}", page, re.S):
+        head = next((l for l in table.splitlines() if l.startswith("!") and "||" in l), None)
+        if not head:
+            continue
+        cols = [c.strip() for c in head.lstrip("!").split("||")]
+        if not any("status" in c.lower() for c in cols):
+            continue
+        rows = []
+        for chunk in table.split("\n|-")[1:]:
+            st = re.search(r"\{\{status\|([^|}]+?)(?:\s+(\d+))?\|[^}]*icon", chunk, re.I)
+            if not st:
+                continue
+            cells = [c.strip() for l in chunk.splitlines() if l.startswith(("|", "!")) and not l.startswith("|-") for c in l.lstrip("|!").split("||")]
+            rows.append((st.group(1).strip().lower(), int(st.group(2) or 0), cells))
+        if not rows:
+            continue
+        name = rows[0][0]
+        pick = sorted(rows, key=lambda r: r[1])[(len(rows) - 1) // 2] if len(rows) > 1 else rows[0]
+        effects = []
+        for i, col in enumerate(cols):
+            low = col.lower()
+            if "status" in low or low in {"lvl", "level", "stacks", ""}:
+                continue
+            kind = next((k for pat, k in TABLE_STATS if re.search(pat, low)), None)
+            if not kind:
+                continue
+            stat, group = kind
+            if stat == "atk_up":
+                m = re.search(r"\|m=([a-z]+)", col)
+                group = M_GROUPS.get(m.group(1), "unique") if m else "unique"
+            cell = pick[2][i] if i < len(pick[2]) else ""
+            val = _percent(cell)
+            if val is not None:
+                lvl = f" at lvl {pick[1]}" if pick[1] else ""
+                effects.append((stat, group, val, f"{name}{lvl}"))
+        if effects:
+            out.setdefault(name, []).extend(effects)
+    return out
 
 DEBUFF_HINTS = ("down", "lowered", "delay", "blind", "poison", "paraly", "sleep", "petrif", "charm")
 
@@ -111,7 +192,11 @@ def _turns(v: str | None) -> float | None:
 
 def _target(before: str, name: str) -> str:
     """Who an effect hits, from the words leading up to it in its sentence."""
-    s = re.split(r"<br\s*/?>|\.\s|\n|\|des\d*\s*=|\|", before)[-1].lower()
+    # Collapse finished templates first, so their own pipes and words don't count.
+    prev = None
+    while prev != before:
+        prev, before = before, re.sub(r"\{\{[^{}]*\}\}", " ~ ", before)
+    s = re.split(r"<br\s*/?>|\.\s|\n|\|des\d*\s*=", before)[-1].lower()
     if "inflict" in s or "foe" in s or "enem" in s:
         return "foe"
     if "all allies" in s or "allies" in s or "party" in s:
@@ -188,6 +273,26 @@ def parse_page(page: str) -> dict:
         if d:
             skills.append({"kind": "support", "ix": i, "name": clean(_field(page, f"{key}_name")), "cooldown": None,
                            "text": clean(d), "effects": statuses(d)})
+    # Unique statuses without a value: use the page's own table for that status.
+    # A status raised by several skills is still one buff: count its table once per
+    # character, on the passive if it has one (that's usually where it lives).
+    tables = status_tables(page)
+    used: set[str] = set()
+    order = sorted(skills, key=lambda s: 0 if s["kind"] == "support" else 1)
+    for s in order:
+        expanded = []
+        for e in s["effects"]:
+            key = re.sub(r"\s+\d+$", "", e["name"].lower())
+            if e["stat"] == "status" and e["value"] is None and key in tables:
+                if key in used:
+                    continue
+                used.add(key)
+                for stat, group, val, note in tables[key]:
+                    expanded.append(dict(e, stat=stat, group=group, value=val, turns=-1.0 if s["kind"] == "support" else e["turns"],
+                                         name=f"{e['name']} ({note})", estimated=True))
+            else:
+                expanded.append(e)
+        s["effects"] = expanded
     return {"id": (_field(page, "id") or "").strip(), "skills": skills}
 
 
@@ -218,9 +323,10 @@ def write(db, wiki) -> dict[str, int]:
                 value = {"value": e["value"], "rate": e["rate"], "turns": e["turns"], "cooldown": s["cooldown"]}
                 db.execute(
                     "INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition, duration, certainty, note)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, 'documented', ?)",
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (kind, src, e["stat"], e["group"], json.dumps(value), f"target:{e['target']}",
-                     int(e["turns"]) if e["turns"] and e["turns"] > 0 else None, e["name"]))
+                     int(e["turns"]) if e["turns"] and e["turns"] > 0 else None,
+                     "estimated" if e.get("estimated") else "documented", e["name"]))
                 counts["effects"] += 1
                 counts["modelled"] += e["stat"] != "status"
     return counts

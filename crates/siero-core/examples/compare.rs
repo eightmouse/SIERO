@@ -12,8 +12,8 @@ fn main() {
     for t in report.iter().filter(|t| t.setup == "fa").take(3) {
         println!("\n== {} [{}] {}  wiki {:.0}/turn vs ours {:.0}/turn ({:+.1}%)",
             t.title, t.setup, t.clear_time, t.wiki_score, t.our_score, (t.our_score / t.wiki_score - 1.0) * 100.0);
-        println!("  wiki party: {}", t.wiki_party.join(", "));
-        println!("  our party:  {}", t.our_party.join(", "));
+        println!("  wiki party: {} + {}", t.wiki_mc, t.wiki_party.join(", "));
+        println!("  our party:  {} + {}", t.our_mc, t.our_party.join(", "));
         println!("  wiki grid:  {}", t.wiki_grid.join(", "));
         println!("  our grid:   {}", t.our_grid.join(", "));
         for n in &t.notes { println!("   - {} ({}): {}", n.name, n.kind, n.verdict); }

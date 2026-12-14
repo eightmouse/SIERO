@@ -359,3 +359,73 @@ mod tests {
         assert_eq!(team.len(), 4);
     }
 }
+
+/// A class the MC can be: its own skills and passives, plus the EX skills it
+/// can lend to other classes as sub-skills.
+#[derive(Debug, Clone, Serialize)]
+pub struct ClassDef {
+    pub id: String,
+    pub name: String,
+    pub weapons: Vec<String>,
+    /// Own skills and support passives (always on the MC).
+    pub own: Vec<CharEffect>,
+    /// Skills usable as sub-skills: (skill name, effects).
+    pub subs: Vec<(String, Vec<CharEffect>)>,
+}
+
+pub fn load_classes(game: &Connection) -> Result<Vec<ClassDef>> {
+    let mut classes: Vec<ClassDef> = game
+        .prepare("SELECT id, name, COALESCE(weapons, '') FROM classes")?
+        .query_map([], |r| {
+            Ok(ClassDef {
+                id: r.get(0)?, name: r.get(1)?,
+                weapons: r.get::<_, String>(2)?.to_lowercase().split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
+                own: vec![], subs: vec![],
+            })
+        })?
+        .collect::<std::result::Result<_, _>>()?;
+    let index: HashMap<String, usize> = classes.iter().enumerate().map(|(i, c)| (c.id.clone(), i)).collect();
+    let mut s = game.prepare("SELECT source_id, stat, modifier_group, value_json, condition, note FROM effects WHERE source_kind = 'class_skill'")?;
+    let rows = s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, Option<String>>(5)?)))?;
+    for row in rows {
+        let (src, stat, group, json, cond, note) = row?;
+        let Some(&i) = index.get(src.split(':').next().unwrap_or("")) else { continue };
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+        let (kind, skill, is_sub) = (v["kind"].as_str().unwrap_or(""), v["name"].as_str().unwrap_or("").to_string(), v["sub"].as_bool().unwrap_or(false));
+        let effect = (stat != "none" && stat != "status").then(|| CharEffect {
+            source: if kind == "support" { "support".into() } else { "skill".into() },
+            name: note.unwrap_or_default(), stat, group,
+            value: v["value"].as_f64(), rate: v["rate"].as_f64(), turns: v["turns"].as_f64(), cooldown: v["cooldown"].as_f64(),
+            target: cond.unwrap_or_default().trim_start_matches("target:").to_string(),
+        });
+        let c = &mut classes[i];
+        // EX skills (and own skills marked as sub-able) can be taken by any class.
+        if kind == "ex" || is_sub {
+            let entry = match c.subs.iter().position(|(n, _)| *n == skill) {
+                Some(p) => p,
+                None => { c.subs.push((skill.clone(), vec![])); c.subs.len() - 1 }
+            };
+            if let Some(e) = &effect { c.subs[entry].1.push(e.clone()); }
+        }
+        // Own skills and support passives are always on this class's MC.
+        if kind != "ex" {
+            if let Some(e) = effect { c.own.push(e); }
+        }
+    }
+    Ok(classes)
+}
+
+/// The MC as a party member: a class plus up to three sub-skills.
+pub fn mc_member(class: &ClassDef, subs: &[(String, Vec<CharEffect>)]) -> Member {
+    let mut effects = class.own.clone();
+    for (_, e) in subs {
+        effects.extend(e.iter().cloned());
+    }
+    Member {
+        id: format!("mc:{}", class.id),
+        name: format!("MC ({}{})", class.name, if subs.is_empty() { String::new() } else { format!(": {}", subs.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")) }),
+        atk: 8_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0,
+        specialty: class.weapons.clone(), effects, unmodelled: 0,
+    }
+}
+
