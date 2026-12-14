@@ -195,11 +195,13 @@
   .rj { left: 470px; right: 40px; top: 510px; height: 62px; display: flex; align-items: center; gap: 16px; padding: 0 18px; }
   .rj > b { font-size: 13px; font-weight: 850; white-space: nowrap; }
   .stack { flex: 1; display: flex; height: 28px; border-radius: 9px; overflow: hidden; }
-  .stack { box-shadow: inset 0 1px 2px #00000038, 0 0 0 1px color-mix(in srgb, var(--gold) 38%, transparent); }
+  /* gilded, like the bars: gold frame with angled ends, two-tone segments */
+  .stack { padding: 2px; border-radius: 0 !important; clip-path: polygon(9px 0, 100% 0, calc(100% - 9px) 100%, 0 100%);
+    background: linear-gradient(180deg, #f2cd72, #c9952f 55%, #9c6a16); gap: 2px; }
+  .stack i:first-child { padding-left: 16px; clip-path: polygon(8px 0, 100% 0, 100% 100%, 0 100%); }
+  .stack i:last-child { clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
   .stack i { position: relative; display: flex; align-items: center; padding-left: 12px; font-style: normal; font-weight: 750; font-size: 11px; color: #fff; white-space: nowrap; overflow: hidden; text-shadow: 0 1px 1px #0005; }
-  .stack i::before { content: ""; position: absolute; inset: 0; pointer-events: none;
-    background: linear-gradient(180deg, #ffffff55 0 34%, #ffffff00 35% 100%), repeating-linear-gradient(135deg, #ffffff1f 0 3px, #ffffff00 3px 7px); }
-  .stack i + i { box-shadow: inset 1px 0 0 #ffffff66; }
+  .stack i::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 42%; pointer-events: none; background: #ffffff55; }
   .stack .a { background: var(--meter); } .stack .b { background: linear-gradient(90deg, #3fcf8e, var(--good)); } .stack .c { background: var(--ink-3); }
   .always { font-weight: 750; color: var(--good); white-space: nowrap; }
 </style>

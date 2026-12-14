@@ -296,7 +296,6 @@
   .en { display: flex; align-items: center; gap: 7px; font-weight: 800; }
   .bars { display: flex; flex-direction: column; gap: 4px; }
   .gbar.w > i { opacity: .55; }
-  .gbar.w::before { display: none; }
   .num { text-align: right; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; } .num small { color: var(--ink-3); }
   .leg { margin-top: 4px; font-size: 10.5px; color: var(--ink-3); font-weight: 600; text-align: right; }
 
