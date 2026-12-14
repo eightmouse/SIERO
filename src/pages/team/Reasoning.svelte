@@ -6,6 +6,17 @@
   import { NEEDS, SLIP, WHY, ALT_ART, PARTY, weaponArt, summonArt } from "../../lib/sample";
 
   const active = $derived(ui.screen === "team" && ui.teamTab === 2);
+
+  // First visit after a build: SIERO stamps its approval on the slip.
+  let stamp = $state<"idle" | "waiting" | "down">("idle");
+  $effect(() => {
+    if (ui.freshBuild) stamp = "waiting";
+  });
+  $effect(() => {
+    if (!active || stamp !== "waiting") return;
+    const t = setTimeout(() => { stamp = "down"; ui.freshBuild = false; }, 650);
+    return () => clearTimeout(t);
+  });
   /** The character whose details are showing (stays put when a non-character line is hovered). */
   let person = $state("zeta");
   const why = $derived(WHY[ui.whyLine]);
@@ -43,8 +54,8 @@
   const member = (key: string) => PARTY.find((m) => m.line === key)!;
 </script>
 
-<div class="sub" class:on={ui.teamTab === 2} bind:this={root}>
-  <div class="slip">
+<div class="tabpane" class:on={ui.teamTab === 2} bind:this={root}>
+  <div class="slip" class:thump={stamp === "down"}>
     <h3>TEAM APPRAISAL</h3><div class="s2">by Siero · No. 0147 · Tiamat Omega</div>
     <div class="hr"></div>
     {#each SLIP as l}
@@ -59,7 +70,7 @@
     <div class="hr"></div>
     <div class="tot"><span>MVP CHANCE</span><span>high</span></div>
     <div class="tot small"><span>vs. your last team</span><span>+18% damage</span></div>
-    <div class="stamp"><div><small>APPRAISED</small>FULL<br />AUTO<small>OK</small></div></div>
+    <div class="stamp" class:hidden={stamp === "waiting"} class:down={stamp === "down"}><div><small>APPRAISED</small>FULL<br />AUTO<small>OK</small></div></div>
   </div>
 
   <div class="panel rn"><div class="pnh"><b>What this raid needs</b><span>Tiamat Omega</span></div>
@@ -134,6 +145,19 @@
   .stamp { position: absolute; right: 26px; bottom: 26px; width: 92px; height: 92px; border-radius: 50%; border: 3px double #c8432f; color: #c8432f; display: grid; place-items: center; text-align: center;
     font-family: "Inter Variable", sans-serif; font-weight: 850; font-size: 11px; letter-spacing: .1em; line-height: 1.15; transform: rotate(-14deg); opacity: .8; mix-blend-mode: multiply; }
   .stamp small { display: block; font-size: 8px; letter-spacing: .16em; }
+  .stamp.hidden { opacity: 0; }
+  /* the stamp comes down from above, hits the paper, bounces once and settles */
+  .stamp.down { animation: stampdown .62s cubic-bezier(.2, .7, .3, 1) both; }
+  .stamp.down::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 2px solid #c8432f; opacity: 0; animation: inkring .7s .3s ease-out; }
+  @keyframes stampdown {
+    0% { opacity: 0; transform: rotate(-32deg) scale(2.6); }
+    45% { opacity: .95; transform: rotate(-12deg) scale(.9); }
+    62% { transform: rotate(-15deg) scale(1.05); }
+    100% { opacity: .8; transform: rotate(-14deg) scale(1); }
+  }
+  @keyframes inkring { 0% { opacity: .5; transform: scale(.9); } 100% { opacity: 0; transform: scale(1.45); } }
+  :global(.thump) { animation: thump .32s .27s ease-out; }
+  @keyframes thump { 0%, 100% { translate: 0 0; } 30% { translate: 0 3px; } 60% { translate: 1px -1px; } }
 
   .rn { left: 470px; right: 40px; top: 0; height: 104px; }
   .needs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; padding: 12px 18px; }

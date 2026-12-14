@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::error::{Error, Result};
 
 /// Version of `schema/game.sql`. Packs built for another version are refused.
-pub const GAME_SCHEMA_VERSION: u32 = 4;
+pub const GAME_SCHEMA_VERSION: u32 = 5;
 
 const GAME_SCHEMA: &str = include_str!("../schema/game.sql");
 
@@ -49,6 +49,20 @@ pub struct Raid {
     pub element: Option<String>,
     pub hp: Option<i64>,
     pub image: Option<String>,
+}
+
+/// What a tooltip shows about one weapon, summon or character.
+#[derive(Debug, Clone, Serialize)]
+pub struct ItemInfo {
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+    pub element: Option<String>,
+    /// Weapon type and series, summon series, or character title.
+    pub detail: Option<String>,
+    pub rarity: Option<String>,
+    /// Where to get it ("Colossus Omega (Extreme) · Renown Pendant ×2,500").
+    pub obtain: Option<String>,
 }
 
 impl Database {
@@ -98,6 +112,23 @@ impl Database {
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn item_info(&self, kind: &str, id: &str) -> Result<Option<ItemInfo>> {
+        let sql = match kind {
+            "weapon" => "SELECT name, element, TRIM(COALESCE(weapon_type,'') || ' · ' || COALESCE(series,''), ' ·'), rarity FROM weapons WHERE id = ?1",
+            "summon" => "SELECT name, element, series, rarity FROM summons WHERE id = ?1",
+            "character" => "SELECT name, element, title, rarity FROM characters WHERE id = ?1",
+            _ => return Ok(None),
+        };
+        let row = self.game.query_row(sql, [id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?))
+        });
+        let Ok((name, element, detail, rarity)) = row else { return Ok(None) };
+        let obtain = self.game
+            .query_row("SELECT obtain FROM sources WHERE kind = ?1 AND id = ?2", [kind, id], |r| r.get::<_, String>(0))
+            .ok();
+        Ok(Some(ItemInfo { kind: kind.into(), id: id.into(), name, element, detail: detail.filter(|d| !d.is_empty()), rarity, obtain }))
     }
 
     pub fn status(&self) -> Result<Status> {

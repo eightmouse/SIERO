@@ -53,6 +53,7 @@ What the engine can read today:
 | Weapon skills, weighted by how often they are used | 68% |
 | Character skills and buffs, weighted by how often they are used | 49% |
 | Class skills | 462 skills across 81 classes |
+| Raid threats: debuffs, dispels and heavy attacks each boss uses on the party | 69 raids |
 
 These numbers go up with every update.
 

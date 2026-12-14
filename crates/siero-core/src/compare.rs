@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use rusqlite::Connection;
 use serde::Serialize;
 
-use crate::engine::{apply_wiki_keys, load_weapons_for, summon_auras, Context, GridWeapon};
+use crate::engine::{apply_wiki_keys, load_threats, load_weapons_for, summon_auras, Context, GridWeapon};
 use crate::team::{build_team, team_score};
 use crate::error::Result;
 use crate::model::Element;
@@ -155,7 +155,8 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
         if let Some(id) = summon(&support) { auras.extend(summon_auras(game, &id, "main")?); }
         // Full-auto setups need to survive; speed setups only care about damage.
         let survival_weight = if setup == "fa" { 0.35 } else { 0.0 };
-        let ctx = Context { element, foe, base_atk: 9_000.0, summon_atk: 6_000.0, hp: 1.0, auras, main_types: vec![], enemy_def: 10.0, survival_weight, party_specialties: vec![] };
+        let threats = load_threats(game, raid_id);
+        let ctx = Context { element, foe, base_atk: 9_000.0, summon_atk: 6_000.0, hp: 1.0, auras, main_types: vec![], enemy_def: 10.0, survival_weight, party_specialties: vec![], threats };
 
         // Their team, scored our way: their MC is their class with the sub-skills they list.
         let wiki_mc = wiki_mc(&classes, &class, &skills).unwrap_or_else(mc);

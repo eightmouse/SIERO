@@ -11,5 +11,5 @@ pub mod model;
 pub mod party;
 pub mod team;
 
-pub use db::{Database, Raid, Status, GAME_SCHEMA_VERSION};
+pub use db::{Database, ItemInfo, Raid, Status, GAME_SCHEMA_VERSION};
 pub use error::{Error, Result};

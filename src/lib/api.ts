@@ -80,3 +80,25 @@ export function bugReportUrl(info: { app: string; pack: string | null; screen: s
   });
   return `${REPO}/issues/new?${q}`;
 }
+
+export type ItemKind = "weapon" | "summon" | "character";
+export interface ItemInfo {
+  kind: ItemKind; id: string; name: string; element: string | null;
+  detail: string | null; rarity: string | null; obtain: string | null;
+}
+
+const itemCache = new Map<string, Promise<ItemInfo | null>>();
+let previewItems: Promise<Record<string, ItemInfo>> | null = null;
+
+/** Name, element, type and where to get one item (cached). */
+export function itemInfo(kind: ItemKind, id: string): Promise<ItemInfo | null> {
+  const key = `${kind}:${id}`;
+  let p = itemCache.get(key);
+  if (!p) {
+    p = inApp
+      ? invoke<ItemInfo | null>("item_info", { kind, id }).catch(() => null)
+      : (previewItems ??= fetch("/design/items.json").then((r) => r.json()).catch(() => ({}))).then((all) => all[key] ?? null);
+    itemCache.set(key, p);
+  }
+  return p;
+}

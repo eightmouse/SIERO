@@ -43,15 +43,15 @@ export const READY_TEXT: Record<Ready, [string, string]> = {
 
 /* ---------- the sample team (Tiamat Omega, Fire) ---------- */
 
-export interface Member { code: string; name: string; role: string; img: string; line?: string; sub?: boolean }
+export interface Member { code: string; name: string; role: string; img: string; line?: string; sub?: boolean; id?: string }
 
 export const PARTY: Member[] = [
   { code: "MC", name: "Kengo", role: "Katana master", img: "t_kengo.png", line: "mc" },
-  { code: "C1 · LEAD", name: "Zeta", role: "Attack lead", img: "t_zeta.png", line: "zeta" },
-  { code: "C2", name: "Shiva", role: "Burst + dispel", img: "t_shiva.png", line: "shiva" },
-  { code: "C3", name: "Michael", role: "Echo damage", img: "t_michael.png", line: "michael" },
-  { code: "S1", name: "Percival", role: "Backup tank", img: "t_percival.png", sub: true },
-  { code: "S2", name: "Yuel", role: "Revive buffs", img: "t_yuel.png", sub: true },
+  { code: "C1 · LEAD", name: "Zeta", role: "Attack lead", img: "t_zeta.png", id: "3040028000", line: "zeta" },
+  { code: "C2", name: "Shiva", role: "Burst + dispel", img: "t_shiva.png", id: "3040196000", line: "shiva" },
+  { code: "C3", name: "Michael", role: "Echo damage", img: "t_michael.png", id: "3040440000", line: "michael" },
+  { code: "S1", name: "Percival", role: "Backup tank", img: "t_percival.png", id: "3040050000", sub: true },
+  { code: "S2", name: "Yuel", role: "Revive buffs", img: "t_yuel.png", id: "3040006000", sub: true },
 ];
 
 export const HEADLINE = {
@@ -66,18 +66,18 @@ export const NUMBERS = [
   { v: "+6", u: "%", t: "Still on the table", s: "fill grid slot 9", hot: true },
 ];
 
-export interface Weapon { id: string; name: string; tag: string; omega?: boolean; blob?: boolean; open?: boolean }
-export const MAIN_WEAPON = { id: "1040906400", name: "Ixaba", note: "Katana bonus for Kengo" };
+export interface Weapon { id: string; name: string; tag: string; omega?: boolean; blob?: boolean; open?: boolean; uncap?: number; maxUncap?: number; sl?: number }
+export const MAIN_WEAPON = { id: "1040906400", name: "Ixaba", note: "Katana bonus for Kengo", uncap: 4, maxUncap: 5, sl: 15, element: "fire" };
 export const GRID: Weapon[] = [
-  { id: "1040913400", name: "Higurashi", tag: "Katana ATK" },
-  { id: "1040907500", name: "Ultima Blade", tag: "DMG cap" },
-  { id: "1040904300", name: "Ameno Habakiri", tag: "Crit" },
-  { id: "1040902700", name: "Colossus Blade Ω", tag: "Ω ATK", omega: true },
-  { id: "1040902700", name: "Colossus Blade Ω", tag: "Ω ATK", omega: true },
-  { id: "1040902700", name: "Colossus Blade Ω", tag: "Ω ATK", omega: true },
-  { id: "1040917100", name: "Sennen Goji", tag: "Katana DMG" },
-  { id: "1040612700", name: "Fist of Destruction", tag: "HP", blob: true },
-  { id: "1040912600", name: "Heat of the Sun", tag: "+ Add", open: true },
+  { id: "1040913400", name: "Higurashi", tag: "Katana ATK", uncap: 4, maxUncap: 4, sl: 15 },
+  { id: "1040907500", name: "Ultima Blade", tag: "DMG cap", uncap: 5, maxUncap: 5, sl: 20 },
+  { id: "1040904300", name: "Ameno Habakiri", tag: "Crit", uncap: 4, maxUncap: 5, sl: 15 },
+  { id: "1040902700", name: "Colossus Blade Ω", tag: "Ω ATK", omega: true, uncap: 5, maxUncap: 5, sl: 20 },
+  { id: "1040902700", name: "Colossus Blade Ω", tag: "Ω ATK", omega: true, uncap: 5, maxUncap: 5, sl: 20 },
+  { id: "1040902700", name: "Colossus Blade Ω", tag: "Ω ATK", omega: true, uncap: 5, maxUncap: 5, sl: 20 },
+  { id: "1040917100", name: "Sennen Goji", tag: "Katana DMG", uncap: 4, maxUncap: 4, sl: 15 },
+  { id: "1040612700", name: "Fist of Destruction", tag: "HP", blob: true, uncap: 3, maxUncap: 4, sl: 10 },
+  { id: "1040912600", name: "Heat of the Sun", tag: "+ Add", open: true, uncap: 0, maxUncap: 4, sl: 1 },
 ];
 export const weaponArt = (id: string) => `wpn_${id}.png`;
 
@@ -172,4 +172,17 @@ export const RECENT = [
   { ic: "!", el: "warn", t: "Built a team for Wilnas", s: "Works, but 2 key pieces are missing", when: "5 d" },
   { ic: "↻", el: "wind", t: "Data pack updated", s: "Characters and weapons up to date", when: "1 w" },
   { ic: "★", el: "dark", t: "Built a team for Grimnir", s: "Fire · full auto OK", when: "1 w" },
+];
+
+/** What the sample build's grid and summons add, as the game's stats screen
+ *  would show it. Only stats the build actually has are listed. */
+export interface BuildStat { label: string; value: string; from: string; fill: number; group: "Attack" | "Limits" | "Survival" }
+export const BUILD_STATS: BuildStat[] = [
+  { group: "Attack", label: "Ω ATK", value: "+151%", from: "3× Colossus Blade Ω, boosted by Colossus Omega's 140% aura", fill: 92 },
+  { group: "Attack", label: "Normal ATK", value: "+38%", from: "Higurashi, Sennen Goji", fill: 40 },
+  { group: "Attack", label: "Element advantage", value: "+50%", from: "Fire against a Wind boss", fill: 50 },
+  { group: "Attack", label: "Critical hit", value: "20% · ×1.5", from: "Ameno Habakiri", fill: 30 },
+  { group: "Limits", label: "DMG cap", value: "+23%", from: "Ultima Blade (Gauph key), Ixaba", fill: 46 },
+  { group: "Limits", label: "Attack cap", value: "96%", from: "How close the grid gets to the normal attack cap", fill: 96 },
+  { group: "Survival", label: "HP", value: "+34%", from: "Fist of Destruction, Colossus Blade Ω", fill: 42 },
 ];

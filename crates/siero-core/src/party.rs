@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use rusqlite::Connection;
 use serde::Serialize;
 
-use crate::engine::{normal_soft_cap, Breakdown};
+use crate::engine::{normal_soft_cap, Breakdown, Threats};
 use crate::error::Result;
 use crate::model::Element;
 
@@ -65,7 +65,12 @@ pub struct Contribution {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct PartyBreakdown {
     pub per_turn: f64,
+    /// General survival (heals, shields, mitigation, dodges...), uptime-weighted.
     pub survival: f64,
+    /// Answers to boss debuffs: cleanses, debuff duration cuts, veils, debuff resistance.
+    pub anti_debuff: f64,
+    /// Answers to boss dispels.
+    pub anti_dispel: f64,
     pub def_down: f64,
     pub team_atk_normal: f64,
     pub team_atk_unique: f64,
@@ -248,8 +253,13 @@ pub fn evaluate_party(members: &[&Member], grid: &Breakdown, enemy_def: f64) -> 
             if e.target == "foe" && (e.stat == "def_down" || e.stat == "def_down_stack") {
                 def_down += e.value.unwrap_or(10.0) * uptime_with(e, &tempo[c], 0.0);
             }
-            if e.group == "survival" {
-                b.survival += uptime_with(e, &tempo[c], ext[c]) * if e.target == "team" { 2.0 } else { 1.0 };
+            if e.group == "survival" || matches!(e.stat.as_str(), "veil" | "debuff_res_up" | "dispel_cancel") {
+                let v = uptime_with(e, &tempo[c], ext[c]) * if e.target == "team" { 2.0 } else { 1.0 };
+                match e.stat.as_str() {
+                    "cleanse" | "debuff_cut" | "veil" | "debuff_res_up" => b.anti_debuff += v,
+                    "dispel_cancel" => b.anti_dispel += v,
+                    _ => b.survival += v,
+                }
             }
         }
         b.unmodelled += m.unmodelled;
@@ -354,12 +364,17 @@ pub fn contributions(m: &Member) -> Vec<Contribution> {
 }
 
 /// Best three characters (plus the main character first) for a grid.
+/// What a party is worth: its damage, raised by the survival it brings when
+/// staying alive matters, with each kind of survival weighted by what the raid
+/// actually threatens (debuff answers count against debuff-heavy bosses, etc.).
+pub fn party_value(b: &PartyBreakdown, survival_weight: f64, threats: &Threats) -> f64 {
+    let s = b.survival * (0.6 + 0.4 * threats.burst) + b.anti_debuff * threats.debuff + b.anti_dispel * threats.dispel;
+    b.per_turn * (1.0 + survival_weight * s.min(6.0) / 6.0)
+}
+
 /// `survival_weight` turns survival tools into damage-equivalent value.
-pub fn optimize_party<'a>(mc: &'a Member, owned: &'a [Member], grid: &Breakdown, enemy_def: f64, survival_weight: f64) -> (Vec<&'a Member>, PartyBreakdown) {
-    let score = |team: &[&Member]| {
-        let b = evaluate_party(team, grid, enemy_def);
-        b.per_turn * (1.0 + survival_weight * b.survival.min(6.0) / 6.0)
-    };
+pub fn optimize_party<'a>(mc: &'a Member, owned: &'a [Member], grid: &Breakdown, enemy_def: f64, survival_weight: f64, threats: &Threats) -> (Vec<&'a Member>, PartyBreakdown) {
+    let score = |team: &[&Member]| party_value(&evaluate_party(team, grid, enemy_def), survival_weight, threats);
     let mut team: Vec<&Member> = vec![mc];
     while team.len() < 4 && team.len() <= owned.len() {
         let best = owned
@@ -419,6 +434,18 @@ mod tests {
 
     fn grid() -> Breakdown {
         Breakdown { base_atk: 40_000.0, normal: 50.0, omega: 150.0, elemental: 50.0, double_attack: 10.0, triple_attack: 5.0, ..Default::default() }
+    }
+
+    #[test]
+    fn debuff_answers_matter_more_against_debuff_heavy_raids() {
+        let cleanse = eff("cleanse", "survival", 0.0, 1.0, 5.0, "team");
+        let healer = member("healer", vec![cleanse]);
+        let mc = member("mc", vec![]);
+        let b = evaluate_party(&[&mc, &healer], &grid(), 10.0);
+        assert!(b.anti_debuff > 0.0 && b.survival == 0.0);
+        let calm = party_value(&b, 0.35, &Threats { debuff: 0.0, dispel: 0.0, burst: 0.0 });
+        let nasty = party_value(&b, 0.35, &Threats { debuff: 1.5, dispel: 0.0, burst: 0.0 });
+        assert!(nasty > calm);
     }
 
     #[test]
@@ -482,7 +509,7 @@ mod tests {
             member("plain1", vec![]), member("plain2", vec![]), member("plain3", vec![]),
             member("buffer", vec![eff("atk_up", "unique", 30.0, 3.0, 3.0, "team"), eff("def_down", "other", 25.0, 9.0, 1.0, "foe")]),
         ];
-        let (team, _) = optimize_party(&mc, &owned, &grid(), 10.0, 0.0);
+        let (team, _) = optimize_party(&mc, &owned, &grid(), 10.0, 0.0, &Threats::default());
         assert!(team.iter().any(|m| m.id == "buffer"));
         assert_eq!(team.len(), 4);
     }

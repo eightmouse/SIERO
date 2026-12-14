@@ -18,11 +18,11 @@ from pathlib import Path
 
 from .wiki import Wiki
 from .build_util import ELEMENTS, clean, element, integer, last, text  # noqa: F401 (re-exported for tests)
-from . import character_effects, class_effects, content, effects, references
+from . import character_effects, class_effects, content, effects, raid_threats, references, sources
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "crates" / "siero-core" / "schema" / "game.sql"
-SCHEMA_VERSION = 4  # keep in step with GAME_SCHEMA_VERSION in db.rs
+SCHEMA_VERSION = 5  # keep in step with GAME_SCHEMA_VERSION in db.rs
 OUT_DIR = ROOT / "pipeline" / "out"
 CACHE_DIR = ROOT / "pipeline" / ".cache"
 
@@ -103,7 +103,10 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
     char_effects = character_effects.write(db, wiki)
     class_skills = content.classes(db, wiki)
     class_counts = class_effects.write(db, wiki)
-    raid_count = content.raids(db, wiki)
+    raid_raw: dict = {}
+    raid_count = content.raids(db, wiki, raid_raw)
+    raid_threats.write(db, raid_raw)
+    sources.write(db, wiki)
     reference_count = references.write(db, wiki)
 
     now = dt.datetime.now(dt.timezone.utc)

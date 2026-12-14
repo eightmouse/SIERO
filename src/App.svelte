@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import TitleBar from "./lib/components/TitleBar.svelte";
   import Search from "./lib/components/Search.svelte";
+  import Tooltip from "./lib/components/Tooltip.svelte";
   import Home from "./pages/Home.svelte";
   import Raids from "./pages/Raids.svelte";
   import Thinking from "./pages/Thinking.svelte";
@@ -43,5 +44,6 @@
   <Team />
   <Collection />
   <Search />
+  <Tooltip />
   <div class="toast" class:show={ui.toast}>{ui.toast}</div>
 </div>

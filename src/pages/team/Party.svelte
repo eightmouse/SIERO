@@ -18,7 +18,7 @@
 
 {#snippet slot(m: (typeof PARTY)[number], i: number)}
   <!-- The frame is slanted; the text sits above it untransformed, so it stays sharp. -->
-  <button class="pcard" class:s={m.sub} class:in={shown} style:transition-delay="{i * 70}ms" onclick={() => why(m.line)}>
+  <button class="pcard" data-tip={m.id ? `character:${m.id}` : undefined} class:s={m.sub} class:in={shown} style:transition-delay="{i * 70}ms" onclick={() => why(m.line)}>
     <span class="frame">
       <span class="ph"><img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: m.sub ? .86 : .8 }} /></span>
       <span class="sh"></span><span class="edge"></span><span class="trim"></span><span class="sweep"></span>
@@ -30,7 +30,7 @@
   </button>
 {/snippet}
 
-<div class="sub" class:on={ui.teamTab === 0} class:left={ui.teamTab > 0}>
+<div class="tabpane" class:on={ui.teamTab === 0} class:left={ui.teamTab > 0}>
   <div class="verdict"><h2>{HEADLINE.title}</h2><p>{HEADLINE.text}<button onclick={() => (ui.teamTab = 2)}>Read the reasoning</button></p></div>
   <div class="acts">
     <button class="btn dark" onclick={() => toast('✓ Saved as "Tiamat farm"')}>Save team</button>

@@ -1,24 +1,30 @@
 <script lang="ts">
+  import ElementMark from "../../lib/components/ElementMark.svelte";
   import { art } from "../../lib/art";
   import { blade } from "../../lib/fit";
   import { ui, toast } from "../../lib/state.svelte";
   import { MAIN_WEAPON, GRID, GRID_ADDS, SUMMON_GROUPS, weaponArt, summonArt } from "../../lib/sample";
 </script>
 
-<div class="sub" class:on={ui.teamTab === 1} class:left={ui.teamTab > 1}>
+<div class="tabpane" class:on={ui.teamTab === 1} class:left={ui.teamTab > 1}>
   <div class="panel gp">
     <div class="pnh"><b>Weapon grid</b><span>Omega · katana</span></div>
     <div class="gbody">
-      <div class="tl wt main"><div class="fc"><div class="in">
+      <div class="tl wt main" data-tip="weapon:{MAIN_WEAPON.id}"><div class="fc"><div class="in">
         <img class="wf" src={art(weaponArt(MAIN_WEAPON.id))} alt="" use:blade={{ angle: 64, inset: 22 }} />
         <span class="tg">MAIN</span><b class="nm">{MAIN_WEAPON.name}<small>{MAIN_WEAPON.note}</small></b>
+        <span class="stars">{#each Array(MAIN_WEAPON.maxUncap) as _, k}<i class:on={k < MAIN_WEAPON.uncap}>★</i>{/each}</span>
+        <span class="el"><ElementMark el={MAIN_WEAPON.element} size={18} /></span>
+        <span class="sl">SL {MAIN_WEAPON.sl}</span>
       </div></div></div>
       <div class="ggrid">
         {#each GRID as w}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-          <div class="tl wt" class:om={w.omega} class:open={w.open} onclick={() => w.open && toast("Added Heat of the Sun to slot 9")}><div class="fc"><div class="in">
+          <div class="tl wt" data-tip="weapon:{w.id}" class:om={w.omega} class:open={w.open} onclick={() => w.open && toast("Added Heat of the Sun to slot 9")}><div class="fc"><div class="in">
             <img class="wf" src={art(weaponArt(w.id))} alt="" use:blade={{ blob: w.blob, inset: 14 }} />
             <span class="tg" class:add={w.open}>{w.tag}</span>
+            {#if !w.open && w.maxUncap}<span class="stars">{#each Array(w.maxUncap) as _, k}<i class:on={k < (w.uncap ?? 0)}>★</i>{/each}</span>
+              <span class="sl">SL {w.sl}</span>{/if}
             <b class="nm">{w.name}{#if w.open}<em> +6%</em>{/if}</b>
           </div></div></div>
         {/each}
@@ -30,7 +36,7 @@
     <div class="pnh"><b>What the grid adds</b><span>vs. cap</span></div>
     <div class="pnb">
       {#each GRID_ADDS as a}
-        <div class="ad"><b class:ok={a.good}>{a.v}</b><div><b>{a.t}</b><span>{a.s}</span></div><span class="gbar thin" class:ok={a.ok}><i style:width="{a.fill}%"></i></span></div>
+        <div class="ad"><b class:ok={a.good}>{a.v}</b><div><b>{a.t}</b><span>{a.s}</span></div><span class="gbar thin" class:ok={a.ok} style:--w="{a.fill}%"><i></i></span></div>
       {/each}
       <div class="tip"><i>!</i><span><b>Slot 9 is open.</b> Heat of the Sun is in your collection and adds about 6% damage.</span></div>
     </div>
@@ -42,7 +48,7 @@
       {#each SUMMON_GROUPS as g}
         <div class="grp"><span class="eye">{g.label}</span><div>
           {#each g.items as s}
-            <div class="tl sm {g.size}"><div class="fc"><div class="in">
+            <div class="tl sm {g.size}" data-tip="summon:{s.id}"><div class="fc"><div class="in">
               <img src={art(summonArt(s.id))} alt="" /><span class="shd"></span>
               <span class="lab"><small>{s.role}</small><b>{s.name}</b><span>{s.note}</span></span>
             </div></div></div>
@@ -65,6 +71,15 @@
   .tg { position: absolute; right: 18px; top: 7px; z-index: 1; padding: 2px 7px; border-radius: 999px; font-size: 9px; font-weight: 850; letter-spacing: .04em; background: var(--btn); color: var(--btn-ink); }
   .wt.om .tg { background: var(--fire); color: #fff; }
   .tg.add { background: var(--good); color: #fff; }
+  /* uncap stars (top left) and skill level (bottom right), like the game's weapon tiles */
+  .stars { position: absolute; left: 20px; top: 8px; z-index: 1; display: flex; gap: 1px; font-size: 10px; line-height: 1; }
+  .stars i { font-style: normal; color: #00000026; text-shadow: none; }
+  .stars i.on { color: #ffcf4d; text-shadow: 0 0 1px #8a5a00, 0 1px 0 #8a5a00; }
+  .sl { position: absolute; right: 22px; bottom: 8px; z-index: 1; font-size: 9px; font-weight: 850; letter-spacing: .04em; padding: 1px 5px; border-radius: 4px;
+    color: var(--ink-2); background: color-mix(in srgb, var(--panel) 80%, transparent); box-shadow: 0 0 0 1px var(--edge-2); }
+  .wt.main .stars { left: 30px; top: 12px; font-size: 12px; }
+  .wt.main .el { position: absolute; left: 30px; top: 30px; z-index: 1; }
+  .wt.main .sl { right: 28px; bottom: auto; top: 36px; }
   .wt.main { --k: 22px; width: 148px; height: 272px; flex: none; }
   .wt.main .nm { font-size: 14px; bottom: 12px; right: 24px; }
   .wt.main .tg { right: 26px; top: 10px; }

@@ -60,7 +60,7 @@
     for (let i = 0; i < 6; i++) at(i === 0 ? 380 : 210, () => (charLocked = i + 1));
     at(220, next);
     at(1050, next);
-    at(800, () => { ui.teamTab = 0; go("team"); });
+    at(800, () => { ui.freshBuild = true; ui.teamTab = 0; go("team"); });
     return () => timers.forEach(clearTimeout);
   }
 
@@ -145,7 +145,7 @@
 
       <div class="check" class:on={stage >= 4}>
         <span>Whole-team check</span>
-        <span class="gbar"><i style:width="{score * 100}%"></i></span>
+        <span class="gbar" style:--w="{score * 100}%"><i></i></span>
         <b>{stage >= STAGES.length ? "Best you can make" : stage === 4 ? "Testing swaps…" : "Waiting"}</b>
       </div>
     </div>

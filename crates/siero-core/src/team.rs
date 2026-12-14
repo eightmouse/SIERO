@@ -5,7 +5,7 @@
 //! they're refined in turns on one team score until nothing changes.
 
 use crate::engine::{evaluate, optimize_with_keys, Breakdown, Context, GridWeapon};
-use crate::party::{evaluate_party, mc_member, optimize_party, CharEffect, ClassDef, Member, PartyBreakdown};
+use crate::party::{evaluate_party, mc_member, optimize_party, party_value, CharEffect, ClassDef, Member, PartyBreakdown};
 
 pub struct Team {
     pub grid: Vec<GridWeapon>,
@@ -26,7 +26,7 @@ pub fn team_score(grid: &[&GridWeapon], party: &[&Member], ctx: &Context) -> (f6
     c.party_specialties = party.iter().map(|m| m.specialty.clone()).collect();
     let gb = evaluate(grid, &c);
     let sv = if gb.per_turn > 0.0 { gb.score / gb.per_turn } else { 1.0 };
-    (evaluate_party(party, &gb, ctx.enemy_def).per_turn * sv, gb)
+    (party_value(&evaluate_party(party, &gb, ctx.enemy_def), ctx.survival_weight, &ctx.threats) * sv, gb)
 }
 
 fn score_of(grid: &[GridWeapon], party: &[Member], ctx: &Context) -> f64 {
@@ -85,7 +85,7 @@ pub fn choose_mc(classes: &[ClassDef], grid: &[GridWeapon], others: &[Member], c
 
 pub fn build_team(weapons: &[GridWeapon], generic_mc: &Member, members: &[Member], classes: &[ClassDef], ctx: &Context) -> Team {
     let (mut grid, gb) = optimize_with_keys(weapons, ctx);
-    let (p, _) = optimize_party(generic_mc, members, &gb, ctx.enemy_def, ctx.survival_weight);
+    let (p, _) = optimize_party(generic_mc, members, &gb, ctx.enemy_def, ctx.survival_weight, &ctx.threats);
     let mut party: Vec<Member> = p.into_iter().cloned().collect();
     let (mut class_name, mut sub_skills) = (None, Vec::new());
     let mut current = score_of(&grid, &party, ctx);

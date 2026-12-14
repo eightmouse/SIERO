@@ -128,6 +128,24 @@ CREATE TABLE IF NOT EXISTS raids (
     page       TEXT                        -- wiki page
 );
 
+-- Where each item comes from, as a short list of sources for tooltips.
+CREATE TABLE IF NOT EXISTS sources (
+    kind    TEXT NOT NULL,   -- weapon | summon | character
+    id      TEXT NOT NULL,
+    obtain  TEXT NOT NULL,
+    PRIMARY KEY (kind, id)
+);
+
+-- What each raid's bosses do to the party (see pipeline raid_threats.py).
+CREATE TABLE IF NOT EXISTS raid_threats (
+    raid_id  TEXT PRIMARY KEY REFERENCES raids(id),
+    debuff   REAL NOT NULL,   -- debuffs inflicted on the party (incapacitating x2, party-wide x1.5)
+    dispel   REAL NOT NULL,   -- buffs removed ("all" = 3)
+    burst    REAL NOT NULL,   -- heavy multi-hit or party-wide attacks
+    wipe     INTEGER NOT NULL,-- scripted fixed-damage nuke
+    debuffs  TEXT             -- JSON list of the debuffs seen
+);
+
 CREATE TABLE IF NOT EXISTS raid_enemies (
     raid_id  TEXT NOT NULL REFERENCES raids(id),
     ix       INTEGER NOT NULL,

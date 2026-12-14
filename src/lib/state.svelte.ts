@@ -36,6 +36,8 @@ export const ui = $state({
   scale: 1,
   toast: "",
   searchOpen: false,
+  /** A team was just built: Reasoning stamps it the first time it opens. */
+  freshBuild: false,
   /** Effects: show a character's other pose when hovering their portrait. */
   hoverPoses: stored<string>(POSES_KEY, "1") === "1",
 });

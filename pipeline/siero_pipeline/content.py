@@ -129,11 +129,13 @@ def _enemies(t: str) -> list[dict]:
             "charge": integer(_field(chunk, "ct")),
             "specials": clean(_field(chunk, "ca_desc")),
             "notes": clean(_field(chunk, "notes")),
+            # raw text keeps the status templates, for the threat profile
+            "raw": (_field(chunk, "ca_desc") or "") + "\n" + (_field(chunk, "notes") or ""),
         })
     return [e for e in out if e["name"]]
 
 
-def raids(db, wiki) -> int:
+def raids(db, wiki, raw_out: dict | None = None) -> int:
     page = wiki.wikitext(["Raids"])["Raids"]
     groups = _sections(page)
     pages = sorted({l.split("#")[0].replace("_", " ") for _, links in groups for l in links})
@@ -178,6 +180,8 @@ def raids(db, wiki) -> int:
         image = text((_field(body, "image") or "").replace(" ", "_")) if _field(body, "image") else None
         db.execute("INSERT INTO raids VALUES (?,?,?,?,?,?,?,?,?)",
                    (rid, name, cat, order, level, el, boss["hp"], image, title))
+        if raw_out is not None:
+            raw_out[rid] = [e["raw"] for e in enemies]
         for i, e in enumerate(enemies):
             db.execute("INSERT INTO raid_enemies VALUES (?,?,?,?,?,?,?,?,?)",
                        (rid, i, e["name"], e["level"], e["element"], e["hp"], e["charge"], e["specials"], e["notes"]))

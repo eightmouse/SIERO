@@ -4,7 +4,7 @@
   import { COLLECTION_BY_ELEMENT, summonArt } from "../lib/sample";
   import { portrait } from "../lib/fit";
   import ElementMark from "../lib/components/ElementMark.svelte";
-  import { profile, saveProfile, move, toggle, charOf, mcOf, summonOf, CHAR_POOL, SUMMON_POOL, SLOTS, ELEMENTS } from "../lib/profile.svelte";
+  import { profile, saveProfile, move, toggle, charOf, mcOf, summonOf, CHAR_POOL, SUMMON_POOL, SLOTS, ELEMENTS, BACKGROUNDS } from "../lib/profile.svelte";
   import type { Status } from "../lib/api";
 
   let { fresh, status }: { fresh: boolean; status: Status | null } = $props();
@@ -30,6 +30,7 @@
   }
 
   let picking: "chars" | "summons" | null = $state(null);
+  let bgOpen = $state(false);
 
   // collection totals
   const totals = COLLECTION_BY_ELEMENT.reduce((t, e) => ({ chars: t.chars + e.chars, weapons: t.weapons + e.weapons }), { chars: 0, weapons: 0 });
@@ -76,7 +77,20 @@
 
   <!-- showcase -->
   <div class="show panel">
-    <div class="pnh"><b>Showcase</b><span>drag to reorder</span></div>
+    <!-- backdrop: the chosen scene, softly blurred and faded into the panel -->
+    <div class="backdrop" aria-hidden="true"><img src={art(profile.bg)} alt="" /></div>
+    <div class="vignette" aria-hidden="true"></div>
+    <div class="pnh"><b>Showcase</b><span>drag to reorder</span>
+      <button class="bgbtn" onclick={(e) => { e.stopPropagation(); bgOpen = !bgOpen; }}>Backdrop</button></div>
+    {#if bgOpen}
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div class="bgpick card" onclick={(e) => e.stopPropagation()}>
+        {#each BACKGROUNDS as [file, label]}
+          <button class:on={profile.bg === file} title={label} onclick={() => { profile.bg = file; saveProfile(); }}><img src={art(file)} alt="" /><span>{label}</span></button>
+        {/each}
+      </div>
+    {/if}
+    <div class="floor" aria-hidden="true"></div>
 
     <div class="cards">
       {#each [mcOf(profile.mc)] as mc}
@@ -89,7 +103,7 @@
       {#each Array(SLOTS.chars) as _, i}
         {@const c = charOf(profile.chars[i] ?? "")}
         {#if c}
-          <div class="fc" class:over={over === `c${i}`} draggable="true" role="listitem"
+          <div class="fc" data-tip={c.id ? `character:${c.id}` : undefined} class:over={over === `c${i}`} draggable="true" role="listitem"
             ondragstart={() => (drag = { list: "chars", from: i })} ondragover={(e) => { e.preventDefault(); over = `c${i}`; }}
             ondragleave={() => (over = "")} ondrop={() => drop("chars", i)} ondragend={() => { drag = null; over = ""; }}>
             <div class="fr" class:poses={ui.hoverPoses && c.alt}>
@@ -112,7 +126,7 @@
       {#each Array(SLOTS.summons) as _, i}
         {@const sm = summonOf(profile.summons[i] ?? "")}
         {#if sm}
-          <div class="stile" class:over={over === `s${i}`} draggable="true" role="listitem" title={sm.name}
+          <div class="stile" data-tip="summon:{sm.id}" class:over={over === `s${i}`} draggable="true" role="listitem"
             ondragstart={() => (drag = { list: "summons", from: i })} ondragover={(e) => { e.preventDefault(); over = `s${i}`; }}
             ondragleave={() => (over = "")} ondrop={() => drop("summons", i)} ondragend={() => { drag = null; over = ""; }}>
             <img src={art(summonArt(sm.id))} alt="" draggable="false" />
@@ -139,8 +153,8 @@
           <div class="er">
             <span class="en"><ElementMark el={e.el} />{e.name}</span>
             <span class="bars">
-              <span class="gbar thin" title="{e.chars} characters"><i style:width="{(e.chars / maxC) * 100}%" style:--fill="var(--{e.el})"></i></span>
-              <span class="gbar thin w" title="{e.weapons} weapons"><i style:width="{(e.weapons / maxW) * 100}%" style:--fill="var(--{e.el})"></i></span>
+              <span class="gbar thin" title="{e.chars} characters" style:--w="{(e.chars / maxC) * 100}%"><i style:--fill="var(--{e.el})"></i></span>
+              <span class="gbar thin w" title="{e.weapons} weapons" style:--w="{(e.weapons / maxW) * 100}%"><i style:--fill="var(--{e.el})"></i></span>
             </span>
             <span class="num">{e.chars} <small>·</small> {e.weapons}</span>
           </div>
@@ -187,6 +201,8 @@
 </section>
 
 
+<svelte:window onclick={() => (bgOpen = false)} />
+
 <style>
   .welcome { position: absolute; left: 0; right: 0; top: 64px; text-align: center; }
   .welcome h1 { font-size: 44px; font-weight: 850; letter-spacing: -.035em; margin: 8px 0; }
@@ -208,9 +224,26 @@
   button.nm:hover { border-bottom-color: var(--gold); }
   input.nm { background: none; border: 0; border-bottom: 2px solid var(--gold); outline: none; }
 
-  .show { position: absolute; left: 40px; top: 84px; width: 756px; bottom: 28px; display: flex; flex-direction: column; }
-  .show::after { content: ""; position: absolute; inset: 46px 0 0; border-radius: 0 0 20px 20px; pointer-events: none;
-    background: radial-gradient(70% 60% at 50% 40%, #e0ad4a14, transparent 70%); }
+  .show { position: absolute; left: 40px; top: 84px; width: 776px; bottom: 28px; display: flex; flex-direction: column; overflow: hidden; }
+  .show > .pnh { position: relative; z-index: 2; }
+  .backdrop { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; }
+  .backdrop img { width: 100%; height: 100%; object-fit: cover; filter: blur(3px) saturate(1.1); transform: scale(1.08); opacity: .9; }
+  /* fade the scene into the panel: solid under the header and at the edges, clear in the middle */
+  .vignette { position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(180deg, var(--panel) 0 46px, color-mix(in srgb, var(--panel) 55%, transparent) 70px, transparent 150px, transparent 62%, color-mix(in srgb, var(--panel) 80%, transparent) 100%),
+      radial-gradient(120% 90% at 50% 45%, transparent 45%, color-mix(in srgb, var(--panel) 85%, transparent) 100%); }
+  /* where the characters stand: a soft spotlight and a glowing floor line */
+  .floor { position: absolute; left: 8%; right: 8%; top: 41%; height: 120px; pointer-events: none;
+    background: radial-gradient(50% 60% at 50% 100%, #ffe7b066, transparent 70%); }
+  .floor::after { content: ""; position: absolute; left: 6%; right: 6%; bottom: 0; height: 2px;
+    background: linear-gradient(90deg, transparent, #ffd98a, transparent); box-shadow: 0 0 14px #ffd98aaa; }
+  .bgbtn { margin-left: 10px; padding: 4px 11px; border-radius: 999px; font-size: 10.5px; font-weight: 750; background: var(--card-2); border: 1px solid var(--edge-2); }
+  .bgbtn:hover { border-color: var(--gold); }
+  .bgpick { position: absolute; right: 16px; top: 48px; z-index: 5; width: 420px; padding: 10px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; background: var(--overlay); box-shadow: 0 20px 50px #0006; }
+  .bgpick button { position: relative; height: 58px; border-radius: 10px; overflow: hidden; border: 2px solid transparent; }
+  .bgpick button.on { border-color: var(--gold); }
+  .bgpick img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .bgpick span { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 5px; font-size: 9.5px; font-weight: 750; color: #fff; background: linear-gradient(transparent, #000a); text-align: left; }
 
   .cards { position: relative; flex: 1; display: flex; justify-content: center; align-items: center; gap: 16px; padding: 4px 40px 0; }
   .fc { position: relative; width: 120px; text-align: center; cursor: grab; transition: transform .3s var(--ease); }
@@ -233,7 +266,7 @@
   .fc .gem { position: absolute; top: -6px; left: 50%; width: 12px; height: 12px; transform: translateX(-50%) rotate(45deg); border: 2px solid var(--gold-2); box-shadow: 0 2px 6px #0004; }
   .fc .tag { position: absolute; left: 6px; top: 10px; font-style: normal; font-size: 10px; font-weight: 850; letter-spacing: .08em; padding: 2px 7px; border-radius: 6px;
     color: #5a3a06; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
-  .plate { display: block; margin-top: 9px; font-size: 12.5px; font-weight: 800; color: var(--ink); }
+  .plate { display: inline-block; margin-top: 9px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 800; color: var(--ink); background: color-mix(in srgb, var(--panel) 82%, transparent); box-shadow: 0 0 0 1px var(--edge-2); }
   .fc .x, .stile .x { position: absolute; top: 6px; right: 2px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; line-height: 1; background: #000a; color: #fff; opacity: 0; transition: opacity .2s; }
   .fc:hover .x, .stile:hover .x { opacity: 1; }
   .fc.empty { cursor: pointer; }
@@ -242,8 +275,9 @@
   .fc.empty .plus { transform: skewX(8deg); font-size: 28px; color: var(--ink-3); }
   .fc.empty .plate { color: var(--ink-3); }
 
-  .sums { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; padding: 0 40px 26px; }
-  .slab { position: relative; padding: 0 40px 8px; font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); }
+  .sums { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin: 0 24px 20px; padding: 12px 16px; border-radius: 16px;
+    background: color-mix(in srgb, var(--panel) 60%, transparent); backdrop-filter: blur(8px); box-shadow: inset 0 1px 0 var(--hi), 0 0 0 1px var(--edge-2); }
+  .slab { position: relative; padding: 0 40px 6px; font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); }
   .stile { position: relative; height: 88px; border-radius: 12px; overflow: hidden; background: var(--tile); border: 1.5px solid color-mix(in srgb, var(--gold) 75%, var(--edge)); box-shadow: 0 6px 14px var(--shadow); cursor: grab; }
   .stile img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 22%; }
   .stile .sname { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 6px 4px; font-size: 10.5px; font-weight: 800; color: #fff; text-align: center; background: linear-gradient(transparent, #000b); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -262,6 +296,7 @@
   .en { display: flex; align-items: center; gap: 7px; font-weight: 800; }
   .bars { display: flex; flex-direction: column; gap: 4px; }
   .gbar.w > i { opacity: .55; }
+  .gbar.w::before { display: none; }
   .num { text-align: right; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; } .num small { color: var(--ink-3); }
   .leg { margin-top: 4px; font-size: 10.5px; color: var(--ink-3); font-weight: 600; text-align: right; }
 

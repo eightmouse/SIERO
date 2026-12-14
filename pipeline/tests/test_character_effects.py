@@ -63,3 +63,25 @@ class StatusListTest(unittest.TestCase):
                 "All allies also gain {{status|ATK Up|a=20%|t=3T}}.<br />'''When in Shield mode:'''<br />"
                 "All allies also gain {{status|DEF Up|a=20%|t=3T}}.")
         self.assertEqual([e.get("mode") for e in effects_by_mode(text)], [None, "Blade", "Shield"])
+
+
+class RaidThreatTest(unittest.TestCase):
+    def test_profile_reads_debuffs_dispels_and_wipes(self):
+        from pipeline.siero_pipeline.raid_threats import profile
+        p = profile(["*'''Iblis'''\n: 18-hits of random element damage.\n: Inflicts {{status|Skill Seal|t=2T}} and {{status|Petrified (Ally)|t=2T}}.\n"
+                     ":# Removes all buffs on all allies.\n*'''Paradise Lost'''\n: 9,999,999 static damage to all allies.\n"
+                     "*Immune to {{status|Coldcage}}."])
+        self.assertEqual(p["debuff"], 4.0)
+        self.assertEqual(p["dispel"], 3.0)
+        self.assertEqual(p["burst"], 1.0)
+        self.assertTrue(p["wipe"])
+
+
+class SourcesTest(unittest.TestCase):
+    def test_summary_names_places_and_costs(self):
+        from pipeline.siero_pipeline.sources import summarize
+        t = ('<div class="obtain-list-item"><span class="tooltip">[[File:Loc.png|56px]]<span class="tooltiptext">Chapter: [[X#Y|30]]</span></span> '
+             '[[Colossus (Raid)#Extreme|Colossus Omega (Extreme)]]</div><div class="obtain-list-item"><span class="image_link">'
+             '[[File:Renown Pendant square.png|25px|link=Renown Pendant]] [[Renown Pendant|Renown Pendant]] ×2,500</span></div>')
+        self.assertEqual(summarize(t), "Colossus Omega (Extreme) · Renown Pendant ×2,500")
+        self.assertEqual(summarize("[[Premium Draw]] <br /> [[Classic Draw]]"), "Premium Draw · Classic Draw")

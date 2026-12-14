@@ -136,6 +136,33 @@ pub struct Context {
     /// Weapon specialties of each party member, when the party is known
     /// (specialty-locked boosts then count for the members who match).
     pub party_specialties: Vec<Vec<String>>,
+    /// What the raid's bosses do to the party, for valuing utility.
+    pub threats: Threats,
+}
+
+/// A raid's threats, each scaled to about 0 (none) .. 1.5 (heavy).
+#[derive(Debug, Clone, Copy)]
+pub struct Threats {
+    pub debuff: f64,
+    pub dispel: f64,
+    pub burst: f64,
+}
+
+impl Default for Threats {
+    /// Unknown raid: a middling amount of everything.
+    fn default() -> Self {
+        Threats { debuff: 0.5, dispel: 0.5, burst: 0.5 }
+    }
+}
+
+/// The threat profile the pipeline read from a raid's boss pages.
+pub fn load_threats(game: &rusqlite::Connection, raid_id: &str) -> Threats {
+    game.query_row("SELECT debuff, dispel, burst FROM raid_threats WHERE raid_id = ?1", [raid_id], |r| {
+        let (d, x, b): (f64, f64, f64) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        // Raw counts -> 0..1.5: six debuff applications, three buffs stripped, three heavy attacks = "a lot".
+        Ok(Threats { debuff: (d / 6.0).min(1.5), dispel: (x / 3.0).min(1.5), burst: (b / 3.0).min(1.5) })
+    })
+    .unwrap_or_default()
 }
 
 impl Context {
@@ -751,7 +778,7 @@ mod tests {
 
     fn ctx(auras: Vec<Bonus>) -> Context {
         Context { element: Element::Fire, foe: Some(Element::Wind), base_atk: 9000.0, summon_atk: 6000.0,
-                  hp: 1.0, auras, main_types: vec![], enemy_def: 10.0, survival_weight: 0.0, party_specialties: vec![] }
+                  hp: 1.0, auras, main_types: vec![], enemy_def: 10.0, survival_weight: 0.0, party_specialties: vec![], threats: Default::default() }
     }
 
     fn aura(group: &str, value: f64) -> Bonus {
