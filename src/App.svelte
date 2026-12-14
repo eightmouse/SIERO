@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import TitleBar from "./lib/components/TitleBar.svelte";
+  import Search from "./lib/components/Search.svelte";
   import Home from "./pages/Home.svelte";
   import Fights from "./pages/Fights.svelte";
   import Thinking from "./pages/Thinking.svelte";
@@ -31,15 +32,16 @@
   });
 </script>
 
-<svelte:window onresize={fit} />
+<svelte:window onresize={fit} onkeydown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); ui.searchOpen = !ui.searchOpen; } }} />
 
 <div class="winbg"></div>
 <div class="stage" class:boot={booting} style:transform="translate(-50%, -50%) scale({ui.scale})">
   <TitleBar />
-  <Home {fresh} />
+  <Home {fresh} {status} />
   <Fights />
   <Thinking />
   <Team />
   <Collection />
+  <Search />
   <div class="toast" class:show={ui.toast}>{ui.toast}</div>
 </div>

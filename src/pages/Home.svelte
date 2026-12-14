@@ -1,9 +1,23 @@
 <script lang="ts">
   import { art } from "../lib/art";
   import { ui, go, useSample, toast } from "../lib/state.svelte";
+  import { onMount } from "svelte";
   import { COLLECTION_BY_ELEMENT, RECENT, bossThumb } from "../lib/sample";
+  import { raids, loadRaids, readiness, groupLabel, raidThumb } from "../lib/raids.svelte";
+  import type { Status } from "../lib/api";
 
-  let { fresh }: { fresh: boolean } = $props();
+  let { fresh, status }: { fresh: boolean; status: Status | null } = $props();
+  onMount(loadRaids);
+  const short = (n: string) => n.replace(/ \((Impossible|Hard)\)$/, "");
+  /** Fights the collection handles well, hardest first, then the workable ones. */
+  const good = $derived(
+    [...raids.list]
+      .filter((r) => readiness(r) !== "x")
+      .sort((a, b) => (readiness(a) === readiness(b) ? (b.level ?? 0) - (a.level ?? 0) : readiness(a) === "g" ? -1 : 1))
+      .slice(0, 4),
+  );
+  const pickFight = (id: string) => { ui.pick = id; go("fights"); };
+  const fmt = (n: number) => n.toLocaleString("en-US");
   const greeting = (() => {
     const h = new Date().getHours();
     return h < 5 ? "Up late, Captain" : h < 12 ? "Good morning, Captain" : h < 18 ? "Good afternoon, Captain" : "Good evening, Captain";
@@ -26,7 +40,7 @@
     </div>
     <div class="just">Just looking? <button onclick={() => useSample(true)}>Try a sample collection</button></div>
   </div>
-  <div class="siero"><img src={art("siero_chibi.png")} alt="" /></div>
+  <div class="siero"><img src={art("siero_chibi.png")} alt="" /><div class="say">Hi! Start by showing me your collection, or <b>try the sample</b> to look around first.</div></div>
 </section>
 
 <!-- returning -->
@@ -36,7 +50,7 @@
     <h1>What are we fighting today?</h1>
     <p>Pick a fight and SIERO builds the best team you can make right now, with a reason for every piece.</p>
     <div class="cta">
-      <button class="bigcard main" onclick={() => go("fights")}><b>Pick a fight</b><p>24 raids, sorted by difficulty.</p>
+      <button class="bigcard main" onclick={() => go("fights")}><b>Pick a fight</b><p>{raids.list.length || "All the"} raids, from everyday Omegas to endgame.</p>
         <span class="strip">{#each ["tiamat", "grimnir", "wilnas", "belial"] as k}<span><img src={art(bossThumb(k))} alt="" /></span>{/each}</span>
         <span class="go">→</span></button>
       <button class="bigcard card" onclick={() => go("team")}><span class="eye">Continue</span><b>Tiamat Omega team</b><p>Fire Omega · saved 2 days ago</p>
@@ -51,18 +65,38 @@
         {/each}
       </div>
     </div>
+    <div class="pack">
+      {#if status?.pack_version}
+        <span class="eye">Data pack</span> <b>{status.pack_version}</b> · {fmt(status.characters)} characters · {fmt(status.weapons)} weapons · {fmt(status.summons)} summons
+      {:else}
+        <span class="eye">Data pack</span> preview mode, no pack loaded
+      {/if}
+    </div>
     {#if ui.sample}<button class="leave" onclick={() => useSample(false)}>You're browsing the sample collection · <u>Leave sample</u></button>{/if}
   </div>
   <div class="h-right">
-    <div class="news"><img src={art("bg_event_115.jpg")} alt="" /><em>SKY NEWS · SAMPLE</em><div><b>New characters added to SIERO</b><span>The data pack updated today. 3 new characters, 12 weapons.</span></div></div>
+    <div class="panel goodp">
+      <div class="pnh"><b>Good fights for you</b><span>{ui.sample ? "sample collection" : "your collection"}</span></div>
+      <div class="goods">
+        {#each good as r}
+          {@const ready = readiness(r)}
+          <button class="gf" onclick={() => pickFight(r.id)}>
+            <span class="th">{#if r.image}<img src={art(raidThumb(r))} alt="" />{/if}</span>
+            <span class="gn"><b>{short(r.name)}</b><small>{groupLabel(r.category)}{r.level ? ` · Lv ${r.level}` : ""}</small></span>
+            <span class="gr"><span class="rd {ready}"></span>{ready === "g" ? "Ready" : "Workable"}</span>
+            <span class="gchev">›</span>
+          </button>
+        {/each}
+      </div>
+    </div>
     <div class="recent card">
-      <span class="eye">Recently</span>
-      {#each RECENT as a}
+      <span class="eye">Recently · sample</span>
+      {#each RECENT.slice(0, 3) as a}
         <div class="act"><span class="ic" style:background="var(--{a.el})">{a.ic}</span><div><b>{a.t}</b><span>{a.s}</span></div><small>{a.when}</small></div>
       {/each}
     </div>
   </div>
-  <div class="siero"><img src={art("siero_chibi.png")} alt="" /><div class="say">Your Fire is looking strong. <b>Tiamat</b> and <b>Grimnir</b> would be easy wins!</div></div>
+  <div class="siero"><img src={art("siero_chibi.png")} alt="" /><div class="say">{#if good[0]}Your Fire is looking strong. <b>{short(good[0].name)}</b> would be a great one to start with!{:else}Pick a fight and I'll see what we can do.{/if}</div></div>
 </section>
 
 <style>
@@ -104,12 +138,18 @@
   .el .m { height: 4px; border-radius: 2px; background: var(--edge-2); margin-top: 8px; overflow: hidden; } .el .m i { display: block; height: 100%; border-radius: 2px; }
   .leave { margin-top: 14px; color: var(--ink-3); font-weight: 600; }
   .h-right { position: absolute; right: 40px; top: 34px; width: 520px; bottom: 34px; display: flex; flex-direction: column; gap: 14px; }
-  .news { position: relative; height: 210px; border-radius: 22px; overflow: hidden; box-shadow: 0 14px 34px var(--shadow); }
-  .news img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-  .news::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 35%, #000b); }
-  .news div { position: absolute; left: 18px; right: 18px; bottom: 16px; color: #fff; z-index: 1; }
-  .news b { font-size: 18px; font-weight: 850; display: block; } .news span { opacity: .85; }
-  .news em { position: absolute; left: 14px; top: 14px; z-index: 1; font-style: normal; font-size: 10px; font-weight: 800; letter-spacing: .12em; padding: 4px 8px; border-radius: 6px; background: #fff; color: #0f1f33; }
+  .pack { margin-top: 16px; color: var(--ink-2); font-weight: 600; }
+  .pack b { color: var(--ink); }
+  .goodp { position: relative; height: 322px; flex: none; }
+  .goods { padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; }
+  .gf { display: flex; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 12px; text-align: left; transition: background .2s; }
+  .gf:hover { background: var(--card-2); }
+  .gf .th { position: relative; width: 92px; height: 50px; flex: none; border-radius: 10px; overflow: hidden; border: 2px solid var(--edge); }
+  .gf .th img { position: absolute; width: 120px; left: -24px; top: -4px; }
+  .gn { flex: 1; min-width: 0; } .gn b { display: block; font-size: 13px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .gn small { color: var(--ink-2); font-weight: 600; }
+  .gr { display: flex; align-items: center; gap: 6px; font-weight: 700; color: var(--ink-2); }
+  .gchev { font-size: 20px; color: var(--gold); padding: 0 4px; }
   .recent { flex: 1; padding: 16px 18px; }
   .act { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--edge-2); }
   .act:last-child { border: 0; }

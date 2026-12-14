@@ -8,6 +8,13 @@
   const FILTERS: [string, string][] = [["all", "All"], ["fire", "Fire"], ["water", "Water"], ["earth", "Earth"], ["wind", "Wind"], ["light", "Light"], ["dark", "Dark"], ["ready", "Ready for me"]];
   let filter = $state("all");
   onMount(loadRaids);
+  // Bring the picked raid into view (e.g. when it was chosen from search or Home).
+  $effect(() => {
+    const id = ui.pick, on = ui.screen === "fights", n = raids.list.length;
+    if (!on || !n) return;
+    const t = setTimeout(() => document.querySelector(`.bs[data-id="${id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 450);
+    return () => clearTimeout(t);
+  });
 
   const grouped = $derived(groups(raids.list));
   const boss = $derived(raidById(ui.pick) ?? raids.list[0]);
@@ -39,7 +46,7 @@
             {#each g.raids as r}
               {@const ready = readiness(r)}
               {@const e = r.element && r.element !== "any" ? r.element : "ink-3"}
-              <button class="bs" class:sel={r.id === ui.pick} class:off={!shown(r.element, ready)} style:--c="var(--{e})" title={r.name} onclick={() => (ui.pick = r.id)}>
+              <button class="bs" data-id={r.id} class:sel={r.id === ui.pick} class:off={!shown(r.element, ready)} style:--c="var(--{e})" title={r.name} onclick={() => (ui.pick = r.id)}>
                 <span class="th">{#if r.image}<img src={art(raidThumb(r))} alt="" />{/if}</span>
                 <span class="nm"><span class="rd {ready}"></span>{r.name.replace(/ \((Impossible|Hard)\)$/, "")}</span>
               </button>

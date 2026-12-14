@@ -72,14 +72,17 @@
     <div class="pieces">
       {#each ["mc", "zeta", "shiva", "michael"] as key}
         {@const m = member(key)}
-        <div class="tl pc" class:lit={active && target === key} bind:this={pieces[key]}><div class="fc"><div class="in">
-          <img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: 1.15, lift: .07 }} /><span>{m.name}</span>
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <div class="tl pc" class:lit={active && target === key} bind:this={pieces[key]} onclick={() => pick(key)} title="Why {m.name}?"><div class="fc"><div class="in">
+          <img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: 1.15, lift: .12 }} /><span>{m.name}</span>
         </div></div></div>
       {/each}
-      <div class="tl pc wide wpn" class:lit={active && target === "grid"} bind:this={pieces.grid}><div class="fc"><div class="in">
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div class="tl pc wide wpn" class:lit={active && target === "grid"} bind:this={pieces.grid} onclick={() => pick("grid")} title="Why this grid?"><div class="fc"><div class="in">
         <img class="wf" src={art(weaponArt("1040902700"))} alt="" use:blade={{ inset: 12 }} /><span>Grid</span>
       </div></div></div>
-      <div class="tl pc wide" class:lit={active && target === "sum"} bind:this={pieces.sum}><div class="fc"><div class="in">
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div class="tl pc wide" class:lit={active && target === "sum"} bind:this={pieces.sum} onclick={() => pick("sum")} title="Why these summons?"><div class="fc"><div class="in">
         <img class="cov" src={art(summonArt("2040034000"))} alt="" /><span>Summons</span>
       </div></div></div>
     </div>
@@ -99,7 +102,7 @@
         {:else}
           {@const a = ALT_ART[key]}
           <div class="tl at" class:no={delta === "no"}><div class="fc"><div class="in">
-            <img class="face" src={art(a.img)} alt="" use:portrait={{ zoom: 1.1, lift: .06 }} /><span class="sh"></span>
+            <img class="face" src={art(a.img)} alt="" use:portrait={{ zoom: 1.1, lift: .12 }} /><span class="sh"></span>
             <span class="cap"><b>{a.name}</b><em>{delta === "no" ? "NOT OWNED" : `${delta} damage`}</em></span>
           </div></div></div>
         {/if}
@@ -143,7 +146,7 @@
   .pc { width: 106px; height: 108px; }
   .pc.wide { width: 140px; }
   .pc .in { background: linear-gradient(180deg, #ffe1d2, #d9603e); }
-  .pc.wpn .in { background: radial-gradient(70% 100% at 50% 55%, #ff6a3d3a, transparent 75%), var(--card-2); }
+  .pc.wpn .in { background: radial-gradient(70% 100% at 50% 55%, #ff6a3d40, transparent 75%), var(--tile); }
   .pc img.cov { width: 100%; height: 100%; object-fit: cover; object-position: center 18%; transform: scale(1.25); transform-origin: center 25%; }
   .pc .in > span { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 14px 6px; font-size: 10.5px; font-weight: 850; color: #fff; background: linear-gradient(180deg, transparent, #0a1422cc); }
   .pc.wpn .in > span { color: var(--ink); background: none; text-shadow: 0 0 6px var(--panel); }
@@ -160,7 +163,7 @@
   .sh { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 40%, #0a1422d9); }
   .cap { position: absolute; left: 14px; right: 12px; bottom: 7px; color: #fff; }
   .cap b { display: block; font-size: 12px; font-weight: 850; } .cap em { font-style: normal; font-size: 11px; font-weight: 850; color: #ffb36b; }
-  .at.txt .in { background: linear-gradient(160deg, var(--hi), transparent 60%), var(--card-2); display: grid; place-items: center; font-size: 26px; color: var(--ink-3); }
+  .at.txt .in { background: var(--tile); display: grid; place-items: center; font-size: 26px; color: var(--ink-3); }
   .at.txt .cap { color: var(--ink); } .at.txt .cap em { color: var(--warn); }
   .at.no { filter: grayscale(1) drop-shadow(0 8px 12px var(--shadow)); opacity: .55; }
   .at.no .cap em { color: #fff; padding: 1px 6px; border: 1px solid #fff9; border-radius: 5px; font-size: 9px; letter-spacing: .06em; }

@@ -17,11 +17,16 @@
 </script>
 
 {#snippet slot(m: (typeof PARTY)[number], i: number)}
-  <button class="slot" class:s={m.sub} class:in={shown} style:transition-delay="{i * 70}ms" onclick={() => why(m.line)}>
-    <span class="ph"><img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: m.sub ? .86 : .8 }} /></span>
-    <span class="sh"></span><span class="edge"></span>
+  <!-- The frame is slanted; the text sits above it untransformed, so it stays sharp. -->
+  <button class="pcard" class:s={m.sub} class:in={shown} style:transition-delay="{i * 70}ms" onclick={() => why(m.line)}>
+    <span class="frame">
+      <span class="ph"><img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: m.sub ? .86 : .8 }} /></span>
+      <span class="sh"></span><span class="edge"></span><span class="trim"></span><span class="sweep"></span>
+    </span>
+    <span class="gem" title="Fire"></span>
+    <span class="code">{m.code}</span>
     {#if m.line}<span class="whyq">?</span>{/if}
-    <span class="cap"><small>{m.code}</small><b>{m.name}</b><span>{m.role}</span></span>
+    <span class="cap"><b>{m.name}</b><span>{m.role}</span></span>
   </button>
 {/snippet}
 
@@ -50,24 +55,41 @@
   .verdict button { margin-left: 8px; font-weight: 750; color: var(--ink); border-bottom: 2px solid var(--gold); }
   .acts { position: absolute; right: 40px; top: 14px; display: flex; gap: 8px; }
   .lineup { position: absolute; left: 0; right: 0; top: 84px; display: flex; justify-content: center; align-items: flex-end; gap: 8px; }
-  .slot { position: relative; display: block; width: 172px; height: 372px; transform: skewX(-10deg); border-radius: 14px; overflow: hidden; flex: none; text-align: left;
-    background: linear-gradient(180deg, #ffe4d6, #e8643f); border: 2px solid #ffffffd9; box-shadow: 0 1px 0 #fff inset, 0 18px 34px var(--shadow);
-    opacity: 0; translate: 0 30px; transition: translate .7s var(--ease), opacity .5s, box-shadow .3s; }
-  .slot.in { opacity: 1; translate: 0 0; }
-  .slot.s { width: 128px; height: 300px; }
+  /* --k: how far the slant shifts the top/bottom edges (height/2 × tan 10°) */
+  .pcard { --k: 33px; position: relative; display: block; width: 172px; height: 372px; flex: none; text-align: left;
+    opacity: 0; translate: 0 30px; transition: translate .7s var(--ease), opacity .5s; }
+  .pcard.s { --k: 26px; width: 128px; height: 300px; }
+  .pcard.in { opacity: 1; translate: 0 0; }
+  .frame { position: absolute; inset: 0; transform: skewX(-10deg); border-radius: 14px; overflow: hidden;
+    background: linear-gradient(180deg, #ffe4d6, #e8643f); border: 2px solid #ffffffd9;
+    box-shadow: 0 1px 0 #fff inset, 0 18px 34px var(--shadow), 0 0 0 1px #e0ad4a55; transition: box-shadow .3s; }
+  .pcard:hover .frame { box-shadow: 0 20px 40px var(--shadow), 0 0 0 2px var(--gold-2), 0 0 18px #e0ad4a66; }
   .ph { position: absolute; top: 0; bottom: 0; left: -34px; right: -34px; transform: skewX(10deg); }
   .ph img { transition: transform .7s var(--ease); }
-  .slot:hover .ph img { transform: scale(1.05); }
-  .slot:hover { box-shadow: 0 20px 40px var(--shadow), 0 0 0 2px #fff; }
-  .sh { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 48%, #0a1422c0 80%, #0a1422f0); }
-  .edge { position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--fire); }
-  .cap { position: absolute; left: 18px; right: 10px; bottom: 16px; transform: skewX(10deg); color: #fff; }
-  .cap small { font-size: 10px; font-weight: 850; letter-spacing: .14em; opacity: .8; }
+  .pcard:hover .ph img { transform: scale(1.05); }
+  .sh { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 50%, #0a1422b8 78%, #0a1422f2); }
+  .edge { position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: linear-gradient(180deg, #ffb08a, var(--fire)); }
+  /* inner gold hairline and corner diamonds */
+  .trim { position: absolute; inset: 6px; border-radius: 9px; border: 1px solid #f6d27e8c; pointer-events: none; }
+  .trim::before, .trim::after { content: ""; position: absolute; width: 7px; height: 7px; background: var(--gold-2); transform: rotate(45deg); box-shadow: 0 0 6px #e0ad4a; }
+  .trim::before { top: -4px; left: 50%; margin-left: -3.5px; }
+  .trim::after { bottom: -4px; left: 50%; margin-left: -3.5px; }
+  .sweep { position: absolute; inset: 0; background: linear-gradient(105deg, transparent 35%, #ffffff55 48%, transparent 60%); transform: translateX(-120%); }
+  .pcard:hover .sweep { transform: translateX(120%); transition: transform .9s ease; }
+  /* element gem and slot code, placed along the slanted top edge */
+  .gem { position: absolute; top: -9px; left: calc(50% + var(--k) * .02); width: 18px; height: 18px; margin-left: -9px; transform: rotate(45deg); border-radius: 4px; z-index: 2;
+    background: radial-gradient(circle at 35% 30%, #ffe2d2, #ff6a3d 60%, #b8432a); border: 2px solid var(--gold-2); box-shadow: 0 0 12px #ff6a3dcc, 0 2px 4px #0005; }
+  .code { position: absolute; top: 14px; left: calc(var(--k) + 12px); z-index: 2; font-size: 10px; font-weight: 850; letter-spacing: .12em; color: #fff;
+    padding: 3px 8px; border-radius: 5px; background: #0a1422a6; border: 1px solid var(--gold-2); box-shadow: 0 2px 6px #0004; }
+  .whyq { position: absolute; right: calc(12px - var(--k)); top: 12px; z-index: 2; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+    background: linear-gradient(180deg, var(--gold-2), var(--gold)); color: #4a3006; font-weight: 850; opacity: 0; transition: .25s; box-shadow: 0 2px 6px #0005; }
+  .pcard:hover .whyq { opacity: 1; }
+  /* caption: not transformed, nudged to follow the slant at the bottom */
+  .cap { position: absolute; left: calc(20px - var(--k)); right: calc(var(--k) + 6px); bottom: 18px; z-index: 2; color: #fff; text-shadow: 0 2px 8px #000a; }
   .cap b { display: block; font-size: 21px; font-weight: 850; letter-spacing: -.02em; line-height: 1.1; }
-  .cap span { display: inline-block; margin-top: 5px; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; background: #ffffff2b; border: 1px solid #ffffff55; }
-  .slot.s .cap b { font-size: 16px; }
-  .whyq { position: absolute; right: 12px; top: 12px; transform: skewX(10deg); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: #fff; color: #0f1f33; font-weight: 850; opacity: 0; transition: .25s; }
-  .slot:hover .whyq { opacity: 1; }
+  .cap span { display: inline-block; margin-top: 6px; padding: 2px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700; text-shadow: none;
+    background: #0a1422a6; border: 1px solid #f6d27e99; }
+  .pcard.s .cap b { font-size: 16px; }
   .subsl { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-left: 22px; }
   .subsl > span { font-size: 10px; font-weight: 850; letter-spacing: .24em; color: var(--ink-3); }
   .subsl > div { display: flex; gap: 8px; }

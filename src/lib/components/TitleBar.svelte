@@ -43,7 +43,7 @@
     {/each}
   </nav>
   <div class="right" data-tauri-drag-region>
-    <button class="ib" title="Search" onclick={() => toast("Search is coming soon")}>⌕</button>
+    <button class="search" title="Find a fight or screen (Ctrl K)" onclick={() => (ui.searchOpen = true)}>⌕ <span>Search</span><kbd>Ctrl K</kbd></button>
     <button class="ib" title="Look" onclick={(e) => { e.stopPropagation(); lookOpen = !lookOpen; }}>◐</button>
     <button class="ib" title="Settings" onclick={() => toast("Settings are coming soon")}>⚙</button>
     {#if inApp}
@@ -78,11 +78,16 @@
   .right { margin-left: auto; height: 100%; display: flex; align-items: center; gap: 4px; }
   .ib { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; color: var(--ink-2); }
   .ib:hover { background: var(--card-2); }
+  .search { height: 32px; display: flex; align-items: center; gap: 7px; padding: 0 8px 0 12px; margin-right: 4px; border-radius: 999px; font-size: 14px; color: var(--ink-2);
+    background: var(--card-2); border: 1px solid var(--edge-2); transition: background .2s; }
+  .search:hover { background: var(--card); color: var(--ink); }
+  .search span { font-size: 12px; font-weight: 650; }
+  .search kbd { font: inherit; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 6px; background: var(--card-2); color: var(--ink-3); }
   .wc { display: flex; height: 100%; margin-left: 6px; }
   .wc button { width: 46px; height: 100%; display: grid; place-items: center; color: var(--ink-2); font-size: 13px; }
   .wc button:hover { background: var(--card-2); color: var(--ink); }
   .wc button.x:hover { background: #c42b1c; color: #fff; }
-  .pop { position: absolute; right: 150px; top: 50px; width: 300px; padding: 14px; z-index: 40; opacity: 0; transform: translateY(-6px); pointer-events: none; transition: .3s; }
+  .pop { position: absolute; right: 150px; top: 50px; width: 300px; padding: 14px; z-index: 40; background: var(--overlay); opacity: 0; transform: translateY(-6px); pointer-events: none; transition: .3s; }
   .pop.on { opacity: 1; transform: none; pointer-events: auto; }
   .pop h5 { font-size: 12px; font-weight: 800; margin: 2px 0 8px; }
   .pop p { color: var(--ink-2); font-size: 11px; line-height: 1.4; }

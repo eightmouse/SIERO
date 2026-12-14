@@ -58,7 +58,7 @@
   .gbody { display: flex; gap: 14px; padding: 14px 18px; }
   .ggrid { display: grid; grid-template-columns: repeat(3, 182px); grid-auto-rows: 84px; gap: 10px 6px; }
   .wt { --k: 14px; }
-  .wt .in { background: radial-gradient(70% 100% at 50% 55%, #ff6a3d3a, transparent 75%), linear-gradient(160deg, var(--hi), transparent 60%), var(--card-2); }
+  .wt .in { background: radial-gradient(70% 100% at 50% 55%, #ff6a3d40, transparent 75%), var(--tile); }
   .nm { position: absolute; left: 14px; bottom: 7px; font-size: 11px; font-weight: 850; z-index: 1; text-shadow: 0 0 6px var(--panel), 0 0 2px var(--panel); }
   .nm small { display: block; font-size: 10px; font-weight: 650; color: var(--ink-2); }
   .nm em { font-style: normal; color: var(--good); }
@@ -69,7 +69,7 @@
   .wt.main .nm { font-size: 14px; bottom: 12px; right: 24px; }
   .wt.main .tg { right: 26px; top: 10px; }
   .wt.open > .fc { background: var(--warn); }
-  .wt.open .in { background: repeating-linear-gradient(135deg, var(--card-2) 0 7px, transparent 7px 14px), var(--panel); }
+  .wt.open .in { background: repeating-linear-gradient(135deg, #e0922a26 0 7px, transparent 7px 14px), var(--tile); }
   .wt.open :global(img) { opacity: .35; filter: grayscale(.5); }
   .ap { left: 818px; right: 40px; top: 0; height: 344px; }
   .ad { display: grid; grid-template-columns: 52px 1fr; column-gap: 12px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--edge-2); }

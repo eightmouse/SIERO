@@ -34,6 +34,7 @@ export const ui = $state({
   /** Current stage scale, for converting screen pixels to stage pixels. */
   scale: 1,
   toast: "",
+  searchOpen: false,
 });
 
 export function go(screen: Screen) {
