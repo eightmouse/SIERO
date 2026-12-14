@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ElementMark from "../lib/components/ElementMark.svelte";
   import { onMount } from "svelte";
   import { art } from "../lib/art";
   import { ui, go } from "../lib/state.svelte";
@@ -10,7 +11,7 @@
   onMount(loadRaids);
   // Bring the picked raid into view (e.g. when it was chosen from search or Home).
   $effect(() => {
-    const id = ui.pick, on = ui.screen === "fights", n = raids.list.length;
+    const id = ui.pick, on = ui.screen === "raids", n = raids.list.length;
     if (!on || !n) return;
     const t = setTimeout(() => document.querySelector(`.bs[data-id="${id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 450);
     return () => clearTimeout(t);
@@ -24,20 +25,20 @@
   const hp = (n: number | null) => (n ? (n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : `${Math.round(n / 1e6)}M`) : "?");
 </script>
 
-<section class="screen" class:on={ui.screen === "fights"}>
+<section class="screen" class:on={ui.screen === "raids"}>
   <div class="f-head">
-    <div><h2>Pick a fight</h2><p>Everyday raids first, endgame further down. The dot shows how ready you are.</p></div>
+    <div><h2>Pick a raid</h2><p>Everyday raids first, endgame further down. The dot shows how ready you are.</p></div>
     <div class="chips">
       {#each FILTERS as [key, label]}
         <button class="chip" class:on={filter === key} onclick={() => (filter = key)}>
-          {#if key === "ready"}<span class="rd g"></span>{:else if key !== "all"}<i style:background="var(--{key})"></i>{/if}{label}
+          {#if key === "ready"}<span class="rd g"></span>{:else if key !== "all"}<ElementMark el={key} size={15} />{/if}{label}
         </button>
       {/each}
     </div>
   </div>
 
   <div class="panel tierpanel">
-    <div class="pnh"><b>Raids</b><span>{raids.list.length} fights · {grouped.length} groups</span></div>
+    <div class="pnh"><b>Raids</b><span>{raids.list.length} raids · {grouped.length} groups</span></div>
     <div class="tiers">
       {#each grouped as g}
         <div class="tier">
@@ -69,7 +70,7 @@
       <div class="dbody">
         <h3>{boss.name.replace(/ \((Impossible|Hard)\)$/, "")}</h3>
         <div class="dmeta">
-          <span class="tag">{#if el !== "none"}<i style:background="var(--{el})"></i>{/if}{elName(el)}</span>
+          <span class="tag">{#if el !== "none"}<ElementMark {el} size={15} />{/if}{elName(el)}</span>
           {#if boss.level}<span class="tag">Lv {boss.level}</span>{/if}
           <span class="tag">{groupLabel(boss.category)}</span>
         </div>
@@ -88,7 +89,6 @@
   .f-head p { color: var(--ink-2); margin-top: 3px; font-weight: 550; }
   .chips { margin-left: auto; display: flex; gap: 6px; }
   .chip { display: flex; align-items: center; gap: 6px; white-space: nowrap; padding: 7px 12px; border-radius: 999px; font-weight: 700; background: var(--card-2); border: 1px solid var(--edge-2); color: var(--ink-2); transition: .25s; }
-  .chip i { width: 8px; height: 8px; border-radius: 50%; }
   .chip.on { background: var(--btn); color: var(--btn-ink); border: 1px solid var(--btn-edge); text-shadow: 0 1px 0 #1f62ad; }
   .tierpanel { left: 40px; top: 92px; width: 884px; bottom: 24px; display: flex; flex-direction: column; }
   .tiers { flex: 1; overflow-y: auto; padding: 0 14px 0 20px; margin-right: 6px; scrollbar-width: thin; scrollbar-color: #e0ad4a80 transparent; }

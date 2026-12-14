@@ -5,7 +5,7 @@
   import { raids, loadRaids, groupLabel, raidThumb } from "../raids.svelte";
 
   type Hit = { kind: "screen"; label: string; screen: Screen } | { kind: "raid"; label: string; id: string; sub: string; image: string | null };
-  const SCREENS: [Screen, string][] = [["home", "Home"], ["fights", "Fights"], ["team", "Team"], ["collection", "Collection"]];
+  const SCREENS: [Screen, string][] = [["home", "Home"], ["raids", "Raids"], ["team", "Team"], ["collection", "Collection"]];
 
   let query = $state("");
   let active = $state(0);
@@ -33,7 +33,7 @@
 
   function choose(h: Hit | undefined) {
     if (!h) return;
-    if (h.kind === "raid") { ui.pick = h.id; go("fights"); } else { go(h.screen); }
+    if (h.kind === "raid") { ui.pick = h.id; go("raids"); } else { go(h.screen); }
     ui.searchOpen = false;
   }
   function onkey(e: KeyboardEvent) {
@@ -48,13 +48,13 @@
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="veil" onclick={() => (ui.searchOpen = false)}>
     <div class="box card" onclick={(e) => e.stopPropagation()}>
-      <div class="field">⌕<input bind:this={input} bind:value={query} onkeydown={onkey} placeholder="Find a fight or a screen…" /><kbd>Esc</kbd></div>
+      <div class="field">⌕<input bind:this={input} bind:value={query} onkeydown={onkey} placeholder="Find a raid or a screen…" /><kbd>Esc</kbd></div>
       <div class="list">
         {#each hits as h, i}
           <button class="hit" class:on={i === active} onmouseenter={() => (active = i)} onclick={() => choose(h)}>
             {#if h.kind === "raid"}
               <span class="th">{#if h.image}<img src={art(h.image)} alt="" />{/if}</span>
-              <span class="tx"><b>{h.label}</b><small>{h.sub}</small></span><em>Fight</em>
+              <span class="tx"><b>{h.label}</b><small>{h.sub}</small></span><em>Raid</em>
             {:else}
               <span class="ic">◆</span><span class="tx"><b>{h.label}</b></span><em>Screen</em>
             {/if}

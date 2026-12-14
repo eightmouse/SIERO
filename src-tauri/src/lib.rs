@@ -219,6 +219,8 @@ fn serve_art<R: tauri::Runtime>(
                 return Response::builder()
                     .header("Content-Type", mime_for(&name))
                     .header("Cache-Control", "max-age=31536000, immutable")
+                    // lets the interface measure art (e.g. a portrait's first visible row)
+                    .header("Access-Control-Allow-Origin", "*")
                     .body(Cow::Owned(bytes))
                     .expect("valid response");
             }

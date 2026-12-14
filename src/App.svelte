@@ -3,7 +3,7 @@
   import TitleBar from "./lib/components/TitleBar.svelte";
   import Search from "./lib/components/Search.svelte";
   import Home from "./pages/Home.svelte";
-  import Fights from "./pages/Fights.svelte";
+  import Raids from "./pages/Raids.svelte";
   import Thinking from "./pages/Thinking.svelte";
   import Team from "./pages/Team.svelte";
   import Collection from "./pages/Collection.svelte";
@@ -38,7 +38,7 @@
 <div class="stage" class:boot={booting} style:transform="translate(-50%, -50%) scale({ui.scale})">
   <TitleBar {status} />
   <Home {fresh} {status} />
-  <Fights />
+  <Raids />
   <Thinking />
   <Team />
   <Collection />

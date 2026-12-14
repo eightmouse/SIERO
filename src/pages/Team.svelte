@@ -7,14 +7,14 @@
   import Reasoning from "./team/Reasoning.svelte";
 
   const TABS = ["Party", "Grid & summons", "Reasoning"];
-  // The sample team is built for Tiamat Omega whichever fight is picked, until the builder lands.
+  // The sample team is built for Tiamat Omega whichever raid is picked, until the builder lands.
   const boss = BOSSES.find((b) => b.key === "tiamat")!;
 </script>
 
 <section class="screen" class:on={ui.screen === "team"}>
   <div class="t-head">
     <span class="tmini"><img src={art(bossThumb(boss.key))} alt="" /></span>
-    <div class="who"><b>{boss.name}</b><span>Lv {boss.lv} · Wind <button onclick={() => go("fights")}>Change fight</button></span></div>
+    <div class="who"><b>{boss.name}</b><span>Lv {boss.lv} · Wind <button onclick={() => go("raids")}>Change raid</button></span></div>
     <nav class="seg">
       <span class="pill" style:transform="translateX({112 * ui.teamTab}px)"></span>
       {#each TABS as label, i}<button class:on={ui.teamTab === i} onclick={() => (ui.teamTab = i)}>{label}</button>{/each}

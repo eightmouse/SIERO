@@ -3,7 +3,8 @@
   import { ui, useSample, toast } from "../lib/state.svelte";
   import { COLLECTION_BY_ELEMENT, summonArt } from "../lib/sample";
   import { portrait } from "../lib/fit";
-  import { profile, saveProfile, move, toggle, charOf, mcOf, summonOf, CHAR_POOL, SUMMON_POOL, BACKGROUNDS, SLOTS, ELEMENTS } from "../lib/profile.svelte";
+  import ElementMark from "../lib/components/ElementMark.svelte";
+  import { profile, saveProfile, move, toggle, charOf, mcOf, summonOf, CHAR_POOL, SUMMON_POOL, SLOTS, ELEMENTS } from "../lib/profile.svelte";
   import type { Status } from "../lib/api";
 
   let { fresh, status }: { fresh: boolean; status: Status | null } = $props();
@@ -29,7 +30,6 @@
   }
 
   let picking: "chars" | "summons" | null = $state(null);
-  let bgOpen = $state(false);
 
   // collection totals
   const totals = COLLECTION_BY_ELEMENT.reduce((t, e) => ({ chars: t.chars + e.chars, weapons: t.weapons + e.weapons }), { chars: 0, weapons: 0 });
@@ -50,12 +50,12 @@
   <div class="welcome">
     <span class="eye">Welcome aboard</span>
     <h1>Hi Captain, I'm SIERO.</h1>
-    <p>Show me what you own, pick a fight, and I'll put together the best team you can make.</p>
+    <p>Show me what you own, pick a raid, and I'll put together the best team you can make.</p>
     <div class="steps3">
       <div class="st card"><div class="n">01</div><b>Add your collection</b>
         <p>Screenshot your characters, weapons and summons in the game and drop them here. Skins are fine. Nothing leaves your computer.</p>
         <div class="row"><button class="btn dark" onclick={soon}>Import screenshots</button><button class="btn" onclick={soon}>Add by hand</button></div></div>
-      <div class="st card dim"><div class="n">02</div><b>Pick a fight</b><p>Every raid, sorted by difficulty, from everyday Omegas to endgame.</p><small>After step 1</small></div>
+      <div class="st card dim"><div class="n">02</div><b>Pick a raid</b><p>Every raid, sorted by difficulty, from everyday Omegas to endgame.</p><small>After step 1</small></div>
       <div class="st card dim"><div class="n">03</div><b>Get your team</b><p>Class, characters, grid and summons, each with a short reason why.</p><small>After step 2</small></div>
     </div>
     <div class="just">Just looking? <button onclick={() => useSample(true)}>Look around first</button></div>
@@ -75,25 +75,13 @@
   </h1>
 
   <!-- showcase -->
-  <div class="show" style:background-image="url('{art(profile.bg)}')">
-    <div class="veilbg"></div>
-    <div class="sh-head">
-      <b>Showcase</b>
-      <button class="bgbtn" onclick={(e) => { e.stopPropagation(); bgOpen = !bgOpen; }}>Background</button>
-    </div>
-    {#if bgOpen}
-      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <div class="bgpick" onclick={(e) => e.stopPropagation()}>
-        {#each BACKGROUNDS as [file, label]}
-          <button class:on={profile.bg === file} title={label} onclick={() => { profile.bg = file; saveProfile(); }}><img src={art(file)} alt="" /><span>{label}</span></button>
-        {/each}
-      </div>
-    {/if}
+  <div class="show panel">
+    <div class="pnh"><b>Showcase</b><span>drag to reorder</span></div>
 
     <div class="cards">
       {#each [mcOf(profile.mc)] as mc}
         <div class="fc mc">
-          <div class="fr"><span class="un"><img src={art(mc.img)} alt="" draggable="false" use:portrait={{ zoom: 1, lift: .03 }} /></span><span class="shd"></span></div>
+          <div class="fr"><span class="un"><img src={art(mc.img)} alt="" draggable="false" use:portrait={{ zoom: 1 }} /></span><span class="shd"></span></div>
           <i class="gem" style:background="var(--{mc.el})"></i><em class="tag">MC</em>
           <b class="plate">{mc.name}</b>
         </div>
@@ -104,7 +92,11 @@
           <div class="fc" class:over={over === `c${i}`} draggable="true" role="listitem"
             ondragstart={() => (drag = { list: "chars", from: i })} ondragover={(e) => { e.preventDefault(); over = `c${i}`; }}
             ondragleave={() => (over = "")} ondrop={() => drop("chars", i)} ondragend={() => { drag = null; over = ""; }}>
-            <div class="fr"><span class="un"><img src={art(c.img)} alt="" draggable="false" use:portrait={{ zoom: 1, lift: .03 }} /></span><span class="shd"></span></div>
+            <div class="fr" class:poses={ui.hoverPoses && c.alt}>
+              <span class="un"><img class="p1" src={art(c.img)} alt="" draggable="false" use:portrait={{ zoom: 1 }} />
+                {#if ui.hoverPoses && c.alt}<img class="p2" src={art(c.alt)} alt="" draggable="false" use:portrait={{ zoom: 1 }} />{/if}</span>
+              <span class="shd"></span><span class="glint"></span>
+            </div>
             <i class="gem" style:background="var(--{c.el})"></i>
             <b class="plate">{c.name}</b>
             <button class="x" title="Remove" onclick={() => toggle(profile.chars, c.key, SLOTS.chars)}>×</button>
@@ -115,6 +107,7 @@
       {/each}
     </div>
 
+    <div class="slab">Summons</div>
     <div class="sums">
       {#each Array(SLOTS.summons) as _, i}
         {@const sm = summonOf(profile.summons[i] ?? "")}
@@ -144,10 +137,10 @@
       <div class="rows">
         {#each COLLECTION_BY_ELEMENT as e}
           <div class="er">
-            <span class="en"><i style:background="var(--{e.el})"></i>{e.name}</span>
+            <span class="en"><ElementMark el={e.el} />{e.name}</span>
             <span class="bars">
-              <span class="bar" title="{e.chars} characters"><i style:width="{(e.chars / maxC) * 100}%" style:background="var(--{e.el})"></i></span>
-              <span class="bar w" title="{e.weapons} weapons"><i style:width="{(e.weapons / maxW) * 100}%" style:background="var(--{e.el})"></i></span>
+              <span class="gbar thin" title="{e.chars} characters"><i style:width="{(e.chars / maxC) * 100}%" style:--fill="var(--{e.el})"></i></span>
+              <span class="gbar thin w" title="{e.weapons} weapons"><i style:width="{(e.weapons / maxW) * 100}%" style:--fill="var(--{e.el})"></i></span>
             </span>
             <span class="num">{e.chars} <small>·</small> {e.weapons}</span>
           </div>
@@ -157,7 +150,7 @@
     </div>
 
     <div class="panel prof">
-      <div class="pnh"><b>Profile</b><span>only on this computer</span></div>
+      <div class="pnh"><b>Profile</b></div>
       <div class="fields">
         <label><span>Name</span><input bind:value={profile.name} onchange={saveProfile} maxlength="24" /></label>
         <label><span>Player ID</span>
@@ -165,7 +158,7 @@
             <button class="copy" disabled={!profile.playerId} onclick={copyId}>{copied ? "Copied" : "Copy"}</button></span></label>
         <label><span>Rank</span><input bind:value={profile.rank} onchange={saveProfile} placeholder="–" maxlength="4" inputmode="numeric" /></label>
         <div class="mains"><span>Mains</span>
-          <span class="chips">{#each ELEMENTS as el}<button class:on={profile.mains.includes(el)} style:--c="var(--{el})" onclick={() => toggleMain(el)}><i></i>{cap(el)}</button>{/each}</span>
+          <span class="chips">{#each ELEMENTS as el}<button class:on={profile.mains.includes(el)} style:--c="var(--{el})" title={cap(el)} onclick={() => toggleMain(el)}><ElementMark {el} size={22} dim={!profile.mains.includes(el)} /></button>{/each}</span>
         </div>
       </div>
     </div>
@@ -193,7 +186,6 @@
   {/if}
 </section>
 
-<svelte:window onclick={() => (bgOpen = false)} />
 
 <style>
   .welcome { position: absolute; left: 0; right: 0; top: 64px; text-align: center; }
@@ -216,47 +208,48 @@
   button.nm:hover { border-bottom-color: var(--gold); }
   input.nm { background: none; border: 0; border-bottom: 2px solid var(--gold); outline: none; }
 
-  .show { position: absolute; left: 40px; top: 84px; width: 756px; bottom: 28px; border-radius: 20px; overflow: hidden; background-size: cover; background-position: center;
-    border: 1.5px solid color-mix(in srgb, var(--gold) 60%, transparent); box-shadow: inset 0 0 0 1px #fff3, 0 14px 34px var(--shadow); display: flex; flex-direction: column; }
-  .veilbg { position: absolute; inset: 0; background: linear-gradient(180deg, #0b142c55, #0b142c22 40%, #0b142c99); pointer-events: none; }
-  .sh-head { position: relative; display: flex; align-items: center; gap: 10px; padding: 14px 18px 0; color: #fff; text-shadow: 0 1px 3px #0008; }
-  .sh-head b { font-size: 14px; font-weight: 850; letter-spacing: .14em; text-transform: uppercase; display: flex; align-items: center; gap: 9px; }
-  .sh-head b::before { content: ""; width: 9px; height: 9px; transform: rotate(45deg); border-radius: 2px; background: linear-gradient(135deg, var(--gold-2), var(--gold)); }
-  .bgbtn { margin-left: auto; padding: 6px 13px; border-radius: 999px; font-size: 11px; font-weight: 750; color: #fff; background: #0b142c80; border: 1px solid #ffffff55; backdrop-filter: blur(6px); }
-  .bgbtn:hover { background: #0b142cb0; }
-  .bgpick { position: absolute; right: 16px; top: 50px; z-index: 5; width: 420px; padding: 10px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
-    border-radius: 16px; background: var(--overlay); box-shadow: 0 20px 50px #0006; }
-  .bgpick button { position: relative; height: 58px; border-radius: 10px; overflow: hidden; border: 2px solid transparent; }
-  .bgpick button.on { border-color: var(--gold); }
-  .bgpick img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .bgpick span { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 5px; font-size: 9.5px; font-weight: 750; color: #fff; background: linear-gradient(transparent, #000a); text-align: left; }
+  .show { position: absolute; left: 40px; top: 84px; width: 756px; bottom: 28px; display: flex; flex-direction: column; }
+  .show::after { content: ""; position: absolute; inset: 46px 0 0; border-radius: 0 0 20px 20px; pointer-events: none;
+    background: radial-gradient(70% 60% at 50% 40%, #e0ad4a14, transparent 70%); }
 
-  .cards { position: relative; flex: 1; display: flex; justify-content: center; align-items: center; gap: 18px; padding: 0 20px; }
-  .fc { position: relative; width: 124px; text-align: center; cursor: grab; transition: transform .3s var(--ease); }
+  .cards { position: relative; flex: 1; display: flex; justify-content: center; align-items: center; gap: 16px; padding: 4px 40px 0; }
+  .fc { position: relative; width: 120px; text-align: center; cursor: grab; transition: transform .3s var(--ease); }
   .fc:hover, .fc.over { transform: translateY(-5px); }
-  .fc.mc { cursor: default; width: 138px; }
-  .fc .fr { position: relative; display: block; height: 250px; overflow: hidden; transform: skewX(-8deg); border-radius: 8px; background: var(--tile);
-    border: 1.5px solid var(--gold); box-shadow: inset 0 0 0 1px #fff8, 0 12px 26px #0006; }
-  .fc.mc .fr { height: 276px; border-width: 2px; }
-  .fc .un { position: absolute; inset: 0 -22px; transform: skewX(8deg); }
+  .fc.mc { cursor: default; width: 134px; }
+  .fc .fr { position: relative; display: block; height: 246px; overflow: hidden; transform: skewX(-8deg); border-radius: 8px; background: var(--tile);
+    border: 1.5px solid var(--gold); box-shadow: inset 0 0 0 1px #fff8, 0 10px 22px var(--shadow); }
+  .fc.mc .fr { height: 270px; border-width: 2px; }
+  .fc .un { position: absolute; inset: 0 -20px; transform: skewX(8deg); }
   .fc .un img { position: absolute; max-width: none; }
-  .fc .shd { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 70%, #0006); pointer-events: none; }
+  /* other pose on hover: cross-fade with a slight push-in, and a light sweep */
+  .fc .p2 { opacity: 0; transform: scale(1.04); transition: opacity .45s ease, transform .6s var(--ease); }
+  .fc .p1 { transition: opacity .45s ease, transform .6s var(--ease); }
+  .fc:hover .poses .p2 { opacity: 1; transform: none; }
+  .fc:hover .poses .p1 { opacity: 0; transform: scale(.98); }
+  .fc .glint { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(105deg, transparent 35%, #ffffff66 50%, transparent 65%);
+    background-size: 260% 100%; background-position: 130% 0; }
+  .fc:hover .poses .glint { background-position: -130% 0; transition: background-position .8s ease; }
+  .fc .shd { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 72%, #0005); pointer-events: none; }
   .fc .gem { position: absolute; top: -6px; left: 50%; width: 12px; height: 12px; transform: translateX(-50%) rotate(45deg); border: 2px solid var(--gold-2); box-shadow: 0 2px 6px #0004; }
   .fc .tag { position: absolute; left: 6px; top: 10px; font-style: normal; font-size: 10px; font-weight: 850; letter-spacing: .08em; padding: 2px 7px; border-radius: 6px;
     color: #5a3a06; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
-  .plate { display: inline-block; margin-top: 9px; padding: 3px 11px; border-radius: 999px; font-size: 12px; font-weight: 800; color: #fff; background: #0b142cb3; border: 1px solid #ffffff33; backdrop-filter: blur(4px); }
+  .plate { display: block; margin-top: 9px; font-size: 12.5px; font-weight: 800; color: var(--ink); }
   .fc .x, .stile .x { position: absolute; top: 6px; right: 2px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; line-height: 1; background: #000a; color: #fff; opacity: 0; transition: opacity .2s; }
   .fc:hover .x, .stile:hover .x { opacity: 1; }
   .fc.empty { cursor: pointer; }
-  .fc.empty .fr { border: 1.5px dashed #ffffffaa; box-shadow: none; background: #0b142c55; display: grid; place-items: center; }
-  .fc.empty .plus { transform: skewX(8deg); font-size: 30px; color: #fff; }
+  .fc.empty .fr { border: 1.5px dashed var(--edge); box-shadow: none; background: transparent; display: grid; place-items: center; }
+  .fc.empty:hover .fr { border-color: var(--gold); }
+  .fc.empty .plus { transform: skewX(8deg); font-size: 28px; color: var(--ink-3); }
+  .fc.empty .plate { color: var(--ink-3); }
 
-  .sums { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; padding: 0 20px 20px; }
-  .stile { position: relative; height: 92px; border-radius: 12px; overflow: hidden; background: var(--tile); border: 1.5px solid var(--gold); box-shadow: 0 8px 18px #0005; cursor: grab; }
+  .sums { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; padding: 0 40px 26px; }
+  .slab { position: relative; padding: 0 40px 8px; font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); }
+  .stile { position: relative; height: 88px; border-radius: 12px; overflow: hidden; background: var(--tile); border: 1.5px solid color-mix(in srgb, var(--gold) 75%, var(--edge)); box-shadow: 0 6px 14px var(--shadow); cursor: grab; }
   .stile img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 22%; }
   .stile .sname { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 6px 4px; font-size: 10.5px; font-weight: 800; color: #fff; text-align: center; background: linear-gradient(transparent, #000b); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .stile.over { outline: 2px solid var(--gold-2); }
-  .stile.empty { border: 1.5px dashed #ffffffaa; background: #0b142c55; font-size: 24px; color: #fff; cursor: pointer; box-shadow: none; }
+  .stile.over { outline: 2px solid var(--gold); }
+  .stile.empty { border: 1.5px dashed var(--edge); background: transparent; font-size: 22px; color: var(--ink-3); cursor: pointer; box-shadow: none; }
+  .stile.empty:hover { border-color: var(--gold); }
 
   .side { position: absolute; right: 40px; top: 84px; width: 410px; bottom: 28px; display: flex; flex-direction: column; gap: 14px; }
   .side .panel { position: relative; }
@@ -266,26 +259,25 @@
   .tot span { font-size: 11px; font-weight: 650; color: var(--ink-3); }
   .rows { padding: 6px 18px 12px; }
   .er { display: grid; grid-template-columns: 70px 1fr 60px; align-items: center; gap: 10px; padding: 5px 0; }
-  .en { display: flex; align-items: center; gap: 7px; font-weight: 800; } .en i { width: 9px; height: 9px; border-radius: 50%; }
-  .bars { display: flex; flex-direction: column; gap: 3px; }
-  .bar { height: 5px; border-radius: 3px; background: var(--card-2); overflow: hidden; } .bar i { display: block; height: 100%; border-radius: 3px; }
-  .bar.w i { opacity: .5; }
+  .en { display: flex; align-items: center; gap: 7px; font-weight: 800; }
+  .bars { display: flex; flex-direction: column; gap: 4px; }
+  .gbar.w > i { opacity: .55; }
   .num { text-align: right; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; } .num small { color: var(--ink-3); }
   .leg { margin-top: 4px; font-size: 10.5px; color: var(--ink-3); font-weight: 600; text-align: right; }
 
   .prof { flex: none; }
-  .fields { padding: 10px 18px 14px; display: flex; flex-direction: column; gap: 8px; }
-  .fields label, .mains { display: grid; grid-template-columns: 74px 1fr; align-items: center; gap: 10px; }
+  .fields { padding: 12px 18px 16px; display: flex; flex-direction: column; gap: 9px; }
+  .fields label, .mains { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 10px; }
   .fields label > span:first-child, .mains > span:first-child { font-size: 11px; font-weight: 750; color: var(--ink-3); }
   .fields input { font: inherit; font-weight: 700; color: var(--ink); padding: 6px 10px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--edge-2); outline: none; width: 100%; }
   .fields input:focus { border-color: var(--gold); }
   .idrow { display: flex; gap: 6px; }
   .copy { padding: 0 12px; border-radius: 10px; font-weight: 750; font-size: 11px; background: var(--btn); color: var(--btn-ink); border: 1px solid var(--btn-edge); }
   .copy:disabled { opacity: .4; }
-  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
-  .chips button { display: flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 750; color: var(--ink-3); border: 1px solid var(--edge-2); }
-  .chips button i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); opacity: .4; }
-  .chips button.on { color: var(--ink); border-color: var(--c); background: var(--card-2); } .chips button.on i { opacity: 1; }
+  .chips { display: flex; justify-content: space-between; }
+  .chips button { width: 36px; height: 32px; display: grid; place-items: center; border-radius: 10px; border: 1px solid var(--edge-2); background: var(--card-2); transition: border-color .2s, transform .2s; }
+  .chips button:hover { transform: translateY(-1px); }
+  .chips button.on { border-color: var(--c); box-shadow: inset 0 0 0 1px var(--c); }
 
   /* picker */
   .veil { position: absolute; inset: 0; z-index: 50; background: #0a14228c; backdrop-filter: blur(3px); display: grid; place-items: center; }

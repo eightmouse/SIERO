@@ -14,22 +14,56 @@ function whenLoaded(img: HTMLImageElement, run: () => void) {
   else img.addEventListener("load", run, { once: true });
 }
 
+/** First non-transparent row of an image, as a fraction of its height (cached per file). */
+const topCache = new Map<string, Promise<number>>();
+function visibleTop(src: string): Promise<number> {
+  let p = topCache.get(src);
+  if (!p) {
+    p = new Promise<number>((resolve) => {
+      const probe = new Image();
+      probe.crossOrigin = "anonymous";
+      probe.onload = () => {
+        try {
+          const w = 40, h = Math.round((probe.naturalHeight / probe.naturalWidth) * w);
+          const c = document.createElement("canvas");
+          c.width = w; c.height = h;
+          const g = c.getContext("2d", { willReadFrequently: true })!;
+          g.drawImage(probe, 0, 0, w, h);
+          const px = g.getImageData(0, 0, w, h).data;
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) if (px[(y * w + x) * 4 + 3] > 24) return resolve(Math.max(0, (y - 1) / h));
+          }
+          resolve(0);
+        } catch {
+          resolve(0); // art we can't read: keep it top-anchored
+        }
+      };
+      probe.onerror = () => resolve(0);
+      probe.src = src;
+    });
+    topCache.set(src, p);
+  }
+  return p;
+}
+
 /**
- * Places one of the game's tall portrait crops (Npc_t / Leader_t). Those are
- * already framed the way the game frames characters, so every portrait uses
- * the same rule: fill the width, centre it, anchor to the top.
+ * Places one of the game's tall portrait crops (Npc_t / Leader_t): fill the
+ * width, centre it, and sit the character's head on the frame's top edge (the
+ * art carries some empty space above the head, which is skipped).
  */
 export function portrait(img: HTMLImageElement, opts: Portrait = {}) {
-  const apply = (o: Portrait) =>
-    whenLoaded(img, () => {
+  let o = opts;
+  const apply = () =>
+    whenLoaded(img, async () => {
+      const top = await visibleTop(img.currentSrc || img.src);
       const frame = img.parentElement!;
       const W = frame.offsetWidth, w = W * (o.zoom ?? 1), h = (w * img.naturalHeight) / img.naturalWidth;
       img.style.width = `${w}px`;
       img.style.left = `${(W - w) / 2}px`;
-      img.style.top = `${-h * (o.lift ?? 0)}px`;
+      img.style.top = `${-h * (top + (o.lift ?? 0))}px`;
     });
-  apply(opts);
-  return { update: apply };
+  apply();
+  return { update: (next: Portrait) => { o = next; apply(); } };
 }
 
 /**

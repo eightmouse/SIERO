@@ -62,7 +62,7 @@
     <div class="stamp"><div><small>APPRAISED</small>FULL<br />AUTO<small>OK</small></div></div>
   </div>
 
-  <div class="panel rn"><div class="pnh"><b>What this fight needs</b><span>Tiamat Omega</span></div>
+  <div class="panel rn"><div class="pnh"><b>What this raid needs</b><span>Tiamat Omega</span></div>
     <div class="needs">
       {#each NEEDS as n}<div class="nd" class:warn={n.warn}><i>{n.warn ? "!" : "✓"}</i><div><b>{n.t}</b><span>{n.s}</span></div></div>{/each}
     </div>
@@ -74,7 +74,7 @@
         {@const m = member(key)}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="tl pc" class:lit={active && target === key} bind:this={pieces[key]} onclick={() => pick(key)} title="Why {m.name}?"><div class="fc"><div class="in">
-          <img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: 1.15, lift: .12 }} /><span>{m.name}</span>
+          <img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: 1.15, lift: .09 }} /><span>{m.name}</span>
         </div></div></div>
       {/each}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -102,7 +102,7 @@
         {:else}
           {@const a = ALT_ART[key]}
           <div class="tl at" class:no={delta === "no"}><div class="fc"><div class="in">
-            <img class="face" src={art(a.img)} alt="" use:portrait={{ zoom: 1.1, lift: .12 }} /><span class="sh"></span>
+            <img class="face" src={art(a.img)} alt="" use:portrait={{ zoom: 1.1, lift: .09 }} /><span class="sh"></span>
             <span class="cap"><b>{a.name}</b><em>{delta === "no" ? "NOT OWNED" : `${delta} damage`}</em></span>
           </div></div></div>
         {/if}
@@ -170,7 +170,11 @@
   .rj { left: 470px; right: 40px; top: 510px; height: 62px; display: flex; align-items: center; gap: 16px; padding: 0 18px; }
   .rj > b { font-size: 13px; font-weight: 850; white-space: nowrap; }
   .stack { flex: 1; display: flex; height: 28px; border-radius: 9px; overflow: hidden; }
-  .stack i { display: flex; align-items: center; padding-left: 12px; font-style: normal; font-weight: 750; font-size: 11px; color: #fff; white-space: nowrap; overflow: hidden; }
+  .stack { box-shadow: inset 0 1px 2px #00000038, 0 0 0 1px color-mix(in srgb, var(--gold) 38%, transparent); }
+  .stack i { position: relative; display: flex; align-items: center; padding-left: 12px; font-style: normal; font-weight: 750; font-size: 11px; color: #fff; white-space: nowrap; overflow: hidden; text-shadow: 0 1px 1px #0005; }
+  .stack i::before { content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(180deg, #ffffff55 0 34%, #ffffff00 35% 100%), repeating-linear-gradient(135deg, #ffffff1f 0 3px, #ffffff00 3px 7px); }
+  .stack i + i { box-shadow: inset 1px 0 0 #ffffff66; }
   .stack .a { background: var(--meter); } .stack .b { background: linear-gradient(90deg, #3fcf8e, var(--good)); } .stack .c { background: var(--ink-3); }
   .always { font-weight: 750; color: var(--good); white-space: nowrap; }
 </style>

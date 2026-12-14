@@ -1,8 +1,9 @@
-export type Screen = "home" | "fights" | "think" | "team" | "collection";
+export type Screen = "home" | "raids" | "think" | "team" | "collection";
 export type Look = "glass" | "glass-dark" | "solid" | "solid-dark";
 
 const LOOK_KEY = "siero.look";
 const SAMPLE_KEY = "siero.sample";
+const POSES_KEY = "siero.fx.poses";
 
 function stored<T extends string>(key: string, fallback: T): T {
   try {
@@ -26,7 +27,7 @@ export const ui = $state({
   look: stored<Look>(LOOK_KEY, "glass"),
   /** Browsing with the sample collection instead of the user's own. */
   sample: stored<string>(SAMPLE_KEY, "") === "1",
-  /** Boss picked on the Fights screen (its file key). */
+  /** Boss picked on the Raids screen (its file key). */
   pick: "tiamat-impossible",
   teamTab: 0,
   /** Line selected on the reasoning slip. */
@@ -35,6 +36,8 @@ export const ui = $state({
   scale: 1,
   toast: "",
   searchOpen: false,
+  /** Effects: show a character's other pose when hovering their portrait. */
+  hoverPoses: stored<string>(POSES_KEY, "1") === "1",
 });
 
 export function go(screen: Screen) {
@@ -44,6 +47,11 @@ export function go(screen: Screen) {
 export function setLook(look: Look) {
   ui.look = look;
   save(LOOK_KEY, look);
+}
+
+export function setHoverPoses(on: boolean) {
+  ui.hoverPoses = on;
+  save(POSES_KEY, on ? "1" : "0");
 }
 
 export function useSample(on: boolean) {

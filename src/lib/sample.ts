@@ -36,7 +36,7 @@ export const BOSS_ART: Record<string, string> = { "tiamat-impossible": "tiamat_i
 /** The element each one beats. */
 export const BEATS: Record<El, string> = { fire: "Water", water: "Earth", earth: "Wind", wind: "Fire", light: "Dark", dark: "Light", none: "Your best" };
 export const READY_TEXT: Record<Ready, [string, string]> = {
-  g: ["You're ready", "Your collection covers this fight well."],
+  g: ["You're ready", "Your collection covers this raid well."],
   a: ["Workable", "SIERO can build something, with a couple of gaps it will point out."],
   x: ["Not yet", "You're missing key pieces. SIERO can show what to work toward."],
 };
@@ -141,7 +141,7 @@ export interface Why {
   classes?: boolean;
 }
 export const WHY: Record<string, Why> = {
-  mc: { why: "Kengo's katana bonus suits a katana grid. Rage IV and Armor Break cover two of the three debuffs this fight wants.", name: "Kengo",
+  mc: { why: "Kengo's katana bonus suits a katana grid. Rage IV and Armor Break cover two of the three debuffs this raid wants.", name: "Kengo",
     brings: [["+20%", "Katana weapon bonus"], ["2/3", "Debuffs he applies"], ["High", "Survivability"]],
     alts: [["Relic Buster", "−6%"], ["Chrysaor", "−11%"], ["Manadiver", "−14%"]], classes: true },
   zeta: { why: "Her team ATK buff stacks with your Omega grid instead of overlapping it. The biggest single boost you own for Fire.", name: "Zeta",

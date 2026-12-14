@@ -15,7 +15,7 @@
 
   const boss = $derived(raidById(ui.pick) ?? raids.list[0]);
   const el = $derived(((boss?.element ?? "any") === "any" ? "none" : boss!.element) as El);
-  const name = $derived((boss?.name ?? "this fight").replace(/ \((Impossible|Hard)\)$/, ""));
+  const name = $derived((boss?.name ?? "this raid").replace(/ \((Impossible|Hard)\)$/, ""));
   const lead = $derived(el === "none" ? "your strongest" : BEATS[el]);
 
   const STAGES = $derived([
@@ -111,7 +111,7 @@
           {@const st = slot(charLocked, i, 3)}
           <div class="pc {st}" class:bench={m.sub}>
             <div class="fr">
-              {#if st === "lock"}<span class="un"><img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: .82, lift: -.02 }} /></span>{:else if st === "seek"}<span class="un"><img class="ghost gface" src={art(pick(CHAR_POOL, i))} alt="" /></span>{/if}
+              {#if st === "lock"}<span class="un"><img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: .86 }} /></span>{:else if st === "seek"}<span class="un"><img class="ghost gface" src={art(pick(CHAR_POOL, i))} alt="" /></span>{/if}
             </div>
             <span>{st === "lock" ? m.name : m.code.replace(" · LEAD", "")}</span>
           </div>
@@ -145,7 +145,7 @@
 
       <div class="check" class:on={stage >= 4}>
         <span>Whole-team check</span>
-        <div class="m"><i style:width="{score * 100}%"></i></div>
+        <span class="gbar"><i style:width="{score * 100}%"></i></span>
         <b>{stage >= STAGES.length ? "Best you can make" : stage === 4 ? "Testing swaps…" : "Waiting"}</b>
       </div>
     </div>
@@ -213,7 +213,6 @@
 
   .check { margin-top: 16px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; font-size: 11px; font-weight: 750; color: var(--ink-3); opacity: .5; transition: opacity .3s; }
   .check.on { opacity: 1; color: var(--ink-2); }
-  .check .m { height: 6px; border-radius: 99px; background: var(--card-2); overflow: hidden; }
-  .check .m i { display: block; height: 100%; background: linear-gradient(90deg, var(--gold), var(--good)); transition: width .1s linear; }
+  .check .gbar > i { --fill: linear-gradient(90deg, var(--gold), var(--good)); transition: width .1s linear; }
   .check b { color: var(--ink); }
 </style>
