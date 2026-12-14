@@ -17,3 +17,6 @@ serde.workspace = true
 serde_json.workspace = true
 siero-core = { path = "../crates/siero-core" }
 window-vibrancy = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

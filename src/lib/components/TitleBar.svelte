@@ -73,8 +73,8 @@
   .home img { width: 28px; height: 28px; border-radius: 50%; border: 2px solid #fff; }
   .nav { position: absolute; left: 50%; transform: translateX(-50%); display: flex; padding: 3px; border-radius: 999px; background: var(--card-2); border: 1px solid var(--edge-2); }
   .nav button { position: relative; z-index: 1; width: 96px; padding: 7px 0; border-radius: 999px; font-weight: 700; color: var(--ink-2); transition: color .3s; }
-  .nav button.on { color: var(--btn-ink); }
-  .pill { position: absolute; top: 3px; left: 3px; width: 96px; height: calc(100% - 6px); border-radius: 999px; background: var(--btn); transition: transform .5s var(--ease); }
+  .nav button.on { color: var(--btn-ink); text-shadow: 0 1px 0 #1f62ad; }
+  .pill { position: absolute; top: 3px; left: 3px; width: 96px; height: calc(100% - 6px); border-radius: 999px; background: var(--btn); box-shadow: inset 0 1px 0 #ffffff8c, 0 0 0 1px var(--btn-edge); transition: transform .5s var(--ease); }
   .right { margin-left: auto; height: 100%; display: flex; align-items: center; gap: 4px; }
   .ib { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; color: var(--ink-2); }
   .ib:hover { background: var(--card-2); }
@@ -89,5 +89,5 @@
   .sw { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
   .sw button { font-weight: 650; font-size: 10.5px; color: var(--ink-2); }
   .sw i { display: block; height: 44px; border-radius: 10px; margin-bottom: 5px; border: 2px solid var(--edge); }
-  .sw .on { color: var(--ink); } .sw .on i { border-color: var(--fire); }
+  .sw .on { color: var(--ink); } .sw .on i { border-color: var(--gold); }
 </style>

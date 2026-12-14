@@ -2,7 +2,6 @@
  * Sample content for the interface while the team builder is being written.
  * Raid names, levels and elements are real; teams and numbers are illustrative.
  */
-import type { FaceCrop } from "./fit";
 
 export type El = "fire" | "water" | "earth" | "wind" | "light" | "dark" | "none";
 export type Ready = "g" | "a" | "x";
@@ -44,15 +43,15 @@ export const READY_TEXT: Record<Ready, [string, string]> = {
 
 /* ---------- the sample team (Tiamat Omega, Fire) ---------- */
 
-export interface Member { code: string; name: string; role: string; img: string; crop: FaceCrop; line?: string; sub?: boolean }
+export interface Member { code: string; name: string; role: string; img: string; line?: string; sub?: boolean }
 
 export const PARTY: Member[] = [
-  { code: "MC", name: "Kengo", role: "Katana master", img: "mc_kengo.webp", crop: { fx: .41, fy: .24, z: 4.6 }, line: "mc" },
-  { code: "C1 · LEAD", name: "Zeta", role: "Attack lead", img: "zeta.webp", crop: { fx: .56, fy: .33, z: 4.4 }, line: "zeta" },
-  { code: "C2", name: "Shiva", role: "Burst + dispel", img: "shiva.webp", crop: { fx: .58, fy: .19, z: 3.9 }, line: "shiva" },
-  { code: "C3", name: "Michael", role: "Echo damage", img: "michael.webp", crop: { fx: .52, fy: .32, z: 6.2 }, line: "michael" },
-  { code: "S1", name: "Percival", role: "Backup tank", img: "percival.webp", crop: { fx: .5, fy: .1, z: 3.9 }, sub: true },
-  { code: "S2", name: "Yuel", role: "Revive buffs", img: "yuel.webp", crop: { fx: .34, fy: .2, z: 3.9 }, sub: true },
+  { code: "MC", name: "Kengo", role: "Katana master", img: "t_kengo.png", line: "mc" },
+  { code: "C1 · LEAD", name: "Zeta", role: "Attack lead", img: "t_zeta.png", line: "zeta" },
+  { code: "C2", name: "Shiva", role: "Burst + dispel", img: "t_shiva.png", line: "shiva" },
+  { code: "C3", name: "Michael", role: "Echo damage", img: "t_michael.png", line: "michael" },
+  { code: "S1", name: "Percival", role: "Backup tank", img: "t_percival.png", sub: true },
+  { code: "S2", name: "Yuel", role: "Revive buffs", img: "t_yuel.png", sub: true },
 ];
 
 export const HEADLINE = {
@@ -126,11 +125,11 @@ export const SLIP: SlipLine[] = [
   { id: "michael3", k: "MICHAEL skill 3", v: "not calculated yet", target: "michael", na: true },
 ];
 
-export const ALT_ART: Record<string, { name: string; img: string; crop: FaceCrop }> = {
-  percival: { name: "Percival", img: "percival.webp", crop: { fx: .5, fy: .1, z: 4.6, ay: .32 } },
-  yuel: { name: "Yuel", img: "yuel.webp", crop: { fx: .34, fy: .2, z: 4.6, ay: .32 } },
-  metera: { name: "Metera", img: "metera.png", crop: { fx: .52, fy: .16, z: 5, ay: .32 } },
-  wilnas: { name: "Wilnas", img: "wilnas.png", crop: { fx: .53, fy: .21, z: 4.6, ay: .32 } },
+export const ALT_ART: Record<string, { name: string; img: string }> = {
+  percival: { name: "Percival", img: "t_percival.png" },
+  yuel: { name: "Yuel", img: "t_yuel.png" },
+  metera: { name: "Metera", img: "t_metera.png" },
+  wilnas: { name: "Wilnas", img: "t_wilnas.png" },
 };
 
 export interface Why {

@@ -40,7 +40,7 @@
         <span class="strip">{#each ["tiamat", "grimnir", "wilnas", "belial"] as k}<span><img src={art(bossThumb(k))} alt="" /></span>{/each}</span>
         <span class="go">→</span></button>
       <button class="bigcard card" onclick={() => go("team")}><span class="eye">Continue</span><b>Tiamat Omega team</b><p>Fire Omega · saved 2 days ago</p>
-        <span class="team-mini">{#each ["zeta", "shiva", "michael", "percival", "yuel"] as k}<span><img src={art(`s_${k}.jpg`)} alt="" /></span>{/each}</span>
+        <span class="team-mini">{#each ["kengo", "zeta", "shiva", "michael", "percival", "yuel"] as k}<span><img src={art(`t_${k}.png`)} alt="" /></span>{/each}</span>
         <span class="go">→</span></button>
     </div>
     <div class="snap">
@@ -71,14 +71,14 @@
   .welcome > p { font-size: 14px; color: var(--ink-2); }
   .steps3 { display: flex; justify-content: center; gap: 14px; margin-top: 34px; }
   .st { width: 310px; height: 280px; border-radius: 24px; padding: 22px; text-align: left; position: relative; }
-  .st .n { font-size: 46px; font-weight: 850; letter-spacing: -.04em; line-height: 1; color: var(--fire); }
+  .st .n { font-size: 46px; font-weight: 850; letter-spacing: -.04em; line-height: 1; color: var(--gold); text-shadow: 0 1px 0 #fff6; }
   .st b { display: block; font-size: 17px; font-weight: 850; margin: 10px 0 6px; } .st p { color: var(--ink-2); line-height: 1.5; }
   .st .row { position: absolute; left: 22px; right: 22px; bottom: 22px; display: flex; gap: 8px; }
   .st .row .btn { padding: 9px 14px; }
   .st.dim { opacity: .55; } .st.dim .n { color: var(--ink-3); }
   .st small { position: absolute; left: 22px; bottom: 26px; color: var(--ink-3); font-weight: 650; }
   .just { margin-top: 18px; color: var(--ink-3); font-weight: 600; }
-  .just button, .leave u { color: var(--ink); font-weight: 650; text-decoration: underline; text-decoration-color: var(--fire); text-underline-offset: 3px; }
+  .just button, .leave u { color: var(--ink); font-weight: 650; text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; }
 
   .h-left { position: absolute; left: 40px; top: 34px; width: 600px; }
   .h-left h1 { font-size: 40px; font-weight: 850; letter-spacing: -.035em; line-height: 1.05; margin: 8px 0 10px; }
@@ -87,15 +87,15 @@
   .bigcard { position: relative; flex: 1; height: 196px; border-radius: 22px; padding: 18px; overflow: hidden; text-align: left; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; transition: transform .3s var(--ease); }
   .bigcard:hover { transform: translateY(-3px); }
   .bigcard b { display: block; font-size: 18px; font-weight: 850; letter-spacing: -.01em; margin-top: 2px; } .bigcard p { color: var(--ink-2); margin-top: 4px; line-height: 1.45; }
-  .bigcard .go { position: absolute; right: 16px; bottom: 16px; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--btn); color: var(--btn-ink); font-size: 16px; }
+  .bigcard .go { position: absolute; right: 16px; bottom: 16px; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--btn); color: var(--btn-ink); font-size: 16px; border: 1px solid var(--btn-edge); box-shadow: inset 0 1px 0 #ffffff8c; }
   .strip { position: absolute; left: 18px; bottom: 16px; display: flex; gap: 6px; }
   .strip span { width: 58px; height: 32px; border-radius: 8px; overflow: hidden; border: 1.5px solid #ffffffaa; }
   .strip img { width: 100%; height: 100%; object-fit: cover; object-position: center 28%; display: block; transform: scale(1.18); }
-  .bigcard.main { background: linear-gradient(135deg, #ff6a3d, #ff9a5c); color: #fff; box-shadow: 0 16px 36px #ff6a3d55; }
-  .bigcard.main p { color: #fffd; } .bigcard.main .go { background: #fff; color: #ff6a3d; }
+  .bigcard.main { background: radial-gradient(120% 90% at 85% 0%, #ffffff40, transparent 60%), var(--btn); color: #fff; border: 1px solid var(--btn-edge); box-shadow: inset 0 0 0 2px #f6d27e80, inset 0 1px 0 #ffffffa0, 0 16px 36px #2a7fd455; text-shadow: 0 1px 0 #1f62ad; }
+  .bigcard.main p { color: #fffd; } .bigcard.main .go { background: linear-gradient(180deg, var(--gold-2), var(--gold)); color: #5a3a06; text-shadow: none; box-shadow: inset 0 1px 0 #fff9; }
   .team-mini { position: absolute; left: 18px; bottom: 16px; display: flex; }
-  .team-mini span { width: 36px; height: 36px; border-radius: 50%; overflow: hidden; border: 2px solid var(--panel); margin-right: -8px; background: #fff; }
-  .team-mini img { width: 100%; height: 100%; object-fit: cover; }
+  .team-mini span { width: 38px; height: 38px; border-radius: 50%; overflow: hidden; border: 2px solid var(--gold-2); margin-right: -8px; background: linear-gradient(180deg, #ffe4d6, #e8643f); }
+  .team-mini img { width: 150%; margin: -52% 0 0 -25%; }
   .snap { margin-top: 30px; }
   .els { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-top: 10px; }
   .el { padding: 10px 12px; border-radius: 14px; }

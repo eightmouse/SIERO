@@ -32,12 +32,12 @@
   .tmini img { width: 100%; height: 100%; object-fit: cover; object-position: center 28%; display: block; transform: scale(1.18); }
   .who b { display: block; font-weight: 850; font-size: 15px; letter-spacing: -.01em; }
   .who span { color: var(--ink-2); font-weight: 600; }
-  .who button { margin-left: 6px; color: var(--ink); font-weight: 650; text-decoration: underline; text-decoration-color: var(--wind); text-underline-offset: 3px; }
+  .who button { margin-left: 6px; color: var(--ink); font-weight: 650; text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; }
   .sample { margin-left: 8px; padding: 3px 9px; border-radius: 999px; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--warn); border: 1px solid var(--warn); }
   .seg { margin-left: auto; position: relative; display: flex; padding: 3px; border-radius: 999px; background: var(--card-2); border: 1px solid var(--edge-2); }
   .seg button { position: relative; z-index: 1; width: 112px; padding: 7px 0; border-radius: 999px; font-weight: 700; color: var(--ink-2); transition: color .3s; }
-  .seg button.on { color: var(--btn-ink); }
-  .pill { position: absolute; top: 3px; left: 3px; width: 112px; height: calc(100% - 6px); border-radius: 999px; background: var(--btn); transition: transform .5s var(--ease); }
+  .seg button.on { color: var(--btn-ink); text-shadow: 0 1px 0 #1f62ad; }
+  .pill { position: absolute; top: 3px; left: 3px; width: 112px; height: calc(100% - 6px); border-radius: 999px; background: var(--btn); box-shadow: inset 0 1px 0 #ffffff8c, 0 0 0 1px var(--btn-edge); transition: transform .5s var(--ease); }
   :global(.sub) { position: absolute; left: 0; right: 0; top: 70px; bottom: 0; opacity: 0; transform: translateX(24px); pointer-events: none; transition: opacity .4s, transform .55s var(--ease); }
   :global(.sub.on) { opacity: 1; transform: none; }
   :global(.screen.on .sub.on) { pointer-events: auto; }

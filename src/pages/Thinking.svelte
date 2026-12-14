@@ -26,7 +26,7 @@
   <div class="tk">
     <div class="orb">
       <img src={art(bossThumb(boss.key))} alt="" />
-      <svg viewBox="0 0 150 150"><circle cx="75" cy="75" r="72" fill="none" stroke="var(--fire)" stroke-width="3" stroke-dasharray="80 400" stroke-linecap="round" /></svg>
+      <svg viewBox="0 0 150 150"><circle cx="75" cy="75" r="72" fill="none" stroke="var(--gold)" stroke-width="3" stroke-dasharray="80 400" stroke-linecap="round" /></svg>
     </div>
     <h2>Building your team for {boss.name}</h2>
     <div class="lines">

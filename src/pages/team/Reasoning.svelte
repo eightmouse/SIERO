@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { art } from "../../lib/art";
-  import { face, blade } from "../../lib/fit";
+  import { portrait, blade } from "../../lib/fit";
   import { ui } from "../../lib/state.svelte";
   import { NEEDS, SLIP, WHY, ALT_ART, PARTY, weaponArt, summonArt } from "../../lib/sample";
 
@@ -45,7 +45,7 @@
 
 <div class="sub" class:on={ui.teamTab === 2} bind:this={root}>
   <div class="slip">
-    <h3>SIERO'S KNICKKNACK SHACK</h3><div class="s2">Appraisal No. 0147 · Tiamat Omega</div>
+    <h3>TEAM APPRAISAL</h3><div class="s2">by Siero · No. 0147 · Tiamat Omega</div>
     <div class="hr"></div>
     {#each SLIP as l}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -73,11 +73,11 @@
       {#each ["mc", "zeta", "shiva", "michael"] as key}
         {@const m = member(key)}
         <div class="tl pc" class:lit={active && target === key} bind:this={pieces[key]}><div class="fc"><div class="in">
-          <img class="face" src={art(m.img)} alt="" use:face={{ ...m.crop, ay: .32 }} /><span>{m.name}</span>
+          <img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: 1.15, lift: .07 }} /><span>{m.name}</span>
         </div></div></div>
       {/each}
       <div class="tl pc wide wpn" class:lit={active && target === "grid"} bind:this={pieces.grid}><div class="fc"><div class="in">
-        <img class="wf" src={art(weaponArt("1040902700"))} alt="" use:blade={{}} /><span>Grid</span>
+        <img class="wf" src={art(weaponArt("1040902700"))} alt="" use:blade={{ inset: 12 }} /><span>Grid</span>
       </div></div></div>
       <div class="tl pc wide" class:lit={active && target === "sum"} bind:this={pieces.sum}><div class="fc"><div class="in">
         <img class="cov" src={art(summonArt("2040034000"))} alt="" /><span>Summons</span>
@@ -99,7 +99,7 @@
         {:else}
           {@const a = ALT_ART[key]}
           <div class="tl at" class:no={delta === "no"}><div class="fc"><div class="in">
-            <img class="face" src={art(a.img)} alt="" use:face={a.crop} /><span class="sh"></span>
+            <img class="face" src={art(a.img)} alt="" use:portrait={{ zoom: 1.1, lift: .06 }} /><span class="sh"></span>
             <span class="cap"><b>{a.name}</b><em>{delta === "no" ? "NOT OWNED" : `${delta} damage`}</em></span>
           </div></div></div>
         {/if}
@@ -117,14 +117,15 @@
 </div>
 
 <style>
-  .slip { position: absolute; left: 50px; top: 8px; width: 370px; height: 540px; background: #fbf6ea; padding: 22px; transform: rotate(-.8deg);
-    font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; line-height: 1.65; color: #2a2320; box-shadow: 0 2px 4px #0002, 0 24px 50px #0004;
-    mask: conic-gradient(from 135deg at top, transparent 90deg, #000 0) top / 14px 7px repeat-x, linear-gradient(#000 0 0) 0 7px / 100% calc(100% - 14px) no-repeat, conic-gradient(from -45deg at bottom, transparent 90deg, #000 0) bottom / 14px 7px repeat-x; }
-  .slip h3 { text-align: center; font-size: 12px; letter-spacing: .18em; } .s2 { text-align: center; font-size: 10.5px; color: #2a232099; }
+  .slip { position: absolute; left: 50px; top: 8px; width: 370px; height: 540px; padding: 26px 26px; transform: rotate(-.6deg); border-radius: 6px;
+    background: radial-gradient(120% 80% at 50% 0%, #fffaf0, #f6ecd6); font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; line-height: 1.65; color: #2a2320;
+    box-shadow: inset 0 0 0 8px #fbf3e2, inset 0 0 0 9px #d6b874, inset 0 0 0 11px #fbf3e2, inset 0 0 0 12px #e6d3a6, 0 2px 4px #0002, 0 24px 50px #0004; }
+  .slip::before { content: "◆"; position: absolute; left: 50%; top: 2px; transform: translateX(-50%); font-size: 10px; color: #c99a3a; background: #fbf3e2; padding: 0 6px; font-family: system-ui; }
+  .slip h3 { text-align: center; font-size: 13px; letter-spacing: .24em; color: #5a3f12; } .s2 { text-align: center; font-size: 10.5px; color: #2a232099; }
   .hr { border-top: 1.5px dashed #2a232050; margin: 10px 0; }
   .ln { display: flex; gap: 4px; padding: 1px 5px; margin: 0 -5px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
   .k { font-weight: 700; } .d { flex: 1; overflow: hidden; color: #2a232050; } .d::before { content: "......................................................."; }
-  .ln:hover, .ln.on { background: #ff6a3d2e; } .ln.na .v { color: #c8432f; }
+  .ln:hover, .ln.on { background: #e0ad4a3d; } .ln.na .v { color: #c8432f; }
   .whyl { margin: 3px 0 4px 8px; padding-left: 8px; border-left: 2px solid #c8432f; font-size: 10.5px; line-height: 1.45; color: #2a2320b0; white-space: normal; }
   .tot { display: flex; justify-content: space-between; font-weight: 800; font-size: 13px; } .tot.small { font-size: 11.5px; font-weight: 700; }
   .stamp { position: absolute; right: 26px; bottom: 26px; width: 92px; height: 92px; border-radius: 50%; border: 3px double #c8432f; color: #c8432f; display: grid; place-items: center; text-align: center;
@@ -167,6 +168,6 @@
   .rj > b { font-size: 13px; font-weight: 850; white-space: nowrap; }
   .stack { flex: 1; display: flex; height: 28px; border-radius: 9px; overflow: hidden; }
   .stack i { display: flex; align-items: center; padding-left: 12px; font-style: normal; font-weight: 750; font-size: 11px; color: #fff; white-space: nowrap; overflow: hidden; }
-  .stack .a { background: linear-gradient(90deg, #ff8a5c, var(--fire)); } .stack .b { background: linear-gradient(90deg, #3fcf8e, var(--good)); } .stack .c { background: var(--ink-3); }
+  .stack .a { background: var(--meter); } .stack .b { background: linear-gradient(90deg, #3fcf8e, var(--good)); } .stack .c { background: var(--ink-3); }
   .always { font-weight: 750; color: var(--good); white-space: nowrap; }
 </style>

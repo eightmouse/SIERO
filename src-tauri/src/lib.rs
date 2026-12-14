@@ -50,6 +50,46 @@ fn apply_material(window: &WebviewWindow) -> &'static str {
     "none"
 }
 
+/// Keeps the window at 16:9 while it is resized by dragging an edge or corner,
+/// so the interface always fills it the same way.
+#[cfg(target_os = "windows")]
+mod ratio {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        WMSZ_BOTTOM, WMSZ_LEFT, WMSZ_RIGHT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WM_SIZING,
+    };
+
+    unsafe extern "system" fn proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _id: usize,
+        _data: usize,
+    ) -> LRESULT {
+        if msg == WM_SIZING {
+            // SAFETY: for WM_SIZING, lparam points at the window rectangle being dragged.
+            let r = unsafe { &mut *(lparam as *mut RECT) };
+            let (w, h) = (r.right - r.left, r.bottom - r.top);
+            match wparam as u32 {
+                WMSZ_TOP | WMSZ_BOTTOM => r.right = r.left + h * 16 / 9,
+                WMSZ_TOPLEFT | WMSZ_TOPRIGHT => r.top = r.bottom - w * 9 / 16,
+                WMSZ_LEFT | WMSZ_RIGHT | _ => r.bottom = r.top + w * 9 / 16,
+            }
+            return 1;
+        }
+        unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+    }
+
+    pub fn lock(window: &tauri::WebviewWindow) {
+        if let Ok(hwnd) = window.hwnd() {
+            // SAFETY: the window outlives the subclass; it is removed with the window.
+            unsafe { SetWindowSubclass(hwnd.0 as HWND, Some(proc), 1, 0) };
+        }
+    }
+}
+
 /// The folder the running executable sits in.
 fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
@@ -152,6 +192,8 @@ pub fn run() {
                 .get_webview_window("main")
                 .expect("main window is declared in tauri.conf.json");
             let material = apply_material(&window);
+            #[cfg(target_os = "windows")]
+            ratio::lock(&window);
 
             app.manage(AppState {
                 db: Mutex::new(db),

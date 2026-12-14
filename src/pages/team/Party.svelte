@@ -1,6 +1,6 @@
 <script lang="ts">
   import { art } from "../../lib/art";
-  import { face } from "../../lib/fit";
+  import { portrait } from "../../lib/fit";
   import { ui, toast } from "../../lib/state.svelte";
   import { PARTY, HEADLINE, NUMBERS } from "../../lib/sample";
 
@@ -18,7 +18,7 @@
 
 {#snippet slot(m: (typeof PARTY)[number], i: number)}
   <button class="slot" class:s={m.sub} class:in={shown} style:transition-delay="{i * 70}ms" onclick={() => why(m.line)}>
-    <span class="ph"><img class="face" src={art(m.img)} alt="" use:face={m.crop} /></span>
+    <span class="ph"><img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: m.sub ? .86 : .8 }} /></span>
     <span class="sh"></span><span class="edge"></span>
     {#if m.line}<span class="whyq">?</span>{/if}
     <span class="cap"><small>{m.code}</small><b>{m.name}</b><span>{m.role}</span></span>
@@ -47,7 +47,7 @@
   .verdict { position: absolute; left: 40px; top: 6px; }
   .verdict h2 { font-size: 28px; font-weight: 850; letter-spacing: -.03em; }
   .verdict p { color: var(--ink-2); font-size: 13px; margin-top: 3px; font-weight: 550; }
-  .verdict button { margin-left: 8px; font-weight: 750; color: var(--ink); border-bottom: 2px solid var(--fire); }
+  .verdict button { margin-left: 8px; font-weight: 750; color: var(--ink); border-bottom: 2px solid var(--gold); }
   .acts { position: absolute; right: 40px; top: 14px; display: flex; gap: 8px; }
   .lineup { position: absolute; left: 0; right: 0; top: 84px; display: flex; justify-content: center; align-items: flex-end; gap: 8px; }
   .slot { position: relative; display: block; width: 172px; height: 372px; transform: skewX(-10deg); border-radius: 14px; overflow: hidden; flex: none; text-align: left;

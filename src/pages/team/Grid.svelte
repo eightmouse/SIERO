@@ -10,14 +10,14 @@
     <div class="pnh"><b>Weapon grid</b><span>Omega · katana</span></div>
     <div class="gbody">
       <div class="tl wt main"><div class="fc"><div class="in">
-        <img class="wf" src={art(weaponArt(MAIN_WEAPON.id))} alt="" use:blade={{ angle: 68 }} />
+        <img class="wf" src={art(weaponArt(MAIN_WEAPON.id))} alt="" use:blade={{ angle: 64, inset: 22 }} />
         <span class="tg">MAIN</span><b class="nm">{MAIN_WEAPON.name}<small>{MAIN_WEAPON.note}</small></b>
       </div></div></div>
       <div class="ggrid">
         {#each GRID as w}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
           <div class="tl wt" class:om={w.omega} class:open={w.open} onclick={() => w.open && toast("Added Heat of the Sun to slot 9")}><div class="fc"><div class="in">
-            <img class="wf" src={art(weaponArt(w.id))} alt="" use:blade={{ blob: w.blob }} />
+            <img class="wf" src={art(weaponArt(w.id))} alt="" use:blade={{ blob: w.blob, inset: 14 }} />
             <span class="tg" class:add={w.open}>{w.tag}</span>
             <b class="nm">{w.name}{#if w.open}<em> +6%</em>{/if}</b>
           </div></div></div>
@@ -56,7 +56,7 @@
 <style>
   .gp { left: 40px; top: 0; width: 764px; height: 344px; }
   .gbody { display: flex; gap: 14px; padding: 14px 18px; }
-  .ggrid { display: grid; grid-template-columns: repeat(3, 188px); grid-auto-rows: 84px; gap: 10px 6px; }
+  .ggrid { display: grid; grid-template-columns: repeat(3, 182px); grid-auto-rows: 84px; gap: 10px 6px; }
   .wt { --k: 14px; }
   .wt .in { background: radial-gradient(70% 100% at 50% 55%, #ff6a3d3a, transparent 75%), linear-gradient(160deg, var(--hi), transparent 60%), var(--card-2); }
   .nm { position: absolute; left: 14px; bottom: 7px; font-size: 11px; font-weight: 850; z-index: 1; text-shadow: 0 0 6px var(--panel), 0 0 2px var(--panel); }
@@ -65,8 +65,8 @@
   .tg { position: absolute; right: 18px; top: 7px; z-index: 1; padding: 2px 7px; border-radius: 999px; font-size: 9px; font-weight: 850; letter-spacing: .04em; background: var(--btn); color: var(--btn-ink); }
   .wt.om .tg { background: var(--fire); color: #fff; }
   .tg.add { background: var(--good); color: #fff; }
-  .wt.main { --k: 22px; width: 130px; height: 272px; flex: none; }
-  .wt.main .nm { font-size: 14px; bottom: 12px; }
+  .wt.main { --k: 22px; width: 148px; height: 272px; flex: none; }
+  .wt.main .nm { font-size: 14px; bottom: 12px; right: 24px; }
   .wt.main .tg { right: 26px; top: 10px; }
   .wt.open > .fc { background: var(--warn); }
   .wt.open .in { background: repeating-linear-gradient(135deg, var(--card-2) 0 7px, transparent 7px 14px), var(--panel); }
@@ -75,7 +75,7 @@
   .ad { display: grid; grid-template-columns: 52px 1fr; column-gap: 12px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--edge-2); }
   .ad > b { font-size: 18px; font-weight: 850; letter-spacing: -.02em; } .ad > b.ok { color: var(--good); }
   .ad div b { display: block; font-weight: 800; font-size: 12px; } .ad div span { color: var(--ink-2); font-size: 10.5px; font-weight: 550; }
-  .ad > i { grid-column: 2; height: 4px; border-radius: 2px; margin-top: 5px; background: linear-gradient(90deg, var(--fire) var(--v), var(--edge-2) var(--v)); }
+  .ad > i { grid-column: 2; height: 4px; border-radius: 2px; margin-top: 5px; background: linear-gradient(90deg, #3aa2ee var(--v), var(--edge-2) var(--v)); }
   .ad > i.ok { background: linear-gradient(90deg, var(--good) var(--v), var(--edge-2) var(--v)); }
   .tip { display: flex; gap: 10px; margin-top: 10px; padding: 9px 11px; border-radius: 12px; background: var(--card-2); border: 1px solid var(--edge-2); line-height: 1.4; color: var(--ink-2); font-size: 11px; }
   .tip i { flex: none; width: 20px; height: 20px; border-radius: 7px; display: grid; place-items: center; font-style: normal; font-weight: 850; color: #fff; background: var(--warn); } .tip b { color: var(--ink); }
