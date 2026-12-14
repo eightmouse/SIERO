@@ -11,12 +11,18 @@
   const updateAvailable = false;
 
   const NAV: [Screen, string][] = [["home", "Home"], ["raids", "Raids"], ["team", "Team"], ["collection", "Collection"]];
-  const LOOKS: [Look, string, string][] = [
-    ["glass", "Glass", "linear-gradient(135deg,#ffffffaa,#ffffff40)"],
-    ["glass-dark", "Dark glass", "linear-gradient(135deg,#0a121dcc,#0a121d80)"],
-    ["solid", "Solid", "#eef2f7"],
-    ["solid-dark", "Solid dark", "#10171f"],
+  /** Each look as a tiny preview: window, panel, button, accent. Glass ones sit over a colourful
+   *  backdrop so they read as see-through. */
+  const LOOKS: { look: Look; label: string; win: string; panel: string; line: string }[] = [
+    { look: "glass", label: "Glass", win: "linear-gradient(135deg,#8fb4ff,#f3a6c8 60%,#8de0d4)", panel: "#ffffffb8", line: "#1b274733" },
+    { look: "glass-dark", label: "Dark glass", win: "linear-gradient(135deg,#5b3d8f,#c0567e 60%,#2c7f8a)", panel: "#0d1830c4", line: "#ffffff33" },
+    { look: "solid", label: "Solid", win: "#e9eef6", panel: "#fffdf8", line: "#1b274726" },
+    { look: "solid-dark", label: "Solid dark", win: "#0e1526", panel: "#16233f", line: "#ffffff2e" },
   ];
+  let page = $state<"menu" | "look" | "effects">("menu");
+  let aboutOpen = $state(false);
+  const effectsOn = $derived([ui.hoverPoses].filter(Boolean).length);
+  const fmt = (n: number) => n.toLocaleString("en-US");
 
   const navIndex = $derived(Math.max(0, NAV.findIndex(([s]) => s === (ui.screen === "think" ? "team" : ui.screen))));
   let open = $state(false);
@@ -38,7 +44,7 @@
   });
 </script>
 
-<svelte:window onclick={() => (open = false)} onkeydown={(e) => { if (e.key === "Escape") open = false; }} />
+<svelte:window onclick={() => { open = false; page = "menu"; }} onkeydown={(e) => { if (e.key === "Escape") { open = false; aboutOpen = false; page = "menu"; } }} />
 
 <header class="bar" data-tauri-drag-region>
   <button class="home" onclick={() => go("home")}><img src={art("siero_square.jpg")} alt="" />SIERO</button>
@@ -63,44 +69,57 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="pop card" class:on={open} onclick={(e) => e.stopPropagation()}>
-  <h5>Look</h5>
-  <div class="sw">
-    {#each LOOKS as [look, label, swatch]}
-      <button class:on={ui.look === look} onclick={() => setLook(look)}><i style:background={swatch}></i>{label}</button>
-    {/each}
-  </div>
-  <p>Glass looks let your desktop show through. Solid looks don't.</p>
-
-  <div class="sec">
-    <h5>Effects</h5>
-    <label class="tg"><span><b>Character poses on hover</b><small>Portraits switch to the character's other pose.</small></span>
-      <input type="checkbox" checked={ui.hoverPoses} onchange={(e) => setHoverPoses(e.currentTarget.checked)} /><i></i></label>
-  </div>
-
-  <div class="sec">
-    <h5>Data pack</h5>
-    {#if status?.pack_version}
-      <div class="kv"><span>Version</span><b>{status.pack_version}</b></div>
-      <div class="kv"><span>Knows</span><b>{status.characters.toLocaleString("en-US")} characters · {status.weapons.toLocaleString("en-US")} weapons · {status.summons.toLocaleString("en-US")} summons</b></div>
+  {#if page === "menu"}
+    <h5 class="ttl">Settings</h5>
+    <button class="row" onclick={() => (page = "look")}><i class="ic">◐</i><span>Look</span><em>{LOOKS.find((l) => l.look === ui.look)?.label}</em><b>›</b></button>
+    <button class="row" onclick={() => (page = "effects")}><i class="ic">✦</i><span>Effects</span><em>{effectsOn} on</em><b>›</b></button>
+    <button class="row" onclick={() => { aboutOpen = true; open = false; }}><i class="ic">i</i><span>About SIERO</span><em>v{APP_VERSION}</em><b>›</b></button>
+    <button class="row" onclick={() => openLink(bugReportUrl({ app: APP_VERSION, pack: status?.pack_version ?? null, screen: ui.screen }))}><i class="ic">!</i><span>Report a bug</span><em>GitHub</em><b>↗</b></button>
+  {:else}
+    <button class="back" onclick={() => (page = "menu")}>‹ <span>{page === "look" ? "Look" : "Effects"}</span></button>
+    {#if page === "look"}
+      <div class="sw">
+        {#each LOOKS as l}
+          <button class:on={ui.look === l.look} onclick={() => setLook(l.look)}>
+            <span class="pv" style:background={l.win}>
+              <span class="pp" style:background={l.panel}><i class="pl" style:background={l.line}></i><i class="pl s" style:background={l.line}></i><i class="pb"></i><i class="pg"></i></span>
+            </span>{l.label}</button>
+        {/each}
+      </div>
+      <p class="hint">Glass looks let your desktop show through. Solid looks don't.</p>
     {:else}
-      <p>No data pack loaded (preview mode).</p>
+      <label class="tg"><span><b>Character poses on hover</b><small>Showcase portraits switch to the character's other pose.</small></span>
+        <input type="checkbox" checked={ui.hoverPoses} onchange={(e) => setHoverPoses(e.currentTarget.checked)} /><i></i></label>
     {/if}
-  </div>
+  {/if}
+</div>
 
-  <div class="sec">
-    <h5>About SIERO <small>v{APP_VERSION}</small></h5>
-    <p>A free, fan-made team builder for Granblue Fantasy. Not affiliated with Cygames. Game data adapted from gbf.wiki (CC BY-NC-SA 4.0).</p>
-    <div class="links">
-      <button onclick={() => openLink(REPO)}>GitHub</button>
-      <button onclick={() => openLink(KOFI)}>Ko-fi</button>
-      <button onclick={() => openLink(`${REPO}#license-and-credits`)}>Credits</button>
+{#if aboutOpen}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="veil" onclick={() => (aboutOpen = false)}>
+    <div class="about card" onclick={(e) => e.stopPropagation()}>
+      <button class="close" aria-label="Close" onclick={() => (aboutOpen = false)}>×</button>
+      <div class="ah"><img src={art("siero_square.jpg")} alt="" /><div><b>SIERO</b><span>Version {APP_VERSION}</span></div></div>
+      <p>A free, fan-made team builder for Granblue Fantasy. Not affiliated with or endorsed by Cygames. Game data adapted from gbf.wiki (CC BY-NC-SA 4.0); game art belongs to Cygames.</p>
+      <div class="pack">
+        <span class="eye">Data pack</span>
+        {#if status?.pack_version}
+          <div class="kv"><span>Version</span><b>{status.pack_version}</b></div>
+          <div class="kv"><span>Characters</span><b>{fmt(status.characters)}</b></div>
+          <div class="kv"><span>Weapons</span><b>{fmt(status.weapons)}</b></div>
+          <div class="kv"><span>Summons</span><b>{fmt(status.summons)}</b></div>
+        {:else}
+          <p class="hint">No data pack loaded (preview mode).</p>
+        {/if}
+      </div>
+      <div class="links">
+        <button onclick={() => openLink(REPO)}>GitHub</button>
+        <button onclick={() => openLink(KOFI)}>Ko-fi</button>
+        <button onclick={() => openLink(`${REPO}#license-and-credits`)}>Credits</button>
+      </div>
     </div>
   </div>
-
-  <button class="bug" onclick={() => openLink(bugReportUrl({ app: APP_VERSION, pack: status?.pack_version ?? null, screen: ui.screen }))}>
-    <b>Report a bug</b><span>Opens a short form on GitHub. Version and system are filled in for you.</span><em>›</em>
-  </button>
-</div>
+{/if}
 
 <style>
   .bar { position: absolute; left: 0; right: 0; top: 0; height: 52px; display: flex; align-items: center; padding-left: 14px; z-index: 20; }
@@ -124,12 +143,29 @@
   .wc button { width: 46px; height: 100%; display: grid; place-items: center; color: var(--ink-2); font-size: 13px; }
   .wc button:hover { background: var(--card-2); color: var(--ink); }
   .wc button.x:hover { background: #c42b1c; color: #fff; }
-  .pop { position: absolute; right: 144px; top: 50px; width: 330px; padding: 16px; z-index: 40; background: var(--overlay); opacity: 0; transform: translateY(-6px); pointer-events: none; transition: .3s; }
+  .pop { position: absolute; right: 144px; top: 50px; width: 290px; padding: 10px; z-index: 40; background: var(--overlay); opacity: 0; transform: translateY(-6px); pointer-events: none; transition: .3s;
+    box-shadow: 0 20px 50px #0004, inset 0 1px 0 var(--hi); }
   .pop.on { opacity: 1; transform: none; pointer-events: auto; }
-  .pop h5 { font-size: 12px; font-weight: 800; margin: 2px 0 8px; display: flex; align-items: baseline; gap: 6px; }
-  .pop h5 small { font-size: 10px; font-weight: 700; color: var(--ink-3); }
-  .sec { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--edge-2); }
-  .kv { display: flex; justify-content: space-between; gap: 10px; font-size: 11px; padding: 2px 0; } .kv span { color: var(--ink-3); font-weight: 650; } .kv b { text-align: right; font-weight: 700; }
+  .ttl { font-size: 11px; font-weight: 850; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); margin: 4px 8px 6px; }
+  .row { width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 8px; border-radius: 10px; text-align: left; transition: background .15s; }
+  .row:hover { background: var(--card-2); }
+  .row .ic { width: 26px; height: 26px; flex: none; border-radius: 8px; display: grid; place-items: center; font-style: normal; font-size: 12px; font-weight: 850;
+    color: #5a3a06; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
+  .row span { flex: 1; font-weight: 750; }
+  .row em { font-style: normal; font-size: 11px; font-weight: 650; color: var(--ink-3); }
+  .row b { width: 12px; text-align: center; color: var(--gold); font-size: 15px; }
+  .back { display: flex; align-items: center; gap: 6px; padding: 4px 8px 10px; font-size: 16px; color: var(--gold); }
+  .back span { font-size: 12px; font-weight: 850; letter-spacing: .12em; text-transform: uppercase; color: var(--ink); }
+  .sw { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; padding: 0 4px; }
+  .sw button { font-weight: 700; font-size: 11px; color: var(--ink-2); text-align: center; }
+  .sw .on { color: var(--ink); }
+  .pv { position: relative; display: block; height: 64px; margin-bottom: 5px; border-radius: 10px; overflow: hidden; border: 2px solid var(--edge); }
+  .sw .on .pv { border-color: var(--gold); box-shadow: 0 0 0 2px #e0ad4a40; }
+  .pp { position: absolute; left: 10px; right: 10px; top: 10px; bottom: 10px; border-radius: 6px; backdrop-filter: blur(4px); box-shadow: 0 2px 6px #0002; }
+  .pl { position: absolute; left: 8px; top: 9px; width: 55%; height: 4px; border-radius: 2px; } .pl.s { top: 18px; width: 35%; }
+  .pb { position: absolute; right: 8px; bottom: 7px; width: 26px; height: 9px; border-radius: 5px; background: var(--btn); }
+  .pg { position: absolute; left: 8px; bottom: 8px; width: 6px; height: 6px; transform: rotate(45deg); background: var(--gold); }
+  .hint { padding: 10px 8px 4px; color: var(--ink-2); font-size: 11px; line-height: 1.4; }
   .tg { display: flex; align-items: center; gap: 12px; cursor: pointer; }
   .tg span { flex: 1; } .tg b { display: block; font-size: 11.5px; font-weight: 750; } .tg small { font-size: 10.5px; color: var(--ink-2); }
   .tg input { position: absolute; opacity: 0; pointer-events: none; }
@@ -137,16 +173,20 @@
   .tg i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0004; transition: transform .25s var(--ease); }
   .tg input:checked + i { background: var(--btn); border-color: var(--btn-edge); }
   .tg input:checked + i::after { transform: translateX(14px); }
-  .links { display: flex; gap: 6px; margin-top: 9px; }
-  .links button { padding: 5px 11px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--card-2); border: 1px solid var(--edge-2); }
+  .tg { padding: 4px 8px 8px; }
+  .veil { position: absolute; inset: 0; z-index: 60; background: #0a14228c; backdrop-filter: blur(3px); display: grid; place-items: center; animation: fade .2s ease; }
+  @keyframes fade { from { opacity: 0; } }
+  .about { position: relative; width: 400px; padding: 22px 24px 20px; background: var(--overlay); box-shadow: 0 30px 70px #0007, inset 0 1px 0 var(--hi);
+    border-color: color-mix(in srgb, var(--gold) 55%, var(--edge)); }
+  .close { position: absolute; right: 12px; top: 10px; width: 28px; height: 28px; border-radius: 50%; font-size: 18px; color: var(--ink-3); }
+  .close:hover { background: var(--card-2); color: var(--ink); }
+  .ah { display: flex; align-items: center; gap: 12px; }
+  .ah img { width: 46px; height: 46px; border-radius: 50%; border: 2px solid var(--gold-2); }
+  .ah b { display: block; font-size: 18px; font-weight: 850; letter-spacing: .2em; } .ah span { color: var(--ink-3); font-weight: 650; font-size: 11px; }
+  .about > p { margin-top: 14px; color: var(--ink-2); line-height: 1.5; font-size: 12px; }
+  .pack { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--card-2); border: 1px solid var(--edge-2); }
+  .kv { display: flex; justify-content: space-between; padding: 3px 0; font-size: 12px; } .kv span { color: var(--ink-3); font-weight: 650; } .kv b { font-weight: 750; font-variant-numeric: tabular-nums; }
+  .links { display: flex; gap: 8px; margin-top: 16px; }
+  .links button { padding: 7px 14px; border-radius: 999px; font-size: 12px; font-weight: 750; background: var(--card-2); border: 1px solid var(--edge-2); }
   .links button:hover { border-color: var(--gold); }
-  .bug { margin-top: 14px; width: 100%; display: grid; grid-template-columns: 1fr auto; text-align: left; padding: 10px 12px; border-radius: 12px; background: var(--card-2); border: 1px solid var(--edge-2); }
-  .bug:hover { border-color: var(--gold); }
-  .bug b { font-size: 12px; font-weight: 800; } .bug span { grid-column: 1; font-size: 10.5px; color: var(--ink-2); line-height: 1.35; }
-  .bug em { grid-column: 2; grid-row: 1 / 3; align-self: center; font-style: normal; font-size: 20px; color: var(--gold); }
-  .pop p { color: var(--ink-2); font-size: 11px; line-height: 1.4; }
-  .sw { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
-  .sw button { font-weight: 650; font-size: 10.5px; color: var(--ink-2); }
-  .sw i { display: block; height: 44px; border-radius: 10px; margin-bottom: 5px; border: 2px solid var(--edge); }
-  .sw .on { color: var(--ink); } .sw .on i { border-color: var(--gold); }
 </style>

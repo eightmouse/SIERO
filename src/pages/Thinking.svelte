@@ -153,10 +153,10 @@
 </section>
 
 <style>
-  .think { display: grid; grid-template-columns: 360px 1fr; gap: 36px; padding: 78px 56px 36px; }
+  .think { display: grid; grid-template-columns: 360px 1fr; gap: 36px; padding: 66px 56px 44px; align-items: center; }
 
   /* left: the fight and the stages */
-  .left { display: flex; flex-direction: column; min-height: 0; }
+  .left { display: flex; flex-direction: column; min-height: 0; align-self: stretch; justify-content: center; }
   /* the raid banner, with a light running along its edge while the build runs */
   .boss { position: relative; width: 216px; height: 150px; margin-bottom: 18px; padding: 3px; border-radius: 16px; overflow: hidden; box-shadow: 0 12px 26px var(--shadow); }
   .boss::before { content: ""; position: absolute; inset: -50%; background: conic-gradient(from 0deg, transparent 0 70%, var(--gold) 85%, transparent 100%); animation: spin 1.6s linear infinite; }
@@ -172,7 +172,7 @@
   .stages li.now i { border: 2px solid var(--gold); border-top-color: transparent; animation: spin .9s linear infinite; color: transparent; }
   .stages li.done { color: var(--ink-2); }
   .stages li.done i { background: var(--good); border-color: var(--good); color: #fff; }
-  .note { margin-top: auto; font-size: 11px; color: var(--ink-3); font-weight: 600; line-height: 1.4; }
+  .note { margin-top: 18px; font-size: 11px; color: var(--ink-3); font-weight: 600; line-height: 1.4; }
 
   /* right: the team filling in */
   .loadout { position: relative; display: flex; flex-direction: column; }

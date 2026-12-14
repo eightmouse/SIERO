@@ -109,7 +109,10 @@
     <div class="alts">
       {#each detail.alts as [key, delta] (person + key)}
         {#if detail.classes}
-          <div class="tl at txt"><div class="fc"><div class="in">✦<span class="cap"><b>{key}</b><em>{delta} damage</em></span></div></div></div>
+          <div class="tl at"><div class="fc"><div class="in">
+            <img class="face" src={art(`class_${key.toLowerCase().replace(/ /g, "_")}.png`)} alt="" use:portrait={{ zoom: 1.1, lift: .09 }} /><span class="sh"></span>
+            <span class="cap"><b>{key}</b><em>{delta} damage</em></span>
+          </div></div></div>
         {:else}
           {@const a = ALT_ART[key]}
           <div class="tl at" class:no={delta === "no"}><div class="fc"><div class="in">
@@ -187,8 +190,6 @@
   .sh { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 40%, #0a1422d9); }
   .cap { position: absolute; left: 14px; right: 12px; bottom: 7px; color: #fff; }
   .cap b { display: block; font-size: 12px; font-weight: 850; } .cap em { font-style: normal; font-size: 11px; font-weight: 850; color: #ffb36b; }
-  .at.txt .in { background: var(--tile); display: grid; place-items: center; font-size: 26px; color: var(--ink-3); }
-  .at.txt .cap { color: var(--ink); } .at.txt .cap em { color: var(--warn); }
   .at.no { filter: grayscale(1) drop-shadow(0 8px 12px var(--shadow)); opacity: .55; }
   .at.no .cap em { color: #fff; padding: 1px 6px; border: 1px solid #fff9; border-radius: 5px; font-size: 9px; letter-spacing: .06em; }
   .rj { left: 470px; right: 40px; top: 510px; height: 62px; display: flex; align-items: center; gap: 16px; padding: 0 18px; }

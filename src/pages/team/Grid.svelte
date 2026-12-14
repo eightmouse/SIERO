@@ -38,7 +38,7 @@
       {#each GRID_ADDS as a}
         <div class="ad"><b class:ok={a.good}>{a.v}</b><div><b>{a.t}</b><span>{a.s}</span></div><span class="gbar thin" class:ok={a.ok} style:--w="{a.fill}%"><i></i></span></div>
       {/each}
-      <div class="tip"><i>!</i><span><b>Slot 9 is open.</b> Heat of the Sun is in your collection and adds about 6% damage.</span></div>
+      <div class="tip"><i>!</i><span><b>Slot 9 is open:</b> Heat of the Sun (owned) adds about 6%.</span></div>
     </div>
   </div>
 
@@ -86,13 +86,14 @@
   .wt.open > .fc { background: var(--warn); }
   .wt.open .in { background: repeating-linear-gradient(135deg, #e0922a26 0 7px, transparent 7px 14px), var(--tile); }
   .wt.open :global(img) { opacity: .35; filter: grayscale(.5); }
-  .ap { left: 818px; right: 40px; top: 0; height: 344px; }
-  .ad { display: grid; grid-template-columns: 52px 1fr; column-gap: 12px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--edge-2); }
+  .ap { left: 818px; right: 40px; top: 0; height: 344px; display: flex; flex-direction: column; }
+  .ap > .pnb { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-top: 6px; padding-bottom: 12px; }
+  .ad { display: grid; grid-template-columns: 52px 1fr; column-gap: 12px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--edge-2); }
   .ad > b { font-size: 18px; font-weight: 850; letter-spacing: -.02em; } .ad > b.ok { color: var(--good); }
   .ad div b { display: block; font-weight: 800; font-size: 12px; } .ad div span { color: var(--ink-2); font-size: 10.5px; font-weight: 550; }
   .ad > .gbar { grid-column: 2; margin-top: 6px; }
   .ad > .gbar.ok > i { --fill: linear-gradient(90deg, #3fcf8e, var(--good)); }
-  .tip { display: flex; gap: 10px; margin-top: 10px; padding: 9px 11px; border-radius: 12px; background: var(--card-2); border: 1px solid var(--edge-2); line-height: 1.4; color: var(--ink-2); font-size: 11px; }
+  .tip { display: flex; align-items: center; gap: 10px; margin-top: auto; padding: 8px 11px; border-radius: 12px; background: var(--card-2); border: 1px solid var(--edge-2); line-height: 1.4; color: var(--ink-2); font-size: 11px; }
   .tip i { flex: none; width: 20px; height: 20px; border-radius: 7px; display: grid; place-items: center; font-style: normal; font-weight: 850; color: #fff; background: var(--warn); } .tip b { color: var(--ink); }
   .spn { left: 40px; right: 40px; top: 356px; height: 222px; }
   .srow { display: flex; gap: 22px; padding: 10px 18px 14px; }

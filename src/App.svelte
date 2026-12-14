@@ -15,7 +15,9 @@
   let booting = $state(true);
 
   /** First launch: nothing imported yet and not browsing the sample. */
-  const fresh = $derived(!ui.sample && (status?.owned_characters ?? 0) === 0);
+  // The first-launch welcome asks for a collection; until importing exists, open on the profile.
+  const IMPORT_READY = false;
+  const fresh = $derived(IMPORT_READY && !ui.sample && (status?.owned_characters ?? 0) === 0);
 
   $effect(() => {
     document.documentElement.dataset.style = ui.look;

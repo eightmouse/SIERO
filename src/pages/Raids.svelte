@@ -1,5 +1,7 @@
 <script lang="ts">
   import ElementMark from "../lib/components/ElementMark.svelte";
+  // Raids with no single element: a bar in all six element colours.
+  const ANY = "linear-gradient(180deg, var(--fire), var(--water), var(--earth), var(--wind), var(--light), var(--dark))";
   import { onMount } from "svelte";
   import { art } from "../lib/art";
   import { ui, go } from "../lib/state.svelte";
@@ -46,8 +48,8 @@
           <div class="bosses">
             {#each g.raids as r}
               {@const ready = readiness(r)}
-              {@const e = r.element && r.element !== "any" ? r.element : "ink-3"}
-              <button class="bs" data-id={r.id} class:sel={r.id === ui.pick} class:off={!shown(r.element, ready)} style:--c="var(--{e})" title={r.name} onclick={() => (ui.pick = r.id)}>
+              {@const single = r.element && r.element !== "any"}
+              <button class="bs" data-id={r.id} class:sel={r.id === ui.pick} class:off={!shown(r.element, ready)} style:--c={single ? `var(--${r.element})` : ANY} title={r.name} onclick={() => (ui.pick = r.id)}>
                 <span class="th">{#if r.image}<img src={art(raidThumb(r))} alt="" />{/if}</span>
                 <span class="nm"><span class="rd {ready}"></span>{r.name.replace(/ \((Impossible|Hard)\)$/, "")}</span>
               </button>
