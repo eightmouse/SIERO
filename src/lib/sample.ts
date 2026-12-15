@@ -68,9 +68,9 @@ export const NUMBERS = [
 ];
 
 export interface Weapon { id: string; name: string; tag: string; omega?: boolean; blob?: boolean; open?: boolean; uncap?: number; maxUncap?: number; sl?: number }
-export const MAIN_WEAPON = { id: "1040906400", name: "Ixaba", note: "Katana bonus for Kengo", uncap: 4, maxUncap: 5, sl: 15, element: "fire" };
+export const MAIN_WEAPON = { id: "1040913400", name: "Higurashi", note: "Illustrious · katana for Kengo", uncap: 4, maxUncap: 4, sl: 15, element: "fire" };
 export const GRID: Weapon[] = [
-  { id: "1040913400", name: "Higurashi", tag: "Katana ATK", uncap: 4, maxUncap: 4, sl: 15 },
+  { id: "1040906400", name: "Ixaba", tag: "Katana ATK", uncap: 4, maxUncap: 5, sl: 15 },
   { id: "1040907500", name: "Ultima Blade", tag: "DMG cap", uncap: 5, maxUncap: 5, sl: 20 },
   { id: "1040904300", name: "Ameno Habakiri", tag: "Crit", uncap: 4, maxUncap: 5, sl: 15 },
   { id: "1040902700", name: "Colossus Blade Ω", tag: "Ω ATK", omega: true, uncap: 5, maxUncap: 5, sl: 20 },

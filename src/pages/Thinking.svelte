@@ -27,7 +27,7 @@
   ]);
 
   const WEAPONS = GRID.slice(0, 9);
-  const MAIN_ID = "1040906400";
+  const MAIN_ID = "1040913400";
   const SUMMONS = SUMMON_GROUPS.flatMap((g) => g.items);
   // Candidates the slots flick through while a stage is still searching.
   const WPN_POOL = [...new Set([MAIN_ID, ...GRID.map((w) => w.id)])];
