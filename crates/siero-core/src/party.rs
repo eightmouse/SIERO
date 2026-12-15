@@ -35,6 +35,9 @@ pub struct CharEffect {
     /// The mode this belongs to, for characters that switch between modes.
     #[serde(default)]
     pub mode: Option<String>,
+    /// For cooldown effects aimed at named skills ("skill:1"): only those skills. Empty: all.
+    #[serde(default)]
+    pub only: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -128,6 +131,9 @@ pub fn load_members(game: &Connection, element: Element) -> Result<Vec<Member>> 
             members[i].unmodelled += 1;
             continue;
         }
+        if stat == "noted" {
+            continue; // read: something the damage and safety model has no part for
+        }
         members[i].effects.push(CharEffect {
             source: match kind.as_str() { "ougi" => "ougi", "support_skill" => "support", _ => "skill" }.into(),
             name: note.unwrap_or_default(),
@@ -137,6 +143,7 @@ pub fn load_members(game: &Connection, element: Element) -> Result<Vec<Member>> 
             skill: src.clone(),
             once: v["once"].as_bool().unwrap_or(false),
             mode: v["mode"].as_str().map(str::to_string),
+            only: v["only"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
         });
     }
     Ok(with_modes(members))
@@ -183,8 +190,11 @@ const FIGHT_TURNS: f64 = 20.0;
 pub struct Tempo {
     /// Extra cooldown turns removed per turn (from "N-turn cut to skill cooldowns").
     pub cd_rate: f64,
-    /// A skill of this member that ends the cooldown of the others, and how often it comes round.
-    pub reset: Option<(String, f64)>,
+    /// Skills of this member that end cooldowns: (the resetting skill, the skills it
+    /// resets, empty for all the others; how often it comes round).
+    pub reset: Vec<(String, Vec<String>, f64)>,
+    /// Cooldown cuts aimed at one skill: (that skill, turns removed per turn).
+    pub cd_only: Vec<(String, f64)>,
     /// Extra buff turns gained per buff turn (from "N-turn extension to buffs").
     pub extension: f64,
 }
@@ -194,12 +204,24 @@ fn cadence(e: &CharEffect, tempo: &Tempo) -> f64 {
     let base = match e.source.as_str() {
         "ougi" => OUGI_EVERY,
         "support" => OUGI_EVERY, // passive triggers: assume they come round like a charge attack
-        _ => e.cooldown.unwrap_or(7.0).max(1.0) / (1.0 + tempo.cd_rate),
+        _ => {
+            let own: f64 = tempo.cd_only.iter().filter(|(k, _)| aims_at(e, k)).map(|(_, r)| r).sum();
+            e.cooldown.unwrap_or(7.0).max(1.0) / (1.0 + (tempo.cd_rate + own).min(1.0))
+        }
     };
-    match &tempo.reset {
-        Some((skill, every)) if e.source == "skill" && *skill != e.skill => base.min(*every).max(1.0),
-        _ => base.max(1.0),
+    let mut c = base;
+    for (from, only, every) in &tempo.reset {
+        let hits = if only.is_empty() { *from != e.skill } else { only.iter().any(|k| aims_at(e, k)) };
+        if e.source == "skill" && hits {
+            c = c.min(*every);
+        }
     }
+    c.max(1.0)
+}
+
+/// Whether an effect comes from the named skill ("skill:1" matches "<id>:skill:1").
+fn aims_at(e: &CharEffect, key: &str) -> bool {
+    e.skill.ends_with(&format!(":{key}"))
 }
 
 /// Fraction of the fight an effect is active.
@@ -232,9 +254,14 @@ pub fn tempos(members: &[&Member]) -> (Vec<Tempo>, Vec<f64>) {
             let per_turn = 1.0 / if e.once { FIGHT_TURNS } else { cadence(e, &Tempo::default()) };
             let reach: Vec<usize> = (0..n).filter(|&i| reaches(e, i, c)).collect();
             match e.stat.as_str() {
+                "cooldown_cut" if !e.only.is_empty() => {
+                    for k in &e.only {
+                        t[c].cd_only.push((k.clone(), e.value.unwrap_or(1.0) * per_turn));
+                    }
+                }
                 "cooldown_cut" => reach.iter().for_each(|&i| t[i].cd_rate += e.value.unwrap_or(1.0) * per_turn),
                 "buff_extension" => reach.iter().for_each(|&i| ext[i] += e.value.unwrap_or(1.0) * per_turn),
-                "cooldown_reset" => t[c].reset = Some((e.skill.clone(), 1.0 / per_turn)),
+                "cooldown_reset" => t[c].reset.push((e.skill.clone(), e.only.clone(), 1.0 / per_turn)),
                 _ => {}
             }
         }
@@ -464,7 +491,7 @@ mod tests {
 
     fn eff(stat: &str, group: &str, value: f64, turns: f64, cd: f64, target: &str) -> CharEffect {
         CharEffect { source: "skill".into(), name: stat.into(), stat: stat.into(), group: group.into(), value: Some(value),
-                     rate: None, turns: Some(turns), cooldown: Some(cd), target: target.into(), skill: String::new(), once: false, mode: None }
+                     rate: None, turns: Some(turns), cooldown: Some(cd), target: target.into(), skill: String::new(), once: false, mode: None, only: vec![] }
     }
 
     fn member(id: &str, effects: Vec<CharEffect>) -> Member {
@@ -550,6 +577,23 @@ mod tests {
     }
 
     #[test]
+    fn a_reset_aimed_at_one_skill_only_speeds_up_that_skill() {
+        let mut one = eff("atk_up", "normal", 20.0, 3.0, 9.0, "team");
+        one.skill = "x:skill:1".into();
+        let mut two = eff("da_up", "other", 20.0, 3.0, 9.0, "team");
+        two.skill = "x:skill:2".into();
+        let mut reset = eff("cooldown_reset", "other", 0.0, 1.0, 3.0, "self");
+        reset.value = None;
+        reset.skill = "x:skill:3".into();
+        reset.only = vec!["skill:1".into()];
+        let m = member("x", vec![one, two, reset]);
+        let (t, _) = tempos(&[&m]);
+        let (u1, u2) = (uptime_with(&m.effects[0], &t[0], 0.0), uptime_with(&m.effects[1], &t[0], 0.0));
+        assert!((u1 - 1.0).abs() < 1e-9, "skill 1 comes back every 3 turns with 3 turns of buff: {u1}");
+        assert!((u2 - 3.0 / 9.0).abs() < 1e-9, "skill 2 keeps its own 9-turn cooldown: {u2}");
+    }
+
+    #[test]
     fn same_buff_from_two_casters_does_not_stack() {
         let mc = member("mc", vec![]);
         let a = member("a", vec![eff("da_up", "other", 20.0, 9.0, 1.0, "team")]);
@@ -608,12 +652,12 @@ pub fn load_classes(game: &Connection) -> Result<Vec<ClassDef>> {
         let Some(&i) = index.get(src.split(':').next().unwrap_or("")) else { continue };
         let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
         let (kind, skill, is_sub) = (v["kind"].as_str().unwrap_or(""), v["name"].as_str().unwrap_or("").to_string(), v["sub"].as_bool().unwrap_or(false));
-        let effect = (stat != "none" && stat != "status").then(|| CharEffect {
+        let effect = (stat != "none" && stat != "status" && stat != "noted").then(|| CharEffect {
             source: if kind == "support" { "support".into() } else { "skill".into() },
             name: note.unwrap_or_default(), stat, group,
             value: v["value"].as_f64(), rate: v["rate"].as_f64(), turns: v["turns"].as_f64(), cooldown: v["cooldown"].as_f64(),
             target: cond.unwrap_or_default().trim_start_matches("target:").to_string(),
-            skill: src.clone(), once: v["once"].as_bool().unwrap_or(false), mode: None,
+            skill: src.clone(), once: v["once"].as_bool().unwrap_or(false), mode: None, only: vec![],
         });
         let c = &mut classes[i];
         // EX skills (and own skills marked as sub-able) can be taken by any class.

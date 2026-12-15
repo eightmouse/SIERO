@@ -110,3 +110,54 @@ class UsesAndCooldownTest(unittest.TestCase):
         cd = "{{tt|Ready in <br /> {{InfoCd|num=0|cooldown=2}}|2-turn cooldown at start of battle.}} / <br /> {{tt|{{InfoCd|num=0|cooldown=8}}|8-turn cooldown upon use.}}"
         self.assertEqual(_cooldown(cd), 8.0)
         self.assertEqual(_cooldown("{{InfoCd|num=0|cooldown=6|cooldown1=5}}"), 5.0)
+
+
+class SkillTargetedTest(unittest.TestCase):
+    """Cooldown effects that name one of the character's own skills."""
+
+    def test_end_cooldown_and_activate_name_the_skill(self):
+        from pipeline.siero_pipeline.character_effects import prose_effects
+        got = prose_effects("End cooldown for {{CharacterSkill2|Aglovale and Tor|1}}.<br />Activate {{CharacterSkill2|Aglovale and Tor|3}}.")
+        self.assertEqual([(e["stat"], e["only"]) for e in got], [("cooldown_reset", ["skill:1"]), ("cooldown_reset", ["skill:3"])])
+
+    def test_cut_to_one_skills_cooldown(self):
+        from pipeline.siero_pipeline.character_effects import prose_effects
+        got = prose_effects("2-turn cut to {{CharacterSkill2|Zeta|2}}'s cooldown.")
+        self.assertEqual((got[0]["stat"], got[0]["value"], got[0]["only"]), ("cooldown_cut", 2.0, ["skill:2"]))
+
+    def test_chance_based_stays_unread(self):
+        from pipeline.siero_pipeline.character_effects import prose_effects
+        got = prose_effects("Chance to end cooldown for {{CharacterSkill2|Zeta|1}} upon using charge attack.")
+        self.assertEqual(got[0]["stat"], "status")
+
+    def test_another_characters_skill_stays_unread(self):
+        from pipeline.siero_pipeline.character_effects import parse_page
+        page = "|name=Zeta\n|a1_name=Go\n|a1_cd={{InfoCd|num=0|cooldown=5}}\n|a1_effdesc=End cooldown for {{CharacterSkill2|Vaseraga|1}}.\n"
+        self.assertEqual(parse_page(page)["skills"][0]["effects"][0]["stat"], "status")
+
+
+class NoNumberAndNotedTest(unittest.TestCase):
+    def setUp(self):
+        from pipeline.siero_pipeline import character_effects as ce
+        self.ce = ce
+        ce._STATUS_LIST.update({
+            "immune (no limit)": "Debuffs will be nullified",
+            "oreikhalkos": "Consumed by Uriel's skills (Max: 9 / Can't be removed)",
+            "bounty": "Item drop rate is boosted",
+            "magic crest": "Magic is amplified (Can't be removed)",
+            "full moon": "ATK and DEF are gradually boosted (Can't be removed)",
+        })
+
+    def test_stats_that_need_no_number_are_read(self):
+        self.assertEqual(self.ce.statuses("All allies gain {{status|Immune (No Limit)|t=1T}}")[0]["stat"], "debuff_res_up")
+
+    def test_non_damage_statuses_are_noted(self):
+        got = self.ce.statuses("Gain 1 {{status|Oreikhalkos}}. Gain {{status|Bounty}}.")
+        self.assertEqual([e["stat"] for e in got], ["noted", "noted"])
+
+    def test_vague_ones_stay_unread(self):
+        # "Magic is amplified" could be damage: not enough to place, and not safe to dismiss
+        self.assertEqual(self.ce.statuses("Gain 1 {{status|Magic Crest}}")[0]["stat"], "status")
+
+    def test_gradually_boosted(self):
+        self.assertEqual(self.ce.detail_stats("ATK and DEF are gradually boosted"), ["atk_up", "def_up"])

@@ -121,7 +121,7 @@ DETAIL_STATS = [
     (r"multiattack rate is boosted", "da_up"),
     (r"critical hit rate|keen effect", "crit_up"),
     (r"charge bar is boosted", "charge_gain"),
-    (r"^(fire |water |earth |wind |light |dark )?atk (is|are) (sharply )?boosted|^atk and (?!def).* are boosted|boost to atk|^based on lvl: atk", "atk_up"),
+    (r"^(fire |water |earth |wind |light |dark )?atk (is|are) (sharply |gradually )?boosted|^atk and (?!def).* are boosted|boost to atk|^based on lvl: atk", "atk_up"),
     (r"multiattack rate is lowered|double attack rate is lowered", "da_down"),
     (r"triple attack rate is lowered", "ta_down"),
     (r"^(fire |water |earth |wind |light |dark )?def (is|are) (sharply )?lowered|^atk and def are lowered|hit to def", "def_down"),
@@ -132,10 +132,38 @@ DETAIL_STATS = [
     (r"ineffective|dodge|mirror image", "dodge_all"),
     (r"withstand lethal|won't lower below", "undying"),
     (r"receives all attacks", "substitute"),
+    (r"debuffs (will be|are) nullified|nullif(y|ies) debuffs", "debuff_res_up"),
 ]
+
+# Stats the engine reads from uptime alone, so a status that names one of them is
+# fully read even without a number.
+NO_NUMBER_STATS = {"guaranteed_ta", "double_strike", "dodge_all", "undying", "substitute", "veil", "debuff_res_up"}
+
+# Statuses whose whole description is something the damage and safety model has no
+# part for: counters that other skills spend, item drops, foes' HP drain over time,
+# accuracy, targeting. They are read and noted, not left as "unread".
+NOT_DAMAGE = re.compile(
+    r"^(consumed (by|upon)|skills are boosted (by consuming|based on number)|lvl rises|.*item drop|"
+    r"hp is lowered on every turn|max hp is lowered|.*chance to miss|attacks are (slightly )?limited|"
+    r"charge diamonds don't fill|can't use charge attack|targeted by|\d+% chance to be targeted|"
+    r".*elemental dmg from foes turns into|.*changed to )", re.I)
 SURVIVAL_STATS = {"def_up", "mitigation", "dodge_all", "undying", "substitute", "shield", "veil", "dodge_rate", "refresh", "drain"}
 
 _STATUS_LIST: dict[str, str] = {}
+
+
+def _detail(raw: str) -> str | None:
+    low = raw.lower().strip()
+    for key in (low, re.sub(r"\s+\d+$", "", low), re.sub(r"\s*\(.*\)$", "", low)):
+        if key in _STATUS_LIST:
+            return _STATUS_LIST[key]
+    return None
+
+
+def not_damage(raw: str) -> bool:
+    """A status the model has no part for (see NOT_DAMAGE)."""
+    d = _detail(raw)
+    return bool(d) and all(NOT_DAMAGE.match(c.strip()) for c in re.split(r"\s*/\s*", re.sub(r"\s*\((max|can't|stackable|\d+ time)[^)]*\)\s*$", "", d, flags=re.I)) if c.strip())
 
 
 def load_status_list(wiki) -> int:
@@ -164,7 +192,7 @@ SUBJECTS = [
 
 
 def _subject_stats(clause: str) -> list[str] | None:
-    m = re.match(r"^(.*?) (?:is|are) (?:sharply |greatly |slightly |massively )?(boosted|lowered)\b", clause)
+    m = re.match(r"^(.*?) (?:is|are) (?:sharply |greatly |slightly |massively |gradually )?(boosted|lowered)\b", clause)
     if not m:
         return None
     out = []
@@ -368,6 +396,13 @@ def statuses(text: str) -> list[dict]:
                     group = "unique" if stat == "atk_up" else ("survival" if stat in SURVIVAL_STATS else "other")
         elif stat == "atk_up" and mcode:
             group = M_GROUPS.get(mcode.lower(), group)
+        if stat == "status" and _percent(a) is None:
+            kinds = _described(raw)
+            if len(kinds) == 1 and kinds[0] in NO_NUMBER_STATS:
+                stat = kinds[0]
+                group = "survival" if stat in SURVIVAL_STATS else "other"
+            elif not_damage(raw):
+                stat, group = "noted", "other"
         out.append(dict(base, stat=stat, group=group, value=_percent(a)))
     return out
 
@@ -388,6 +423,32 @@ def _whose(text: str) -> str:
     if re.search(r"\ban ally|ally's|target", t):
         return "ally"
     return "self"
+
+
+SKILL_REF = re.compile(r"\{\{CharacterSkill2?\|([^|}]+)\|(\d+)[^}]*\}\}", re.I)
+
+
+def skill_refs(raw: str) -> list[tuple[str, int]]:
+    """Skills a sentence names: {{CharacterSkill2|Aglovale and Tor|1}} -> ("aglovale and tor", 1)."""
+    return [(n.strip().lower(), int(i)) for n, i in SKILL_REF.findall(raw or "")]
+
+
+def classify_targeted(text: str, refs: list[tuple[str, int]]) -> dict | None:
+    """Plain-words effects aimed at named skills: "End cooldown for <skill>",
+    "Activate <skill>" (an extra cast, which works like ending its cooldown) and
+    "N-turn cut to <skill>'s cooldown". The engine applies them to those skills only."""
+    if not refs:
+        return None
+    t = text.lower()
+    only = [f"skill:{i}" for _, i in refs]
+    if re.match(r"^(chance|slight)", t):
+        return None  # chance-based: no rate to calculate with
+    m = re.match(r"^(\d+)-turn cut to .*'s? (skill standby and )?cooldowns?", t)
+    if m:
+        return {"stat": "cooldown_cut", "group": "other", "value": float(m.group(1)), "target": "self", "only": only}
+    if re.match(r"^(end cooldown for|activate)\b", t):
+        return {"stat": "cooldown_reset", "group": "other", "value": None, "target": "self", "only": only}
+    return None
 
 
 def classify_prose(text: str) -> dict | None:
@@ -426,7 +487,10 @@ def prose_effects(desc: str) -> list[dict]:
         if not text or re.match(r"^(when|if|upon|after|during)\b[^:]*:?$", text, re.I):
             continue
         base = {"name": f"(text) {text[:90]}", "rate": None, "turns": None}
-        known = classify_prose(text)
+        refs = skill_refs(sentence)
+        known = classify_targeted(text, refs) or (None if refs else classify_prose(text))
+        if known and refs:
+            known = dict(known, refs=refs)
         out.append(dict(base, **known) if known else dict(base, stat="status", group="other", value=None, target="self"))
     return out
 
@@ -536,6 +600,14 @@ def parse_page(page: str) -> dict:
                 seen.add(k)
                 unique.append(e)
         s["effects"] = unique
+    # Skill-targeted effects only count when they name this character's own skills.
+    own = re.sub(r"\s*\(.*\)$", "", (_field(page, "name") or "").strip().lower())
+    for s in skills:
+        for e in s["effects"]:
+            refs = e.pop("refs", None)
+            if refs and any(re.sub(r"\s*\(.*\)$", "", n) != own for n, _ in refs):
+                e.update(stat="status", group="other", value=None)
+                e.pop("only", None)
     return {"id": (_field(page, "id") or "").strip(), "skills": skills}
 
 
@@ -587,6 +659,8 @@ def write(db, wiki) -> dict[str, int]:
                     value["once"] = True
                 if e.get("mode"):
                     value["mode"] = e["mode"]
+                if e.get("only"):
+                    value["only"] = e["only"]
                 db.execute(
                     "INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition, duration, certainty, note)"
                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -594,5 +668,6 @@ def write(db, wiki) -> dict[str, int]:
                      int(e["turns"]) if e["turns"] and e["turns"] > 0 else None,
                      "estimated" if e.get("estimated") else "documented", e["name"]))
                 counts["effects"] += 1
-                counts["modelled"] += e["stat"] != "status"
+                counts["modelled"] += e["stat"] not in ("status", "noted")
+                counts["noted"] = counts.get("noted", 0) + (e["stat"] == "noted")
     return counts
