@@ -94,7 +94,7 @@
           {#each g.items as s}
             <div class="tl sm {g.size}" class:main={s.role === "MAIN"} data-tip="summon:{s.id}"><div class="fc"><div class="in">
               <img src={art(summonArt(s.id))} alt="" /><span class="shd"></span><span class="sheen"></span>
-              <span class="sel"><ElementMark el={real?.element || "fire"} size={g.size === "ex" ? 15 : 17} /></span>
+              <span class="sel"><ElementMark el={(real && s.id && real.elements[s.id]) || real?.element || "fire"} size={g.size === "ex" ? 15 : 17} /></span>
               <span class="lab"><small>{s.role}</small><b>{s.name}</b><span>{s.note}</span></span>
             </div></div></div>
           {/each}

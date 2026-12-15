@@ -89,6 +89,12 @@ pub struct ProvenTeam {
     /// Set when the raid has no teams of its own: the (harder) raid against a boss of the
     /// same element this team was built for, which clears this one too.
     pub built_for: Option<String>,
+    /// Each weapon's and summon's own element (a Light summon can sit in an Earth team).
+    pub elements: HashMap<String, String>,
+    /// What the grid adds up to, for the Details window: (group, label, value, fill 0-100).
+    pub grid_stats: Vec<(String, String, String, f64)>,
+    /// Each party character's kit lines behind their job (for Reasoning), by id.
+    pub kit: HashMap<String, Vec<String>>,
 }
 
 /// Everything the builder looks up, loaded once.
@@ -103,6 +109,8 @@ pub struct Knowledge {
     max_usage: f64,
     /// Role scores (support, healer, defender, debuffer, NA, CA, skill), roles, back-row passive.
     roles: HashMap<String, (Vec<f64>, Vec<String>, bool)>,
+    /// The kit lines behind each character's main job (from their role profile).
+    kit: HashMap<String, Vec<String>>,
     items: HashMap<String, Item>,
     /// (wiki item, alternative, team element) -> times listed
     item_swaps: HashMap<(String, String, String), f64>,
@@ -158,9 +166,16 @@ impl Knowledge {
         }
         let max_usage = usage.values().cloned().fold(1.0, f64::max);
         let mut roles = HashMap::new();
-        if let Ok(mut s) = game.prepare("SELECT character_id, scores, roles, backline FROM character_roles") {
-            for r in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))? {
-                let (id, sc, rl, back) = r?;
+        let mut kit = HashMap::new();
+        if let Ok(mut s) = game.prepare("SELECT character_id, scores, roles, backline, why FROM character_roles") {
+            for r in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))? {
+                let (id, sc, rl, back, why) = r?;
+                let w: serde_json::Value = serde_json::from_str(&why).unwrap_or_default();
+                let sv: serde_json::Value = serde_json::from_str(&sc).unwrap_or_default();
+                let main = ["support", "healer", "defender", "debuffer", "dps_na", "dps_ca", "dps_skill"].iter()
+                    .max_by(|a, b| sv[**a].as_f64().unwrap_or(0.0).partial_cmp(&sv[**b].as_f64().unwrap_or(0.0)).unwrap()).cloned().unwrap_or("support");
+                let lines: Vec<String> = w[main].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.replace("(text) ", ""))).take(4).collect()).unwrap_or_default();
+                kit.insert(id.clone(), lines);
                 let v: serde_json::Value = serde_json::from_str(&sc).unwrap_or_default();
                 let vec = ["support", "healer", "defender", "debuffer", "dps_na", "dps_ca", "dps_skill"].iter().map(|k| v[k].as_f64().unwrap_or(0.0)).collect();
                 let rl: Vec<String> = serde_json::from_str(&rl).unwrap_or_default();
@@ -218,7 +233,7 @@ impl Knowledge {
                 }
             }
         }
-        Ok(Self { names, element, abilities, class_abilities, idf, swaps, usage, max_usage, roles, items, item_swaps, item_usage })
+        Ok(Self { names, element, abilities, class_abilities, idf, swaps, usage, max_usage, roles, kit, items, item_swaps, item_usage })
     }
 
     /// A character's job in a few words, from their role profile.
@@ -336,6 +351,41 @@ impl Knowledge {
         }
         score += 0.5 * self.item_usage.get(cand).cloned().unwrap_or(0.0).min(20.0) / 20.0;
         (score, why)
+    }
+
+    /// The grid laid out the way players set it: the main hand first; then rows of three
+    /// with copies of the same weapon first (the biggest set on the top row), regular
+    /// weapons, Opus, Celestial, and Ultima / Destroyer / Seraphic in the last slots.
+    /// Extra-slot weapons (past the first ten) keep their place. Options move with
+    /// their weapon.
+    fn grid_order(&self, weapons: Vec<Slot>, options: Vec<Vec<Alt>>) -> (Vec<Slot>, Vec<Vec<Alt>>) {
+        if weapons.len() < 3 {
+            return (weapons, options);
+        }
+        let core = weapons.len().min(10);
+        let mut copies: HashMap<String, usize> = HashMap::new();
+        for s in &weapons[1..core] { if let Some(id) = s.id() { *copies.entry(id.to_string()).or_default() += 1; } }
+        let series = |s: &Slot| s.id().and_then(|id| self.items.get(id)).map(|x| x.series.as_str()).unwrap_or("");
+        let tier = |s: &Slot| -> usize {
+            let n = s.id().and_then(|id| copies.get(id)).cloned().unwrap_or(0);
+            match series(s) {
+                "ultima" | "destroyer" | "seraphic" => 4,
+                "celestial" => 3,
+                "dark opus" => 2,
+                _ if n >= 2 => 0,
+                _ => 1,
+            }
+        };
+        let mut idx: Vec<usize> = (1..core).collect();
+        idx.sort_by_key(|&i| {
+            let s = &weapons[i];
+            let n = s.id().and_then(|id| copies.get(id)).cloned().unwrap_or(0);
+            (tier(s), std::cmp::Reverse(n), s.id().unwrap_or("").to_string(), i)
+        });
+        let order: Vec<usize> = std::iter::once(0).chain(idx).chain(core..weapons.len()).collect();
+        let w: Vec<Slot> = order.iter().map(|&i| weapons[i].clone()).collect();
+        let o: Vec<Vec<Alt>> = order.iter().map(|&i| options.get(i).cloned().unwrap_or_default()).collect();
+        (w, o)
     }
 
     /// Whether an owned piece can stand in for the wiki's: from the team's element; when
@@ -519,6 +569,7 @@ fn teams_for(game: &Connection, know: &Knowledge, raid_id: &str, have: &Collecti
         let wiki_weapons = ids(&weapons_json);
         let weapons = know.adapt_items(&wiki_weapons, &have.weapons, &team_el);
         let weapon_options = know.item_options(&wiki_weapons, &weapons, &have.weapons, &team_el);
+        let (weapons, weapon_options) = know.grid_order(weapons, weapon_options);
         // main summon and subs from the collection; the support is a friend's
         let mut own_summons: Vec<String> = one(&main_json).into_iter().collect();
         own_summons.extend(ids(&subs_json));
@@ -545,9 +596,14 @@ fn teams_for(game: &Connection, know: &Knowledge, raid_id: &str, have: &Collecti
         // fewer than four characters is a support or honors setup (joining someone
         // else's raid), not a team that clears the fight
         if wiki.len() < 4 { score -= 2.0; }
+        let elements: HashMap<String, String> = weapons.iter().chain(summons.iter()).filter_map(|s| s.id())
+            .chain(weapon_options.iter().chain(summon_options.iter()).flatten().map(|a| a.id.as_str()))
+            .filter_map(|id| know.items.get(id).map(|x| (id.to_string(), x.element.clone()))).collect();
         out.push(ProvenTeam { title, element: team_el.clone(), setup, class, mc_skills, slots, weapons, summons, covered, missing, wiki_covered: wiki_cov, comments, rotation, score, damage: None,
             roles: picked.iter().map(|id| (id.to_string(), know.role_label(id)))
                 .chain(slot_options.iter().flatten().map(|a| (a.id.clone(), know.role_label(&a.id)))).collect(),
+            elements, grid_stats: vec![],
+            kit: picked.iter().map(|id| (id.to_string(), know.kit.get(*id).cloned().unwrap_or_default())).collect(),
             slot_options, weapon_options, summon_options, built_for: None });
     }
     out.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap());

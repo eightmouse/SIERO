@@ -343,7 +343,7 @@ impl<'a> DamageScorer<'a> {
         Ok(())
     }
 
-    fn per_turn(&mut self, t: &crate::proven::ProvenTeam) -> Result<Option<f64>> {
+    fn per_turn(&mut self, t: &mut crate::proven::ProvenTeam) -> Result<Option<f64>> {
         let chars: Vec<&str> = t.slots.iter().filter_map(|s| s.id()).collect();
         let Some(el) = chars.iter().find_map(|id| {
             self.game.query_row("SELECT element FROM characters WHERE id = ?1", [id], |r| r.get::<_, String>(0)).ok().and_then(|e| element_of(&e))
@@ -366,6 +366,24 @@ impl<'a> DamageScorer<'a> {
         }
         let ctx = Context { element: el, foe: self.foe, base_atk: 9_000.0, summon_atk: 6_000.0, hp: 1.0, auras, main_types: vec![],
             enemy_def: load_boss_def(self.game, &self.raid), survival_weight: 0.0, party_specialties: vec![], threats: load_threats(self.game, &self.raid) };
-        Ok(Some(team_score(&grid, &party, &ctx).0))
+        let (score, g) = team_score(&grid, &party, &ctx);
+        // what the grid adds up to, for the Details window
+        let pct = |v: f64| format!("+{:.0}%", v);
+        let fill = |v: f64, full: f64| (v / full * 100.0).clamp(0.0, 100.0);
+        let mut st: Vec<(String, String, String, f64)> = vec![
+            ("Attack".into(), "Normal ATK".into(), pct(g.normal), fill(g.normal, 200.0)),
+            ("Attack".into(), "Ω ATK".into(), pct(g.omega), fill(g.omega, 300.0)),
+            ("Attack".into(), "EX ATK".into(), pct(g.ex), fill(g.ex, 150.0)),
+            ("Attack".into(), "Elemental".into(), pct(g.elemental), fill(g.elemental, 300.0)),
+            ("Hits".into(), "Double attack".into(), format!("{:.0}%", g.double_attack), fill(g.double_attack, 100.0)),
+            ("Hits".into(), "Triple attack".into(), format!("{:.0}%", g.triple_attack), fill(g.triple_attack, 100.0)),
+            ("Limits".into(), "DMG cap".into(), pct(g.damage_cap), fill(g.damage_cap, 60.0)),
+        ];
+        if g.echo > 0.0 { st.push(("Extra".into(), "Echo".into(), pct(g.echo), fill(g.echo, 100.0))); }
+        if g.crit > 0.0 { st.push(("Extra".into(), "Critical".into(), pct(g.crit), fill(g.crit, 100.0))); }
+        if g.amplify > 0.0 { st.push(("Extra".into(), "Amplify".into(), pct(g.amplify), fill(g.amplify, 50.0))); }
+        if g.supplemental > 0.0 { st.push(("Extra".into(), "Supplemental".into(), format!("+{:.0}", g.supplemental), fill(g.supplemental, 300_000.0))); }
+        t.grid_stats = st;
+        Ok(Some(score))
     }
 }

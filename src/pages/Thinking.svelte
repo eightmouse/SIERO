@@ -33,7 +33,9 @@
   const sid = (s: ProvenSlot) => (s.how === "Open" ? "" : s.id);
   const sname = (s: ProvenSlot) => (s.how === "Open" ? s.wiki : s.name);
   const PARTY_SHOWN = $derived(real ? real.slots.slice(0, 5).map((s, i) => ({ code: i < 3 ? `C${i + 1}` : `S${i - 2}`, name: sname(s), img: sid(s) ? `npc_t_${sid(s)}.png` : "", sub: i >= 3 })) : PARTY);
-  const WEAPONS = $derived(real ? real.weapons.slice(1, 10).map((s) => ({ id: sid(s), blob: false })) : GRID.slice(0, 9));
+  // every grid weapon, extra slots included (raids that allow them)
+  const WEAPONS = $derived(real ? real.weapons.slice(1).map((s) => ({ id: sid(s), blob: false })) : GRID.slice(0, 9));
+  const WPN_TOTAL = $derived(1 + WEAPONS.length);
   const MAIN_ID = $derived(real ? sid(real.weapons[0]) : "1040913400");
   const SUMMONS = $derived(real ? real.summons.map((s) => ({ id: sid(s) })) : SUMMON_GROUPS.flatMap((g) => g.items));
   // real teams use the wiki's weapon art; the sample has its own
@@ -58,7 +60,7 @@
   const progress = $derived.by(() => {
     if (stage >= STAGES.length) return 1;
     const done = WEIGHT.slice(0, stage).reduce((a, b) => a + b, 0);
-    const settled = [0, wpnLocked / 10, sumLocked / SUMMONS.length, charLocked / 6, score][stage] ?? 0;
+    const settled = [0, wpnLocked / WPN_TOTAL, sumLocked / SUMMONS.length, charLocked / 6, score][stage] ?? 0;
     const counted = STAGES[stage] ? count / STAGES[stage].max : 0;
     return Math.min(1, done + WEIGHT[stage] * Math.min(1, Math.max(settled, counted * .95)));
   });
@@ -92,7 +94,7 @@
     const at = (ms: number, f: () => void) => { t += ms; timers.push(setTimeout(f, t)); };
     const next = () => { stage += 1; count = 0; };
     at(850, next);
-    for (let i = 0; i < 10; i++) at(i === 0 ? 420 : 190, () => (wpnLocked = i + 1));
+    for (let i = 0; i < WPN_TOTAL; i++) at(i === 0 ? 420 : 170, () => (wpnLocked = i + 1));
     at(260, next);
     for (let i = 0; i < SUMMONS.length; i++) at(i === 0 ? 300 : 110, () => (sumLocked = i + 1));
     at(220, next);
@@ -170,7 +172,7 @@
         <div class="w main {slot(wpnLocked, 0, 1)}"><em class="mtag">MAIN</em>
           {#if wpnLocked > 0 && real}<img class="flat" src={art(wart(MAIN_ID))} alt="" />{:else if wpnLocked > 0}<img class="bl" src={art(wart(MAIN_ID))} alt="" use:blade={{ angle: 64, inset: 4 }} />{:else if stage === 1}<img class="ghost" src={art(wart(pick(WPN_POOL, 0)))} alt="" />{/if}
         </div>
-        <div class="nine">
+        <div class="nine" class:wide={WEAPONS.length > 9}>
           {#each WEAPONS as w, i}
             {@const st = slot(wpnLocked, i + 1, 1)}
             <div class="w {st}">
@@ -303,4 +305,7 @@
   @keyframes through { 0% { transform: none; filter: blur(0); opacity: 1; } 100% { transform: scale(1.05); filter: blur(10px); opacity: 0; } }
   .check b { color: var(--ink); }
   .w img.flat { position: absolute; inset: 6%; width: 88%; height: 88%; object-fit: contain; }
+  /* raids with extra weapon slots: four per row */
+  .nine.wide { grid-template-columns: repeat(4, 96px); }
+  .nine.wide .w { height: 42px; }
 </style>

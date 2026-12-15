@@ -13,7 +13,9 @@
   // The sample team is built for Tiamat Omega whichever raid is picked, until the builder lands.
   const boss = BOSSES.find((b) => b.key === "tiamat")!;
   let statsOpen = $state(false);
-  const groups = [...new Set(BUILD_STATS.map((s) => s.group))];
+  // Details: the real team's grid numbers when there is one, else the sample's
+  const stats = $derived(team()?.grid_stats.length ? team()!.grid_stats.map(([group, label, value, fill]) => ({ group, label, value, fill, from: "" })) : BUILD_STATS);
+  const groups = $derived([...new Set(stats.map((s) => s.group))]);
   // the Proven tab works on the raid picked in Raids; the other tabs still show the sample
   const picked = $derived(raidById(ui.pick));
   // every tab shows the picked raid's team when it has recorded clears
@@ -44,7 +46,7 @@
       <div class="sbody">
         {#each groups as g}
           <div class="sg"><span class="sgl">{g}</span>
-            {#each BUILD_STATS.filter((s) => s.group === g) as s}
+            {#each stats.filter((s) => s.group === g) as s}
               <div class="st"><span class="lb">{s.label}</span><b>{s.value}</b><small>{s.from}</small>
                 <!-- a segmented meter, like a character sheet: 20 ticks, lit up to the value -->
                 <span class="ticks" style:--w="{s.fill}%"><i></i></span></div>

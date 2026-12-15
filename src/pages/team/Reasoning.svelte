@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { team } from "../../lib/current.svelte";
   import { tick } from "svelte";
   import { art } from "../../lib/art";
   import { portrait, blade } from "../../lib/fit";
@@ -60,9 +61,47 @@
   const gist = (key: string) => SLIP.find((l) => l.target === key && !l.na)?.v ?? "";
   /** Share of the team's damage an alternative keeps, from its change ("−9%" keeps 91%). */
   const keeps = (delta: string) => Math.max(0, 100 - (parseFloat(delta.replace("−", "")) || 0));
+  // a real team gets its own reasoning; the sample keeps the slip layout
+  const real = $derived(team());
+  // kit lines without leftover wiki markup
+  const clean = (l: string[] | undefined) => (l ?? []).filter((x) => !/[{}|]/.test(x));
 </script>
 
 <div class="tabpane" class:on={ui.teamTab === 2} bind:this={root}>
+  {#if real}
+    <!-- a real team: who does what and why, what the raid needs, what changed -->
+    <div class="panel rr">
+      <div class="pnh"><b>Who does what</b><span>{real.class}{real.mc_skills.length ? " · " + real.mc_skills.join(", ") : ""}</span></div>
+      <div class="pnb rlist">
+        {#each real.slots as s, i}
+          {@const id = s.how === "Open" ? "" : s.id}
+          <div class="rm">
+            <span class="rp">{#if id}<img src={art(`npc_t_${id}.png`)} alt="" />{/if}</span>
+            <div>
+              <b>{s.how === "Open" ? s.wiki : s.name}</b><em>{(real.roles[id] ?? ["", false])[0] || "Pick"}{i >= 3 ? " · back row" : ""}</em>
+              {#if s.how === "Swapped"}<span class="rs">In for {s.wiki}: {s.why}.</span>{:else if s.how === "Open"}<span class="rs">Nothing you own fits this slot.</span>{/if}
+              {#if clean(real.kit[id]).length}<span class="rk">{clean(real.kit[id]).join(" · ")}</span>{/if}
+            </div>
+          </div>
+        {/each}
+      </div>
+    </div>
+    <div class="panel rq">
+      <div class="pnh"><b>What this raid needs</b><span>{real.covered.length}/{real.covered.length + real.missing.length}</span></div>
+      <div class="pnb">
+        {#if real.covered.length + real.missing.length === 0}<p class="rnone">Nothing special: damage decides this one.</p>{/if}
+        <div class="rneeds">{#each real.covered as a}<span class="ok">✓ {a.split("/")[0].replace(/_/g, " ")}</span>{/each}{#each real.missing as a}<span class="no">✕ {a.split("/")[0].replace(/_/g, " ")}</span>{/each}</div>
+      </div>
+    </div>
+    <div class="panel rc">
+      <div class="pnh"><b>Grid and summons</b><span>what changed</span></div>
+      <div class="pnb rlist">
+        {#each [...real.weapons, ...real.summons].filter((x) => x.how !== "Kept") as c}
+          <p class="rchg">{#if c.how === "Swapped"}<b>{c.name}</b> in for {c.wiki}<span>{c.why}</span>{:else if c.how === "Open"}<b>{c.wiki}</b><span>nothing owned fits</span>{/if}</p>
+        {:else}<p class="rnone">Every weapon and summon as planned.</p>{/each}
+      </div>
+    </div>
+  {:else}
   <div class="slip" class:thump={stamp === "down"}>
     <h3>TEAM APPRAISAL</h3><div class="s2">by Siero · No. 0147 · Tiamat Omega</div>
     <div class="hr"></div>
@@ -142,6 +181,7 @@
   </div>
 
   <svg class="thread"><path d={thread} /></svg>
+  {/if}
 </div>
 
 <style>
@@ -244,4 +284,23 @@
   .stack i::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 42%; pointer-events: none; background: #ffffff55; }
   .stack .a { background: var(--meter); } .stack .b { background: linear-gradient(90deg, #3fcf8e, var(--good)); } .stack .c { background: var(--ink-3); }
   .always { font-weight: 750; color: var(--good); white-space: nowrap; }
+  .rr { left: 40px; top: 0; width: 600px; bottom: 24px; display: flex; flex-direction: column; }
+  .rq { left: 656px; right: 40px; top: 0; height: 150px; }
+  .rc { left: 656px; right: 40px; top: 160px; bottom: 24px; display: flex; flex-direction: column; }
+  .rlist { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .rm { display: flex; gap: 12px; align-items: flex-start; }
+  .rp { flex: none; width: 46px; height: 58px; border-radius: 8px; overflow: hidden; background: var(--tile); box-shadow: inset 0 0 0 1.5px var(--gold); }
+  .rp img { width: 100%; display: block; }
+  .rm b { font-size: 13px; font-weight: 850; } .rm em { margin-left: 8px; font-style: normal; font-size: 10px; font-weight: 800; color: var(--gold-ink); text-transform: uppercase; letter-spacing: .06em; }
+  .rs, .rk { display: block; font-size: 11px; font-weight: 600; color: var(--ink-2); line-height: 1.4; margin-top: 2px; }
+  .rk { color: var(--ink-3); }
+  .rneeds { display: flex; flex-wrap: wrap; gap: 5px; }
+  .rneeds span { font-size: 10.5px; font-weight: 750; padding: 2px 8px; border-radius: 999px; text-transform: capitalize; }
+  .rneeds .ok { color: #1f7a48; background: color-mix(in srgb, var(--good) 16%, transparent); }
+  .rneeds .no { color: #a8291c; background: #e2584a1f; }
+  .rchg { font-size: 11.5px; font-weight: 650; color: var(--ink-2); } .rchg b { color: var(--ink); }
+  .rchg span { display: block; font-size: 10.5px; color: var(--ink-3); }
+  .rnone { color: var(--ink-3); font-weight: 650; }
+  .rr .pnh span { max-width: 360px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .rr .pnh b { white-space: nowrap; }
 </style>

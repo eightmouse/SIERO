@@ -140,6 +140,12 @@ export interface ProvenTeam {
   summon_options: Alt[][];
   /** set when the raid has no team of its own: the raid this one was built for */
   built_for: string | null;
+  /** each weapon's and summon's own element, by id */
+  elements: Record<string, string>;
+  /** what the grid adds up to: [group, label, value, fill 0-100] */
+  grid_stats: [string, string, string, number][];
+  /** each party character's kit lines behind their job, by id */
+  kit: Record<string, string[]>;
 }
 
 export interface Alt { id: string; name: string; why: string }
