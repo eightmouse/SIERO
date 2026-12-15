@@ -50,16 +50,20 @@
   $effect(() => {
     if (ui.screen !== "think") return;
     let raf = 0;
-    const step = () => { shownProgress += (progress - shownProgress) * 0.12; raf = requestAnimationFrame(step); };
+    const step = () => {
+      // glide toward the real progress and never step back
+      shownProgress = Math.max(shownProgress, shownProgress + (progress - shownProgress) * 0.1);
+      raf = requestAnimationFrame(step);
+    };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
   });
   // Siero's little celebration when the team is ready: thinking, then cheering.
-  let siero = $state<"" | "think" | "cheer">("");
+  let siero = $state(0); // 0 = hidden; 1 / 2 = which stamp frame is showing
   const SUM_ROLE = ["Main", "Support", "Sub", "Sub", "Sub", "Sub", "Extra", "Extra"];
 
   function reset() {
-    stage = 0; count = 0; wpnLocked = 0; sumLocked = 0; charLocked = 0; score = 0; launching = false; siero = ""; shownProgress = 0;
+    stage = 0; count = 0; wpnLocked = 0; sumLocked = 0; charLocked = 0; score = 0; launching = false; siero = 0; shownProgress = 0;
   }
 
   /** Stand-in for the engine: same stages, made-up timings. */
@@ -76,10 +80,11 @@
     for (let i = 0; i < 6; i++) at(i === 0 ? 380 : 210, () => (charLocked = i + 1));
     at(220, next);
     at(1050, next);
-    at(80, () => (siero = "think"));
-    at(380, () => (siero = "cheer"));
-    at(900, () => (launching = true));
-    at(330, () => { ui.freshBuild = true; ui.teamTab = 0; go("team"); });
+    // Siero's sticker: two stamp frames swapping, then the flare and lift-off
+    at(120, () => (siero = 1));
+    for (let k = 0; k < 4; k++) at(200, () => (siero = siero === 1 ? 2 : 1));
+    at(250, () => (launching = true));
+    at(780, () => { ui.freshBuild = true; ui.teamTab = 0; go("team"); });
     return () => timers.forEach(clearTimeout);
   }
 
@@ -122,17 +127,24 @@
   </div>
 
   <div class="loadout panel">
-    {#if siero}<img class="cheerer {siero}" src={art(siero === "think" ? "sierokarte_think_chibi.png" : "siero_chibi.png")} alt="" />{/if}
+    {#if siero}
+      <span class="sticker" class:flip={siero === 2}>
+        <img src={art("siero_stamp45.png")} alt="" class:on={siero === 1} />
+        <img src={art("siero_stamp103.png")} alt="" class:on={siero === 2} />
+      </span>
+    {/if}
     <div class="pnh"><b>Your team</b><span>{stage >= STAGES.length ? "ready" : "taking shape"}</span></div>
+    <div class="stagebg" aria-hidden="true"><b lang="ja">火</b></div>
     <div class="body">
-      <div class="label">Party</div>
+      <div class="label"><span>Party</span></div>
       <div class="party">
         {#each PARTY as m, i}
           {@const st = slot(charLocked, i, 3)}
           <div class="pc {st}" class:bench={m.sub}>
             <div class="fr">
-              {#if st === "lock"}<span class="un"><img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: .98, lift: .02 }} /></span>
-              {:else if st === "seek"}{@const g = pick(CHAR_POOL, i)}<span class="un"><img class="ghost face" src={art(g)} alt="" use:portrait={{ zoom: .98, lift: .02, key: g }} /></span>{/if}
+              <!-- framed with CSS at a fixed head position, so it can't drift -->
+              {#if st === "lock"}<span class="un"><span class="bgface" style:background-image="url('{art(m.img)}')"></span></span>
+              {:else if st === "seek"}<span class="un"><span class="bgface ghost" style:background-image="url('{art(pick(CHAR_POOL, i))}')"></span></span>{/if}
             </div>
             <em class="code">{m.code.replace(" · LEAD", "")}</em>
             {#if st === "lock"}<i class="gem"></i>{/if}
@@ -141,7 +153,7 @@
         {/each}
       </div>
 
-      <div class="label">Weapon grid</div>
+      <div class="label"><span>Weapon grid</span></div>
       <div class="grid">
         <div class="w main {slot(wpnLocked, 0, 1)}"><em class="mtag">MAIN</em>
           {#if wpnLocked > 0}<img class="bl" src={art(weaponArt(MAIN_ID))} alt="" use:blade={{ angle: 64, inset: 4 }} />{:else if stage === 1}<img class="ghost" src={art(weaponArt(pick(WPN_POOL, 0)))} alt="" />{/if}
@@ -156,7 +168,7 @@
         </div>
       </div>
 
-      <div class="label">Summons</div>
+      <div class="label"><span>Summons</span></div>
       <div class="sums">
         {#each SUMMONS as s, i}
           {@const st = slot(sumLocked, i, 2)}
@@ -168,7 +180,7 @@
 
       <div class="check on">
         <span>Progress</span>
-        <span class="gbar" style:--w="{shownProgress * 100}%"><i></i></span>
+        <span class="gbar smooth"><i style:transform="scaleX({shownProgress})"></i></span>
         <b>{stage >= STAGES.length ? "Best you can make" : STAGES[stage]?.t.split(" ")[0] + "…"}</b>
       </div>
     </div>
@@ -201,7 +213,17 @@
   /* right: the team filling in */
   .loadout { position: relative; display: flex; flex-direction: column; }
   .body { padding: 2px 22px 18px; }
-  .label { text-align: center; font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); margin: 8px 0 6px; }
+  /* section titles: — ◆ PARTY ◆ — */
+  .label { display: flex; align-items: center; gap: 10px; margin: 8px 40px 6px; font-size: 10px; font-weight: 850; letter-spacing: .16em; text-transform: uppercase; color: var(--ink-2); }
+  .label::before, .label::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, transparent, var(--gold)); }
+  .label::after { background: linear-gradient(90deg, var(--gold), transparent); }
+  .label span { display: flex; align-items: center; gap: 8px; }
+  .label span::before, .label span::after { content: ""; width: 6px; height: 6px; transform: rotate(45deg); background: linear-gradient(135deg, var(--gold-2), var(--gold)); }
+  /* the stage behind the team: a warm spotlight and the element, faint */
+  .stagebg { position: absolute; inset: 46px 0 0; overflow: hidden; border-radius: 0 0 20px 20px; pointer-events: none;
+    background: radial-gradient(60% 55% at 50% 40%, color-mix(in srgb, var(--fire) 10%, transparent), transparent 75%); }
+  .stagebg b { position: absolute; right: -10px; bottom: -40px; font-size: 260px; font-weight: 900; line-height: 1; color: var(--fire); opacity: .05; }
+  .body { position: relative; }
   .lock { animation: settle .45s var(--ease); }
   @keyframes settle { 0% { transform: scale(1.08); filter: brightness(1.5); } 100% { transform: none; filter: none; } }
   .ghost { opacity: .35; filter: grayscale(.6); }
@@ -212,8 +234,10 @@
   .pc.bench { width: 78px; }
   .fr { position: relative; height: 106px; overflow: hidden; transform: skewX(-8deg); border-radius: 6px; background: var(--tile); border: 1.5px solid var(--edge); }
   .pc.bench .fr { height: 90px; }
-  .pc.lock .fr { border-color: var(--gold); box-shadow: inset 0 0 0 1px #fff8, 0 6px 14px var(--shadow); }
+  .pc.lock .fr { border-color: var(--gold); box-shadow: inset 0 0 0 1px #fff8, 0 0 12px color-mix(in srgb, var(--fire) 35%, transparent), 0 6px 14px var(--shadow); }
   .un { position: absolute; inset: 0 -12px; transform: skewX(8deg); }
+  /* head and shoulders of the game's tall portraits, at a fixed spot */
+  .bgface { position: absolute; inset: 0; background-repeat: no-repeat; background-size: 92% auto; background-position: 50% 16%; }
   .face { position: absolute; max-width: none; }
   .gface { position: absolute; left: 9%; top: 0; width: 82%; }
   .pc.seek .fr::after, .w.seek::after, .s.seek::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, #fff7 50%, transparent 70%); background-size: 250% 100%; animation: sweep 1.1s linear infinite; }
@@ -225,7 +249,14 @@
   .w { position: relative; overflow: hidden; border-radius: 8px; background: var(--tile); border: 1.5px solid var(--edge); }
   .w img.ghost { position: absolute; inset: 10%; width: 80%; height: 80%; object-fit: contain; }
   .w img.bl { position: absolute; left: 50%; top: 50%; max-width: none; height: auto; }
-  .w.lock { border-color: color-mix(in srgb, var(--gold) 70%, var(--edge)); }
+  .w.lock { border-color: color-mix(in srgb, var(--gold) 70%, var(--edge)); background: radial-gradient(70% 90% at 50% 55%, #ff6a3d33, transparent 75%), var(--tile); }
+  /* gold corner diamonds on settled tiles */
+  .w.lock::before, .s.lock::before { content: ""; position: absolute; left: 3px; top: 3px; z-index: 1; width: 5px; height: 5px; transform: rotate(45deg); background: var(--gold-2); box-shadow: 0 0 4px #e0ad4a; }
+  .w.lock::after { content: ""; position: absolute; right: 3px; bottom: 3px; width: 5px; height: 5px; transform: rotate(45deg); background: var(--gold-2); box-shadow: 0 0 4px #e0ad4a; }
+  /* slots still being decided: a gold shimmer runs along the edge */
+  .w.seek, .s.seek, .pc.seek .fr { border-color: transparent; background-image: linear-gradient(var(--tile), var(--tile)), linear-gradient(90deg, var(--edge), var(--gold-2), var(--edge));
+    background-origin: border-box; background-clip: padding-box, border-box; background-size: 100% 100%, 200% 100%; animation: edge 1.2s linear infinite; }
+  @keyframes edge { to { background-position: 0 0, -200% 0; } }
   .main { width: 88px; height: 168px; flex: none; }
   .nine { display: grid; grid-template-columns: repeat(3, 116px); gap: 9px 8px; }
   .nine .w { height: 50px; }
@@ -233,17 +264,21 @@
   .sums { display: grid; grid-template-columns: repeat(8, 66px); justify-content: center; gap: 8px; }
   .s { position: relative; height: 58px; overflow: hidden; border-radius: 8px; background: var(--tile); border: 1.5px solid var(--edge); }
   .s img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 20%; transform: scale(1.2); transform-origin: center 25%; }
-  .s.lock { border-color: color-mix(in srgb, var(--gold) 70%, var(--edge)); }
+  .s.lock { border-color: color-mix(in srgb, var(--gold) 70%, var(--edge)); box-shadow: 0 4px 10px var(--shadow); }
 
   .check { margin-top: 16px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; font-size: 11px; font-weight: 750; color: var(--ink-3); opacity: .5; transition: opacity .3s; }
   .check.on { opacity: 1; color: var(--ink-2); }
   .check .gbar > i { --fill: linear-gradient(90deg, var(--gold), var(--good)); transition: none; }
+  .check .gbar.smooth > i { width: 100%; transform-origin: left center; will-change: transform; }
   /* Siero pops up by the finished team: thinking, then a cheer with two little hops */
-  .cheerer { position: absolute; right: 70px; top: -84px; z-index: 5; width: 112px; pointer-events: none; filter: drop-shadow(0 8px 14px #0004); }
-  .cheerer.think { animation: pop .3s var(--ease) both; }
-  .cheerer.cheer { animation: hop .5s ease-out 2; }
-  @keyframes pop { from { opacity: 0; transform: translateY(16px) scale(.8); } }
-  @keyframes hop { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-14px) rotate(-3deg); } 70% { transform: translateY(0) scaleY(.96); } }
+  /* Siero's sticker slaps onto the middle of the team panel, its two frames swapping */
+  .sticker { position: absolute; left: 50%; top: 46%; z-index: 6; width: 168px; height: 168px; margin: -84px 0 0 -84px; pointer-events: none;
+    border-radius: 22px; background: #fff; box-shadow: 0 0 0 4px #fff, 0 0 0 6px var(--gold), 0 18px 40px #0006;
+    animation: slap .32s cubic-bezier(.2, .7, .3, 1.3) both; transform: rotate(-6deg); transition: transform .12s; }
+  .sticker.flip { transform: rotate(4deg) scale(1.04); }
+  .sticker img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 22px; opacity: 0; }
+  .sticker img.on { opacity: 1; }
+  @keyframes slap { 0% { opacity: 0; transform: rotate(-20deg) scale(1.8); } 70% { opacity: 1; transform: rotate(-4deg) scale(.94); } 100% { transform: rotate(-6deg) scale(1); } }
   /* details on the slots */
   .pc { position: relative; }
   .code { position: absolute; left: 4px; top: 6px; z-index: 2; font-style: normal; font-size: 9px; font-weight: 850; letter-spacing: .08em; padding: 1px 5px; border-radius: 4px;

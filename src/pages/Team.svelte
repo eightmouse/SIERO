@@ -66,7 +66,7 @@
   .who b { display: block; font-weight: 850; font-size: 15px; letter-spacing: -.01em; }
   .who span { color: var(--ink-2); font-weight: 600; }
   .who button { margin-left: 6px; color: var(--ink); font-weight: 650; text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; }
-  .seg { position: relative; display: flex; padding: 3px; border-radius: 999px; background: var(--card-2); border: 1px solid var(--edge-2); }
+  .seg { position: relative; display: flex; padding: 3px; border-radius: 999px; background: var(--card); border: 1px solid var(--edge-2); box-shadow: inset 0 1px 0 var(--hi), 0 4px 14px var(--shadow); }
   .seg button { position: relative; z-index: 1; width: 112px; padding: 7px 0; border-radius: 999px; font-weight: 700; color: var(--ink-2); transition: color .3s; }
   .seg button.on { color: var(--btn-ink); text-shadow: 0 1px 0 #1f62ad; }
   .pill { position: absolute; top: 3px; left: 3px; width: 112px; height: calc(100% - 6px); border-radius: 999px; background: var(--btn); box-shadow: inset 0 1px 0 #ffffff8c, 0 0 0 1px var(--btn-edge); transition: transform .5s var(--ease); }

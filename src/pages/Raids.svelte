@@ -96,7 +96,8 @@
         {#if boss?.host_cost || boss?.join_cost}
           {@const host = shortCost(boss.host_cost)}
           <div class="meta">
-            {#if boss.host_cost}<div><span>Host</span><b title={host.more ? boss.host_cost : undefined}>{host.text}{#if host.more}<em> +{host.more} more</em>{/if}</b></div>{/if}
+            {#if boss.host_cost}<div class="hrow"><span>Host</span><b>{host.text}</b>
+              {#if host.more}<button class="more">+ {host.more} more<span class="pop" role="tooltip"><b>To host</b>{#each boss.host_cost.split(/,\s*/) as part}<i>{part}</i>{/each}</span></button>{/if}</div>{/if}
             {#if boss.join_cost}<div><span>Join</span><b>{boss.join_cost}{boss.players ? ` · up to ${boss.players}` : ""}</b></div>{/if}
           </div>
         {/if}
@@ -155,7 +156,14 @@
   .meta { margin: 10px 0 14px; display: grid; gap: 5px; font-size: 11px; }
   .meta div { display: grid; grid-template-columns: 40px 1fr; gap: 8px; }
   .meta span { color: var(--ink-3); font-weight: 700; } .meta b { font-weight: 650; color: var(--ink-2); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .meta em { font-style: normal; color: var(--gold-ink); font-weight: 750; cursor: help; }
+  .meta .hrow { grid-template-columns: 40px minmax(0, 1fr) auto; }
+  .more { position: relative; font-size: 10.5px; font-weight: 800; color: var(--gold-ink); white-space: nowrap; cursor: help; }
+  :global(:root[data-style$="dark"]) .more { color: var(--gold-2); }
+  .more .pop { position: absolute; right: 0; bottom: 20px; width: 210px; padding: 9px 11px; border-radius: 12px; z-index: 5; text-align: left; font-size: 11px; font-weight: 650; line-height: 1.45;
+    color: var(--ink); background: var(--overlay); box-shadow: 0 12px 30px #0005, 0 0 0 1px color-mix(in srgb, var(--gold) 50%, var(--edge)); opacity: 0; transform: translateY(4px); pointer-events: none; transition: opacity .15s, transform .15s; }
+  .more .pop b { display: block; font-size: 9.5px; font-weight: 850; letter-spacing: .14em; text-transform: uppercase; color: var(--gold-ink); margin-bottom: 3px; }
+  .more .pop i { display: block; font-style: normal; }
+  .more:hover .pop, .more:focus .pop { opacity: 1; transform: none; }
   /* how to unlock: a "?" on the raid art, the condition on hover */
   .unl { position: absolute; right: 10px; top: 10px; z-index: 3; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; cursor: help;
     font-weight: 900; font-size: 13px; color: #fff; background: radial-gradient(circle at 35% 30%, #2a3a5c, #0d1628); box-shadow: 0 0 0 1.5px var(--gold-2), 0 2px 6px #0006; }

@@ -125,7 +125,8 @@ def _enemies(t: str) -> list[dict]:
             "name": clean(_field(chunk, "name")),
             "level": integer(_field(chunk, "lvl")),
             "element": element(_field(chunk, "element")),
-            "hp": integer((_field(chunk, "hp") or "").replace(",", "")),
+            # "1,013,000,000 (100%)": the first number is the HP
+            "hp": integer((re.search(r"[\d,]{4,}", _field(chunk, "hp") or "") or re.search("", "")).group(0).replace(",", "") or None),
             "charge": integer(_field(chunk, "ct")),
             "specials": clean(_field(chunk, "ca_desc")),
             "notes": clean(_field(chunk, "notes")),

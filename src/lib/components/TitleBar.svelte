@@ -132,7 +132,8 @@
   .bar { position: absolute; left: 0; right: 0; top: 0; height: 52px; display: flex; align-items: center; padding-left: 14px; z-index: 20; }
   .home { display: flex; align-items: center; gap: 9px; font-weight: 850; letter-spacing: .26em; font-size: 12.5px; }
   .home img { width: 28px; height: 28px; border-radius: 50%; border: 2px solid #fff; }
-  .nav { position: absolute; left: 50%; transform: translateX(-50%); display: flex; padding: 3px; border-radius: 999px; background: var(--card-2); border: 1px solid var(--edge-2); }
+  .nav { position: absolute; left: 50%; transform: translateX(-50%); display: flex; padding: 3px; border-radius: 999px; background: var(--card); border: 1px solid var(--edge-2);
+    box-shadow: inset 0 1px 0 var(--hi), 0 4px 14px var(--shadow); }
   .nav button { position: relative; z-index: 1; width: 96px; padding: 7px 0; border-radius: 999px; font-weight: 700; color: var(--ink-2); transition: color .3s; }
   .nav button.on { color: var(--btn-ink); text-shadow: 0 1px 0 #1f62ad; }
   .pill { position: absolute; top: 3px; left: 3px; width: 96px; height: calc(100% - 6px); border-radius: 999px; background: var(--btn); box-shadow: inset 0 1px 0 #ffffff8c, 0 0 0 1px var(--btn-edge); transition: transform .5s var(--ease); }
@@ -142,8 +143,8 @@
   .ib:hover, .ib.active { background: var(--card-2); color: var(--ink); }
   .dot { position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: #e5484d; box-shadow: 0 0 0 2px var(--overlay); }
   .search { height: 32px; display: flex; align-items: center; gap: 7px; padding: 0 8px 0 12px; margin-right: 4px; border-radius: 999px; font-size: 14px; color: var(--ink-2);
-    background: var(--card-2); border: 1px solid var(--edge-2); transition: background .2s; }
-  .search:hover { background: var(--card); color: var(--ink); }
+    background: var(--card); border: 1px solid var(--edge-2); box-shadow: inset 0 1px 0 var(--hi); transition: border-color .2s; }
+  .search:hover { border-color: var(--gold); color: var(--ink); }
   .search span { font-size: 12px; font-weight: 650; }
   .search kbd { font: inherit; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 6px; background: var(--card-2); color: var(--ink-3); }
   .wc { display: flex; height: 100%; margin-left: 6px; }
