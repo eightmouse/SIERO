@@ -5,6 +5,7 @@
   import { portrait, blade } from "../../lib/fit";
   import { ui } from "../../lib/state.svelte";
   import { NEEDS, SLIP, WHY, ALT_ART, PARTY, weaponArt, summonArt } from "../../lib/sample";
+  import type { ProvenSlot } from "../../lib/api";
 
   const active = $derived(ui.screen === "team" && ui.teamTab === 2);
 
@@ -20,21 +21,18 @@
   });
   /** The character whose details are showing (stays put when a non-character line is hovered). */
   let person = $state("zeta");
-  const why = $derived(WHY[ui.whyLine]);
-  const detail = $derived(WHY[person]);
 
   let root: HTMLDivElement;
   const pieces: Record<string, HTMLElement> = {};
   const lines: Record<string, HTMLElement> = {};
   let thread = $state("");
 
-  const target = $derived(SLIP.find((l) => l.id === ui.whyLine)?.target);
 
   function pick(id: string) {
     ui.whyLine = id;
-    if (WHY[id]) person = id;
+    if (W[id]) person = id;
   }
-  $effect(() => { if (WHY[ui.whyLine]) person = ui.whyLine; });
+  $effect(() => { if (W[ui.whyLine]) person = ui.whyLine; });
 
   // Draw the thread from the slip line to its piece. It follows them every frame for a
   // moment after a change, so it keeps up while the pieces and the tab are still moving.
@@ -58,54 +56,62 @@
 
   const member = (key: string) => PARTY.find((m) => m.line === key)!;
   /** The slip's value for a piece: what it earned its spot with. */
-  const gist = (key: string) => SLIP.find((l) => l.target === key && !l.na)?.v ?? "";
+  const gist = (key: string) => S.find((l) => l.target === key && !l.na)?.v ?? "";
   /** Share of the team's damage an alternative keeps, from its change ("−9%" keeps 91%). */
   const keeps = (delta: string) => Math.max(0, 100 - (parseFloat(delta.replace("−", "")) || 0));
-  // a real team gets its own reasoning; the sample keeps the slip layout
+  // The design is fed by the picked raid's real team when there is one, else the sample.
   const real = $derived(team());
-  // kit lines without leftover wiki markup
   const clean = (l: string[] | undefined) => (l ?? []).filter((x) => !/[{}|]/.test(x));
+  const sidOf = (x: ProvenSlot) => (x.how === "Open" ? "" : x.id);
+  const nmOf = (x: ProvenSlot) => (x.how === "Open" ? x.wiki : x.name);
+  const NEED: Record<string, string> = { cleanse: "Cleanse", veil: "Veil", debuff_res: "Debuff resistance", dispel_guard: "Dispel protection", dispel: "Dispel",
+    heal: "Healing", regen: "Regen", shield: "Shield", damage_cut: "DMG cut", dodge: "Dodge", cover: "Cover", def_buff: "DEF up", delay: "Delay",
+    def_down: "DEF down", atk_down: "ATK down", multiattack_down: "DA/TA down", debuff_res_down: "Debuff res. down", supplemental: "Supplemental",
+    charge_bar: "Charge bar", charge_gain: "Charge gain", echo_buff: "Echo", cap_buff: "DMG cap up", ca_buff: "C.A. up", multiattack_buff: "DA/TA up" };
+  const needName = (a: string) => NEED[a.split("/")[0]] ?? a.split("/")[0].replace(/_/g, " ");
+  const KEYS = $derived(real ? ["mc", ...real.slots.slice(0, 3).map((_, i) => `c${i}`)] : ["mc", "zeta", "shiva", "michael"]);
+  const S = $derived(real ? [
+    { id: "mc", k: `CLASS ${real.class}`, v: real.mc_skills[0] ?? "", target: "mc" },
+    ...real.slots.map((x, i) => ({ id: i < 3 ? `c${i}` : `s${i}`, k: nmOf(x).toUpperCase(), v: ((real.roles[sidOf(x)] ?? [""])[0] || "pick") + (i >= 3 ? " · back" : ""), target: i < 3 ? `c${i}` : "", na: x.how === "Open" })),
+    { id: "grid", k: `GRID ${nmOf(real.weapons[0])}`, v: real.grid_stats.find((g) => g[1] === "Ω ATK" && g[2] !== "+0%")?.slice(1, 3).join(" ") ?? real.grid_stats[0]?.slice(1, 3).join(" ") ?? "", target: "grid" },
+    { id: "sum", k: `SUMMON ${nmOf(real.summons[0])}`, v: "main", target: "sum" },
+    ...real.missing.map((m, i) => ({ id: `miss${i}`, k: `NEED ${needName(m)}`, v: "not covered", target: "", na: true })),
+  ] : SLIP);
+  type WhyT = { why: string; name: string; brings: [string, string][]; alts: [string, string][]; classes?: boolean };
+  const W: Record<string, WhyT> = $derived(real ? Object.fromEntries([
+    ["mc", { why: `${real.class}${real.mc_skills.length ? ", with " + real.mc_skills.join(", ") : ""}.`, name: real.class, brings: real.mc_skills.slice(0, 3).map((k) => ["Skill", k] as [string, string]), alts: [] }],
+    ...real.slots.slice(0, 3).map((x, i) => {
+      const id = sidOf(x), job = (real.roles[id] ?? [""])[0];
+      return [`c${i}`, {
+        why: x.how === "Swapped" ? `In for ${x.wiki}: ${x.why}.` : x.how === "Kept" ? `${x.name}: the planned pick, and you own them.` : `Nothing you own fits this slot.`,
+        name: nmOf(x), brings: clean(real.kit[id]).slice(0, 3).map((k) => [job.replace(" DPS", "").replace("Normal attack", "N.A").replace("Charge attack", "C.A") || "Kit", k] as [string, string]),
+        alts: (real.slot_options[i] ?? []).map((o) => [o.id, o.why] as [string, string]),
+      }];
+    }),
+    ["grid", { why: `The grid around ${nmOf(real.weapons[0])}.`, name: "the grid", brings: real.grid_stats.slice(0, 3).map((g) => [g[2], g[1]] as [string, string]), alts: [] }],
+    ["sum", { why: `${nmOf(real.summons[0])} as the main summon.`, name: "the summons", brings: [], alts: [] }],
+  ]) : WHY);
+  const N = $derived(real ? [...real.covered.map((a) => ({ t: needName(a), s: "covered", warn: false })), ...real.missing.map((a) => ({ t: needName(a), s: "not covered yet", warn: true }))] : NEEDS);
+  const mem = (key: string): { name: string; img: string; code: string } => {
+    if (!real) return member(key);
+    if (key === "mc") return { name: real.class, img: `class_${real.class.toLowerCase().replace(/ /g, "_")}.png`, code: "MC" };
+    const i = +key.slice(1), x = real.slots[i];
+    return { name: nmOf(x), img: sidOf(x) ? `npc_t_${sidOf(x)}.png` : "", code: `C${i + 1}` };
+  };
+  const altArt = (key: string) => (real ? { name: real.slot_options.flat().find((o) => o.id === key)?.name ?? key, img: `npc_t_${key}.png` } : ALT_ART[key]);
+  const raidName = $derived(real?.built_for ?? (real ? (real.title || real.class) : "Tiamat Omega"));
+  $effect(() => { if (real) { person = "c0"; ui.whyLine = "c0"; } });
+  const why = $derived(W[ui.whyLine]);
+  const detail = $derived(W[person] ?? Object.values(W)[0]);
+  const target = $derived(S.find((l) => l.id === ui.whyLine)?.target);
+
 </script>
 
 <div class="tabpane" class:on={ui.teamTab === 2} bind:this={root}>
-  {#if real}
-    <!-- a real team: who does what and why, what the raid needs, what changed -->
-    <div class="panel rr">
-      <div class="pnh"><b>Who does what</b><span>{real.class}{real.mc_skills.length ? " · " + real.mc_skills.join(", ") : ""}</span></div>
-      <div class="pnb rlist">
-        {#each real.slots as s, i}
-          {@const id = s.how === "Open" ? "" : s.id}
-          <div class="rm">
-            <span class="rp">{#if id}<img src={art(`npc_t_${id}.png`)} alt="" />{/if}</span>
-            <div>
-              <b>{s.how === "Open" ? s.wiki : s.name}</b><em>{(real.roles[id] ?? ["", false])[0] || "Pick"}{i >= 3 ? " · back row" : ""}</em>
-              {#if s.how === "Swapped"}<span class="rs">In for {s.wiki}: {s.why}.</span>{:else if s.how === "Open"}<span class="rs">Nothing you own fits this slot.</span>{/if}
-              {#if clean(real.kit[id]).length}<span class="rk">{clean(real.kit[id]).join(" · ")}</span>{/if}
-            </div>
-          </div>
-        {/each}
-      </div>
-    </div>
-    <div class="panel rq">
-      <div class="pnh"><b>What this raid needs</b><span>{real.covered.length}/{real.covered.length + real.missing.length}</span></div>
-      <div class="pnb">
-        {#if real.covered.length + real.missing.length === 0}<p class="rnone">Nothing special: damage decides this one.</p>{/if}
-        <div class="rneeds">{#each real.covered as a}<span class="ok">✓ {a.split("/")[0].replace(/_/g, " ")}</span>{/each}{#each real.missing as a}<span class="no">✕ {a.split("/")[0].replace(/_/g, " ")}</span>{/each}</div>
-      </div>
-    </div>
-    <div class="panel rc">
-      <div class="pnh"><b>Grid and summons</b><span>what changed</span></div>
-      <div class="pnb rlist">
-        {#each [...real.weapons, ...real.summons].filter((x) => x.how !== "Kept") as c}
-          <p class="rchg">{#if c.how === "Swapped"}<b>{c.name}</b> in for {c.wiki}<span>{c.why}</span>{:else if c.how === "Open"}<b>{c.wiki}</b><span>nothing owned fits</span>{/if}</p>
-        {:else}<p class="rnone">Every weapon and summon as planned.</p>{/each}
-      </div>
-    </div>
-  {:else}
   <div class="slip" class:thump={stamp === "down"}>
-    <h3>TEAM APPRAISAL</h3><div class="s2">by Siero · No. 0147 · Tiamat Omega</div>
+    <h3>TEAM APPRAISAL</h3><div class="s2">by Siero · No. 0147 · {raidName}</div>
     <div class="hr"></div>
-    {#each SLIP as l}
+    {#each S as l}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="ln" class:on={ui.whyLine === l.id} class:na={l.na} bind:this={lines[l.id]} onmouseenter={() => pick(l.id)}>
         <span class="k">{l.k}</span><span class="d"></span><span class="v">{l.v}</span>
@@ -115,34 +121,35 @@
       {/if}
     {/each}
     <div class="hr"></div>
-    <div class="tot"><span>MVP CHANCE</span><span>high</span></div>
-    <div class="tot small"><span>vs. your last team</span><span>+18% damage</span></div>
+    {#if real}<div class="tot"><span>RAID NEEDS</span><span>{real.covered.length}/{real.covered.length + real.missing.length} covered</span></div>
+    <div class="tot small"><span>damage per turn (rough)</span><span>{real.damage ? (real.damage / 1e6).toFixed(1) + "M" : "–"}</span></div>{:else}<div class="tot"><span>MVP CHANCE</span><span>high</span></div>
+    <div class="tot small"><span>vs. your last team</span><span>+18% damage</span></div>{/if}
     <div class="stamp" class:hidden={stamp === "waiting"} class:down={stamp === "down"}><div><small>APPRAISED</small>FULL<br />AUTO<small>OK</small></div></div>
   </div>
 
-  <div class="panel rn"><div class="pnh"><b>What this raid needs</b><span>Tiamat Omega</span></div>
+  <div class="panel rn"><div class="pnh"><b>What this raid needs</b><span>{real ? "" : "Tiamat Omega"}</span></div>
     <div class="needs">
-      {#each NEEDS as n}<div class="nd" class:warn={n.warn}><i>{n.warn ? "!" : "✓"}</i><div><b>{n.t}</b><span>{n.s}</span></div></div>{/each}
+      {#each N as n}<div class="nd" class:warn={n.warn}><i>{n.warn ? "!" : "✓"}</i><div><b>{n.t}</b><span>{n.s}</span></div></div>{/each}
     </div>
   </div>
 
   <div class="panel rp"><div class="pnh"><b>The pieces</b><span>hover a line on the slip</span></div>
     <div class="pieces">
-      {#each ["mc", "zeta", "shiva", "michael"] as key}
-        {@const m = member(key)}
+      {#each KEYS as key}
+        {@const m = mem(key)}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="tl pc" class:lit={active && target === key} bind:this={pieces[key]} onclick={() => pick(key)} title="Why {m.name}?"><div class="fc"><div class="in">
-          <img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: 1.15, lift: .09 }} /><span>{m.name}<small class="gist">{gist(key)}</small></span>
+          {#if m.img}<img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: 1.15, lift: .09, key: m.img }} />{/if}<span>{m.name}<small class="gist">{gist(key)}</small></span>
           <em class="pcode">{m.code.replace(" · LEAD", "")}</em>
         </div></div>{#if m.code.includes("LEAD")}<i class="crown" title="Leads the team"></i>{/if}</div>
       {/each}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="tl pc wide wpn" class:lit={active && target === "grid"} bind:this={pieces.grid} onclick={() => pick("grid")} title="Why this grid?"><div class="fc"><div class="in">
-        <img class="wf" src={art(weaponArt("1040902700"))} alt="" use:blade={{ inset: 12 }} /><span>Grid<small class="gist">{gist("grid")}</small></span>
+        {#if real}<img class="wflat" src={art(`weapon_b_${sidOf(real.weapons[0])}.png`)} alt="" />{:else}<img class="wf" src={art(weaponArt("1040902700"))} alt="" use:blade={{ inset: 12 }} />{/if}<span>Grid<small class="gist">{gist("grid")}</small></span>
       </div></div></div>
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="tl pc wide" class:lit={active && target === "sum"} bind:this={pieces.sum} onclick={() => pick("sum")} title="Why these summons?"><div class="fc"><div class="in">
-        <img class="cov" src={art(summonArt("2040034000"))} alt="" /><span>Summons<small class="gist">{gist("sum")}</small></span>
+        <img class="cov" src={art(summonArt(real ? sidOf(real.summons[0]) : "2040034000"))} alt="" /><span>Summons<small class="gist">{gist("sum")}</small></span>
       </div></div></div>
     </div>
   </div>
@@ -153,7 +160,7 @@
     </div>
   </div>
 
-  <div class="panel ra"><div class="pnh"><b>{detail.classes ? "Other classes you could use" : `If you swap ${detail.name} out`}</b><span>damage change</span></div>
+  <div class="panel ra"><div class="pnh"><b>{detail.classes ? "Other classes you could use" : real ? `Others you could use for ${detail.name}` : `If you swap ${detail.name} out`}</b><span>{real ? "owned options" : "damage change"}</span></div>
     <div class="alts">
       {#each detail.alts as [key, delta] (person + key)}
         {#if detail.classes}
@@ -163,11 +170,11 @@
             <span class="cap"><b>{key}</b><span class="keep" title="Keeps {keeps(delta)}% of the damage"><i style:width="{keeps(delta)}%"></i></span><em>{delta}</em></span>
           </div></div></div>
         {:else}
-          {@const a = ALT_ART[key]}
+          {@const a = altArt(key)}
           <div class="tl at" class:no={delta === "no"}><div class="fc"><div class="in">
-            <img class="face" src={art(a.img)} alt="" use:portrait={{ zoom: 1.1, lift: .09 }} /><span class="sh"></span>
+            <img class="face" src={art(a.img)} alt="" use:portrait={{ zoom: 1.1, lift: .09, key: a.img }} /><span class="sh"></span>
             {#if delta === "no"}<span class="kind lock">🔒︎ Not owned</span>{/if}
-            <span class="cap"><b>{a.name}</b>{#if delta !== "no"}<span class="keep" title="Keeps {keeps(delta)}% of the damage"><i style:width="{keeps(delta)}%"></i></span>{/if}<em>{delta === "no" ? "NOT OWNED" : delta}</em></span>
+            <span class="cap" title={real ? delta : undefined}><b>{a.name}</b>{#if delta !== "no" && !real}<span class="keep" title="Keeps {keeps(delta)}% of the damage"><i style:width="{keeps(delta)}%"></i></span>{/if}{#if !real}<em>{delta === "no" ? "NOT OWNED" : delta}</em>{/if}</span>
           </div></div></div>
         {/if}
       {/each}
@@ -181,7 +188,6 @@
   </div>
 
   <svg class="thread"><path d={thread} /></svg>
-  {/if}
 </div>
 
 <style>
@@ -284,23 +290,5 @@
   .stack i::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 42%; pointer-events: none; background: #ffffff55; }
   .stack .a { background: var(--meter); } .stack .b { background: linear-gradient(90deg, #3fcf8e, var(--good)); } .stack .c { background: var(--ink-3); }
   .always { font-weight: 750; color: var(--good); white-space: nowrap; }
-  .rr { left: 40px; top: 0; width: 600px; bottom: 24px; display: flex; flex-direction: column; }
-  .rq { left: 656px; right: 40px; top: 0; height: 150px; }
-  .rc { left: 656px; right: 40px; top: 160px; bottom: 24px; display: flex; flex-direction: column; }
-  .rlist { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
-  .rm { display: flex; gap: 12px; align-items: flex-start; }
-  .rp { flex: none; width: 46px; height: 58px; border-radius: 8px; overflow: hidden; background: var(--tile); box-shadow: inset 0 0 0 1.5px var(--gold); }
-  .rp img { width: 100%; display: block; }
-  .rm b { font-size: 13px; font-weight: 850; } .rm em { margin-left: 8px; font-style: normal; font-size: 10px; font-weight: 800; color: var(--gold-ink); text-transform: uppercase; letter-spacing: .06em; }
-  .rs, .rk { display: block; font-size: 11px; font-weight: 600; color: var(--ink-2); line-height: 1.4; margin-top: 2px; }
-  .rk { color: var(--ink-3); }
-  .rneeds { display: flex; flex-wrap: wrap; gap: 5px; }
-  .rneeds span { font-size: 10.5px; font-weight: 750; padding: 2px 8px; border-radius: 999px; text-transform: capitalize; }
-  .rneeds .ok { color: #1f7a48; background: color-mix(in srgb, var(--good) 16%, transparent); }
-  .rneeds .no { color: #a8291c; background: #e2584a1f; }
-  .rchg { font-size: 11.5px; font-weight: 650; color: var(--ink-2); } .rchg b { color: var(--ink); }
-  .rchg span { display: block; font-size: 10.5px; color: var(--ink-3); }
-  .rnone { color: var(--ink-3); font-weight: 650; }
-  .rr .pnh span { max-width: 360px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .rr .pnh b { white-space: nowrap; }
+  .wflat { position: absolute; left: 50%; top: 44%; height: 80%; width: auto; max-width: 80%; object-fit: contain; transform: translate(-50%, -50%); }
 </style>

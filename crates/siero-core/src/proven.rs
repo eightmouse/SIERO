@@ -401,12 +401,13 @@ impl Knowledge {
 
     /// The next best owned weapons or summons for each slot, besides what the slot holds:
     /// pieces with copies to spare (not already used up elsewhere in the same list).
-    fn item_options(&self, wiki: &[String], chosen: &[Slot], owned: &HashMap<String, usize>, team_el: &str) -> Vec<Vec<Alt>> {
+    fn item_options(&self, wiki: &[String], chosen: &[Slot], owned: &HashMap<String, usize>, team_el: &str, main_types: &[String]) -> Vec<Vec<Alt>> {
         let mut used: HashMap<&str, usize> = HashMap::new();
         for s in chosen { if let Some(id) = s.id() { *used.entry(id).or_default() += 1; } }
-        wiki.iter().zip(chosen).map(|(w, s)| {
+        wiki.iter().zip(chosen).enumerate().map(|(i, (w, s))| {
+            let wieldable = |c: &str| i > 0 || main_types.is_empty() || self.items.get(c).map(|x| main_types.contains(&x.kind)).unwrap_or(false);
             let mut alts: Vec<(f64, Alt)> = owned.iter()
-                .filter(|(c, n)| Some(c.as_str()) != s.id() && **n > used.get(c.as_str()).cloned().unwrap_or(0) && self.fits(w, c, team_el))
+                .filter(|(c, n)| Some(c.as_str()) != s.id() && **n > used.get(c.as_str()).cloned().unwrap_or(0) && self.fits(w, c, team_el) && wieldable(c))
                 .map(|(c, _)| {
                     let (sc, why) = if c == w { (9.0, vec!["the wiki's own pick".to_string()]) } else { self.item_score(w, c, team_el) };
                     (sc, Alt { id: c.clone(), name: self.item_name(c), why: if why.is_empty() { "same element".into() } else { why.join("; ") } })
@@ -421,7 +422,9 @@ impl Knowledge {
 
     /// The wiki's weapons or summons, kept where owned (copies counted) and otherwise
     /// replaced by the best owned stand-in of the same element.
-    fn adapt_items(&self, wiki: &[String], owned: &HashMap<String, usize>, team_el: &str) -> Vec<Slot> {
+    /// `main_types`: the weapon types the MC's class can wield; a stand-in for the main
+    /// hand (slot 0) must be one of them (empty: no limit, e.g. summons).
+    fn adapt_items(&self, wiki: &[String], owned: &HashMap<String, usize>, team_el: &str, main_types: &[String]) -> Vec<Slot> {
         let mut left = owned.clone();
         let mut out: Vec<Option<Slot>> = vec![None; wiki.len()];
         for (i, id) in wiki.iter().enumerate() {
@@ -437,8 +440,9 @@ impl Knowledge {
             // A stand-in comes from the team's element. When the wiki runs an off-element
             // piece on purpose (a Water Yatima in a Fire team), another off-element piece
             // only qualifies from the same series.
+            let wieldable = |c: &str| i > 0 || main_types.is_empty() || self.items.get(c).map(|x| main_types.contains(&x.kind)).unwrap_or(false);
             let best = left.iter()
-                .filter(|(c, n)| **n > 0 && self.fits(id, c, team_el))
+                .filter(|(c, n)| **n > 0 && self.fits(id, c, team_el) && wieldable(c))
                 .map(|(c, _)| { let (sc, why) = self.item_score(id, c, team_el); (sc, c.clone(), why) })
                 .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then_with(|| b.1.cmp(&a.1)));
             out[i] = Some(match best {
@@ -567,14 +571,19 @@ fn teams_for(game: &Connection, know: &Knowledge, raid_id: &str, have: &Collecti
         missing.sort();
         let slots: Vec<Slot> = slots.into_iter().map(|s| s.unwrap()).collect();
         let wiki_weapons = ids(&weapons_json);
-        let weapons = know.adapt_items(&wiki_weapons, &have.weapons, &team_el);
-        let weapon_options = know.item_options(&wiki_weapons, &weapons, &have.weapons, &team_el);
+        // the main hand must be a weapon type the MC's class can wield
+        let main_types: Vec<String> = game
+            .query_row("SELECT weapons FROM classes WHERE lower(name) = lower(?1)", [class.trim()], |r| r.get::<_, String>(0))
+            .map(|w| w.split(',').map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty()).collect())
+            .unwrap_or_default();
+        let weapons = know.adapt_items(&wiki_weapons, &have.weapons, &team_el, &main_types);
+        let weapon_options = know.item_options(&wiki_weapons, &weapons, &have.weapons, &team_el, &main_types);
         let (weapons, weapon_options) = know.grid_order(weapons, weapon_options);
         // main summon and subs from the collection; the support is a friend's
         let mut own_summons: Vec<String> = one(&main_json).into_iter().collect();
         own_summons.extend(ids(&subs_json));
-        let mut summons = know.adapt_items(&own_summons, &owned_summons, &team_el);
-        let mut summon_options = know.item_options(&own_summons, &summons, &owned_summons, &team_el);
+        let mut summons = know.adapt_items(&own_summons, &owned_summons, &team_el, &[]);
+        let mut summon_options = know.item_options(&own_summons, &summons, &owned_summons, &team_el, &[]);
         if let Some(sup) = one(&support_json) {
             summons.insert(summons.len().min(1), Slot::Kept { id: sup.clone(), name: format!("{} (friend summon)", know.item_name(&sup)) });
             summon_options.insert(summon_options.len().min(1), vec![]); // a friend's: nothing to swap
