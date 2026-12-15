@@ -309,3 +309,63 @@ fn wiki_mc(classes: &[ClassDef], class: &str, skills: &[String]) -> Option<Membe
     Some(mc_member(c, &subs))
 }
 
+
+/// Damage per turn of adapted teams, by our formula, for breaking ties between teams
+/// that are equally good at working (covering the raid, staying close to a clear).
+pub struct DamageScorer<'a> {
+    game: &'a Connection,
+    raid: String,
+    foe: Option<Element>,
+    classes: Vec<ClassDef>,
+    cache: HashMap<Element, (Vec<GridWeapon>, Vec<Member>)>,
+}
+
+impl<'a> DamageScorer<'a> {
+    pub fn new(game: &'a Connection, raid_id: &str) -> Result<Self> {
+        let foe = game
+            .query_row("SELECT element FROM raids WHERE id = ?1", [raid_id], |r| r.get::<_, Option<String>>(0))?
+            .and_then(|e| element_of(&e));
+        Ok(Self { game, raid: raid_id.to_string(), foe, classes: load_classes(game)?, cache: HashMap::new() })
+    }
+
+    /// Fills `damage` on each team, then orders by how well it works, with damage
+    /// deciding between teams within a small margin of each other.
+    pub fn rank(&mut self, teams: &mut [crate::proven::ProvenTeam]) -> Result<()> {
+        for t in teams.iter_mut() {
+            t.damage = self.per_turn(t)?;
+        }
+        let best = teams.iter().filter_map(|t| t.damage).fold(0.0, f64::max).max(1.0);
+        // damage moves a team by at most a quarter point of the works score
+        teams.sort_by(|a, b| {
+            let k = |t: &crate::proven::ProvenTeam| t.score + 0.25 * t.damage.unwrap_or(0.0) / best;
+            k(b).partial_cmp(&k(a)).unwrap()
+        });
+        Ok(())
+    }
+
+    fn per_turn(&mut self, t: &crate::proven::ProvenTeam) -> Result<Option<f64>> {
+        let chars: Vec<&str> = t.slots.iter().filter_map(|s| s.id()).collect();
+        let Some(el) = chars.iter().find_map(|id| {
+            self.game.query_row("SELECT element FROM characters WHERE id = ?1", [id], |r| r.get::<_, String>(0)).ok().and_then(|e| element_of(&e))
+        }) else { return Ok(None) };
+        if !self.cache.contains_key(&el) {
+            self.cache.insert(el, (load_weapons_for(self.game, el, false)?, load_members(self.game, el)?));
+        }
+        let (weapons, members) = &self.cache[&el];
+        let grid: Vec<&GridWeapon> = t.weapons.iter().filter_map(|s| s.id()).filter_map(|id| weapons.iter().find(|w| w.id == id)).collect();
+        let mc = wiki_mc(&self.classes, &t.class, &t.mc_skills).unwrap_or_else(mc);
+        let mut party: Vec<&Member> = vec![&mc];
+        // the first four (front line) fight; a character with modes counts as its first mode
+        for id in chars.iter().take(3) {
+            if let Some(m) = members.iter().find(|m| m.id == *id) { party.push(m); }
+        }
+        let mut auras = Vec::new();
+        // main and support summon auras (the first two summon slots)
+        for s in t.summons.iter().take(2) {
+            if let Some(id) = s.id() { auras.extend(summon_auras(self.game, id, "main")?); }
+        }
+        let ctx = Context { element: el, foe: self.foe, base_atk: 9_000.0, summon_atk: 6_000.0, hp: 1.0, auras, main_types: vec![],
+            enemy_def: load_boss_def(self.game, &self.raid), survival_weight: 0.0, party_specialties: vec![], threats: load_threats(self.game, &self.raid) };
+        Ok(Some(team_score(&grid, &party, &ctx).0))
+    }
+}
