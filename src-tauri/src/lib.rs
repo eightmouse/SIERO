@@ -179,19 +179,17 @@ fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
 }
 
-/// Copies a data pack over the installed one when it is newer.
+/// Puts the bundled data pack in place, every start. The pack holds only game data
+/// (the player's own data is in a separate file), so the app always runs on the pack
+/// it was built with: no deciding by timestamps, no stale pack after a rebuild.
 fn install_pack_from(built: &Path, data_dir: &Path) -> std::io::Result<()> {
-    let installed = data_dir.join(siero_core::db::GAME_FILE);
-    let Ok(built_meta) = std::fs::metadata(built) else {
+    if !built.exists() {
         return Ok(());
-    };
-    let stale = match std::fs::metadata(&installed) {
-        Ok(m) => m.modified()? < built_meta.modified()?,
-        Err(_) => true,
-    };
-    if stale {
-        std::fs::create_dir_all(data_dir)?;
-        std::fs::copy(built, &installed)?;
+    }
+    std::fs::create_dir_all(data_dir)?;
+    // if the copy fails (another SIERO window holding the file), start on the installed one
+    if let Err(e) = std::fs::copy(built, data_dir.join(siero_core::db::GAME_FILE)) {
+        eprintln!("data pack not refreshed: {e}");
     }
     Ok(())
 }

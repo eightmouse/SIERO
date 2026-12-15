@@ -62,7 +62,7 @@
 
 <div class="tabpane" class:on={ui.teamTab === 0} class:left={ui.teamTab > 0} style:--elc="var(--{el})">
   {#if !real && !current.loading && current.raid && current.raid !== "tiamat-impossible"}
-    <p class="nosample"><b>No recorded clears for this raid yet.</b> Showing the sample team; building from damage maths comes next.</p>
+    <p class="nosample">{#if current.error}<b>Couldn't build this raid's team:</b> {current.error}. Showing the sample.{:else}<b>No recorded clears for this raid yet.</b> Showing the sample team; building from damage maths comes next.{/if}</p>
   {/if}
   <div class="verdict"><h2 class="ptitle">{headline.title}</h2><p>{headline.text}<button onclick={() => (ui.teamTab = real ? 3 : 2)}>{real ? "See what changed" : "Read the reasoning"}</button></p></div>
   <div class="acts">

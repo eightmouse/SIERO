@@ -62,7 +62,7 @@
     <div class="empty"><p>Reading the wiki's teams…</p></div>
   {:else if !team}
     <div class="empty panel">
-      <b>No recorded teams for {boss?.name ?? "this raid"} yet</b>
+      <b>{current.error ? "Couldn't build this raid's team" : `No recorded teams for ${boss?.name ?? "this raid"} yet`}</b>{#if current.error}<p class="err">{current.error}</p>{/if}
       <p>Proven teams start from clears the wiki has on record. This raid has none, so SIERO falls back to building from damage maths.</p>
     </div>
   {:else}

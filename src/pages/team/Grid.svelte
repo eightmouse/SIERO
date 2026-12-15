@@ -32,7 +32,7 @@
 
 <div class="tabpane" class:on={ui.teamTab === 1} class:left={ui.teamTab > 1}>
   {#if !real && !current.loading && current.raid && current.raid !== "tiamat-impossible"}
-    <p class="nosample"><b>No recorded clears for this raid yet.</b> Showing the sample team; building from damage maths comes next.</p>
+    <p class="nosample">{#if current.error}<b>Couldn't build this raid's team:</b> {current.error}. Showing the sample.{:else}<b>No recorded clears for this raid yet.</b> Showing the sample team; building from damage maths comes next.{/if}</p>
   {/if}
   <div class="panel gp" class:extra={ADDITIONAL} class:wide={grid.length > 9}>
     <div class="pnh"><b>Weapon grid</b><span>{real ? "from a recorded clear" : "Omega · katana"}</span></div>

@@ -152,7 +152,7 @@ let previewProven: Promise<Record<string, ProvenTeam[]>> | null = null;
 
 /** The raid's wiki teams adapted to the collection (the sample one for now), best first. */
 export async function provenTeams(raid: string): Promise<ProvenTeam[]> {
-  if (inApp) return invoke<ProvenTeam[]>("proven_teams", { raid }).catch(() => []);
+  if (inApp) return invoke<ProvenTeam[]>("proven_teams", { raid }); // errors reach the screen
   previewProven ??= fetch("/design/proven.json").then((r) => r.json()).catch(() => ({}));
   return (await previewProven)[raid] ?? [];
 }

@@ -7,9 +7,7 @@
   import Reasoning from "./team/Reasoning.svelte";
   import Proven from "./team/Proven.svelte";
   import { raidById, raidThumb } from "../lib/raids.svelte";
-  import { followRaid, team } from "../lib/current.svelte";
-
-  followRaid();
+  import { team } from "../lib/current.svelte";
 
   const TABS = ["Party", "Grid & summons", "Reasoning", "Proven teams"];
   // The sample team is built for Tiamat Omega whichever raid is picked, until the builder lands.

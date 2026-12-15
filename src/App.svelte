@@ -10,6 +10,10 @@
   import Collection from "./pages/Collection.svelte";
   import { ui, tintWindow } from "./lib/state.svelte";
   import { loadCatalog } from "./lib/profile.svelte";
+  import { followRaid } from "./lib/current.svelte";
+
+  // the picked raid's teams load as soon as a raid is picked, for every screen
+  followRaid();
   import { getStatus, getMaterial, type Status } from "./lib/api";
 
   let status = $state<Status | null>(null);

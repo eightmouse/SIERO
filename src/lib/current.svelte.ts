@@ -14,7 +14,9 @@ export const current = $state<{
   overrides: Record<string, Alt>;
   /** the raid's needs rechecked after character swaps (null: not rechecked) */
   needs: [string[], string[]] | null;
-}>({ raid: "", teams: [], pick: 0, loading: false, overrides: {}, needs: null });
+  /** why the teams couldn't be built, shown instead of quietly falling back */
+  error: string;
+}>({ raid: "", teams: [], pick: 0, loading: false, overrides: {}, needs: null, error: "" });
 
 /** Loads the picked raid's teams when the raid changes. */
 export function followRaid() {
@@ -23,10 +25,16 @@ export function followRaid() {
     if (raid === current.raid) return;
     current.raid = raid;
     current.loading = true;
+    current.error = "";
     provenTeams(raid).then((t) => {
       if (ui.pick !== raid) return;
       current.teams = t;
       choose(0);
+      current.loading = false;
+    }).catch((e) => {
+      if (ui.pick !== raid) return;
+      current.teams = [];
+      current.error = String(e);
       current.loading = false;
     });
   });
