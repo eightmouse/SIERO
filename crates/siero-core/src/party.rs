@@ -164,6 +164,14 @@ pub fn with_modes(members: Vec<Member>) -> Vec<Member> {
     out
 }
 
+/// The status a buff is, for stacking: "High Chaser: Bonus DMG" and "Bonus DMG" are the
+/// same status; levels and use counts don't make a different one.
+fn status_key(name: &str) -> String {
+    let n = name.rsplit_once(": ").map_or(name, |(_, s)| s).to_lowercase();
+    let n = n.trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ');
+    n.replace(" (1 time)", "").trim().to_string()
+}
+
 /// Charge attacks come round roughly every few turns on auto.
 const OUGI_EVERY: f64 = 3.5;
 
@@ -254,11 +262,14 @@ pub fn evaluate_party(members: &[&Member], grid: &Breakdown, enemy_def: f64) -> 
     let n = members.len();
     let (tempo, ext) = tempos(members);
     // Debuffs on the boss: DEF Down caps at -50% in total.
-    let mut def_down = 0.0f64;
+    // DEF-lowering debuffs: the same status only once (its strongest), different ones add up to the cap
+    let mut def_downs: HashMap<String, f64> = HashMap::new();
     for (c, m) in members.iter().enumerate() {
         for e in &m.effects {
             if e.target == "foe" && (e.stat == "def_down" || e.stat == "def_down_stack") {
-                def_down += e.value.unwrap_or(10.0) * uptime_with(e, &tempo[c], 0.0);
+                let v = e.value.unwrap_or(10.0) * uptime_with(e, &tempo[c], 0.0);
+                let best = def_downs.entry(status_key(&e.name)).or_insert(0.0);
+                *best = best.max(v);
             }
             if e.group == "survival" || matches!(e.stat.as_str(), "veil" | "debuff_res_up" | "dispel_cancel") {
                 let v = uptime_with(e, &tempo[c], ext[c]) * if e.target == "team" { 2.0 } else { 1.0 };
@@ -271,7 +282,7 @@ pub fn evaluate_party(members: &[&Member], grid: &Breakdown, enemy_def: f64) -> 
         }
         b.unmodelled += m.unmodelled;
     }
-    b.def_down = def_down.min(50.0);
+    b.def_down = def_downs.values().sum::<f64>().min(50.0);
     let def = enemy_def * (1.0 - b.def_down / 100.0) * (1.0 - grid.def_ignore / 100.0);
 
     let mut per_member = vec![0.0; n];
@@ -281,13 +292,26 @@ pub fn evaluate_party(members: &[&Member], grid: &Breakdown, enemy_def: f64) -> 
         // amplify (% on top of capped damage), flat supplemental per hit, C.A. damage %,
         // charge gain % (more charge attacks), and double strike (share of turns attacking twice)
         let (mut amplify, mut supplemental, mut ougi_up, mut charge, mut double_strike) = (0.0, 0.0, 0.0, 0.0, 0.0f64);
+        // Buff stacking, as in the game: the same status never stacks with itself (only its
+        // strongest copy counts), and all normal ATK Up buffs share one slot. Different
+        // statuses still add up.
+        let mut best: HashMap<(String, String), (f64, &CharEffect)> = HashMap::new();
         for (c, caster) in members.iter().enumerate() {
             for e in &caster.effects {
                 if !reaches(e, i, c) {
                     continue;
                 }
                 let up = uptime_with(e, &tempo[c], ext[i]);
-                let v = e.value.unwrap_or(0.0) * up;
+                let v = if e.stat == "crit_up" { e.rate.unwrap_or(50.0) / 100.0 * e.value.unwrap_or(20.0) * up }
+                    else if matches!(e.stat.as_str(), "guaranteed_ta" | "double_strike") { up }
+                    else { e.value.unwrap_or(0.0) * up };
+                let slot = if e.stat == "atk_up" && e.group == "normal" { "normal atk".to_string() } else { status_key(&e.name) };
+                let k = (format!("{}|{}", e.stat, e.group), slot);
+                if best.get(&k).map_or(true, |(bv, _)| v > *bv) { best.insert(k, (v, e)); }
+            }
+        }
+        for (v, e) in best.into_values() {
+                let up = v;
                 match (e.stat.as_str(), e.group.as_str()) {
                     ("atk_up", "normal") => normal += v,
                     ("atk_up", "assassin") => assassin += v,
@@ -297,7 +321,7 @@ pub fn evaluate_party(members: &[&Member], grid: &Breakdown, enemy_def: f64) -> 
                     ("guaranteed_ta", _) => guaranteed_ta = guaranteed_ta.max(up),
                     ("echo", _) => echo += v,
                     ("damage_cap_up", _) => cap += v,
-                    ("crit_up", _) => crit += e.rate.unwrap_or(50.0) / 100.0 * e.value.unwrap_or(20.0) * up,
+                    ("crit_up", _) => crit += v,
                     ("damage_amplify", _) => amplify += v,
                     ("supplemental", _) => supplemental += v,
                     ("ougi_damage_up", _) => ougi_up += v,
@@ -305,7 +329,6 @@ pub fn evaluate_party(members: &[&Member], grid: &Breakdown, enemy_def: f64) -> 
                     ("double_strike", _) => double_strike = double_strike.max(up),
                     _ => {}
                 }
-            }
         }
         if i == 0 {
             b.team_atk_normal = normal;
@@ -513,11 +536,31 @@ mod tests {
     fn def_down_helps_and_caps_at_fifty() {
         let mc = member("mc", vec![]);
         let d1 = member("d1", vec![eff("def_down", "other", 40.0, 9.0, 1.0, "foe")]);
-        let d2 = member("d2", vec![eff("def_down", "other", 40.0, 9.0, 1.0, "foe")]);
+        // a different DEF-lowering status stacks with the first, up to the 50% cap...
+        let mut other = eff("def_down", "other", 40.0, 9.0, 1.0, "foe");
+        other.name = "Fire DEF Lowered".into();
+        let d2 = member("d2", vec![other]);
         let plain = evaluate_party(&[&mc], &grid(), 10.0).per_turn;
         let both = evaluate_party(&[&mc, &d1, &d2], &grid(), 10.0);
         assert_eq!(both.def_down, 50.0);
         assert!(evaluate_party(&[&mc, &d1], &grid(), 10.0).per_turn > plain);
+        // ...but the same status twice counts once
+        let d3 = member("d3", vec![eff("def_down", "other", 40.0, 9.0, 1.0, "foe")]);
+        assert_eq!(evaluate_party(&[&mc, &d1, &d3], &grid(), 10.0).def_down, 40.0);
+    }
+
+    #[test]
+    fn same_buff_from_two_casters_does_not_stack() {
+        let mc = member("mc", vec![]);
+        let a = member("a", vec![eff("da_up", "other", 20.0, 9.0, 1.0, "team")]);
+        let b = member("b", vec![eff("da_up", "other", 20.0, 9.0, 1.0, "team")]);
+        assert_eq!(evaluate_party(&[&mc, &a, &b], &grid(), 10.0).team_da, evaluate_party(&[&mc, &a], &grid(), 10.0).team_da);
+        // normal ATK Up shares one slot even under different names
+        let mut x = eff("atk_up", "normal", 25.0, 9.0, 1.0, "team");
+        x.name = "Rage".into();
+        let c = member("c", vec![eff("atk_up", "normal", 20.0, 9.0, 1.0, "team")]);
+        let d = member("d", vec![x]);
+        assert_eq!(evaluate_party(&[&mc, &c, &d], &grid(), 10.0).team_atk_normal, 25.0);
     }
 
     #[test]
