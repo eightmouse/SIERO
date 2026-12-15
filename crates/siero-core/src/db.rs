@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::error::{Error, Result};
 
 /// Version of `schema/game.sql`. Packs built for another version are refused.
-pub const GAME_SCHEMA_VERSION: u32 = 6;
+pub const GAME_SCHEMA_VERSION: u32 = 7;
 
 const GAME_SCHEMA: &str = include_str!("../schema/game.sql");
 

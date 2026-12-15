@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use rusqlite::Connection;
 use serde::Serialize;
 
-use crate::engine::{apply_wiki_keys, load_threats, load_weapons_for, summon_auras, Context, GridWeapon};
+use crate::engine::{apply_wiki_keys, load_boss_def, load_threats, load_weapons_for, summon_auras, Context, GridWeapon};
 use crate::team::{build_team, team_score};
 use crate::error::Result;
 use crate::model::Element;
@@ -44,6 +44,8 @@ pub struct TeamComparison {
     pub our_party_ids: Vec<String>,
     /// Where each team's score comes from (grid buckets, party buffs, damage shares).
     pub wiki_detail: Vec<String>,
+    /// Effects on the wiki team (weapons and characters) we can't read yet.
+    pub wiki_unread: u32,
     pub our_detail: Vec<String>,
     /// Character ids of their party.
     pub wiki_party_ids: Vec<String>,
@@ -190,7 +192,8 @@ pub fn compare_raid_some(game: &Connection, raid_id: &str, per_setup: usize) -> 
         // Full-auto setups need to survive; speed setups only care about damage.
         let survival_weight = if setup == "fa" { 0.35 } else { 0.0 };
         let threats = load_threats(game, raid_id);
-        let ctx = Context { element, foe, base_atk: 9_000.0, summon_atk: 6_000.0, hp: 1.0, auras, main_types: vec![], enemy_def: 10.0, survival_weight, party_specialties: vec![], threats };
+        let enemy_def = load_boss_def(game, raid_id);
+        let ctx = Context { element, foe, base_atk: 9_000.0, summon_atk: 6_000.0, hp: 1.0, auras, main_types: vec![], enemy_def, survival_weight, party_specialties: vec![], threats };
 
         // Their team, scored our way: their MC is their class with the sub-skills they list.
         let wiki_mc = wiki_mc(&classes, &class, &skills).unwrap_or_else(mc);
@@ -262,6 +265,7 @@ pub fn compare_raid_some(game: &Connection, raid_id: &str, per_setup: usize) -> 
                 if k.is_empty() { w.name.clone() } else { format!("{} [{}]", w.name, k.join(", ")) }
             }).collect(),
             wiki_mc: wiki_mc.name.clone(),
+            wiki_unread: wiki_grid_refs.iter().map(|w| w.unread_skills).sum::<u32>() + wiki_party.iter().map(|m| m.unmodelled).sum::<u32>(),
             wiki_detail: explain(&wiki_grid_refs, &wiki_party, &ctx),
             our_detail: explain(&our_grid, &our_party, &ctx),
             wiki_party_ids: wiki_party.iter().skip(1).map(|m| m.id.clone()).collect(),

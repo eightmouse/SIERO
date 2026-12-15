@@ -22,7 +22,7 @@ from . import character_effects, class_effects, content, effects, raid_threats, 
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "crates" / "siero-core" / "schema" / "game.sql"
-SCHEMA_VERSION = 6  # keep in step with GAME_SCHEMA_VERSION in db.rs
+SCHEMA_VERSION = 7  # keep in step with GAME_SCHEMA_VERSION in db.rs
 OUT_DIR = ROOT / "pipeline" / "out"
 CACHE_DIR = ROOT / "pipeline" / ".cache"
 

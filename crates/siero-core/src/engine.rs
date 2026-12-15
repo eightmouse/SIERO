@@ -155,6 +155,12 @@ impl Default for Threats {
     }
 }
 
+/// The main boss's DEF from its wiki page (10, the common base, when not stated).
+pub fn load_boss_def(game: &rusqlite::Connection, raid_id: &str) -> f64 {
+    game.query_row("SELECT boss_def FROM raid_info WHERE raid_id = ?1", [raid_id], |r| r.get::<_, Option<f64>>(0))
+        .ok().flatten().filter(|d| *d > 0.0).unwrap_or(10.0)
+}
+
 /// The threat profile the pipeline read from a raid's boss pages.
 pub fn load_threats(game: &rusqlite::Connection, raid_id: &str) -> Threats {
     game.query_row("SELECT debuff, dispel, burst FROM raid_threats WHERE raid_id = ?1", [raid_id], |r| {

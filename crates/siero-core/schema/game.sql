@@ -136,7 +136,8 @@ CREATE TABLE IF NOT EXISTS raid_info (
     unlock       TEXT,
     players      INTEGER,
     blue_pct     TEXT,      -- contribution share for the blue chest, e.g. "18.5%"
-    blue_honors  INTEGER    -- honors that share works out to
+    blue_honors  INTEGER,   -- honors that share works out to
+    boss_def     INTEGER    -- the main boss's DEF (10 is the common base)
 );
 
 -- Where each item comes from, as a short list of sources for tooltips.

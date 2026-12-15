@@ -128,6 +128,8 @@ def _enemies(t: str) -> list[dict]:
             # "1,013,000,000 (100%)": the first number is the HP
             "hp": integer((re.search(r"[\d,]{4,}", _field(chunk, "hp") or "") or re.search("", "")).group(0).replace(",", "") or None),
             "charge": integer(_field(chunk, "ct")),
+            # defence sits inside the BattleResist block: |def=42
+            "def": integer((re.search(r"\|\s*def\s*=\s*(\d+)", chunk) or re.search("()", "")).group(1) or None),
             "specials": clean(_field(chunk, "ca_desc")),
             "notes": clean(_field(chunk, "notes")),
             # raw text keeps the status templates, for the threat profile
@@ -227,8 +229,8 @@ def raids(db, wiki, raw_out: dict | None = None) -> int:
         if raw_out is not None:
             raw_out[rid] = [e["raw"] for e in enemies]
         info = raid_info(body)
-        db.execute("INSERT INTO raid_info VALUES (?,?,?,?,?,?,?)",
-                   (rid, info["host"], info["join"], info["unlock"], info["players"], info["blue_pct"], info["blue_honors"]))
+        db.execute("INSERT INTO raid_info VALUES (?,?,?,?,?,?,?,?)",
+                   (rid, info["host"], info["join"], info["unlock"], info["players"], info["blue_pct"], info["blue_honors"], boss.get("def")))
         for i, e in enumerate(enemies):
             db.execute("INSERT INTO raid_enemies VALUES (?,?,?,?,?,?,?,?,?)",
                        (rid, i, e["name"], e["level"], e["element"], e["hp"], e["charge"], e["specials"], e["notes"]))
