@@ -41,9 +41,14 @@
   let charLocked = $state(0); // party members settled (0..6)
   let score = $state(0); // whole-team check, 0..1
   let tick = $state(0); // drives the candidate flicker
+  let launching = $state(false); // the team is ready: play the exit before Team opens
+  /** Overall progress, filling as each piece settles (not all at once at the end). */
+  const progress = $derived(Math.min(1,
+    (stage >= 1 ? .1 : 0) + .3 * (wpnLocked / 10) + .15 * (sumLocked / SUMMONS.length) + .25 * (charLocked / 6) + .2 * score));
+  const SUM_ROLE = ["Main", "Support", "Sub", "Sub", "Sub", "Sub", "Extra", "Extra"];
 
   function reset() {
-    stage = 0; count = 0; wpnLocked = 0; sumLocked = 0; charLocked = 0; score = 0;
+    stage = 0; count = 0; wpnLocked = 0; sumLocked = 0; charLocked = 0; score = 0; launching = false;
   }
 
   /** Stand-in for the engine: same stages, made-up timings. */
@@ -60,7 +65,8 @@
     for (let i = 0; i < 6; i++) at(i === 0 ? 380 : 210, () => (charLocked = i + 1));
     at(220, next);
     at(1050, next);
-    at(800, () => { ui.freshBuild = true; ui.teamTab = 0; go("team"); });
+    at(450, () => (launching = true));
+    at(780, () => { ui.freshBuild = true; ui.teamTab = 0; go("team"); });
     return () => timers.forEach(clearTimeout);
   }
 
@@ -84,7 +90,7 @@
   const slot = (locked: number, i: number, stageIdx: number) => (i < locked ? "lock" : stage === stageIdx ? "seek" : "wait");
 </script>
 
-<section class="screen think" class:on={ui.screen === "think"}>
+<section class="screen think" class:on={ui.screen === "think"} class:launching>
   <div class="left">
     <div class="boss" class:still={stage >= STAGES.length}>
       {#if boss?.image}<img src={art(raidThumb(boss))} alt="" />{/if}
@@ -111,8 +117,11 @@
           {@const st = slot(charLocked, i, 3)}
           <div class="pc {st}" class:bench={m.sub}>
             <div class="fr">
-              {#if st === "lock"}<span class="un"><img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: .86 }} /></span>{:else if st === "seek"}<span class="un"><img class="ghost gface" src={art(pick(CHAR_POOL, i))} alt="" /></span>{/if}
+              {#if st === "lock"}<span class="un"><img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: .86 }} /></span>
+              {:else if st === "seek"}{@const g = pick(CHAR_POOL, i)}<span class="un"><img class="ghost face" src={art(g)} alt="" use:portrait={{ zoom: .86, key: g }} /></span>{/if}
             </div>
+            <em class="code">{m.code.replace(" · LEAD", "")}</em>
+            {#if st === "lock"}<i class="gem"></i>{/if}
             <span>{st === "lock" ? m.name : m.code.replace(" · LEAD", "")}</span>
           </div>
         {/each}
@@ -120,7 +129,7 @@
 
       <div class="label">Weapon grid</div>
       <div class="grid">
-        <div class="w main {slot(wpnLocked, 0, 1)}">
+        <div class="w main {slot(wpnLocked, 0, 1)}"><em class="mtag">MAIN</em>
           {#if wpnLocked > 0}<img class="bl" src={art(weaponArt(MAIN_ID))} alt="" use:blade={{ angle: 64, inset: 4 }} />{:else if stage === 1}<img class="ghost" src={art(weaponArt(pick(WPN_POOL, 0)))} alt="" />{/if}
         </div>
         <div class="nine">
@@ -137,23 +146,24 @@
       <div class="sums">
         {#each SUMMONS as s, i}
           {@const st = slot(sumLocked, i, 2)}
-          <div class="s {st}">
+          <div class="s {st}"><em class="role">{SUM_ROLE[i] ?? "Sub"}</em>
             {#if st === "lock"}<img src={art(summonArt(s.id))} alt="" />{:else if st === "seek"}<img class="ghost" src={art(summonArt(pick(SUM_POOL, i)))} alt="" />{/if}
           </div>
         {/each}
       </div>
 
-      <div class="check" class:on={stage >= 4}>
-        <span>Whole-team check</span>
-        <span class="gbar" style:--w="{score * 100}%"><i></i></span>
-        <b>{stage >= STAGES.length ? "Best you can make" : stage === 4 ? "Testing swaps…" : "Waiting"}</b>
+      <div class="check on">
+        <span>Progress</span>
+        <span class="gbar" style:--w="{progress * 100}%"><i></i></span>
+        <b>{stage >= STAGES.length ? "Best you can make" : STAGES[stage]?.t.split(" ")[0] + "…"}</b>
       </div>
     </div>
   </div>
 </section>
 
 <style>
-  .think { display: grid; grid-template-columns: 360px 1fr; gap: 36px; padding: 66px 56px 44px; align-items: center; }
+  /* centred on the space under the title bar (52px): equal room above and below */
+  .think { display: grid; grid-template-columns: 360px 1fr; gap: 36px; padding: 76px 56px 24px; align-items: center; }
 
   /* left: the fight and the stages */
   .left { display: flex; flex-direction: column; min-height: 0; align-self: stretch; justify-content: center; }
@@ -177,7 +187,7 @@
   /* right: the team filling in */
   .loadout { position: relative; display: flex; flex-direction: column; }
   .body { padding: 2px 22px 18px; }
-  .label { text-align: center; font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); margin: 10px 0 7px; }
+  .label { text-align: center; font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); margin: 8px 0 6px; }
   .lock { animation: settle .45s var(--ease); }
   @keyframes settle { 0% { transform: scale(1.08); filter: brightness(1.5); } 100% { transform: none; filter: none; } }
   .ghost { opacity: .35; filter: grayscale(.6); }
@@ -186,8 +196,8 @@
   .party { display: flex; align-items: flex-end; justify-content: center; gap: 12px; }
   .pc { width: 94px; text-align: center; }
   .pc.bench { width: 78px; }
-  .fr { position: relative; height: 124px; overflow: hidden; transform: skewX(-8deg); border-radius: 6px; background: var(--tile); border: 1.5px solid var(--edge); }
-  .pc.bench .fr { height: 104px; }
+  .fr { position: relative; height: 106px; overflow: hidden; transform: skewX(-8deg); border-radius: 6px; background: var(--tile); border: 1.5px solid var(--edge); }
+  .pc.bench .fr { height: 90px; }
   .pc.lock .fr { border-color: var(--gold); box-shadow: inset 0 0 0 1px #fff8, 0 6px 14px var(--shadow); }
   .un { position: absolute; inset: 0 -12px; transform: skewX(8deg); }
   .face { position: absolute; max-width: none; }
@@ -202,17 +212,32 @@
   .w img.ghost { position: absolute; inset: 10%; width: 80%; height: 80%; object-fit: contain; }
   .w img.bl { position: absolute; left: 50%; top: 50%; max-width: none; height: auto; }
   .w.lock { border-color: color-mix(in srgb, var(--gold) 70%, var(--edge)); }
-  .main { width: 100px; height: 196px; flex: none; }
-  .nine { display: grid; grid-template-columns: repeat(3, 122px); gap: 8px; }
-  .nine .w { height: 60px; }
+  .main { width: 88px; height: 168px; flex: none; }
+  .nine { display: grid; grid-template-columns: repeat(3, 116px); gap: 9px 8px; }
+  .nine .w { height: 50px; }
 
   .sums { display: grid; grid-template-columns: repeat(8, 66px); justify-content: center; gap: 8px; }
-  .s { position: relative; height: 66px; overflow: hidden; border-radius: 8px; background: var(--tile); border: 1.5px solid var(--edge); }
+  .s { position: relative; height: 58px; overflow: hidden; border-radius: 8px; background: var(--tile); border: 1.5px solid var(--edge); }
   .s img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 20%; transform: scale(1.2); transform-origin: center 25%; }
   .s.lock { border-color: color-mix(in srgb, var(--gold) 70%, var(--edge)); }
 
   .check { margin-top: 16px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; font-size: 11px; font-weight: 750; color: var(--ink-3); opacity: .5; transition: opacity .3s; }
   .check.on { opacity: 1; color: var(--ink-2); }
-  .check .gbar > i { --fill: linear-gradient(90deg, var(--gold), var(--good)); transition: width .1s linear; }
+  .check .gbar > i { --fill: linear-gradient(90deg, var(--gold), var(--good)); transition: width .35s var(--ease); }
+  /* details on the slots */
+  .pc { position: relative; }
+  .code { position: absolute; left: 4px; top: 6px; z-index: 2; font-style: normal; font-size: 9px; font-weight: 850; letter-spacing: .08em; padding: 1px 5px; border-radius: 4px;
+    color: #fff; background: #0a1422a6; box-shadow: 0 0 0 1px var(--gold-2); }
+  .pc .gem { position: absolute; top: -5px; left: 50%; width: 10px; height: 10px; margin-left: -5px; transform: rotate(45deg); border-radius: 2px; z-index: 2;
+    background: radial-gradient(circle at 35% 30%, #ffe2d2, var(--fire) 60%, #b8432a); border: 1.5px solid var(--gold-2); box-shadow: 0 0 8px #ff6a3d99; }
+  .mtag, .role { position: absolute; z-index: 2; font-style: normal; font-size: 8.5px; font-weight: 850; letter-spacing: .1em; text-transform: uppercase; padding: 1px 5px; border-radius: 4px; }
+  .mtag { right: 6px; top: 6px; color: var(--btn-ink); background: var(--btn); }
+  .role { left: 4px; top: 4px; color: #fff; background: #0a1422a6; }
+  /* the exit: the panel flares gold, a light sweeps across, and the screen lifts away into Team */
+  .think::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0;
+    background: linear-gradient(105deg, transparent 30%, #fff3d0cc 50%, transparent 70%); background-size: 250% 100%; background-position: 130% 0; }
+  .think.launching::after { opacity: 1; background-position: -130% 0; transition: background-position .6s ease-in, opacity .2s; }
+  .think.launching .loadout { box-shadow: 0 0 0 2px var(--gold-2), 0 0 40px #e0ad4a99, 0 20px 50px var(--shadow); transition: box-shadow .25s; }
+  .think.launching > * { transform: translateY(-14px) scale(1.01); opacity: .0; transition: transform .45s .2s var(--ease), opacity .3s .3s; }
   .check b { color: var(--ink); }
 </style>

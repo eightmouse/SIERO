@@ -1,4 +1,6 @@
 <script lang="ts">
+  // Additional weapon slots: only some raids allow them (the sample raid, Tiamat Omega, doesn't).
+  const ADDITIONAL = false;
   import ElementMark from "../../lib/components/ElementMark.svelte";
   import { art } from "../../lib/art";
   import { blade } from "../../lib/fit";
@@ -7,7 +9,7 @@
 </script>
 
 <div class="tabpane" class:on={ui.teamTab === 1} class:left={ui.teamTab > 1}>
-  <div class="panel gp">
+  <div class="panel gp" class:extra={ADDITIONAL}>
     <div class="pnh"><b>Weapon grid</b><span>Omega · katana</span></div>
     <div class="gbody">
       <div class="tl wt main" data-tip="weapon:{MAIN_WEAPON.id}"><div class="fc"><div class="in">
@@ -30,6 +32,14 @@
         {/each}
       </div>
     </div>
+    <!-- Additional weapons: 3 extra slots, only in Replicard Sandbox and some raids -->
+    {#if ADDITIONAL}
+      <div class="addl">
+        <span class="al">Additional</span>
+        <div class="aslots">{#each [0, 1, 2] as k}<span class="as"><i>+</i></span>{/each}</div>
+        <p>Three extra slots in this raid, for NWF, Militis, Sephira, 5★ Ultima, Draconic Provenance and similar series.</p>
+      </div>
+    {/if}
   </div>
 
   <div class="panel ap">
@@ -62,7 +72,18 @@
 <style>
   .gp { left: 40px; top: 0; width: 764px; height: 344px; }
   .gbody { display: flex; gap: 14px; padding: 14px 18px; }
+  .gp.extra .gbody { padding: 12px 18px 10px; }
   .ggrid { display: grid; grid-template-columns: repeat(3, 182px); grid-auto-rows: 84px; gap: 10px 6px; }
+  /* raids with additional weapon slots: shorter rows make room for the extra strip */
+  .gp.extra .ggrid { grid-auto-rows: 74px; gap: 9px 6px; }
+  .gp.extra .wt.main { height: 240px; }
+  .addl { display: flex; align-items: center; gap: 12px; margin: 0 18px; padding: 6px 12px; border-radius: 10px; background: var(--card-2); box-shadow: 0 0 0 1px var(--gold); }
+  .al { font-size: 9.5px; font-weight: 850; letter-spacing: .14em; text-transform: uppercase; color: var(--gold-ink); }
+  :global(:root[data-style$="dark"]) .al { color: var(--gold-2); }
+  .aslots { display: flex; gap: 6px; }
+  .as { width: 46px; height: 22px; display: grid; place-items: center; transform: skewX(-12deg); border-radius: 4px; border: 1.5px dashed var(--edge); color: var(--ink-3); font-size: 12px; }
+  .as i { transform: skewX(12deg); font-style: normal; }
+  .addl p { flex: 1; font-size: 10.5px; font-weight: 600; color: var(--ink-2); line-height: 1.3; }
   .wt { --k: 14px; }
   .wt .in { background: radial-gradient(70% 100% at 50% 55%, #ff6a3d40, transparent 75%), var(--tile); }
   .nm { position: absolute; left: 14px; bottom: 7px; font-size: 11px; font-weight: 850; z-index: 1; text-shadow: 0 0 6px var(--panel), 0 0 2px var(--panel); }

@@ -35,20 +35,24 @@
   }
   $effect(() => { if (WHY[ui.whyLine]) person = ui.whyLine; });
 
-  // Redraw the thread from the slip line to its piece whenever either changes.
+  // Draw the thread from the slip line to its piece. It follows them every frame for a
+  // moment after a change, so it keeps up while the pieces and the tab are still moving.
+  function drawThread(id: string, t: string) {
+    const line = lines[id], piece = pieces[t];
+    if (!line || !piece || !root) return;
+    const r = root.getBoundingClientRect(), a = line.getBoundingClientRect(), b = piece.getBoundingClientRect(), s = ui.scale;
+    const x1 = (a.right - r.left) / s, y1 = (a.top + a.height / 2 - r.top) / s;
+    const x2 = (b.left + b.width / 2 - r.left) / s, y2 = (b.top - r.top) / s;
+    thread = `M${x1},${y1} C${x1 + 120},${y1} ${x2},${y2 - 120} ${x2},${y2}`;
+  }
   $effect(() => {
     const id = ui.whyLine, t = target, on = active;
     if (!on || !t) { thread = ""; return; }
-    const timer = setTimeout(async () => {
-      await tick();
-      const line = lines[id], piece = pieces[t];
-      if (!line || !piece || !root) return;
-      const r = root.getBoundingClientRect(), a = line.getBoundingClientRect(), b = piece.getBoundingClientRect(), s = ui.scale;
-      const x1 = (a.right - r.left) / s, y1 = (a.top + a.height / 2 - r.top) / s;
-      const x2 = (b.left + b.width / 2 - r.left) / s, y2 = (b.top - r.top) / s;
-      thread = `M${x1},${y1} C${x1 + 120},${y1} ${x2},${y2 - 120} ${x2},${y2}`;
-    }, 560);
-    return () => clearTimeout(timer);
+    let frame = 0;
+    const until = performance.now() + 800;
+    const follow = () => { drawThread(id, t); if (performance.now() < until) frame = requestAnimationFrame(follow); };
+    tick().then(() => (frame = requestAnimationFrame(follow)));
+    return () => cancelAnimationFrame(frame);
   });
 
   const member = (key: string) => PARTY.find((m) => m.line === key)!;
@@ -180,7 +184,7 @@
   .rb { left: 470px; width: 330px; top: 304px; height: 196px; }
   .br { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--edge-2); }
   .br:last-child { border: 0; }
-  .br b { width: 70px; flex: none; font-size: 20px; font-weight: 850; letter-spacing: -.02em; } .br b.t { font-size: 14px; letter-spacing: 0; color: var(--warn); }
+  .br b { width: 70px; flex: none; text-align: right; padding-right: 6px; font-size: 20px; font-weight: 850; letter-spacing: -.02em; font-variant-numeric: tabular-nums; } .br b.t { font-size: 14px; letter-spacing: 0; color: var(--warn); }
   .br span { font-weight: 650; color: var(--ink-2); }
   .ra { left: 812px; right: 40px; top: 304px; height: 196px; }
   .alts { display: flex; gap: 4px; padding: 12px 18px; }

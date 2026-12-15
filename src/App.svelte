@@ -8,7 +8,7 @@
   import Thinking from "./pages/Thinking.svelte";
   import Team from "./pages/Team.svelte";
   import Collection from "./pages/Collection.svelte";
-  import { ui } from "./lib/state.svelte";
+  import { ui, tintWindow } from "./lib/state.svelte";
   import { getStatus, getMaterial, type Status } from "./lib/api";
 
   let status = $state<Status | null>(null);
@@ -31,6 +31,7 @@
     fit();
     setTimeout(() => (booting = false), 80);
     document.documentElement.dataset.material = await getMaterial().catch(() => "none");
+    tintWindow(ui.look);
     status = await getStatus().catch(() => null);
   });
 </script>

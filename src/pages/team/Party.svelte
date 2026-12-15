@@ -37,6 +37,8 @@
     <button class="btn" onclick={() => toast("Share codes are coming soon")}>Share code</button>
     <button class="btn" onclick={() => toast("More options are coming with the builder")}>Another option ↻</button>
   </div>
+  <div class="spot" aria-hidden="true"></div>
+  <div class="mark" aria-hidden="true" lang="ja">火</div>
   <div class="lineup">
     {#each mains as m, i}{@render slot(m, i)}{/each}
     <div class="subsl"><span>SUBS</span><div>{#each subs as m, i}{@render slot(m, mains.length + i)}{/each}</div></div>
@@ -60,10 +62,22 @@
     opacity: 0; translate: 0 30px; transition: translate .7s var(--ease), opacity .5s; }
   .pcard.s { --k: 26px; width: 128px; height: 300px; }
   .pcard.in { opacity: 1; translate: 0 0; }
-  .frame { position: absolute; inset: 0; transform: skewX(-10deg); border-radius: 14px; overflow: hidden;
-    background: linear-gradient(180deg, #ffe4d6, #e8643f); border: 2px solid #ffffffd9;
-    box-shadow: 0 1px 0 #fff inset, 0 18px 34px var(--shadow), 0 0 0 1px #e0ad4a55; transition: box-shadow .3s; }
-  .pcard:hover .frame { box-shadow: 0 20px 40px var(--shadow), 0 0 0 2px var(--gold-2), 0 0 18px #e0ad4a66; }
+  /* the frame: a smooth gold ring that follows the look (a white border on a slanted shape
+     rendered jagged), drawn with box-shadow on a GPU layer so its edges stay clean */
+  .frame { position: absolute; inset: 0; transform: skewX(-10deg) translateZ(0); backface-visibility: hidden; border-radius: 14px; overflow: hidden;
+    background: linear-gradient(180deg, #ffe4d6, #e8643f);
+    box-shadow: 0 0 0 1.5px var(--ring), 0 0 0 3.5px color-mix(in srgb, var(--ring) 28%, transparent), 0 18px 34px var(--shadow); transition: box-shadow .3s; }
+  :global(:root) { --ring: #c9952f; }
+  :global(:root[data-style$="dark"]) { --ring: #e8bd62; }
+  .pcard:hover .frame { box-shadow: 0 0 0 2px var(--gold-2), 0 0 0 4px #e0ad4a55, 0 0 22px #e0ad4a66, 0 20px 40px var(--shadow); }
+  /* where each card stands */
+  .pcard::after { content: ""; position: absolute; left: -10%; right: -10%; bottom: -16px; height: 28px; z-index: -1; pointer-events: none;
+    background: radial-gradient(50% 50% at 50% 50%, #ffd98a99, #ffd98a26 55%, transparent 75%); }
+  /* the party's element, large and faint behind the lineup (as in the game's menus) */
+  .mark { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); font-size: 380px; font-weight: 900; line-height: 1; pointer-events: none;
+    color: var(--fire); opacity: .07; filter: blur(.5px); }
+  .spot { position: absolute; left: 50%; top: 70px; width: 980px; height: 420px; transform: translateX(-50%); pointer-events: none;
+    background: radial-gradient(50% 55% at 50% 55%, color-mix(in srgb, var(--fire) 16%, transparent), transparent 70%); }
   .ph { position: absolute; top: 0; bottom: 0; left: -34px; right: -34px; transform: skewX(10deg); }
   .ph img { transition: transform .7s var(--ease); }
   .pcard:hover .ph img { transform: scale(1.05); }
@@ -94,6 +108,7 @@
   .subsl > span { font-size: 10px; font-weight: 850; letter-spacing: .24em; color: var(--ink-3); }
   .subsl > div { display: flex; gap: 8px; }
   .nums { position: absolute; left: 50%; transform: translateX(-50%); bottom: 26px; display: flex; padding: 12px 8px; }
+  .nums::before { content: ""; position: absolute; left: 24px; right: 24px; top: -1px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--gold), transparent); }
   .num { display: flex; align-items: center; gap: 10px; padding: 0 24px; white-space: nowrap; }
   .num + .num { border-left: 1px solid var(--edge-2); }
   .num > b { font-size: 30px; font-weight: 850; letter-spacing: -.04em; line-height: 1; } .num > b small { font-size: 16px; } .num > b.hot { color: var(--warn); }

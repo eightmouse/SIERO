@@ -72,6 +72,18 @@ fn window_material(state: State<'_, AppState>) -> &'static str {
     state.material
 }
 
+/// Re-tints the acrylic blur to suit the look: warm and light for Glass, deep
+/// navy for Dark glass (a fixed dark tint made the light look grey).
+#[tauri::command]
+fn window_tint(window: WebviewWindow, state: State<'_, AppState>, dark: bool) {
+    #[cfg(target_os = "windows")]
+    if state.material == "acrylic" {
+        let tint = if dark { (10, 16, 30, 150) } else { (252, 247, 238, 70) };
+        let _ = window_vibrancy::apply_acrylic(&window, Some(tint));
+    }
+    let _ = (window, state, dark);
+}
+
 /// Puts the OS blur behind the window. Acrylic comes first because it blurs the
 /// desktop itself, which is what the glass looks are built on. The interface
 /// falls back to an opaque background when nothing could be applied.
@@ -275,7 +287,7 @@ pub fn run() {
             window.show()?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status, raids, item_info, window_material, open_link])
+        .invoke_handler(tauri::generate_handler![status, raids, item_info, window_material, window_tint, open_link])
         .run(tauri::generate_context!())
         .expect("error while running SIERO");
 }

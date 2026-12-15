@@ -49,6 +49,17 @@ export function go(screen: Screen) {
 export function setLook(look: Look) {
   ui.look = look;
   save(LOOK_KEY, look);
+  tintWindow(look);
+}
+
+/** Matches the OS blur's tint to the look (desktop app only). */
+export async function tintWindow(look: Look) {
+  try {
+    const { invoke, isTauri } = await import("@tauri-apps/api/core");
+    if (isTauri()) await invoke("window_tint", { dark: look.endsWith("dark") });
+  } catch {
+    /* preview: no OS blur */
+  }
 }
 
 export function setHoverPoses(on: boolean) {

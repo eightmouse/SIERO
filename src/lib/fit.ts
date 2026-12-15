@@ -7,6 +7,8 @@ export interface Portrait {
   zoom?: number;
   /** How far to lift the image, as a fraction of its own height. */
   lift?: number;
+  /** Changes when the image source does, so the fit is redone (e.g. flicking candidates). */
+  key?: string;
 }
 
 function whenLoaded(img: HTMLImageElement, run: () => void) {

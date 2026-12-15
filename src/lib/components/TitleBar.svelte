@@ -19,7 +19,8 @@
     { look: "solid", label: "Solid", win: "#e9eef6", panel: "#fffdf8", line: "#1b274726" },
     { look: "solid-dark", label: "Solid dark", win: "#0e1526", panel: "#16233f", line: "#ffffff2e" },
   ];
-  let page = $state<"menu" | "look" | "effects">("menu");
+  let page = $state<"menu" | "look" | "effects" | "language">("menu");
+  const PAGE_TITLE = { look: "Look", effects: "Effects", language: "Language", menu: "" };
   let aboutOpen = $state(false);
   const effectsOn = $derived([ui.hoverPoses].filter(Boolean).length);
   const fmt = (n: number) => n.toLocaleString("en-US");
@@ -71,12 +72,13 @@
 <div class="pop card" class:on={open} onclick={(e) => e.stopPropagation()}>
   {#if page === "menu"}
     <h5 class="ttl">Settings</h5>
-    <button class="row" onclick={() => (page = "look")}><i class="ic">◐</i><span>Look</span><em>{LOOKS.find((l) => l.look === ui.look)?.label}</em><b>›</b></button>
-    <button class="row" onclick={() => (page = "effects")}><i class="ic">✦</i><span>Effects</span><em>{effectsOn} on</em><b>›</b></button>
-    <button class="row" onclick={() => { aboutOpen = true; open = false; }}><i class="ic">i</i><span>About SIERO</span><em>v{APP_VERSION}</em><b>›</b></button>
-    <button class="row" onclick={() => openLink(bugReportUrl({ app: APP_VERSION, pack: status?.pack_version ?? null, screen: ui.screen }))}><i class="ic">!</i><span>Report a bug</span><em>GitHub</em><b>↗</b></button>
+    <button class="row" onclick={() => (page = "look")}><i class="ic"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 2-2s-.8-1.5-.8-2.5S14 15 15.5 15H18a3 3 0 0 0 3-3c0-5-4-9-9-9z" /><circle cx="7.5" cy="11" r="1.2" /><circle cx="10.5" cy="7.2" r="1.2" /><circle cx="15" cy="7.8" r="1.2" /></svg></i><span>Look</span><em>{LOOKS.find((l) => l.look === ui.look)?.label}</em><b>›</b></button>
+    <button class="row" onclick={() => (page = "effects")}><i class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" /></svg></i><span>Effects</span><em>{effectsOn} on</em><b>›</b></button>
+    <button class="row" onclick={() => (page = "language")}><i class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9M12 3c-2.6 2.6-3.8 5.6-3.8 9s1.2 6.4 3.8 9" /></svg></i><span>Language</span><em>English</em><b>›</b></button>
+    <button class="row" onclick={() => { aboutOpen = true; open = false; }}><i class="ic"><svg viewBox="0 0 24 24"><path d="M12 2.8 21.2 12 12 21.2 2.8 12z" /><path d="M12 10.5v5M12 7.6v.4" /></svg></i><span>About SIERO</span><em>v{APP_VERSION}</em><b>›</b></button>
+    <button class="row" onclick={() => openLink(bugReportUrl({ app: APP_VERSION, pack: status?.pack_version ?? null, screen: ui.screen }))}><i class="ic"><svg viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5" /></svg></i><span>Report a bug</span><em>GitHub</em><b>↗</b></button>
   {:else}
-    <button class="back" onclick={() => (page = "menu")}>‹ <span>{page === "look" ? "Look" : "Effects"}</span></button>
+    <button class="back" onclick={() => (page = "menu")}>‹ <span>{PAGE_TITLE[page]}</span></button>
     {#if page === "look"}
       <div class="sw">
         {#each LOOKS as l}
@@ -87,6 +89,11 @@
         {/each}
       </div>
       <p class="hint">Glass looks let your desktop show through. Solid looks don't.</p>
+    {:else if page === "language"}
+      <div class="langs">
+        <button class="lang on"><b>English</b><span>Interface and data</span><i>✓</i></button>
+        <button class="lang" disabled title="Not supported yet"><b lang="ja">日本語</b><span>Coming later</span></button>
+      </div>
     {:else}
       <label class="tg"><span><b>Character poses on hover</b><small>Showcase portraits switch to the character's other pose.</small></span>
         <input type="checkbox" checked={ui.hoverPoses} onchange={(e) => setHoverPoses(e.currentTarget.checked)} /><i></i></label>
@@ -149,8 +156,17 @@
   .ttl { font-size: 11px; font-weight: 850; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); margin: 4px 8px 6px; }
   .row { width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 8px; border-radius: 10px; text-align: left; transition: background .15s; }
   .row:hover { background: var(--card-2); }
-  .row .ic { width: 26px; height: 26px; flex: none; border-radius: 8px; display: grid; place-items: center; font-style: normal; font-size: 12px; font-weight: 850;
-    color: #5a3a06; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
+  .row .ic { width: 28px; height: 28px; flex: none; border-radius: 50%; display: grid; place-items: center; color: var(--gold-ink);
+    background: color-mix(in srgb, var(--gold) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 55%, transparent); transition: background .2s; }
+  :global(:root[data-style$="dark"]) .row .ic { color: var(--gold-2); }
+  .row:hover .ic { background: color-mix(in srgb, var(--gold) 26%, transparent); }
+  .row .ic :global(svg) { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .langs { display: flex; flex-direction: column; gap: 6px; padding: 0 4px 4px; }
+  .lang { display: grid; grid-template-columns: 1fr auto; align-items: center; text-align: left; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--edge-2); background: var(--card-2); }
+  .lang b { font-weight: 800; } .lang span { grid-column: 1; font-size: 10.5px; color: var(--ink-3); font-weight: 650; }
+  .lang i { grid-row: 1 / 3; grid-column: 2; font-style: normal; color: var(--gold); font-weight: 900; }
+  .lang.on { border-color: var(--gold); }
+  .lang:disabled { opacity: .45; cursor: not-allowed; }
   .row span { flex: 1; font-weight: 750; }
   .row em { font-style: normal; font-size: 11px; font-weight: 650; color: var(--ink-3); }
   .row b { width: 12px; text-align: center; color: var(--gold); font-size: 15px; }

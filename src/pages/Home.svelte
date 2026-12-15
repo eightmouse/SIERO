@@ -78,24 +78,27 @@
   <!-- showcase -->
   <div class="show panel">
     <!-- backdrop: the chosen scene, softly blurred and faded into the panel -->
-    <div class="backdrop" aria-hidden="true"><img src={art(profile.bg)} alt="" /></div>
-    <div class="vignette" aria-hidden="true"></div>
+    {#if profile.bg}
+      <div class="backdrop" aria-hidden="true"><img src={art(profile.bg)} alt="" /></div>
+      <div class="vignette" aria-hidden="true"></div>
+    {/if}
     <div class="pnh"><b>Showcase</b><span>drag to reorder</span>
       <button class="bgbtn" onclick={(e) => { e.stopPropagation(); bgOpen = !bgOpen; }}>Backdrop</button></div>
     {#if bgOpen}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="bgpick card" onclick={(e) => e.stopPropagation()}>
+        <button class="none" class:on={!profile.bg} title="No backdrop" onclick={() => { profile.bg = ""; saveProfile(); }}><span>None</span></button>
         {#each BACKGROUNDS as [file, label]}
           <button class:on={profile.bg === file} title={label} onclick={() => { profile.bg = file; saveProfile(); }}><img src={art(file)} alt="" /><span>{label}</span></button>
         {/each}
       </div>
     {/if}
-    <div class="floor" aria-hidden="true"></div>
 
     <div class="cards">
       {#each [mcOf(profile.mc)] as mc}
         <div class="fc mc">
           <div class="fr"><span class="un"><img src={art(mc.img)} alt="" draggable="false" use:portrait={{ zoom: 1 }} /></span><span class="shd"></span></div>
+          <span class="ped" aria-hidden="true"></span>
           <i class="gem" style:background="var(--{mc.el})"></i><em class="tag">MC</em>
           <b class="plate">{mc.name}</b>
         </div>
@@ -111,6 +114,7 @@
                 {#if ui.hoverPoses && c.alt}<img class="p2" src={art(c.alt)} alt="" draggable="false" use:portrait={{ zoom: 1 }} />{/if}</span>
               <span class="shd"></span><span class="glint"></span>
             </div>
+            <span class="ped" aria-hidden="true"></span>
             <i class="gem" style:background="var(--{c.el})"></i>
             <b class="plate">{c.name}</b>
             <button class="x" title="Remove" onclick={() => toggle(profile.chars, c.key, SLOTS.chars)}>×</button>
@@ -121,7 +125,7 @@
       {/each}
     </div>
 
-    <div class="slab">Summons</div>
+    <div class="slab"><span>Summons</span></div>
     <div class="sums">
       {#each Array(SLOTS.summons) as _, i}
         {@const sm = summonOf(profile.summons[i] ?? "")}
@@ -142,35 +146,48 @@
 
   <div class="side">
     <div class="panel coll">
-      <div class="pnh"><b>Collection</b><span>{ui.sample ? "sample" : "yours"}</span></div>
+      <div class="pnh"><b>Collection</b><span class="legend"><span><i></i>characters</span><span><i class="w"></i>weapons</span></span></div>
       <div class="tot">
-        <div><b>{totals.chars}</b><span>characters</span></div>
-        <div><b>{totals.weapons}</b><span>weapons</span></div>
-        <div><b>{status?.owned_summons || "–"}</b><span>summons</span></div>
+        <div><i aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4.5 4.5-6.5 8-6.5s6.5 2 8 6.5" /></svg></i><b>{totals.chars}</b><span>characters</span></div>
+        <div><i aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14.5 3.5 20.5 3.5 20.5 9.5 9 21 3 15z" /><path d="M7 13l4 4" /></svg></i><b>{totals.weapons}</b><span>weapons</span></div>
+        <div><i aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5 20 8l-3 11H7L4 8z" /><path d="M12 2.5 9 8h6zM4 8h16" /></svg></i><b>{status?.owned_summons || "–"}</b><span>summons</span></div>
       </div>
       <div class="rows">
         {#each COLLECTION_BY_ELEMENT as e}
-          <div class="er">
-            <span class="en"><ElementMark el={e.el} />{e.name}</span>
+          <div class="er" style:--c="var(--{e.el})">
+            <span class="en"><ElementMark el={e.el} size={18} />{e.name}</span>
             <span class="bars">
               <span class="gbar thin" title="{e.chars} characters" style:--w="{(e.chars / maxC) * 100}%"><i style:--fill="var(--{e.el})"></i></span>
               <span class="gbar thin w" title="{e.weapons} weapons" style:--w="{(e.weapons / maxW) * 100}%"><i style:--fill="var(--{e.el})"></i></span>
             </span>
-            <span class="num">{e.chars} <small>·</small> {e.weapons}</span>
+            <span class="num"><b>{e.chars}</b><small>{e.weapons}</small></span>
           </div>
         {/each}
-        <p class="leg">characters · weapons per element</p>
       </div>
     </div>
 
     <div class="panel prof">
-      <div class="pnh"><b>Profile</b></div>
+      <div class="card-id">
+        <span class="av"><img src={art(mcOf(profile.mc).img)} alt="" use:portrait={{ zoom: 1.5, lift: .03 }} /></span>
+        <div class="who2">
+          <b>{profile.name}</b>
+          <span>{profile.crew || "No crew set"}</span>
+        </div>
+        <span class="rank"><small>Rank</small>{profile.rank || "–"}</span>
+      </div>
       <div class="fields">
-        <label><span>Name</span><input bind:value={profile.name} onchange={saveProfile} maxlength="24" /></label>
         <label><span>Player ID</span>
-          <span class="idrow"><input bind:value={profile.playerId} onchange={saveProfile} placeholder="your in-game ID" maxlength="12" inputmode="numeric" />
+          <span class="idrow">
+            {#if profile.hideId}<input class="masked" value={profile.playerId ? "•".repeat(profile.playerId.length) : ""} placeholder="hidden" readonly />
+            {:else}<input bind:value={profile.playerId} onchange={saveProfile} placeholder="your in-game ID" maxlength="12" inputmode="numeric" />{/if}
+            <button class="eye" title={profile.hideId ? "Show ID" : "Hide ID"} aria-label={profile.hideId ? "Show ID" : "Hide ID"} onclick={() => { profile.hideId = !profile.hideId; saveProfile(); }}>
+              <svg viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z" /><circle cx="12" cy="12" r="3" />{#if profile.hideId}<path d="M4 20 20 4" />{/if}</svg>
+            </button>
             <button class="copy" disabled={!profile.playerId} onclick={copyId}>{copied ? "Copied" : "Copy"}</button></span></label>
-        <label><span>Rank</span><input bind:value={profile.rank} onchange={saveProfile} placeholder="–" maxlength="4" inputmode="numeric" /></label>
+        <div class="two">
+          <label><span>Rank</span><input bind:value={profile.rank} onchange={saveProfile} placeholder="–" maxlength="4" inputmode="numeric" /></label>
+          <label><span>Crew</span><input bind:value={profile.crew} onchange={saveProfile} placeholder="–" maxlength="24" /></label>
+        </div>
         <div class="mains"><span>Mains</span>
           <span class="chips">{#each ELEMENTS as el}<button class:on={profile.mains.includes(el)} style:--c="var(--{el})" title={cap(el)} onclick={() => toggleMain(el)}><ElementMark {el} size={22} dim={!profile.mains.includes(el)} /></button>{/each}</span>
         </div>
@@ -227,28 +244,32 @@
   .show { position: absolute; left: 40px; top: 84px; width: 776px; bottom: 28px; display: flex; flex-direction: column; overflow: hidden; }
   .show > .pnh { position: relative; z-index: 2; }
   .backdrop { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; }
-  .backdrop img { width: 100%; height: 100%; object-fit: cover; filter: blur(3px) saturate(1.1); transform: scale(1.08); opacity: .9; }
-  /* fade the scene into the panel: solid under the header and at the edges, clear in the middle */
+  .backdrop img { width: 100%; height: 100%; object-fit: cover; filter: blur(2.5px) saturate(1.05); transform: scale(1.08); }
+  /* the scene keeps its colours: edges darken softly (an overlay, not a wash) and only the
+     strip under the header fades into the panel, so it suits every look */
   .vignette { position: absolute; inset: 0; pointer-events: none;
-    background: linear-gradient(180deg, var(--panel) 0 46px, color-mix(in srgb, var(--panel) 55%, transparent) 70px, transparent 150px, transparent 62%, color-mix(in srgb, var(--panel) 80%, transparent) 100%),
-      radial-gradient(120% 90% at 50% 45%, transparent 45%, color-mix(in srgb, var(--panel) 85%, transparent) 100%); }
-  /* where the characters stand: a soft spotlight and a glowing floor line */
-  .floor { position: absolute; left: 8%; right: 8%; top: 41%; height: 120px; pointer-events: none;
-    background: radial-gradient(50% 60% at 50% 100%, #ffe7b066, transparent 70%); }
-  .floor::after { content: ""; position: absolute; left: 6%; right: 6%; bottom: 0; height: 2px;
-    background: linear-gradient(90deg, transparent, #ffd98a, transparent); box-shadow: 0 0 14px #ffd98aaa; }
+    background: linear-gradient(180deg, var(--panel) 0 46px, transparent 96px),
+      radial-gradient(130% 95% at 50% 42%, transparent 50%, var(--vig) 100%); }
+  :global(:root) { --vig: #0b142c59; }
+  :global(:root[data-style$="dark"]) { --vig: #000000a0; }
+  /* where each character stands: a soft gold pedestal glow, under the frame */
+  .ped { position: absolute; left: 50%; top: calc(var(--fh) - 10px); width: 150%; height: 26px; transform: translateX(-50%); z-index: -1; pointer-events: none;
+    background: radial-gradient(50% 50% at 50% 50%, #ffd98ab3, #ffd98a33 55%, transparent 75%); filter: blur(1px); }
   .bgbtn { margin-left: 10px; padding: 4px 11px; border-radius: 999px; font-size: 10.5px; font-weight: 750; background: var(--card-2); border: 1px solid var(--edge-2); }
   .bgbtn:hover { border-color: var(--gold); }
   .bgpick { position: absolute; right: 16px; top: 48px; z-index: 5; width: 420px; padding: 10px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; background: var(--overlay); box-shadow: 0 20px 50px #0006; }
   .bgpick button { position: relative; height: 58px; border-radius: 10px; overflow: hidden; border: 2px solid transparent; }
   .bgpick button.on { border-color: var(--gold); }
   .bgpick img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .bgpick .none { display: grid; place-items: center; background: repeating-linear-gradient(135deg, var(--card-2) 0 6px, transparent 6px 12px); border: 2px dashed var(--edge); }
+  .bgpick .none.on { border: 2px solid var(--gold); }
+  .bgpick .none span { position: static; background: none; color: var(--ink-2); font-size: 11px; }
   .bgpick span { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 5px; font-size: 9.5px; font-weight: 750; color: #fff; background: linear-gradient(transparent, #000a); text-align: left; }
 
   .cards { position: relative; flex: 1; display: flex; justify-content: center; align-items: center; gap: 16px; padding: 4px 40px 0; }
-  .fc { position: relative; width: 120px; text-align: center; cursor: grab; transition: transform .3s var(--ease); }
+  .fc { --fh: 246px; isolation: isolate; position: relative; width: 120px; text-align: center; cursor: grab; transition: transform .3s var(--ease); }
   .fc:hover, .fc.over { transform: translateY(-5px); }
-  .fc.mc { cursor: default; width: 134px; }
+  .fc.mc { --fh: 270px; cursor: default; width: 134px; }
   .fc .fr { position: relative; display: block; height: 246px; overflow: hidden; transform: skewX(-8deg); border-radius: 8px; background: var(--tile);
     border: 1.5px solid var(--gold); box-shadow: inset 0 0 0 1px #fff8, 0 10px 22px var(--shadow); }
   .fc.mc .fr { height: 270px; border-width: 2px; }
@@ -277,7 +298,9 @@
 
   .sums { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin: 0 24px 20px; padding: 12px 16px; border-radius: 16px;
     background: color-mix(in srgb, var(--panel) 60%, transparent); backdrop-filter: blur(8px); box-shadow: inset 0 1px 0 var(--hi), 0 0 0 1px var(--edge-2); }
-  .slab { position: relative; padding: 0 40px 6px; font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); }
+  .slab { position: relative; padding: 0 40px 6px; }
+  .slab span { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 10px; font-weight: 850; letter-spacing: .14em; text-transform: uppercase; color: var(--ink);
+    background: color-mix(in srgb, var(--panel) 85%, transparent); box-shadow: 0 0 0 1px var(--edge-2); }
   .stile { position: relative; height: 88px; border-radius: 12px; overflow: hidden; background: var(--tile); border: 1.5px solid color-mix(in srgb, var(--gold) 75%, var(--edge)); box-shadow: 0 6px 14px var(--shadow); cursor: grab; }
   .stile img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 22%; }
   .stile .sname { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 6px 4px; font-size: 10.5px; font-weight: 800; color: #fff; text-align: center; background: linear-gradient(transparent, #000b); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -287,25 +310,50 @@
 
   .side { position: absolute; right: 40px; top: 84px; width: 410px; bottom: 28px; display: flex; flex-direction: column; gap: 14px; }
   .side .panel { position: relative; }
-  .coll { flex: 1; min-height: 0; }
-  .tot { display: grid; grid-template-columns: repeat(3, 1fr); padding: 12px 18px 4px; }
-  .tot b { display: block; font-size: 24px; font-weight: 850; letter-spacing: -.02em; }
-  .tot span { font-size: 11px; font-weight: 650; color: var(--ink-3); }
-  .rows { padding: 6px 18px 12px; }
-  .er { display: grid; grid-template-columns: 70px 1fr 60px; align-items: center; gap: 10px; padding: 5px 0; }
+  .coll { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .tot { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 12px 16px 6px; }
+  .tot > div { position: relative; display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: center; padding: 8px 10px; border-radius: 12px;
+    background: var(--card-2); box-shadow: inset 0 1px 0 var(--hi), 0 0 0 1px var(--edge-2); }
+  .tot > div::before { content: ""; position: absolute; left: 12px; right: 12px; top: 0; height: 2px; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--gold), transparent); }
+  .tot i { grid-row: 1 / 3; width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; color: var(--gold-ink); background: color-mix(in srgb, var(--gold) 18%, transparent); }
+  .tot svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+  .tot b { font-size: 19px; font-weight: 850; letter-spacing: -.02em; line-height: 1.1; }
+  .tot span { font-size: 10.5px; font-weight: 650; color: var(--ink-3); }
+  .legend { display: flex; gap: 10px; letter-spacing: .06em !important; }
+  .legend span { display: flex; align-items: center; gap: 5px; }
+  .legend i { width: 14px; height: 5px; border-radius: 2px; background: var(--ink-2); } .legend i.w { opacity: .45; }
+  .rows { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-evenly; padding: 0 16px 8px; }
+  .er { display: grid; grid-template-columns: 78px 1fr 46px; align-items: center; gap: 10px; padding: 2px 6px; border-radius: 10px; transition: background .2s; }
+  .er:hover { background: color-mix(in srgb, var(--c) 10%, transparent); }
   .en { display: flex; align-items: center; gap: 7px; font-weight: 800; }
   .bars { display: flex; flex-direction: column; gap: 4px; }
   .gbar.w > i { opacity: .55; }
-  .num { text-align: right; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; } .num small { color: var(--ink-3); }
-  .leg { margin-top: 4px; font-size: 10.5px; color: var(--ink-3); font-weight: 600; text-align: right; }
+  .num { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .num b { font-weight: 850; } .num small { font-size: 10.5px; font-weight: 650; color: var(--ink-3); }
 
-  .prof { flex: none; }
-  .fields { padding: 12px 18px 16px; display: flex; flex-direction: column; gap: 9px; }
-  .fields label, .mains { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 10px; }
+  .prof { flex: none; overflow: hidden; }
+  .card-id { position: relative; display: flex; align-items: center; gap: 12px; padding: 14px 16px 12px;
+    background: linear-gradient(115deg, color-mix(in srgb, var(--gold) 22%, transparent), transparent 70%); border-bottom: 1px solid var(--edge-2); }
+  .card-id::after { content: ""; position: absolute; left: 16px; right: 16px; bottom: -1px; height: 1px; background: linear-gradient(90deg, var(--gold), transparent); }
+  .av { position: relative; width: 46px; height: 46px; flex: none; border-radius: 50%; overflow: hidden; background: var(--tile); box-shadow: 0 0 0 2px var(--gold), 0 0 0 4px color-mix(in srgb, var(--gold) 25%, transparent); }
+  .av img { position: absolute; max-width: none; }
+  .who2 { flex: 1; min-width: 0; } .who2 b { display: block; font-size: 16px; font-weight: 850; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .who2 span { font-size: 11px; font-weight: 650; color: var(--ink-3); }
+  .rank { display: flex; flex-direction: column; align-items: center; min-width: 54px; padding: 4px 10px 5px; border-radius: 10px; font-size: 16px; font-weight: 850; line-height: 1;
+    color: #5a3a06; background: linear-gradient(180deg, var(--gold-2), var(--gold)); box-shadow: inset 0 1px 0 #fff8, 0 2px 6px #b07a1640; }
+  .rank small { font-size: 8.5px; letter-spacing: .14em; text-transform: uppercase; margin-bottom: 2px; }
+  .fields { padding: 10px 16px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .fields label, .mains { display: grid; grid-template-columns: 66px 1fr; align-items: center; gap: 10px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .two label { grid-template-columns: 66px 1fr; }
+  .two label + label { grid-template-columns: 40px 1fr; }
   .fields label > span:first-child, .mains > span:first-child { font-size: 11px; font-weight: 750; color: var(--ink-3); }
-  .fields input { font: inherit; font-weight: 700; color: var(--ink); padding: 6px 10px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--edge-2); outline: none; width: 100%; }
+  .fields input { font: inherit; font-weight: 700; color: var(--ink); padding: 6px 10px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--edge-2); outline: none; width: 100%; min-width: 0; }
   .fields input:focus { border-color: var(--gold); }
+  .fields input.masked { letter-spacing: .2em; color: var(--ink-2); }
   .idrow { display: flex; gap: 6px; }
+  .eye { width: 32px; flex: none; display: grid; place-items: center; border-radius: 10px; color: var(--ink-2); background: var(--card-2); border: 1px solid var(--edge-2); }
+  .eye:hover { color: var(--ink); border-color: var(--gold); }
+  .eye svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
   .copy { padding: 0 12px; border-radius: 10px; font-weight: 750; font-size: 11px; background: var(--btn); color: var(--btn-ink); border: 1px solid var(--btn-edge); }
   .copy:disabled { opacity: .4; }
   .chips { display: flex; justify-content: space-between; }
