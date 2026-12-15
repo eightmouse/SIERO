@@ -18,7 +18,7 @@
     <span class="tmini"><img src={art(bossThumb(boss.key))} alt="" /></span>
     <div class="who"><b>{boss.name}</b><span>Lv {boss.lv} · Wind <button onclick={() => go("raids")}>Change raid</button></span></div>
     <button class="statsbtn" class:on={statsOpen} onclick={(e) => { e.stopPropagation(); statsOpen = !statsOpen; }}>
-      <i>◆</i>Build stats</button>
+      <svg viewBox="0 0 14 14" aria-hidden="true"><rect x="1" y="8" width="3" height="5" rx="1" /><rect x="5.5" y="5" width="3" height="8" rx="1" /><rect x="10" y="1.5" width="3" height="11.5" rx="1" /></svg>Build stats<em>{BUILD_STATS.length}</em></button>
     <nav class="seg">
       <span class="pill" style:transform="translateX({112 * ui.teamTab}px)"></span>
       {#each TABS as label, i}<button class:on={ui.teamTab === i} onclick={() => (ui.teamTab = i)}>{label}</button>{/each}
@@ -27,14 +27,19 @@
   {#if statsOpen}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="stats card" onclick={(e) => e.stopPropagation()}>
-      <div class="sh"><b>Build stats</b><span>grid and summons</span></div>
-      {#each groups as g}
-        <div class="sg"><span class="sgl">{g}</span>
-          {#each BUILD_STATS.filter((s) => s.group === g) as s}
-            <div class="st"><span class="lb">{s.label}</span><b>{s.value}</b><small>{s.from}</small><span class="gbar thin" style:--w="{s.fill}%"><i></i></span></div>
-          {/each}
-        </div>
-      {/each}
+      <div class="sh"><svg viewBox="0 0 14 14" aria-hidden="true"><rect x="1" y="8" width="3" height="5" rx="1" /><rect x="5.5" y="5" width="3" height="8" rx="1" /><rect x="10" y="1.5" width="3" height="11.5" rx="1" /></svg>
+        <b>Build stats</b><span>what the grid and summons add up to</span></div>
+      <div class="sbody">
+        {#each groups as g}
+          <div class="sg"><span class="sgl">{g}</span>
+            {#each BUILD_STATS.filter((s) => s.group === g) as s}
+              <div class="st"><span class="lb">{s.label}</span><b>{s.value}</b><small>{s.from}</small>
+                <!-- a segmented meter, like a character sheet: 20 ticks, lit up to the value -->
+                <span class="ticks" style:--w="{s.fill}%"><i></i></span></div>
+            {/each}
+          </div>
+        {/each}
+      </div>
     </div>
   {/if}
   <Party />
@@ -45,21 +50,35 @@
 <svelte:window onclick={() => (statsOpen = false)} onkeydown={(e) => { if (e.key === "Escape") statsOpen = false; }} />
 
 <style>
-  .statsbtn { margin-left: auto; display: flex; align-items: center; gap: 7px; padding: 7px 14px; border-radius: 999px; font-weight: 750; font-size: 12px;
-    background: var(--card); border: 1px solid color-mix(in srgb, var(--gold) 60%, var(--edge)); box-shadow: inset 0 1px 0 var(--hi); transition: border-color .2s, transform .2s; }
-  .statsbtn i { font-style: normal; font-size: 10px; color: var(--gold); }
-  .statsbtn:hover, .statsbtn.on { border-color: var(--gold); transform: translateY(-1px); }
-  .stats { position: absolute; right: 40px; top: 64px; z-index: 30; width: 380px; padding: 14px 16px 10px; background: var(--overlay);
-    box-shadow: 0 24px 60px #0005, inset 0 1px 0 var(--hi); border-color: color-mix(in srgb, var(--gold) 55%, var(--edge)); animation: pop .25s var(--ease); }
-  @keyframes pop { from { opacity: 0; transform: translateY(-6px); } }
-  .sh { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
-  .sh b { font-size: 14px; font-weight: 850; } .sh span { margin-left: auto; font-size: 10px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-3); }
-  .sg { padding: 6px 0; } .sg + .sg { border-top: 1px solid var(--edge-2); }
-  .sgl { display: block; font-size: 9.5px; font-weight: 850; letter-spacing: .14em; text-transform: uppercase; color: var(--gold); margin: 2px 0 4px; }
+  /* Build stats has its own look: a navy, gold-trimmed button and a character-sheet window */
+  .statsbtn { margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 13px; border-radius: 10px; font-weight: 800; font-size: 12px; color: #f8ecd0;
+    background: linear-gradient(180deg, #2a3d68, #16223f); border: 1px solid var(--gold); text-shadow: 0 1px 0 #0008;
+    box-shadow: inset 0 1px 0 #ffffff2e, inset 0 0 0 2px #16223f, inset 0 0 0 3px #e0ad4a55, 0 4px 12px var(--shadow); transition: transform .2s, box-shadow .25s; }
+  .statsbtn svg { width: 13px; height: 13px; fill: var(--gold-2); filter: drop-shadow(0 0 3px #e0ad4a88); }
+  .statsbtn em { font-style: normal; font-size: 10px; font-weight: 850; min-width: 18px; padding: 1px 5px; border-radius: 6px; color: #16223f; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
+  .statsbtn:hover { transform: translateY(-1px); box-shadow: inset 0 1px 0 #ffffff2e, inset 0 0 0 2px #16223f, inset 0 0 0 3px #e0ad4a99, 0 0 14px #e0ad4a66, 0 4px 12px var(--shadow); }
+  .statsbtn.on { transform: translateY(1px); background: linear-gradient(180deg, #16223f, #22335a); }
+  .stats { position: absolute; right: 396px; top: 62px; z-index: 40; width: 396px; padding: 0; overflow: visible; background: var(--overlay); border-radius: 14px;
+    box-shadow: 0 24px 60px #0005, inset 0 1px 0 var(--hi); border: 1px solid var(--gold); animation: pop .28s var(--ease); transform-origin: 85% 0; }
+  /* a pointer up to the button */
+  .stats::before { content: ""; position: absolute; top: -7px; right: 60px; width: 12px; height: 12px; transform: rotate(45deg); background: #2a3d68; border: 1px solid var(--gold); border-right: 0; border-bottom: 0; }
+  @keyframes pop { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
+  .sh { position: relative; display: flex; align-items: center; gap: 9px; padding: 11px 16px; border-radius: 13px 13px 0 0; color: #f8ecd0;
+    background: linear-gradient(180deg, #2a3d68, #16223f); box-shadow: inset 0 -1px 0 var(--gold), inset 0 -3px 0 #16223f, inset 0 -4px 0 #e0ad4a55; }
+  .sh svg { width: 14px; height: 14px; fill: var(--gold-2); }
+  .sh b { font-size: 14px; font-weight: 850; letter-spacing: .01em; } .sh span { margin-left: auto; font-size: 10px; font-weight: 650; color: #f8ecd0a6; }
+  .sbody { padding: 6px 16px 10px; }
+  .sg { padding: 6px 0; } .sg + .sg { border-top: 1px dashed color-mix(in srgb, var(--gold) 45%, transparent); }
+  .sgl { display: inline-block; font-size: 9px; font-weight: 850; letter-spacing: .16em; text-transform: uppercase; color: #fff; margin: 2px 0 4px; padding: 1px 7px 1px 6px;
+    background: linear-gradient(90deg, var(--gold-ink), var(--gold)); clip-path: polygon(0 0, 100% 0, calc(100% - 5px) 100%, 0 100%); }
   .st { display: grid; grid-template-columns: 1fr auto; column-gap: 10px; padding: 4px 0; }
-  .st .lb { font-weight: 750; } .st b { font-weight: 850; font-variant-numeric: tabular-nums; }
+  .st .lb { font-weight: 750; } .st b { font-size: 14px; font-weight: 850; font-variant-numeric: tabular-nums; color: var(--gold-ink); }
+  :global(:root[data-style$="dark"]) .st b { color: var(--gold-2); }
   .st small { grid-column: 1 / -1; font-size: 10.5px; color: var(--ink-2); font-weight: 600; }
-  .st .gbar { grid-column: 1 / -1; margin-top: 4px; }
+  /* 20 ticks; the lit part is a gold fill seen through the gaps */
+  .ticks { grid-column: 1 / -1; position: relative; height: 7px; margin-top: 5px; background: var(--card-2); box-shadow: inset 0 0 0 1px var(--edge-2);
+    -webkit-mask: repeating-linear-gradient(90deg, #000 0 calc(5% - 2px), transparent calc(5% - 2px) 5%); mask: repeating-linear-gradient(90deg, #000 0 calc(5% - 2px), transparent calc(5% - 2px) 5%); }
+  .ticks i { position: absolute; left: 0; top: 0; bottom: 0; width: var(--w); background: linear-gradient(180deg, #ffe7a6, var(--gold) 60%, var(--gold-ink)); }
   .t-head { position: absolute; left: 40px; right: 40px; top: 18px; display: flex; align-items: center; gap: 12px; }
   .tmini { width: 64px; height: 36px; border-radius: 9px; overflow: hidden; border: 2px solid var(--edge); }
   .tmini img { width: 100%; height: 100%; object-fit: cover; object-position: center 28%; display: block; transform: scale(1.18); }

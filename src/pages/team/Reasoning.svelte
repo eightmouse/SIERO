@@ -56,6 +56,10 @@
   });
 
   const member = (key: string) => PARTY.find((m) => m.line === key)!;
+  /** The slip's value for a piece: what it earned its spot with. */
+  const gist = (key: string) => SLIP.find((l) => l.target === key && !l.na)?.v ?? "";
+  /** Share of the team's damage an alternative keeps, from its change ("−9%" keeps 91%). */
+  const keeps = (delta: string) => Math.max(0, 100 - (parseFloat(delta.replace("−", "")) || 0));
 </script>
 
 <div class="tabpane" class:on={ui.teamTab === 2} bind:this={root}>
@@ -89,23 +93,24 @@
         {@const m = member(key)}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="tl pc" class:lit={active && target === key} bind:this={pieces[key]} onclick={() => pick(key)} title="Why {m.name}?"><div class="fc"><div class="in">
-          <img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: 1.15, lift: .09 }} /><span>{m.name}</span>
-        </div></div></div>
+          <img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: 1.15, lift: .09 }} /><span>{m.name}<small class="gist">{gist(key)}</small></span>
+          <em class="pcode">{m.code.replace(" · LEAD", "")}</em>
+        </div></div>{#if m.code.includes("LEAD")}<i class="crown" title="Leads the team"></i>{/if}</div>
       {/each}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="tl pc wide wpn" class:lit={active && target === "grid"} bind:this={pieces.grid} onclick={() => pick("grid")} title="Why this grid?"><div class="fc"><div class="in">
-        <img class="wf" src={art(weaponArt("1040902700"))} alt="" use:blade={{ inset: 12 }} /><span>Grid</span>
+        <img class="wf" src={art(weaponArt("1040902700"))} alt="" use:blade={{ inset: 12 }} /><span>Grid<small class="gist">{gist("grid")}</small></span>
       </div></div></div>
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="tl pc wide" class:lit={active && target === "sum"} bind:this={pieces.sum} onclick={() => pick("sum")} title="Why these summons?"><div class="fc"><div class="in">
-        <img class="cov" src={art(summonArt("2040034000"))} alt="" /><span>Summons</span>
+        <img class="cov" src={art(summonArt("2040034000"))} alt="" /><span>Summons<small class="gist">{gist("sum")}</small></span>
       </div></div></div>
     </div>
   </div>
 
   <div class="panel rb"><div class="pnh"><b>What {detail.name} brings</b><span>for this raid</span></div>
     <div class="pnb">
-      {#each detail.brings as [v, t]}<div class="br"><b class:t={v.length > 4 && !v.endsWith("%")}>{v}</b><span>{t}</span></div>{/each}
+      {#each detail.brings as [v, t]}<div class="br"><b class:t={v.length > 4 && !v.endsWith("%")} class:pct={v.endsWith("%")}>{#if v.endsWith("%")}{v.slice(0, -1)}<small>%</small>{:else}{v}{/if}</b><span>{t}</span></div>{/each}
     </div>
   </div>
 
@@ -115,13 +120,15 @@
         {#if detail.classes}
           <div class="tl at"><div class="fc"><div class="in">
             <img class="face" src={art(`class_${key.toLowerCase().replace(/ /g, "_")}.png`)} alt="" use:portrait={{ zoom: 1.1, lift: .09 }} /><span class="sh"></span>
-            <span class="cap"><b>{key}</b><em>{delta}</em></span>
+            <span class="kind">Class</span>
+            <span class="cap"><b>{key}</b><span class="keep" title="Keeps {keeps(delta)}% of the damage"><i style:width="{keeps(delta)}%"></i></span><em>{delta}</em></span>
           </div></div></div>
         {:else}
           {@const a = ALT_ART[key]}
           <div class="tl at" class:no={delta === "no"}><div class="fc"><div class="in">
             <img class="face" src={art(a.img)} alt="" use:portrait={{ zoom: 1.1, lift: .09 }} /><span class="sh"></span>
-            <span class="cap"><b>{a.name}</b><em>{delta === "no" ? "NOT OWNED" : delta}</em></span>
+            {#if delta === "no"}<span class="kind lock">🔒︎ Not owned</span>{/if}
+            <span class="cap"><b>{a.name}</b>{#if delta !== "no"}<span class="keep" title="Keeps {keeps(delta)}% of the damage"><i style:width="{keeps(delta)}%"></i></span>{/if}<em>{delta === "no" ? "NOT OWNED" : delta}</em></span>
           </div></div></div>
         {/if}
       {/each}
@@ -181,6 +188,15 @@
   .pc img.cov { width: 100%; height: 100%; object-fit: cover; object-position: center 18%; transform: scale(1.25); transform-origin: center 25%; }
   .pc .in > span { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 14px 6px; font-size: 10.5px; font-weight: 850; color: #fff; background: linear-gradient(180deg, transparent, #0a1422cc); }
   .pc.wpn .in > span { color: var(--ink); background: none; text-shadow: 0 0 6px var(--panel); }
+  /* the chosen pieces: a gold rim, their slot, a crown on the lead, and the value that earned the spot */
+  .pc > .fc { background: linear-gradient(160deg, #fff4cf, var(--gold-2) 30%, var(--gold) 60%, #9a6a1c); }
+  .pc:hover > .fc, .pc.lit > .fc { background: linear-gradient(160deg, #fff, #ffe9a8 40%, var(--gold-2)); }
+  .gist { display: block; margin-top: 1px; font-size: 9px; font-weight: 800; letter-spacing: .02em; color: #ffd98a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pc.wpn .gist { color: var(--gold-ink); }
+  .pcode { position: absolute; left: calc(var(--k) + 6px); top: 6px; z-index: 1; font-style: normal; font-size: 8.5px; font-weight: 850; letter-spacing: .1em; padding: 1px 5px; border-radius: 4px;
+    color: #fff; background: #0a1422a6; box-shadow: 0 0 0 1px var(--gold-2); }
+  .crown { position: absolute; left: 50%; top: -6px; width: 13px; height: 13px; margin-left: -6.5px; transform: rotate(45deg); border-radius: 3px; z-index: 3;
+    background: radial-gradient(circle at 35% 30%, #fff, var(--gold-2) 45%, var(--gold) 85%); border: 1.5px solid #fff; box-shadow: 0 0 10px #ffd98a, 0 0 0 1px #9a6a1c66; }
   .rb { left: 470px; width: 330px; top: 304px; height: 196px; display: flex; flex-direction: column; }
   .rb > .pnb { flex: 1; display: flex; flex-direction: column; justify-content: center; padding-top: 6px; padding-bottom: 10px; }
   .br { position: relative; display: flex; align-items: center; gap: 12px; padding: 7px 8px 7px 16px; border-radius: 10px; transition: background .2s; }
@@ -191,12 +207,23 @@
   .br b { width: 72px; flex: none; text-align: center; padding: 3px 0; border-radius: 8px; font-size: 19px; font-weight: 850; letter-spacing: -.02em; font-variant-numeric: tabular-nums;
     background: color-mix(in srgb, var(--gold) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 30%, transparent); }
   .br b.t { font-size: 13px; letter-spacing: 0; color: var(--warn); }
+  /* percentages line up on the % sign: numbers end at the same spot whatever their sign */
+  .br b.pct { text-align: right; padding-right: 16px; }
+  .br b.pct small { position: absolute; margin-left: 1px; font-size: 13px; font-weight: 800; line-height: 1.9; opacity: .75; }
+  .br b { position: relative; }
   .br span { font-weight: 650; color: var(--ink-2); }
   .ra { left: 812px; right: 40px; top: 304px; height: 196px; }
   .alts { display: flex; gap: 4px; padding: 12px 18px; }
   .at { width: 124px; height: 120px; animation: pop .35s var(--ease); }
   @keyframes pop { from { opacity: 0; transform: translateY(6px); } }
   .at .in { background: linear-gradient(180deg, #ffe1d2, #d9603e); }
+  /* the alternatives: a silver rim (not picked), what kind they are, and how much damage each keeps */
+  .at > .fc { background: linear-gradient(160deg, #ffffff, #c9ced8 50%, #8d94a3); }
+  .kind { position: absolute; left: calc(var(--k) + 6px); top: 6px; z-index: 1; font-size: 8.5px; font-weight: 850; letter-spacing: .1em; text-transform: uppercase; padding: 1px 5px; border-radius: 4px;
+    color: #fff; background: #0a1422a6; box-shadow: 0 0 0 1px #dfe3ea; }
+  .kind.lock { letter-spacing: .04em; }
+  .keep { display: block; height: 4px; margin: 3px 14px 0 0; border-radius: 2px; background: #ffffff33; overflow: hidden; }
+  .keep i { display: block; height: 100%; border-radius: 2px; background: linear-gradient(90deg, #ffe3a6, #e0ad4a); }
   .sh { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 40%, #0a1422d9); }
   .cap { position: absolute; left: 14px; right: 12px; bottom: 7px; color: #fff; }
   .cap b { display: block; font-size: 12px; font-weight: 850; }

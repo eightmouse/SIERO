@@ -72,10 +72,12 @@ fn window_material(state: State<'_, AppState>) -> &'static str {
     state.material
 }
 
-/// Re-tints the acrylic blur to suit the look: warm and light for Glass, deep
-/// navy for Dark glass (a fixed dark tint made the light look grey).
+/// Suits the OS blur to the look. On Windows 11 the acrylic ignores any tint
+/// colour and follows the window's light/dark theme instead, so the theme is set
+/// too: without it a dark-mode Windows gives the light Glass look a grey blur.
 #[tauri::command]
 fn window_tint(window: WebviewWindow, state: State<'_, AppState>, dark: bool) {
+    let _ = window.set_theme(Some(if dark { tauri::Theme::Dark } else { tauri::Theme::Light }));
     #[cfg(target_os = "windows")]
     if state.material == "acrylic" {
         let tint = if dark { (10, 16, 30, 160) } else { (255, 255, 255, 205) };

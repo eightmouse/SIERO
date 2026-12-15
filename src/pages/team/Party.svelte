@@ -56,7 +56,7 @@
   .verdict p { color: var(--ink-2); font-size: 13px; margin-top: 3px; font-weight: 550; }
   .verdict button { margin-left: 8px; font-weight: 750; color: var(--ink); border-bottom: 2px solid var(--gold); }
   .acts { position: absolute; right: 40px; top: 14px; display: flex; gap: 8px; }
-  .lineup { position: absolute; left: 0; right: 0; top: 84px; display: flex; justify-content: center; align-items: flex-end; gap: 8px; }
+  .lineup { position: absolute; left: 0; right: 0; top: 112px; display: flex; justify-content: center; align-items: flex-end; gap: 8px; }
   /* --k: how far the slant shifts the top/bottom edges (height/2 × tan 10°) */
   .pcard { --k: 33px; position: relative; display: block; width: 172px; height: 372px; flex: none; text-align: left;
     opacity: 0; translate: 0 30px; transition: translate .7s var(--ease), opacity .5s; }
@@ -74,9 +74,9 @@
   .pcard::after { content: ""; position: absolute; left: -10%; right: -10%; bottom: -16px; height: 28px; z-index: -1; pointer-events: none;
     background: radial-gradient(50% 50% at 50% 50%, #ffd98a99, #ffd98a26 55%, transparent 75%); }
   /* the party's element, large and faint behind the lineup (as in the game's menus) */
-  .mark { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); font-size: 380px; font-weight: 900; line-height: 1; pointer-events: none;
+  .mark { position: absolute; left: 50%; top: 68px; transform: translateX(-50%); font-size: 380px; font-weight: 900; line-height: 1; pointer-events: none;
     color: var(--fire); opacity: .07; filter: blur(.5px); }
-  .spot { position: absolute; left: 50%; top: 70px; width: 980px; height: 420px; transform: translateX(-50%); pointer-events: none;
+  .spot { position: absolute; left: 50%; top: 98px; width: 980px; height: 420px; transform: translateX(-50%); pointer-events: none;
     background: radial-gradient(50% 55% at 50% 55%, color-mix(in srgb, var(--fire) 16%, transparent), transparent 70%); }
   .ph { position: absolute; top: 0; bottom: 0; left: -34px; right: -34px; transform: skewX(10deg); }
   .ph img { transition: transform .7s var(--ease); }

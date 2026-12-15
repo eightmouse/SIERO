@@ -257,8 +257,11 @@
   :global(:root) { --vig: #0b142c73; }
   :global(:root[data-style$="dark"]) { --vig: #000000a0; }
   /* where each character stands: a soft gold pedestal glow, under the frame */
-  .ped { position: absolute; left: 50%; top: calc(var(--fh) - 10px); width: 150%; height: 26px; transform: translateX(-50%); z-index: -1; pointer-events: none;
-    background: radial-gradient(50% 50% at 50% 50%, #ffd98ab3, #ffd98a33 55%, transparent 75%); filter: blur(1px); }
+  /* where each character stands: a light pooled under the frame's slanted foot (the frame leans,
+     so its foot sits left of centre by fh/2 * tan 8deg) */
+  .ped { position: absolute; left: 50%; top: calc(var(--fh) - 11px); width: 118%; height: 28px; z-index: -1; pointer-events: none;
+    transform: translateX(calc(-50% - var(--fh) * .07));
+    background: radial-gradient(50% 50% at 50% 50%, #ffe3a6e6, #f6c86a66 45%, transparent 72%); mix-blend-mode: screen; }
   .comment { position: relative; z-index: 1; align-self: center; display: flex; align-items: center; gap: 2px; margin-top: 12px; padding: 4px 12px; border-radius: 999px;
     background: color-mix(in srgb, var(--panel) 70%, transparent); backdrop-filter: blur(6px); box-shadow: 0 0 0 1px var(--edge-2); font-style: italic; }
   .comment span { color: var(--gold); font-size: 16px; font-weight: 800; line-height: 1; }

@@ -58,8 +58,9 @@
       {#each SUMMON_GROUPS as g}
         <div class="grp"><span class="eye">{g.label}</span><div>
           {#each g.items as s}
-            <div class="tl sm {g.size}" data-tip="summon:{s.id}"><div class="fc"><div class="in">
-              <img src={art(summonArt(s.id))} alt="" /><span class="shd"></span>
+            <div class="tl sm {g.size}" class:main={s.role === "MAIN"} data-tip="summon:{s.id}"><div class="fc"><div class="in">
+              <img src={art(summonArt(s.id))} alt="" /><span class="shd"></span><span class="sheen"></span>
+              <span class="sel"><ElementMark el="fire" size={g.size === "ex" ? 15 : 17} /></span>
               <span class="lab"><small>{s.role}</small><b>{s.name}</b><span>{s.note}</span></span>
             </div></div></div>
           {/each}
@@ -85,6 +86,19 @@
   .as i { transform: skewX(12deg); font-style: normal; }
   .addl p { flex: 1; font-size: 10.5px; font-weight: 600; color: var(--ink-2); line-height: 1.3; }
   .wt { --k: 14px; }
+  /* the outside of each tile: a metal rim (gold on Omega and main picks), studs on the two sharp
+     corners, and a fine inner line, like the game's equipment frames */
+  .wt > .fc, .sm > .fc { background: linear-gradient(160deg, #ffffff, color-mix(in srgb, var(--edge) 80%, #b8b2a4) 55%, #a8a294); }
+  :global(:root[data-style$="dark"]) .wt:not(.om):not(.main):not(.open) > .fc, :global(:root[data-style$="dark"]) .sm:not(.big) > .fc { background: linear-gradient(160deg, #7a88a8, #3a4868 55%, #222c44); }
+  .wt.om > .fc, .wt.main > .fc, .sm.big > .fc { background: linear-gradient(160deg, #fff4cf, var(--gold-2) 30%, var(--gold) 60%, #9a6a1c); }
+  .wt.open > .fc { background: var(--warn); }
+  .wt:hover > .fc, .sm:hover > .fc { background: linear-gradient(160deg, #fff8e0, var(--gold-2) 40%, var(--gold)); }
+  .wt .in, .sm .in { box-shadow: inset 0 0 0 1px #ffffff80, inset 0 1px 0 1px #ffffffa0; }
+  .wt::before, .wt::after, .sm::before, .sm::after { content: ""; position: absolute; z-index: 2; width: 7px; height: 7px; transform: rotate(45deg); border-radius: 1.5px;
+    background: linear-gradient(135deg, #fff6d8, var(--gold) 70%); box-shadow: 0 0 0 1px #9a6a1c66, 0 0 5px #e0ad4a99; pointer-events: none; }
+  .wt::before, .sm::before { left: calc(var(--k) - 3px); top: -3px; }
+  .wt::after, .sm::after { right: calc(var(--k) - 3px); bottom: -3px; }
+  .wt.open::before, .wt.open::after { display: none; }
   .wt .in { background: radial-gradient(70% 100% at 50% 55%, #ff6a3d40, transparent 75%), var(--tile); }
   .nm { position: absolute; left: 14px; bottom: 7px; font-size: 11px; font-weight: 850; z-index: 1; text-shadow: 0 0 6px var(--panel), 0 0 2px var(--panel); }
   .nm small { display: block; font-size: 10px; font-weight: 650; color: var(--ink-2); }
@@ -131,4 +145,10 @@
   .lab b { display: block; font-size: 12.5px; font-weight: 850; line-height: 1.15; } .sm.big .lab b { font-size: 15px; }
   .lab span { font-size: 10px; font-weight: 600; opacity: .85; }
   .sm.ex .lab span { display: none; }
+  .sm { --k: 12px; }
+  /* inside the summons: the element, a glass sheen across the top, and a crown gem on the main summon */
+  .sel { position: absolute; left: calc(var(--k) + 8px); top: 7px; z-index: 1; }
+  .sheen { position: absolute; inset: 0; background: linear-gradient(115deg, #ffffff40 0, #ffffff10 30%, transparent 31%); pointer-events: none; }
+  .sm.main .in::after { content: ""; position: absolute; right: calc(var(--k) + 8px); top: 8px; width: 12px; height: 12px; transform: rotate(45deg); border-radius: 2px;
+    background: radial-gradient(circle at 35% 30%, #fff, var(--gold-2) 45%, var(--gold) 80%); box-shadow: 0 0 0 1.5px #fff8, 0 0 8px #ffd98a; }
 </style>
