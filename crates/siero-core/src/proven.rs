@@ -40,6 +40,14 @@ impl Slot {
     }
 }
 
+/// Another owned piece that could fill a slot, and why.
+#[derive(Debug, Clone, Serialize)]
+pub struct Alt {
+    pub id: String,
+    pub name: String,
+    pub why: String,
+}
+
 /// What a player owns: characters, weapons (with copies) and summons.
 #[derive(Debug, Clone, Default)]
 pub struct Collection {
@@ -73,6 +81,11 @@ pub struct ProvenTeam {
     /// Each party character's job in a few words ("Charge attack DPS", "Support"),
     /// and whether a passive of theirs works from the back row, by character id.
     pub roles: HashMap<String, (String, bool)>,
+    /// Other good owned options for each party slot, grid slot and summon slot (same
+    /// order as slots, weapons, summons), best first.
+    pub slot_options: Vec<Vec<Alt>>,
+    pub weapon_options: Vec<Vec<Alt>>,
+    pub summon_options: Vec<Vec<Alt>>,
 }
 
 /// Everything the builder looks up, loaded once.
@@ -322,6 +335,37 @@ impl Knowledge {
         (score, why)
     }
 
+    /// Whether an owned piece can stand in for the wiki's: from the team's element; when
+    /// the wiki runs an off-element piece on purpose (a Water Yatima in a Fire team),
+    /// another off-element piece only from the same series.
+    fn fits(&self, wiki: &str, cand: &str, team_el: &str) -> bool {
+        let w = self.items.get(wiki);
+        let Some(x) = self.items.get(cand) else { return false };
+        let off = w.map(|w| w.element != team_el && !team_el.is_empty()).unwrap_or(false);
+        if x.element == team_el || team_el.is_empty() && w.map(|w| w.element == x.element).unwrap_or(false) { return true; }
+        off && w.map(|w| !w.series.is_empty() && w.series == x.series).unwrap_or(false)
+    }
+
+    /// The next best owned weapons or summons for each slot, besides what the slot holds:
+    /// pieces with copies to spare (not already used up elsewhere in the same list).
+    fn item_options(&self, wiki: &[String], chosen: &[Slot], owned: &HashMap<String, usize>, team_el: &str) -> Vec<Vec<Alt>> {
+        let mut used: HashMap<&str, usize> = HashMap::new();
+        for s in chosen { if let Some(id) = s.id() { *used.entry(id).or_default() += 1; } }
+        wiki.iter().zip(chosen).map(|(w, s)| {
+            let mut alts: Vec<(f64, Alt)> = owned.iter()
+                .filter(|(c, n)| Some(c.as_str()) != s.id() && **n > used.get(c.as_str()).cloned().unwrap_or(0) && self.fits(w, c, team_el))
+                .map(|(c, _)| {
+                    let (sc, why) = if c == w { (9.0, vec!["the wiki's own pick".to_string()]) } else { self.item_score(w, c, team_el) };
+                    (sc, Alt { id: c.clone(), name: self.item_name(c), why: if why.is_empty() { "same element".into() } else { why.join("; ") } })
+                })
+                // summons have no skills to compare, so their bar is lower
+                .filter(|(sc, _)| *sc > if self.items.get(w).map(|x| x.kind == "summon").unwrap_or(false) { 0.3 } else { 0.6 })
+                .collect();
+            alts.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap().then_with(|| a.1.id.cmp(&b.1.id)));
+            alts.into_iter().take(3).map(|(_, a)| a).collect()
+        }).collect()
+    }
+
     /// The wiki's weapons or summons, kept where owned (copies counted) and otherwise
     /// replaced by the best owned stand-in of the same element.
     fn adapt_items(&self, wiki: &[String], owned: &HashMap<String, usize>, team_el: &str) -> Vec<Slot> {
@@ -340,15 +384,8 @@ impl Knowledge {
             // A stand-in comes from the team's element. When the wiki runs an off-element
             // piece on purpose (a Water Yatima in a Fire team), another off-element piece
             // only qualifies from the same series.
-            let w = self.items.get(id);
-            let fits = |c: &String| -> bool {
-                let Some(x) = self.items.get(c) else { return false };
-                let off = w.map(|w| w.element != team_el && !team_el.is_empty()).unwrap_or(false);
-                if x.element == team_el || team_el.is_empty() && w.map(|w| w.element == x.element).unwrap_or(false) { return true; }
-                off && w.map(|w| !w.series.is_empty() && w.series == x.series).unwrap_or(false)
-            };
             let best = left.iter()
-                .filter(|(c, n)| **n > 0 && fits(c))
+                .filter(|(c, n)| **n > 0 && self.fits(id, c, team_el))
                 .map(|(c, _)| { let (sc, why) = self.item_score(id, c, team_el); (sc, c.clone(), why) })
                 .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then_with(|| b.1.cmp(&a.1)));
             out[i] = Some(match best {
@@ -418,6 +455,26 @@ pub fn proven_teams(game: &Connection, know: &Knowledge, raid_id: &str, have: &C
                 _ => slots[i] = Some(Slot::Open { wiki: know.name(&wiki[i]) }),
             }
         }
+        // other good owned characters for each slot, scored the way the pick was
+        let slot_options: Vec<Vec<Alt>> = (0..wiki.len()).map(|i| {
+            let others: Vec<&str> = chosen.iter().enumerate().filter(|(j, _)| *j != i).filter_map(|(_, c)| c.as_deref()).collect();
+            let rest = know.team_side(&others, &mc_skills);
+            let lost: HashSet<String> = know.of(&wiki[i]).into_iter().filter(|a| req.contains(a) && !rest.contains(a)).collect();
+            let el = know.element.get(&wiki[i]).cloned().unwrap_or_default();
+            let mut alts: Vec<(f64, Alt)> = owned.iter()
+                .filter(|c| know.element.get(*c) == Some(&el) && !chosen.iter().flatten().any(|x| x == *c))
+                .map(|c| {
+                    let (sc, why) = if *c == wiki[i] { (9.0, vec!["the wiki's own pick".to_string()]) } else { know.replace_score(&wiki[i], c, &lost) };
+                    let (job, _) = know.role_label(c);
+                    let mut why = why;
+                    if why.is_empty() && !job.is_empty() { why.push(job.to_lowercase()); }
+                    (sc, Alt { id: c.clone(), name: know.name(c), why: why.join("; ") })
+                })
+                .filter(|(sc, _)| *sc > 0.8)
+                .collect();
+            alts.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap().then_with(|| a.1.id.cmp(&b.1.id)));
+            alts.into_iter().take(3).map(|(_, a)| a).collect()
+        }).collect();
         let picked: Vec<&str> = chosen.iter().flatten().map(String::as_str).collect();
         let cov = know.team_side(&picked, &mc_skills);
         let mut covered: Vec<String> = req.iter().filter(|a| cov.contains(*a)).cloned().collect();
@@ -425,13 +482,17 @@ pub fn proven_teams(game: &Connection, know: &Knowledge, raid_id: &str, have: &C
         covered.sort();
         missing.sort();
         let slots: Vec<Slot> = slots.into_iter().map(|s| s.unwrap()).collect();
-        let weapons = know.adapt_items(&ids(&weapons_json), &have.weapons, &team_el);
+        let wiki_weapons = ids(&weapons_json);
+        let weapons = know.adapt_items(&wiki_weapons, &have.weapons, &team_el);
+        let weapon_options = know.item_options(&wiki_weapons, &weapons, &have.weapons, &team_el);
         // main summon and subs from the collection; the support is a friend's
         let mut own_summons: Vec<String> = one(&main_json).into_iter().collect();
         own_summons.extend(ids(&subs_json));
         let mut summons = know.adapt_items(&own_summons, &owned_summons, &team_el);
+        let mut summon_options = know.item_options(&own_summons, &summons, &owned_summons, &team_el);
         if let Some(sup) = one(&support_json) {
             summons.insert(summons.len().min(1), Slot::Kept { id: sup.clone(), name: format!("{} (friend summon)", know.item_name(&sup)) });
+            summon_options.insert(summon_options.len().min(1), vec![]); // a friend's: nothing to swap
         }
         let kept = slots.iter().filter(|s| matches!(s, Slot::Kept { .. })).count() as f64;
         let open = slots.iter().filter(|s| matches!(s, Slot::Open { .. })).count() as f64;
@@ -451,7 +512,9 @@ pub fn proven_teams(game: &Connection, know: &Knowledge, raid_id: &str, have: &C
         // else's raid), not a team that clears the fight
         if wiki.len() < 4 { score -= 2.0; }
         out.push(ProvenTeam { title, element: team_el.clone(), setup, class, mc_skills, slots, weapons, summons, covered, missing, wiki_covered: wiki_cov, comments, rotation, score, damage: None,
-            roles: picked.iter().map(|id| (id.to_string(), know.role_label(id))).collect() });
+            roles: picked.iter().map(|id| (id.to_string(), know.role_label(id)))
+                .chain(slot_options.iter().flatten().map(|a| (a.id.clone(), know.role_label(&a.id)))).collect(),
+            slot_options, weapon_options, summon_options });
     }
     out.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap());
     Ok(out)
@@ -484,4 +547,20 @@ pub fn sample_collection(game: &Connection) -> Result<Collection> {
         weapons: pick(list("SELECT id FROM weapons WHERE rarity = 'SSR'")?).into_iter().map(|w| (w, 3)).collect(),
         summons: pick(list("SELECT id FROM summons WHERE rarity = 'SSR'")?).into_iter().collect(),
     })
+}
+
+/// The raid's needs a party covers and misses, for rechecking after the player swaps a
+/// character in: characters by id, the MC's skills by name.
+pub fn check_needs(game: &Connection, know: &Knowledge, raid_id: &str, characters: &[String], mc_skills: &[String]) -> Result<(Vec<String>, Vec<String>)> {
+    let mut req: Vec<String> = Vec::new();
+    let mut s = game.prepare("SELECT ability, scope FROM raid_requirements WHERE raid_id = ?1 AND kind = 'steady'")?;
+    for r in s.query_map([raid_id], |r| Ok(format!("{}/{}", r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        req.push(r?);
+    }
+    let ids: Vec<&str> = characters.iter().map(String::as_str).collect();
+    let cov = know.team_side(&ids, mc_skills);
+    let (mut covered, mut missing): (Vec<String>, Vec<String>) = req.into_iter().partition(|a| cov.contains(a));
+    covered.sort();
+    missing.sort();
+    Ok((covered, missing))
 }

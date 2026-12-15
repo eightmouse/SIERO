@@ -146,6 +146,12 @@ impl Database {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    /// The raid's needs a party covers and misses (after the player swaps characters).
+    pub fn team_needs(&self, raid_id: &str, characters: &[String], mc_skills: &[String]) -> Result<(Vec<String>, Vec<String>)> {
+        let know = crate::proven::Knowledge::load(&self.game)?;
+        crate::proven::check_needs(&self.game, &know, raid_id, characters, mc_skills)
+    }
+
     /// Every SSR character and summon, for pickers.
     pub fn catalog(&self) -> Result<Catalog> {
         let rows = |sql: &str| -> Result<Vec<CatalogEntry>> {

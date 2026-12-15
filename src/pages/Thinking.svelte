@@ -2,6 +2,8 @@
   import { art } from "../lib/art";
   import { ui, go } from "../lib/state.svelte";
   import { BEATS, PARTY, GRID, SUMMON_GROUPS, weaponArt, summonArt, type El } from "../lib/sample";
+  import { team } from "../lib/current.svelte";
+  import type { ProvenSlot } from "../lib/api";
   import { raidById, raids, raidThumb } from "../lib/raids.svelte";
   import { blade, portrait } from "../lib/fit";
 
@@ -26,13 +28,20 @@
     { t: "Checking the whole team together", unit: "swaps tested", max: 486 },
   ]);
 
-  const WEAPONS = GRID.slice(0, 9);
-  const MAIN_ID = "1040913400";
-  const SUMMONS = SUMMON_GROUPS.flatMap((g) => g.items);
+  // The picked raid's real team when it has recorded clears; otherwise the sample.
+  const real = $derived(team());
+  const sid = (s: ProvenSlot) => (s.how === "Open" ? "" : s.id);
+  const sname = (s: ProvenSlot) => (s.how === "Open" ? s.wiki : s.name);
+  const PARTY_SHOWN = $derived(real ? real.slots.slice(0, 5).map((s, i) => ({ code: i < 3 ? `C${i + 1}` : `S${i - 2}`, name: sname(s), img: sid(s) ? `npc_t_${sid(s)}.png` : "", sub: i >= 3 })) : PARTY);
+  const WEAPONS = $derived(real ? real.weapons.slice(1, 10).map((s) => ({ id: sid(s), blob: false })) : GRID.slice(0, 9));
+  const MAIN_ID = $derived(real ? sid(real.weapons[0]) : "1040913400");
+  const SUMMONS = $derived(real ? real.summons.map((s) => ({ id: sid(s) })) : SUMMON_GROUPS.flatMap((g) => g.items));
+  // real teams use the wiki's weapon art; the sample has its own
+  const wart = (id: string) => (real ? `weapon_b_${id}.png` : weaponArt(id));
   // Candidates the slots flick through while a stage is still searching.
-  const WPN_POOL = [...new Set([MAIN_ID, ...GRID.map((w) => w.id)])];
+  const WPN_POOL = $derived([...new Set([MAIN_ID, ...WEAPONS.map((w) => w.id)])].filter(Boolean));
   const CHAR_POOL = ["t_kengo.png", "t_zeta.png", "t_shiva.png", "t_michael.png", "t_percival.png", "t_yuel.png", "t_metera.png", "t_wilnas.png"];
-  const SUM_POOL = SUMMONS.map((s) => s.id);
+  const SUM_POOL = $derived(SUMMONS.map((s) => s.id).filter(Boolean));
 
   let stage = $state(0); // index of the stage in progress; STAGES.length when done
   let count = $state(0); // live counter for the current stage
@@ -142,12 +151,12 @@
     <div class="body">
       <div class="label"><span>Party</span></div>
       <div class="party">
-        {#each PARTY as m, i}
+        {#each PARTY_SHOWN as m, i}
           {@const st = slot(charLocked, i, 3)}
           <div class="pc {st}" class:bench={m.sub}>
             <div class="fr">
               <!-- placed by where each character's head actually is (same fit as the Home showcase) -->
-              {#if st === "lock"}<span class="un"><img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: 1, lift: .06 }} /><b class="nm">{m.name}</b></span>
+              {#if st === "lock"}<span class="un">{#if m.img}<img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: 1, lift: .06, key: m.img }} />{/if}<b class="nm">{m.name}</b></span>
               {:else if st === "seek"}{@const g = pick(CHAR_POOL, i)}<span class="un"><img class="face ghost" src={art(g)} alt="" use:portrait={{ zoom: 1, lift: .06, key: g }} /></span>{/if}
             </div>
             <em class="code">{m.code.replace(" · LEAD", "")}</em>
@@ -159,13 +168,13 @@
       <div class="label"><span>Weapon grid</span></div>
       <div class="grid">
         <div class="w main {slot(wpnLocked, 0, 1)}"><em class="mtag">MAIN</em>
-          {#if wpnLocked > 0}<img class="bl" src={art(weaponArt(MAIN_ID))} alt="" use:blade={{ angle: 64, inset: 4 }} />{:else if stage === 1}<img class="ghost" src={art(weaponArt(pick(WPN_POOL, 0)))} alt="" />{/if}
+          {#if wpnLocked > 0}<img class="bl" src={art(wart(MAIN_ID))} alt="" use:blade={{ angle: 64, inset: 4 }} />{:else if stage === 1}<img class="ghost" src={art(wart(pick(WPN_POOL, 0)))} alt="" />{/if}
         </div>
         <div class="nine">
           {#each WEAPONS as w, i}
             {@const st = slot(wpnLocked, i + 1, 1)}
             <div class="w {st}">
-              {#if st === "lock"}<img class="bl" src={art(weaponArt(w.id))} alt="" use:blade={{ blob: w.blob, inset: 4 }} />{:else if st === "seek"}<img class="ghost" src={art(weaponArt(pick(WPN_POOL, i + 1)))} alt="" />{/if}
+              {#if st === "lock"}<img class="bl" src={art(wart(w.id))} alt="" use:blade={{ blob: w.blob, inset: 4 }} />{:else if st === "seek"}<img class="ghost" src={art(wart(pick(WPN_POOL, i + 1)))} alt="" />{/if}
             </div>
           {/each}
         </div>

@@ -31,6 +31,13 @@ fn item_info(state: State<'_, AppState>, kind: String, id: String) -> Result<Opt
     db.item_info(&kind, &id).map_err(|e| e.to_string())
 }
 
+/// The raid's needs a party covers and misses, for rechecking after a swap.
+#[tauri::command]
+fn team_needs(state: State<'_, AppState>, raid: String, characters: Vec<String>, mc_skills: Vec<String>) -> Result<(Vec<String>, Vec<String>), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.team_needs(&raid, &characters, &mc_skills).map_err(|e| e.to_string())
+}
+
 /// Every SSR character and summon, for the favourites pickers.
 #[tauri::command]
 fn catalog(state: State<'_, AppState>) -> Result<siero_core::Catalog, String> {
@@ -303,7 +310,7 @@ pub fn run() {
             window.show()?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status, raids, item_info, catalog, proven_teams, window_material, window_tint, open_link])
+        .invoke_handler(tauri::generate_handler![status, raids, item_info, catalog, proven_teams, team_needs, window_material, window_tint, open_link])
         .run(tauri::generate_context!())
         .expect("error while running SIERO");
 }

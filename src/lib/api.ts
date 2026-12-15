@@ -134,6 +134,18 @@ export interface ProvenTeam {
   damage: number | null;
   /** character id -> [job in a few words, works from the back row] */
   roles: Record<string, [string, boolean]>;
+  /** other good owned options per party, grid and summon slot (same order), best first */
+  slot_options: Alt[][];
+  weapon_options: Alt[][];
+  summon_options: Alt[][];
+}
+
+export interface Alt { id: string; name: string; why: string }
+
+/** The raid's needs a party covers and misses, rechecked after a swap (app only). */
+export async function teamNeeds(raid: string, characters: string[], mcSkills: string[]): Promise<[string[], string[]] | null> {
+  if (!inApp) return null;
+  return invoke<[string[], string[]]>("team_needs", { raid, characters, mcSkills }).catch(() => null);
 }
 
 let previewProven: Promise<Record<string, ProvenTeam[]>> | null = null;

@@ -9,7 +9,7 @@
   import { portrait } from "../../lib/fit";
   import { ui } from "../../lib/state.svelte";
   import type { ProvenTeam, ProvenSlot } from "../../lib/api";
-  import { current } from "../../lib/current.svelte";
+  import { current, choose, team as withSwaps, swapIn, type Kind } from "../../lib/current.svelte";
   import { raidById } from "../../lib/raids.svelte";
   import ElementMark from "../../lib/components/ElementMark.svelte";
 
@@ -17,21 +17,29 @@
   const teams = $derived(current.teams);
   const loading = $derived(current.loading);
   const pick = $derived(current.pick);
-  let focus: { kind: string; slot: ProvenSlot } | null = $state(null);
-  $effect(() => { current.raid; focus = null; });
+  // which piece is selected: its list and position
+  let focus: { kind: Kind; i: number } | null = $state(null);
+  $effect(() => { current.raid; current.pick; focus = null; });
 
-  const team = $derived(teams[pick]);
+  // the chosen team with the player's own swaps on top
+  const team = $derived(withSwaps());
+  const base = $derived(teams[pick]);
   const boss = $derived(raidById(ui.pick));
+  const LABEL: Record<Kind, string> = { slots: "Character", weapons: "Weapon", summons: "Summon" };
   // the first replacement explains itself until another piece is picked
-  const shown = $derived(focus ?? (team ? firstSwap(team) : null));
+  const sel = $derived(focus ?? (team ? firstSwap(team) : null));
+  const shown = $derived(sel && team ? { kind: LABEL[sel.kind], slot: team[sel.kind][sel.i] } : null);
+  const options = $derived(sel && base ? (base[`${sel.kind === "slots" ? "slot" : sel.kind === "weapons" ? "weapon" : "summon"}_options`][sel.i] ?? []) : []);
+  const swapped = $derived(sel ? !!current.overrides[`${sel.kind}:${sel.i}`] : false);
 
-  function firstSwap(t: ProvenTeam): { kind: string; slot: ProvenSlot } | null {
-    for (const [kind, list] of [["Character", t.slots], ["Weapon", t.weapons], ["Summon", t.summons]] as const) {
-      const s = list.find((x) => x.how !== "Kept");
-      if (s) return { kind, slot: s };
+  function firstSwap(t: ProvenTeam): { kind: Kind; i: number } | null {
+    for (const kind of ["slots", "weapons", "summons"] as Kind[]) {
+      const i = t[kind].findIndex((x) => x.how !== "Kept");
+      if (i >= 0) return { kind, i };
     }
     return null;
   }
+  const isSel = (kind: Kind, i: number) => sel?.kind === kind && sel.i === i;
 
   const SETUP: Record<string, string> = { fa: "Full auto", noca: "CA off", caoff: "CA off", hideca: "CA hidden", blue: "Speed", guard: "Guard", refresh: "Refresh", manual: "Manual", host: "Host" };
   const setupLabels = (tags: string[]) => [...new Set(tags.map((t) => SETUP[t.split("=")[0]] ?? null).filter(Boolean))] as string[];
@@ -62,7 +70,7 @@
     <div class="list">
       <span class="eye">Proven teams · your collection</span>
       {#each teams as t, i}
-        <button class="opt" class:on={i === pick} onclick={() => { current.pick = i; focus = null; }}>
+        <button class="opt" class:on={i === pick} onclick={() => { choose(i); focus = null; }}>
           <span class="ot"><ElementMark el={t.element} size={16} /><b>{t.title || t.class}</b></span>
           <span class="chips">{#each setupLabels(t.setup) as l}<em>{l}</em>{/each}</span>
           <span class="meta">
@@ -81,7 +89,7 @@
       <div class="sect"><span class="lbl">Party</span>
         <div class="party">
           {#each team.slots as s, i}
-            <button class="pc {s.how}" class:sel={shown?.slot === s} onclick={() => (focus = { kind: "Character", slot: s })} title={nameOf(s)}>
+            <button class="pc {s.how}" class:sel={isSel("slots", i)} onclick={() => (focus = { kind: "slots", i })} title={nameOf(s)}>
               <span class="fr">
                 {#if s.how !== "Open"}<span class="un"><img src={art(`npc_t_${s.id}.png`)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = "hidden")} use:portrait={{ zoom: 1, lift: .05, key: s.id }} /></span>{/if}
                 <b class="nm">{nameOf(s)}</b>
@@ -95,7 +103,7 @@
       <div class="sect"><span class="lbl">Grid</span>
         <div class="grid">
           {#each team.weapons as s, i}
-            <button class="wt {s.how}" class:main={i === 0} class:sel={shown?.slot === s} onclick={() => (focus = { kind: "Weapon", slot: s })} title={nameOf(s)}>
+            <button class="wt {s.how}" class:main={i === 0} class:sel={isSel("weapons", i)} onclick={() => (focus = { kind: "weapons", i })} title={nameOf(s)}>
               {#if s.how !== "Open"}<img src={art(`weapon_b_${s.id}.png`)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = "hidden")} />{/if}
               <i class="dot"></i>
             </button>
@@ -105,7 +113,7 @@
       <div class="sect"><span class="lbl">Summons</span>
         <div class="sums">
           {#each team.summons as s, i}
-            <button class="sm {s.how}" class:sel={shown?.slot === s} onclick={() => (focus = { kind: "Summon", slot: s })} title={nameOf(s)}>
+            <button class="sm {s.how}" class:sel={isSel("summons", i)} onclick={() => (focus = { kind: "summons", i })} title={nameOf(s)}>
               {#if s.how !== "Open"}<img src={art(`summon_b_${s.id}.png`)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = "hidden")} />{/if}
               <i class="dot"></i>{#if i === 1}<span class="fs">Friend</span>{/if}
             </button>
@@ -117,7 +125,7 @@
     <!-- right: why, what the raid needs, the wiki's notes -->
     <div class="side">
       <div class="panel why">
-        <div class="pnh"><b>Why this piece</b><span>{shown?.kind ?? ""}</span></div>
+        <div class="pnh"><b>{shown ? nameOf(shown.slot) : "Why this piece"}</b><span>{shown?.kind ?? ""}</span></div>
         <div class="pnb">
           {#if !shown}
             <p class="all">You own every piece of this team as the wiki ran it.</p>
@@ -128,6 +136,16 @@
             <p class="reason">{shown.slot.why.charAt(0).toUpperCase() + shown.slot.why.slice(1)}.</p>
           {:else}
             <p><b>{shown.slot.wiki}</b>: nothing you own fits this slot.</p>
+          {/if}
+          {#if sel && (options.length || swapped)}
+            <!-- the other good options you own for this slot: swap one in to try it -->
+            <span class="olbl">Other options you own</span>
+            <div class="opts">
+              {#each options as o}
+                <div class="oo"><div><b>{o.name}</b><span>{o.why}</span></div><button onclick={() => swapIn(sel.kind, sel.i, o)}>Use</button></div>
+              {/each}
+              {#if swapped}<button class="undo" onclick={() => swapIn(sel.kind, sel.i, null)}>↺ Back to SIERO's pick</button>{/if}
+            </div>
           {/if}
         </div>
       </div>
@@ -239,4 +257,13 @@
   .rot li { display: flex; flex-direction: column; gap: 2px; padding-left: 10px; border-left: 2px solid var(--gold); }
   .rot span { font-size: 9px; font-weight: 850; letter-spacing: .12em; text-transform: uppercase; color: var(--gold-ink); }
   .rot em { font-style: normal; font-size: 11px; font-weight: 650; color: var(--ink); }
+  .why .pnb { max-height: 250px; overflow-y: auto; }
+  .olbl { display: block; margin: 10px 0 5px; font-size: 9.5px; font-weight: 850; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); }
+  .opts { display: flex; flex-direction: column; gap: 5px; }
+  .oo { display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 9px; border-radius: 9px; background: var(--card-2); box-shadow: inset 0 0 0 1px var(--edge-2); }
+  .oo > div { flex: 1; min-width: 0; }
+  .oo b { display: block; font-size: 11.5px; font-weight: 800; }
+  .oo span { display: block; font-size: 10px; font-weight: 600; color: var(--ink-3); line-height: 1.3; }
+  .oo button { flex: none; padding: 3px 11px; border-radius: 999px; font-size: 10.5px; font-weight: 800; color: var(--btn-ink); background: var(--btn); border: 1px solid var(--btn-edge); }
+  .undo { align-self: flex-start; margin-top: 2px; font-size: 10.5px; font-weight: 750; color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; }
 </style>
