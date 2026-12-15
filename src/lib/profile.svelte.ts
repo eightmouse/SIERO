@@ -30,12 +30,12 @@ export const ELEMENTS = ["fire", "water", "earth", "wind", "light", "dark"] as c
 const KEY = "siero.profile";
 interface Saved {
   name: string; mc: string; chars: string[]; summons: string[]; bg: string;
-  playerId: string; rank: string; mains: string[]; crew: string; hideId: boolean;
+  playerId: string; rank: string; mains: string[]; crew: string; hideId: boolean; comment: string;
 }
 const DEFAULT: Saved = {
   name: "Captain", mc: "kengo", chars: ["zeta", "shiva", "michael", "percival"],
   summons: ["2040034000", "2040185000", "2040306000", "2040398000"], bg: "bg_bg_323.jpg",
-  playerId: "", rank: "", mains: ["fire"], crew: "", hideId: false,
+  playerId: "", rank: "", mains: ["fire"], crew: "", hideId: false, comment: "",
 };
 
 function load(): Saved {

@@ -49,6 +49,14 @@ pub struct Raid {
     pub element: Option<String>,
     pub hp: Option<i64>,
     pub image: Option<String>,
+    /// Hosting and joining costs, unlock condition and player count.
+    pub host_cost: Option<String>,
+    pub join_cost: Option<String>,
+    pub unlock: Option<String>,
+    pub players: Option<i64>,
+    /// Blue chest: contribution share needed, and the honors it works out to.
+    pub blue_pct: Option<String>,
+    pub blue_honors: Option<i64>,
 }
 
 /// What a tooltip shows about one weapon, summon or character.
@@ -98,7 +106,9 @@ impl Database {
     /// Every raid in the pack, in the order the wiki lists them (easiest group first).
     pub fn raids(&self) -> Result<Vec<Raid>> {
         let mut stmt = self.game.prepare(
-            "SELECT id, name, category, level, element, hp, image FROM raids ORDER BY sort_order",
+            "SELECT r.id, r.name, r.category, r.level, r.element, r.hp, r.image,
+                    i.host_cost, i.join_cost, i.unlock, i.players, i.blue_pct, i.blue_honors
+             FROM raids r LEFT JOIN raid_info i ON i.raid_id = r.id ORDER BY r.sort_order",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(Raid {
@@ -109,6 +119,12 @@ impl Database {
                 element: r.get(4)?,
                 hp: r.get(5)?,
                 image: r.get(6)?,
+                host_cost: r.get(7)?,
+                join_cost: r.get(8)?,
+                unlock: r.get(9)?,
+                players: r.get(10)?,
+                blue_pct: r.get(11)?,
+                blue_honors: r.get(12)?,
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)

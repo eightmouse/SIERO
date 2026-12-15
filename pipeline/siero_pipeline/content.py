@@ -135,6 +135,49 @@ def _enemies(t: str) -> list[dict]:
     return [e for e in out if e["name"]]
 
 
+def _items(v: str | None) -> str | None:
+    """'30 AP, {{Itm|Green Dragon Eye,3}}' -> '30 AP, 3× Green Dragon Eye'."""
+    if not v:
+        return None
+    v = re.sub(r"\{\{\s*Itm\|([^,}|]+),\s*(\d+)[^}]*\}\}", lambda m: f"{m.group(2)}× {m.group(1).strip()}", v)
+    v = re.sub(r"\{\{\s*Itm\|([^,}|]+)[^}]*\}\}", lambda m: m.group(1).strip(), v)
+    # item lists: {{ItmLst|Michael Anima,1|Gabriel Anima,1}} -> "1× Michael Anima, 1× Gabriel Anima"
+    v = re.sub(r"\{\{\s*ItmLst\|([^}]*)\}\}", lambda m: ", ".join(
+        (f"{p.split(',')[1].strip()}× {p.split(',')[0].strip()}" if "," in p else p.strip())
+        for p in m.group(1).split("|") if p.strip() and "=" not in p), v)
+    v = re.sub(r"\{\{\s*location\|[^}]*\}\}", "a story chapter", v)
+    v = re.sub(r"\s*<br\s*/?>\s*|\s*</br>\s*", " ", v)
+    v = re.split(r"\s*\|\s*|\{\{", clean(v) or "")[0]  # stop where the next template field begins
+    v = re.sub(r",\s*,", ",", re.sub(r"\s+", " ", v)).strip(" ,·")
+    return v or None
+
+
+def _expr(v: str | None) -> int | None:
+    """The wiki writes some numbers as '{{ #expr: 155500000 / 100 * 0.185 round -3 }}'."""
+    if not v:
+        return None
+    m = re.search(r"#expr:\s*([0-9.\s+*/()-]+?)\s*(?:round\s*(-?\d+))?\s*\}\}", v)
+    if not m:
+        n = re.search(r"[\d,]+", v)
+        return int(n.group(0).replace(",", "")) if n else None
+    value = eval(m.group(1), {"__builtins__": {}}, {})  # digits and arithmetic only (checked by the pattern)
+    places = int(m.group(2) or 0)
+    return int(round(value, places))
+
+
+def raid_info(body: str) -> dict:
+    """Hosting, joining and blue-chest details from a raid template."""
+    pct = _field(body, "loot_blue_contribution")
+    return {
+        "host": _items(_field(body, "cost_host")),
+        "join": _items(_field(body, "cost_join")),
+        "unlock": _items(_field(body, "unlock")),
+        "players": integer(_field(body, "participants")),
+        "blue_pct": (clean(pct) or "").strip() or None if pct else None,
+        "blue_honors": _expr(_field(body, "loot_blue_contribution_min")),
+    }
+
+
 def raids(db, wiki, raw_out: dict | None = None) -> int:
     page = wiki.wikitext(["Raids"])["Raids"]
     groups = _sections(page)
@@ -182,6 +225,9 @@ def raids(db, wiki, raw_out: dict | None = None) -> int:
                    (rid, name, cat, order, level, el, boss["hp"], image, title))
         if raw_out is not None:
             raw_out[rid] = [e["raw"] for e in enemies]
+        info = raid_info(body)
+        db.execute("INSERT INTO raid_info VALUES (?,?,?,?,?,?,?)",
+                   (rid, info["host"], info["join"], info["unlock"], info["players"], info["blue_pct"], info["blue_honors"]))
         for i, e in enumerate(enemies):
             db.execute("INSERT INTO raid_enemies VALUES (?,?,?,?,?,?,?,?,?)",
                        (rid, i, e["name"], e["level"], e["element"], e["hp"], e["charge"], e["specials"], e["notes"]))

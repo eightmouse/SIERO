@@ -79,6 +79,20 @@
         <div class="ready"><b><span class="rd {ready}"></span>{READY_TEXT[ready][0]}</b><p>{READY_TEXT[ready][1]}</p></div>
         <div class="dline"><span>Boss HP</span><b>{hp(boss.hp)}</b></div>
         <div class="dline"><span>Best element for you</span><b>{BEATS[el]}</b></div>
+        {#if boss?.blue_honors}
+          <div class="blue" title="Blue chests drop by chance; at this share of the total damage they become close to guaranteed (gbf.wiki).">
+            <span class="bi"></span>
+            <div><b>{boss.blue_honors.toLocaleString("en-US")} honors</b><small>for a near-sure blue chest · {boss.blue_pct} of the fight</small></div>
+          </div>
+        {/if}
+        {#if boss?.host_cost || boss?.join_cost}
+          <div class="meta">
+            {#if boss.host_cost}<div><span>Host</span><b>{boss.host_cost}</b></div>{/if}
+            {#if boss.join_cost}<div><span>Join</span><b>{boss.join_cost}</b></div>{/if}
+            {#if boss.players}<div><span>Players</span><b>up to {boss.players}</b></div>{/if}
+            {#if boss.unlock}<div><span>Unlock</span><b>{boss.unlock}</b></div>{/if}
+          </div>
+        {/if}
         <button class="btn dark big" onclick={() => go("think")}>Build my team →</button>
       </div>
     </aside>
@@ -111,7 +125,7 @@
   .legend { display: flex; gap: 16px; padding: 10px 20px 12px 124px; border-top: 1px solid var(--edge-2); color: var(--ink-2); font-weight: 600; }
   .legend span { display: flex; align-items: center; gap: 6px; }
   .dossier { right: 40px; top: 92px; width: 296px; bottom: 24px; border-radius: 24px; overflow: hidden; display: flex; flex-direction: column; }
-  .dart { position: relative; height: 170px; flex: none; overflow: hidden; }
+  .dart { position: relative; height: 140px; flex: none; overflow: hidden; }
   .dart img { position: absolute; animation: fade .35s ease; }
   .dart img.wide { width: 520px; left: -20px; top: -30px; }
   .dart img.thumb { width: 360px; left: -20px; top: -10px; }
@@ -120,8 +134,18 @@
   .dbody { padding: 4px 18px 18px; flex: 1; display: flex; flex-direction: column; }
   .dbody h3 { font-size: 22px; font-weight: 850; letter-spacing: -.02em; }
   .dmeta { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 14px; }
-  .ready { padding: 12px; border-radius: 14px; background: var(--card-2); border: 1px solid var(--edge-2); }
+  .ready { padding: 9px 12px; border-radius: 14px; background: var(--card-2); border: 1px solid var(--edge-2); }
   .ready b { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 800; } .ready p { color: var(--ink-2); line-height: 1.45; margin-top: 4px; }
-  .dline { display: flex; justify-content: space-between; padding: 8px 2px; border-bottom: 1px solid var(--edge-2); font-weight: 600; color: var(--ink-2); } .dline b { color: var(--ink); }
-  .dbody .btn { margin-top: auto; justify-content: center; }
+  .dline { display: flex; justify-content: space-between; padding: 6px 2px; border-bottom: 1px solid var(--edge-2); font-weight: 600; color: var(--ink-2); } .dline b { color: var(--ink); }
+  .dbody .btn { margin-top: auto; flex: none; justify-content: center; }
+  .dbody > .meta, .dbody > .blue { flex: none; }
+  .blue { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 8px 10px; border-radius: 12px;
+    background: color-mix(in srgb, #3d8bff 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, #3d8bff 40%, transparent); }
+  .blue .bi { width: 22px; height: 18px; flex: none; border-radius: 4px; position: relative;
+    background: linear-gradient(180deg, #8cc8ff, #2f7fe0 55%, #1d58b0); box-shadow: inset 0 0 0 1.5px var(--gold-2), 0 2px 4px #1d58b055; }
+  .blue .bi::after { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 2px; background: var(--gold-2); }
+  .blue b { display: block; font-weight: 850; font-variant-numeric: tabular-nums; } .blue small { font-size: 10.5px; font-weight: 600; color: var(--ink-2); }
+  .meta { margin-top: 10px; display: grid; gap: 4px; font-size: 11px; }
+  .meta div { display: grid; grid-template-columns: 52px 1fr; gap: 8px; }
+  .meta span { color: var(--ink-3); font-weight: 700; } .meta b { font-weight: 650; color: var(--ink-2); line-height: 1.35; }
 </style>

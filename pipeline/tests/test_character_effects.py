@@ -85,3 +85,15 @@ class SourcesTest(unittest.TestCase):
              '[[File:Renown Pendant square.png|25px|link=Renown Pendant]] [[Renown Pendant|Renown Pendant]] ×2,500</span></div>')
         self.assertEqual(summarize(t), "Colossus Omega (Extreme) · Renown Pendant ×2,500")
         self.assertEqual(summarize("[[Premium Draw]] <br /> [[Classic Draw]]"), "Premium Draw · Classic Draw")
+
+
+class RaidInfoTest(unittest.TestCase):
+    def test_hosting_and_blue_chest(self):
+        from pipeline.siero_pipeline.content import raid_info
+        body = ("|cost_host = 30 AP, {{Itm|Green Dragon Eye,3}}\n|cost_join = Rank 101+, 3 EP\n|participants = 30\n"
+                "|loot_blue_contribution = 18.5%\n|loot_blue_contribution_min = {{ #expr: 155500000 / 100 * 0.185 round -3 }}\n|loot_notes = x\n")
+        info = raid_info(body)
+        self.assertEqual(info["host"], "30 AP, 3× Green Dragon Eye")
+        self.assertEqual(info["players"], 30)
+        self.assertEqual(info["blue_pct"], "18.5%")
+        self.assertEqual(info["blue_honors"], 288000)

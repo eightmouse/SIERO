@@ -37,10 +37,10 @@ function visibleTop(src: string): Promise<number> {
           }
           resolve(0);
         } catch {
-          resolve(0); // art we can't read: keep it top-anchored
+          resolve(0.045); // art we can't read: the game's portraits usually start about this far down
         }
       };
-      probe.onerror = () => resolve(0);
+      probe.onerror = () => resolve(0.045);
       probe.src = src;
     });
     topCache.set(src, p);

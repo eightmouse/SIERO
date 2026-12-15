@@ -40,6 +40,10 @@ pub struct TeamComparison {
     pub our_grid: Vec<String>,
     pub our_mc: String,
     pub our_party: Vec<String>,
+    /// Character ids of our party (MC excluded), for usage studies.
+    pub our_party_ids: Vec<String>,
+    /// Character ids of their party.
+    pub wiki_party_ids: Vec<String>,
     /// Damage per turn, ours vs theirs, both scored by our formula.
     pub wiki_score: f64,
     pub our_score: f64,
@@ -228,6 +232,8 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
                 if k.is_empty() { w.name.clone() } else { format!("{} [{}]", w.name, k.join(", ")) }
             }).collect(),
             wiki_mc: wiki_mc.name.clone(),
+            wiki_party_ids: wiki_party.iter().skip(1).map(|m| m.id.clone()).collect(),
+            our_party_ids: our_party.iter().skip(1).map(|m| m.id.clone()).collect(),
             wiki_party: wiki_party.iter().skip(1).map(|m| m.name.clone()).collect(),
             our_grid: our_grid.iter().map(|w| {
                 let k = w.key_names();

@@ -45,10 +45,21 @@
   /** Overall progress, filling as each piece settles (not all at once at the end). */
   const progress = $derived(Math.min(1,
     (stage >= 1 ? .1 : 0) + .3 * (wpnLocked / 10) + .15 * (sumLocked / SUMMONS.length) + .25 * (charLocked / 6) + .2 * score));
+  // What the bar shows: glides toward the real progress every frame, so it never steps.
+  let shownProgress = $state(0);
+  $effect(() => {
+    if (ui.screen !== "think") return;
+    let raf = 0;
+    const step = () => { shownProgress += (progress - shownProgress) * 0.12; raf = requestAnimationFrame(step); };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  });
+  // Siero's little celebration when the team is ready: thinking, then cheering.
+  let siero = $state<"" | "think" | "cheer">("");
   const SUM_ROLE = ["Main", "Support", "Sub", "Sub", "Sub", "Sub", "Extra", "Extra"];
 
   function reset() {
-    stage = 0; count = 0; wpnLocked = 0; sumLocked = 0; charLocked = 0; score = 0; launching = false;
+    stage = 0; count = 0; wpnLocked = 0; sumLocked = 0; charLocked = 0; score = 0; launching = false; siero = ""; shownProgress = 0;
   }
 
   /** Stand-in for the engine: same stages, made-up timings. */
@@ -65,8 +76,10 @@
     for (let i = 0; i < 6; i++) at(i === 0 ? 380 : 210, () => (charLocked = i + 1));
     at(220, next);
     at(1050, next);
-    at(450, () => (launching = true));
-    at(780, () => { ui.freshBuild = true; ui.teamTab = 0; go("team"); });
+    at(80, () => (siero = "think"));
+    at(380, () => (siero = "cheer"));
+    at(900, () => (launching = true));
+    at(330, () => { ui.freshBuild = true; ui.teamTab = 0; go("team"); });
     return () => timers.forEach(clearTimeout);
   }
 
@@ -109,6 +122,7 @@
   </div>
 
   <div class="loadout panel">
+    {#if siero}<img class="cheerer {siero}" src={art(siero === "think" ? "sierokarte_think_chibi.png" : "siero_chibi.png")} alt="" />{/if}
     <div class="pnh"><b>Your team</b><span>{stage >= STAGES.length ? "ready" : "taking shape"}</span></div>
     <div class="body">
       <div class="label">Party</div>
@@ -117,8 +131,8 @@
           {@const st = slot(charLocked, i, 3)}
           <div class="pc {st}" class:bench={m.sub}>
             <div class="fr">
-              {#if st === "lock"}<span class="un"><img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: .86 }} /></span>
-              {:else if st === "seek"}{@const g = pick(CHAR_POOL, i)}<span class="un"><img class="ghost face" src={art(g)} alt="" use:portrait={{ zoom: .86, key: g }} /></span>{/if}
+              {#if st === "lock"}<span class="un"><img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: .98, lift: .02 }} /></span>
+              {:else if st === "seek"}{@const g = pick(CHAR_POOL, i)}<span class="un"><img class="ghost face" src={art(g)} alt="" use:portrait={{ zoom: .98, lift: .02, key: g }} /></span>{/if}
             </div>
             <em class="code">{m.code.replace(" · LEAD", "")}</em>
             {#if st === "lock"}<i class="gem"></i>{/if}
@@ -154,7 +168,7 @@
 
       <div class="check on">
         <span>Progress</span>
-        <span class="gbar" style:--w="{progress * 100}%"><i></i></span>
+        <span class="gbar" style:--w="{shownProgress * 100}%"><i></i></span>
         <b>{stage >= STAGES.length ? "Best you can make" : STAGES[stage]?.t.split(" ")[0] + "…"}</b>
       </div>
     </div>
@@ -223,7 +237,13 @@
 
   .check { margin-top: 16px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; font-size: 11px; font-weight: 750; color: var(--ink-3); opacity: .5; transition: opacity .3s; }
   .check.on { opacity: 1; color: var(--ink-2); }
-  .check .gbar > i { --fill: linear-gradient(90deg, var(--gold), var(--good)); transition: width .35s var(--ease); }
+  .check .gbar > i { --fill: linear-gradient(90deg, var(--gold), var(--good)); transition: none; }
+  /* Siero pops up by the finished team: thinking, then a cheer with two little hops */
+  .cheerer { position: absolute; right: 70px; top: -84px; z-index: 5; width: 112px; pointer-events: none; filter: drop-shadow(0 8px 14px #0004); }
+  .cheerer.think { animation: pop .3s var(--ease) both; }
+  .cheerer.cheer { animation: hop .5s ease-out 2; }
+  @keyframes pop { from { opacity: 0; transform: translateY(16px) scale(.8); } }
+  @keyframes hop { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-14px) rotate(-3deg); } 70% { transform: translateY(0) scaleY(.96); } }
   /* details on the slots */
   .pc { position: relative; }
   .code { position: absolute; left: 4px; top: 6px; z-index: 2; font-style: normal; font-size: 9px; font-weight: 850; letter-spacing: .08em; padding: 1px 5px; border-radius: 4px;

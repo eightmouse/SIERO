@@ -26,7 +26,7 @@
     <span class="gem" title="Fire"></span>
     <span class="code">{m.code}</span>
     {#if m.line}<span class="whyq">?</span>{/if}
-    <span class="cap"><b>{m.name}</b><span>{m.role}</span></span>
+    <span class="cap"><b>{m.name}</b><span class="tags"><span>{m.role}</span>{#if m.awk}<em class="awk" title="Suggested awakening: {m.awk}"><svg viewBox="0 0 16 16" aria-hidden="true">{#if m.awk === "Attack"}<path d="M3 13 11 5M9 3h4v4M4.5 9.5l2 2" />{:else if m.awk === "Defense"}<path d="M8 2 13 4v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z" />{:else}<path d="M3 4l4 4-4 4M9 4l4 4-4 4" />{/if}</svg>{m.awk}</em>{/if}</span></span>
   </button>
 {/snippet}
 
@@ -99,10 +99,15 @@
     background: linear-gradient(180deg, var(--gold-2), var(--gold)); color: #4a3006; font-weight: 850; opacity: 0; transition: .25s; box-shadow: 0 2px 6px #0005; }
   .pcard:hover .whyq { opacity: 1; }
   /* caption: not transformed, nudged to follow the slant at the bottom */
-  .cap { position: absolute; left: calc(20px - var(--k)); right: calc(var(--k) + 6px); bottom: 18px; z-index: 2; color: #fff; text-shadow: 0 2px 8px #000a; }
+  /* centred on the card: the frame is slanted, so its middle near the bottom sits ~0.8 × k to the left */
+  .cap { position: absolute; left: calc(10px - var(--k) * .8); right: calc(10px + var(--k) * .8); bottom: 18px; z-index: 2; color: #fff; text-align: center; text-shadow: 0 2px 8px #000a; }
+  .tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin-top: 6px; }
+  .tags > span { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700; text-shadow: none; background: #0a1422a6; border: 1px solid #f6d27e99; }
+  .awk { display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px 2px 5px; border-radius: 999px; font-style: normal; font-size: 9.5px; font-weight: 800; text-shadow: none;
+    color: #5a3a06; background: linear-gradient(180deg, var(--gold-2), var(--gold)); box-shadow: inset 0 1px 0 #fff8; }
+  .awk svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .cap b { display: block; font-size: 21px; font-weight: 850; letter-spacing: -.02em; line-height: 1.1; }
-  .cap span { display: inline-block; margin-top: 6px; padding: 2px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700; text-shadow: none;
-    background: #0a1422a6; border: 1px solid #f6d27e99; }
+
   .pcard.s .cap b { font-size: 16px; }
   .subsl { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-left: 22px; }
   .subsl > span { font-size: 10px; font-weight: 850; letter-spacing: .24em; color: var(--ink-3); }

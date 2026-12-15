@@ -103,7 +103,7 @@
     </div>
   </div>
 
-  <div class="panel rb"><div class="pnh"><b>What {detail.name} brings</b></div>
+  <div class="panel rb"><div class="pnh"><b>What {detail.name} brings</b><span>for this raid</span></div>
     <div class="pnb">
       {#each detail.brings as [v, t]}<div class="br"><b class:t={v.length > 4 && !v.endsWith("%")}>{v}</b><span>{t}</span></div>{/each}
     </div>
@@ -115,13 +115,13 @@
         {#if detail.classes}
           <div class="tl at"><div class="fc"><div class="in">
             <img class="face" src={art(`class_${key.toLowerCase().replace(/ /g, "_")}.png`)} alt="" use:portrait={{ zoom: 1.1, lift: .09 }} /><span class="sh"></span>
-            <span class="cap"><b>{key}</b><em>{delta} damage</em></span>
+            <span class="cap"><b>{key}</b><em>{delta}</em></span>
           </div></div></div>
         {:else}
           {@const a = ALT_ART[key]}
           <div class="tl at" class:no={delta === "no"}><div class="fc"><div class="in">
             <img class="face" src={art(a.img)} alt="" use:portrait={{ zoom: 1.1, lift: .09 }} /><span class="sh"></span>
-            <span class="cap"><b>{a.name}</b><em>{delta === "no" ? "NOT OWNED" : `${delta} damage`}</em></span>
+            <span class="cap"><b>{a.name}</b><em>{delta === "no" ? "NOT OWNED" : delta}</em></span>
           </div></div></div>
         {/if}
       {/each}
@@ -182,9 +182,14 @@
   .pc .in > span { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 14px 6px; font-size: 10.5px; font-weight: 850; color: #fff; background: linear-gradient(180deg, transparent, #0a1422cc); }
   .pc.wpn .in > span { color: var(--ink); background: none; text-shadow: 0 0 6px var(--panel); }
   .rb { left: 470px; width: 330px; top: 304px; height: 196px; }
-  .br { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--edge-2); }
-  .br:last-child { border: 0; }
-  .br b { width: 70px; flex: none; text-align: right; padding-right: 6px; font-size: 20px; font-weight: 850; letter-spacing: -.02em; font-variant-numeric: tabular-nums; } .br b.t { font-size: 14px; letter-spacing: 0; color: var(--warn); }
+  .br { position: relative; display: flex; align-items: center; gap: 12px; padding: 7px 8px 7px 16px; border-radius: 10px; transition: background .2s; }
+  .br + .br { margin-top: 2px; }
+  .br:hover { background: var(--card-2); }
+  .br::before { content: ""; position: absolute; left: 3px; top: 50%; width: 6px; height: 6px; margin-top: -3px; transform: rotate(45deg); background: linear-gradient(135deg, var(--gold-2), var(--gold)); }
+  /* values sit centred on a soft pill, so "+20%", "2/3" and "High" all line up */
+  .br b { width: 72px; flex: none; text-align: center; padding: 3px 0; border-radius: 8px; font-size: 19px; font-weight: 850; letter-spacing: -.02em; font-variant-numeric: tabular-nums;
+    background: color-mix(in srgb, var(--gold) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 30%, transparent); }
+  .br b.t { font-size: 13px; letter-spacing: 0; color: var(--warn); }
   .br span { font-weight: 650; color: var(--ink-2); }
   .ra { left: 812px; right: 40px; top: 304px; height: 196px; }
   .alts { display: flex; gap: 4px; padding: 12px 18px; }
@@ -193,9 +198,12 @@
   .at .in { background: linear-gradient(180deg, #ffe1d2, #d9603e); }
   .sh { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 40%, #0a1422d9); }
   .cap { position: absolute; left: 14px; right: 12px; bottom: 7px; color: #fff; }
-  .cap b { display: block; font-size: 12px; font-weight: 850; } .cap em { font-style: normal; font-size: 11px; font-weight: 850; color: #ffb36b; }
+  .cap b { display: block; font-size: 12px; font-weight: 850; }
+  /* the damage change as a corner ribbon, red for a loss */
+  .cap em { position: absolute; right: 2px; bottom: 86px; font-style: normal; font-size: 10px; font-weight: 850; padding: 2px 7px; border-radius: 4px;
+    color: #fff; background: linear-gradient(180deg, #e2584a, #a8291c); box-shadow: 0 2px 6px #0005, inset 0 1px 0 #fff5; }
   .at.no { filter: grayscale(1) drop-shadow(0 8px 12px var(--shadow)); opacity: .55; }
-  .at.no .cap em { color: #fff; padding: 1px 6px; border: 1px solid #fff9; border-radius: 5px; font-size: 9px; letter-spacing: .06em; }
+  .at.no .cap em { background: #4a4f5c; font-size: 9px; letter-spacing: .06em; }
   .rj { left: 470px; right: 40px; top: 510px; height: 62px; display: flex; align-items: center; gap: 16px; padding: 0 18px; }
   .rj > b { font-size: 13px; font-weight: 850; white-space: nowrap; }
   .stack { flex: 1; display: flex; height: 28px; border-radius: 9px; overflow: hidden; }

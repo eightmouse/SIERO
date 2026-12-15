@@ -45,6 +45,12 @@ export interface Raid {
   element: string | null;
   hp: number | null;
   image: string | null;
+  host_cost?: string | null;
+  join_cost?: string | null;
+  unlock?: string | null;
+  players?: number | null;
+  blue_pct?: string | null;
+  blue_honors?: number | null;
 }
 
 /** Every raid in the data pack. In a browser preview, a local export stands in. */

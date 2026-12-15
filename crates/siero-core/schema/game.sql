@@ -128,6 +128,17 @@ CREATE TABLE IF NOT EXISTS raids (
     page       TEXT                        -- wiki page
 );
 
+-- Hosting, joining and blue-chest details for each raid (from its wiki template).
+CREATE TABLE IF NOT EXISTS raid_info (
+    raid_id      TEXT PRIMARY KEY REFERENCES raids(id),
+    host_cost    TEXT,      -- "30 AP, 3× Green Dragon Eye"
+    join_cost    TEXT,      -- "Rank 101+, 3 EP"
+    unlock       TEXT,
+    players      INTEGER,
+    blue_pct     TEXT,      -- contribution share for the blue chest, e.g. "18.5%"
+    blue_honors  INTEGER    -- honors that share works out to
+);
+
 -- Where each item comes from, as a short list of sources for tooltips.
 CREATE TABLE IF NOT EXISTS sources (
     kind    TEXT NOT NULL,   -- weapon | summon | character

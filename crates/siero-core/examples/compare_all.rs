@@ -14,6 +14,10 @@ fn main() {
         let report = compare_raid(&game, raid).unwrap();
         for t in report.iter().filter(|t| t.setup == "fa").take(1).chain(report.iter().filter(|t| t.setup != "fa").take(1)) {
             teams += 1;
+            // one line per team, for usage studies: raid, setup, our party, their party
+            if std::env::var("SIERO_DUMP").is_ok() {
+                eprintln!("PARTY\t{raid}\t{}\t{}\t{}", t.setup, t.our_party_ids.join(","), t.wiki_party_ids.join(","));
+            }
             for n in &t.notes {
                 let k = if n.verdict.starts_with("Better by our own math") { "engine missed a better pick" }
                     else if n.unread > 0 { "not readable yet" }

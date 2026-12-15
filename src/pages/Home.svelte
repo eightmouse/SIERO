@@ -94,6 +94,8 @@
       </div>
     {/if}
 
+    <!-- a short comment, like the game's profile comment -->
+    <label class="comment"><span aria-hidden="true">“</span><input bind:value={profile.comment} onchange={saveProfile} maxlength="60" placeholder="Say something…" /><span aria-hidden="true">”</span></label>
     <div class="cards">
       {#each [mcOf(profile.mc)] as mc}
         <div class="fc mc">
@@ -117,7 +119,7 @@
             <span class="ped" aria-hidden="true"></span>
             <i class="gem" style:background="var(--{c.el})"></i>
             <b class="plate">{c.name}</b>
-            <button class="x" title="Remove" onclick={() => toggle(profile.chars, c.key, SLOTS.chars)}>×</button>
+            <button class="x" title="Remove" aria-label="Remove" onclick={() => toggle(profile.chars, c.key, SLOTS.chars)}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" /></svg></button>
           </div>
         {:else}
           <button class="fc empty" onclick={() => (picking = "chars")}><span class="fr"><span class="plus">+</span></span><b class="plate">Add</b></button>
@@ -135,7 +137,7 @@
             ondragleave={() => (over = "")} ondrop={() => drop("summons", i)} ondragend={() => { drag = null; over = ""; }}>
             <img src={art(summonArt(sm.id))} alt="" draggable="false" />
             <span class="sname">{sm.name}</span>
-            <button class="x" title="Remove" onclick={() => toggle(profile.summons, sm.id, SLOTS.summons)}>×</button>
+            <button class="x" title="Remove" aria-label="Remove" onclick={() => toggle(profile.summons, sm.id, SLOTS.summons)}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" /></svg></button>
           </div>
         {:else}
           <button class="stile empty" onclick={() => (picking = "summons")}>+</button>
@@ -168,7 +170,7 @@
 
     <div class="panel prof">
       <div class="card-id">
-        <span class="av"><img src={art(mcOf(profile.mc).img)} alt="" use:portrait={{ zoom: 1.5, lift: .03 }} /></span>
+        <span class="av"><img src={art(mcOf(profile.mc).img)} alt="" use:portrait={{ zoom: 2.1, lift: .015 }} /></span>
         <div class="who2">
           <b>{profile.name}</b>
           <span>{profile.crew || "No crew set"}</span>
@@ -243,18 +245,25 @@
 
   .show { position: absolute; left: 40px; top: 84px; width: 776px; bottom: 28px; display: flex; flex-direction: column; overflow: hidden; }
   .show > .pnh { position: relative; z-index: 2; }
-  .backdrop { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; }
-  .backdrop img { width: 100%; height: 100%; object-fit: cover; filter: blur(2.5px) saturate(1.05); transform: scale(1.08); }
+  /* the scene sits below the header bar, blurred and dimmed so it reads as a backdrop */
+  .backdrop { position: absolute; inset: 46px 0 0; overflow: hidden; border-radius: 0 0 20px 20px; }
+  .backdrop img { width: 100%; height: 100%; object-fit: cover; filter: blur(5px) brightness(.82) saturate(.92); transform: scale(1.1); }
   /* the scene keeps its colours: edges darken softly (an overlay, not a wash) and only the
      strip under the header fades into the panel, so it suits every look */
-  .vignette { position: absolute; inset: 0; pointer-events: none;
-    background: linear-gradient(180deg, var(--panel) 0 46px, transparent 96px),
-      radial-gradient(130% 95% at 50% 42%, transparent 50%, var(--vig) 100%); }
-  :global(:root) { --vig: #0b142c59; }
+  .vignette { position: absolute; inset: 46px 0 0; border-radius: 0 0 20px 20px; pointer-events: none;
+    background: linear-gradient(180deg, var(--vig) 0, transparent 60px, transparent calc(100% - 90px), var(--vig) 100%),
+      radial-gradient(120% 100% at 50% 45%, transparent 45%, var(--vig) 100%); }
+  .show > .pnh { background: var(--panel); border-radius: 20px 20px 0 0; }
+  :global(:root) { --vig: #0b142c73; }
   :global(:root[data-style$="dark"]) { --vig: #000000a0; }
   /* where each character stands: a soft gold pedestal glow, under the frame */
   .ped { position: absolute; left: 50%; top: calc(var(--fh) - 10px); width: 150%; height: 26px; transform: translateX(-50%); z-index: -1; pointer-events: none;
     background: radial-gradient(50% 50% at 50% 50%, #ffd98ab3, #ffd98a33 55%, transparent 75%); filter: blur(1px); }
+  .comment { position: relative; z-index: 1; align-self: center; display: flex; align-items: center; gap: 2px; margin-top: 12px; padding: 4px 12px; border-radius: 999px;
+    background: color-mix(in srgb, var(--panel) 70%, transparent); backdrop-filter: blur(6px); box-shadow: 0 0 0 1px var(--edge-2); font-style: italic; }
+  .comment span { color: var(--gold); font-size: 16px; font-weight: 800; line-height: 1; }
+  .comment input { width: 360px; font: inherit; font-size: 12.5px; font-weight: 650; text-align: center; color: var(--ink); background: none; border: 0; outline: none; }
+  .comment input::placeholder { color: var(--ink-3); }
   .bgbtn { margin-left: 10px; padding: 4px 11px; border-radius: 999px; font-size: 10.5px; font-weight: 750; background: var(--card-2); border: 1px solid var(--edge-2); }
   .bgbtn:hover { border-color: var(--gold); }
   .bgpick { position: absolute; right: 16px; top: 48px; z-index: 5; width: 420px; padding: 10px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; background: var(--overlay); box-shadow: 0 20px 50px #0006; }
@@ -288,8 +297,13 @@
   .fc .tag { position: absolute; left: 6px; top: 10px; font-style: normal; font-size: 10px; font-weight: 850; letter-spacing: .08em; padding: 2px 7px; border-radius: 6px;
     color: #5a3a06; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
   .plate { display: inline-block; margin-top: 9px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 800; color: var(--ink); background: color-mix(in srgb, var(--panel) 82%, transparent); box-shadow: 0 0 0 1px var(--edge-2); }
-  .fc .x, .stile .x { position: absolute; top: 6px; right: 2px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; line-height: 1; background: #000a; color: #fff; opacity: 0; transition: opacity .2s; }
-  .fc:hover .x, .stile:hover .x { opacity: 1; }
+  /* remove: a round dark badge with a gold rim, the cross drawn so it sits dead centre */
+  .fc .x, .stile .x { position: absolute; top: 6px; right: 4px; z-index: 3; width: 22px; height: 22px; padding: 0; border-radius: 50%; display: grid; place-items: center;
+    background: radial-gradient(circle at 35% 30%, #2a3a5c, #0d1628); box-shadow: 0 0 0 1.5px var(--gold-2), 0 2px 6px #0006; color: #fff; opacity: 0; transform: scale(.85); transition: opacity .2s, transform .2s, background .2s; }
+  .fc .x :global(svg), .stile .x :global(svg) { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  .fc .x:hover, .stile .x:hover { background: radial-gradient(circle at 35% 30%, #e0604a, #9c2a1a); }
+  .fc .x { right: 10px; }
+  .fc:hover .x, .stile:hover .x { opacity: 1; transform: none; }
   .fc.empty { cursor: pointer; }
   .fc.empty .fr { border: 1.5px dashed var(--edge); box-shadow: none; background: transparent; display: grid; place-items: center; }
   .fc.empty:hover .fr { border-color: var(--gold); }
@@ -334,7 +348,7 @@
   .prof { flex: none; overflow: hidden; }
   .card-id { position: relative; display: flex; align-items: center; gap: 12px; padding: 14px 16px 12px;
     background: linear-gradient(115deg, color-mix(in srgb, var(--gold) 22%, transparent), transparent 70%); border-bottom: 1px solid var(--edge-2); }
-  .card-id::after { content: ""; position: absolute; left: 16px; right: 16px; bottom: -1px; height: 1px; background: linear-gradient(90deg, var(--gold), transparent); }
+  .card-id::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: linear-gradient(90deg, var(--gold) 0, var(--gold) 30%, transparent); }
   .av { position: relative; width: 46px; height: 46px; flex: none; border-radius: 50%; overflow: hidden; background: var(--tile); box-shadow: 0 0 0 2px var(--gold), 0 0 0 4px color-mix(in srgb, var(--gold) 25%, transparent); }
   .av img { position: absolute; max-width: none; }
   .who2 { flex: 1; min-width: 0; } .who2 b { display: block; font-size: 16px; font-weight: 850; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

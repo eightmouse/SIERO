@@ -1,7 +1,9 @@
 """What each raid's bosses do to the party, read from their special attacks and
 triggers, as a small threat profile:
 
-- debuff:  debuffs inflicted on the party (incapacitating ones count double)
+- debuff:  debuffs inflicted on the party (incapacitating ones count fully,
+           soft ones like DEF Down at 0.3: wiki teams bring debuff answers
+           mostly against the hard ones)
 - dispel:  buffs stripped from the party ("removes all buffs" counts 3)
 - burst:   heavy multi-hit or party-wide attacks
 - wipe:    scripted fixed-damage nukes (e.g. 9,999,999 damage to all allies)
@@ -57,7 +59,9 @@ def profile(raw_texts: list[str]) -> dict:
                     if not is_party_debuff(name):
                         continue
                     n = name.strip().lower()
-                    w = 2.0 if any(k in n for k in INCAPACITATING) else 1.0
+                    # players counter the debuffs that stop them (petrify, paralyze, charm,
+                    # skill seal...); soft ones like DEF Down barely change who they bring
+                    w = 2.0 if any(k in n for k in INCAPACITATING) else 0.3
                     debuff += w * (1.5 if party_wide else 1.0)
                     seen_debuffs.append(name.strip())
             m = re.search(r"remov\w*\s+(all|\d+)\s+buffs?", low)

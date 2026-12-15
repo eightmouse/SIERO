@@ -78,7 +78,7 @@ fn window_material(state: State<'_, AppState>) -> &'static str {
 fn window_tint(window: WebviewWindow, state: State<'_, AppState>, dark: bool) {
     #[cfg(target_os = "windows")]
     if state.material == "acrylic" {
-        let tint = if dark { (10, 16, 30, 150) } else { (252, 247, 238, 70) };
+        let tint = if dark { (10, 16, 30, 160) } else { (250, 247, 240, 190) };
         let _ = window_vibrancy::apply_acrylic(&window, Some(tint));
     }
     let _ = (window, state, dark);

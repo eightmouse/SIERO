@@ -13,8 +13,8 @@
   --meter: linear-gradient(90deg, #6fd2ff, #2f8ee0);
   --ease: cubic-bezier(.2, .85, .2, 1);
 }
-:root[data-style="glass"] { --overlay: #fffcf5f7; --tile: linear-gradient(160deg, #fffdf8f2, #f7edd9e0); --panel: #fffcf4c4; --hi: #ffffffe6; --win: #fff6e826; --ink: #1d2848; --ink-2: #1d2848bd; --ink-3: #1d28487d; --card: #fffcf4a8; --card-2: #fff8ec80; --edge: #ffffffd6; --edge-2: #8a6a3a1f; --shadow: #4a3a1a24;
-  --btn: linear-gradient(180deg, #74d4ff 0%, #43aaf0 48%, #2d86d8 100%); --btn-edge: #2a6fb8; }
+:root[data-style="glass"] { --overlay: #fffcf5f7; --tile: linear-gradient(160deg, #fffdf8f2, #f7edd9e0); --panel: #fffdf7d4; --hi: #ffffffe6; --win: #fffaf259; --ink: #1d2848; --ink-2: #1d2848bd; --ink-3: #1d28487d; --card: #fffcf4a8; --card-2: #fff8ec80; --edge: #ffffffd6; --edge-2: #8a6a3a1f; --shadow: #4a3a1a24;
+  --btn: linear-gradient(180deg, #6ccfff 0%, #3aa2ee 48%, #2a7fd4 100%); --btn-edge: #1f62ad; }
 :root[data-style="glass-dark"] { --btn: linear-gradient(180deg, #4fb4f2 0%, #2b86d6 50%, #1c5fae 100%); --btn-edge: #133f78; --meter: linear-gradient(90deg, #58b8f5, #2470c4); --overlay: #142240f7; --tile: linear-gradient(160deg, #263a64, #15233f); --panel: #142240dc; --hi: #f6d27e26; --win: #0b1428b3; --ink: #f5eedc; --ink-2: #f5eedcb8; --ink-3: #f5eedc75; --card: #1c2d52b3; --card-2: #ffffff0d; --edge: #e0ad4a4d; --edge-2: #f5eedc17; --shadow: #0008; }
 :root[data-style="solid"] { --overlay: #fffdf8; --tile: linear-gradient(160deg, #ffffff, #f3ecdf); --panel: #fffdf8; --hi: #ffffff; --win: #e9eef6; --ink: #1b2747; --ink-2: #1b2747b8; --ink-3: #1b274778; --card: #fffdf8; --card-2: #f4f1ea; --edge: #d9d2c2; --edge-2: #ebe5d8; --shadow: #1b274717; }
 :root[data-style="solid-dark"] { --btn: linear-gradient(180deg, #4fb4f2 0%, #2b86d6 50%, #1c5fae 100%); --btn-edge: #133f78; --meter: linear-gradient(90deg, #58b8f5, #2470c4); --overlay: #16233f; --tile: linear-gradient(160deg, #24375f, #16233f); --panel: #16233f; --hi: #f6d27e1f; --win: #0d1629; --ink: #f5eedc; --ink-2: #f5eedcb8; --ink-3: #f5eedc75; --card: #1b2b4c; --card-2: #121e37; --edge: #e0ad4a40; --edge-2: #f5eedc14; --shadow: #0007; }
