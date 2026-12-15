@@ -367,9 +367,16 @@ pub fn contributions(m: &Member) -> Vec<Contribution> {
 /// What a party is worth: its damage, raised by the survival it brings when
 /// staying alive matters, with each kind of survival weighted by what the raid
 /// actually threatens (debuff answers count against debuff-heavy bosses, etc.).
+///
+/// Answers to hard debuffs (petrify, paralyze, skill seal...) count as damage kept, in
+/// every setup: a disabled character loses turns, and lost turns are lost damage even
+/// in a speed run. Up to 15% against the heaviest hard-debuff bosses, nothing against
+/// calm ones. (Wiki teams back this: they bring debuff answers to about 44% of slots
+/// against bosses with two or more hard debuffs, 28% against bosses with none.)
 pub fn party_value(b: &PartyBreakdown, survival_weight: f64, threats: &Threats) -> f64 {
-    let s = b.survival * (0.6 + 0.4 * threats.burst) + b.anti_debuff * threats.debuff + b.anti_dispel * threats.dispel;
-    b.per_turn * (1.0 + survival_weight * s.min(6.0) / 6.0)
+    let kept = 1.0 + 0.10 * threats.debuff * (b.anti_debuff.min(2.0) / 2.0);
+    let s = b.survival * (0.6 + 0.4 * threats.burst) + b.anti_dispel * threats.dispel;
+    b.per_turn * kept * (1.0 + survival_weight * s.min(6.0) / 6.0)
 }
 
 /// `survival_weight` turns survival tools into damage-equivalent value.
@@ -446,6 +453,8 @@ mod tests {
         let calm = party_value(&b, 0.35, &Threats { debuff: 0.0, dispel: 0.0, burst: 0.0 });
         let nasty = party_value(&b, 0.35, &Threats { debuff: 1.5, dispel: 0.0, burst: 0.0 });
         assert!(nasty > calm);
+        // ...and in speed setups too, where survival itself counts for nothing
+        assert!(party_value(&b, 0.0, &Threats { debuff: 1.5, dispel: 0.0, burst: 0.0 }) > party_value(&b, 0.0, &Threats { debuff: 0.0, dispel: 0.0, burst: 0.0 }));
     }
 
     #[test]

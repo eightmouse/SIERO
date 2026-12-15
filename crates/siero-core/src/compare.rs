@@ -78,6 +78,12 @@ fn verdict(delta: f64, unread: u32) -> String {
 
 /// Compares the engine with every wiki team for a raid.
 pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparison>> {
+    compare_raid_some(game, raid_id, usize::MAX)
+}
+
+/// Like `compare_raid`, but builds our side only for the first `per_setup` wiki
+/// teams of each setup (full auto, other). Building is the slow part.
+pub fn compare_raid_some(game: &Connection, raid_id: &str, per_setup: usize) -> Result<Vec<TeamComparison>> {
     let foe: Option<Element> = game
         .query_row("SELECT element FROM raids WHERE id = ?1", [raid_id], |r| r.get::<_, Option<String>>(0))?
         .and_then(|e| element_of(&e));
@@ -150,6 +156,12 @@ pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparis
     }
 
     let mut out = Vec::new();
+    let mut taken: HashMap<bool, usize> = HashMap::new();
+    let teams: Vec<_> = teams.into_iter().filter(|t| {
+        let n = taken.entry(t.setup == "fa").or_default();
+        *n += 1;
+        *n <= per_setup
+    }).collect();
     for t in teams {
         let Resolved { title, setup, time, el, element, weapons: wiki_weapons, members: wiki_members, main, support, unknown, class, skills } = t;
         let (pool_weapons, pool_members) = pools[&el].clone();

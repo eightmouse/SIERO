@@ -1,6 +1,6 @@
 //! Every raid with wiki teams: how often each kind of difference shows up.
 use rusqlite::Connection;
-use siero_core::compare::compare_raid;
+use siero_core::compare::compare_raid_some;
 use std::collections::BTreeMap;
 
 fn main() {
@@ -11,7 +11,7 @@ fn main() {
     let (mut teams, mut misses, mut weaker) = (0, Vec::new(), Vec::new());
     for raid in &raids {
         // one full-auto and one speed team per raid keeps this quick
-        let report = compare_raid(&game, raid).unwrap();
+        let report = compare_raid_some(&game, raid, 1).unwrap();
         for t in report.iter().filter(|t| t.setup == "fa").take(1).chain(report.iter().filter(|t| t.setup != "fa").take(1)) {
             teams += 1;
             // one line per team, for usage studies: raid, setup, our party, their party
