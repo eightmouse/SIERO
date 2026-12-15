@@ -70,6 +70,9 @@ pub struct ProvenTeam {
     pub score: f64,
     /// Damage per turn by our formula, filled by the damage scorer (tie-breaker only).
     pub damage: Option<f64>,
+    /// Each party character's job in a few words ("Charge attack DPS", "Support"),
+    /// and whether a passive of theirs works from the back row, by character id.
+    pub roles: HashMap<String, (String, bool)>,
 }
 
 /// Everything the builder looks up, loaded once.
@@ -200,6 +203,21 @@ impl Knowledge {
             }
         }
         Ok(Self { names, element, abilities, class_abilities, idf, swaps, usage, max_usage, roles, items, item_swaps, item_usage })
+    }
+
+    /// A character's job in a few words, from their role profile.
+    fn role_label(&self, id: &str) -> (String, bool) {
+        let Some((v, roles, back)) = self.roles.get(id) else { return (String::new(), false) };
+        let label = if roles.iter().any(|r| r == "attacker") {
+            // v: support, healer, defender, debuffer, NA, CA, skill
+            let styles = [("Normal attack", v[4]), ("Charge attack", v[5]), ("Skill", v[6])];
+            let best = styles.iter().cloned().fold(("", 0.0), |a, b| if b.1 > a.1 { b } else { a });
+            format!("{} DPS", best.0)
+        } else if let Some(r) = roles.first() {
+            let mut c = r.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        } else { String::new() };
+        (label, *back)
     }
 
     fn name(&self, id: &str) -> String {
@@ -432,7 +450,8 @@ pub fn proven_teams(game: &Connection, know: &Knowledge, raid_id: &str, have: &C
         // fewer than four characters is a support or honors setup (joining someone
         // else's raid), not a team that clears the fight
         if wiki.len() < 4 { score -= 2.0; }
-        out.push(ProvenTeam { title, element: team_el.clone(), setup, class, mc_skills, slots, weapons, summons, covered, missing, wiki_covered: wiki_cov, comments, rotation, score, damage: None });
+        out.push(ProvenTeam { title, element: team_el.clone(), setup, class, mc_skills, slots, weapons, summons, covered, missing, wiki_covered: wiki_cov, comments, rotation, score, damage: None,
+            roles: picked.iter().map(|id| (id.to_string(), know.role_label(id))).collect() });
     }
     out.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap());
     Ok(out)

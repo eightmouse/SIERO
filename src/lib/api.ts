@@ -132,6 +132,8 @@ export interface ProvenTeam {
   rotation: string;
   score: number;
   damage: number | null;
+  /** character id -> [job in a few words, works from the back row] */
+  roles: Record<string, [string, boolean]>;
 }
 
 let previewProven: Promise<Record<string, ProvenTeam[]>> | null = null;

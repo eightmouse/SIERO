@@ -7,6 +7,9 @@
   import Reasoning from "./team/Reasoning.svelte";
   import Proven from "./team/Proven.svelte";
   import { raidById, raidThumb } from "../lib/raids.svelte";
+  import { followRaid, team } from "../lib/current.svelte";
+
+  followRaid();
 
   const TABS = ["Party", "Grid & summons", "Reasoning", "Proven teams"];
   // The sample team is built for Tiamat Omega whichever raid is picked, until the builder lands.
@@ -15,7 +18,8 @@
   const groups = [...new Set(BUILD_STATS.map((s) => s.group))];
   // the Proven tab works on the raid picked in Raids; the other tabs still show the sample
   const picked = $derived(raidById(ui.pick));
-  const real = $derived(ui.teamTab === 3 && picked);
+  // every tab shows the picked raid's team when it has recorded clears
+  const real = $derived(!!team() && picked);
 </script>
 
 <section class="screen" class:on={ui.screen === "team"}>

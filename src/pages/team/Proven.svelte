@@ -8,26 +8,17 @@
   import { art } from "../../lib/art";
   import { portrait } from "../../lib/fit";
   import { ui } from "../../lib/state.svelte";
-  import { provenTeams, type ProvenTeam, type ProvenSlot } from "../../lib/api";
+  import type { ProvenTeam, ProvenSlot } from "../../lib/api";
+  import { current } from "../../lib/current.svelte";
   import { raidById } from "../../lib/raids.svelte";
   import ElementMark from "../../lib/components/ElementMark.svelte";
 
-  let teams: ProvenTeam[] = $state([]);
-  let loading = $state(false);
-  let pick = $state(0);
+  // the raid's teams and the chosen one are shared with Party and Grid (current.svelte.ts)
+  const teams = $derived(current.teams);
+  const loading = $derived(current.loading);
+  const pick = $derived(current.pick);
   let focus: { kind: string; slot: ProvenSlot } | null = $state(null);
-
-  $effect(() => {
-    const raid = ui.pick;
-    loading = true;
-    provenTeams(raid).then((t) => {
-      if (ui.pick !== raid) return;
-      teams = t;
-      pick = 0;
-      focus = null;
-      loading = false;
-    });
-  });
+  $effect(() => { current.raid; focus = null; });
 
   const team = $derived(teams[pick]);
   const boss = $derived(raidById(ui.pick));
@@ -71,7 +62,7 @@
     <div class="list">
       <span class="eye">Proven teams · your collection</span>
       {#each teams as t, i}
-        <button class="opt" class:on={i === pick} onclick={() => { pick = i; focus = null; }}>
+        <button class="opt" class:on={i === pick} onclick={() => { current.pick = i; focus = null; }}>
           <span class="ot"><ElementMark el={t.element} size={16} /><b>{t.title || t.class}</b></span>
           <span class="chips">{#each setupLabels(t.setup) as l}<em>{l}</em>{/each}</span>
           <span class="meta">

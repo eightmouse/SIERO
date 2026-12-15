@@ -3,6 +3,36 @@
   import { portrait } from "../../lib/fit";
   import { ui, toast } from "../../lib/state.svelte";
   import { PARTY, HEADLINE, NUMBERS } from "../../lib/sample";
+  import { team, current } from "../../lib/current.svelte";
+
+  type M = (typeof PARTY)[number];
+  const KANJI: Record<string, string> = { fire: "火", water: "水", earth: "土", wind: "風", light: "光", dark: "闇" };
+  const SETUP: Record<string, string> = { fa: "full auto", noca: "CA off", caoff: "CA off", blue: "speed", guard: "guard on", manual: "manual" };
+  const cap = (x: string) => (x ? x[0].toUpperCase() + x.slice(1) : x);
+  const big = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}` : n >= 1e3 ? `${Math.round(n / 1e3)}` : `${Math.round(n)}`);
+  // The picked raid's team (a recorded clear adapted to the collection), else the sample.
+  const real = $derived(team());
+  const el = $derived(real?.element || "fire");
+  const party: M[] = $derived(real ? [
+    { code: "MC", name: real.class || "MC", role: real.mc_skills.slice(0, 2).join(" · ") || "Class", img: `class_${(real.class || "").toLowerCase().replace(/ /g, "_")}.png` } as M,
+    ...real.slots.map((s, i): M => {
+      const id = s.how === "Open" ? "" : s.id;
+      const [job, back] = real.roles[id] ?? ["", false];
+      const swapped = s.how === "Swapped" ? ` · for ${s.wiki}` : s.how === "Open" ? " · nothing owned fits" : "";
+      return { code: i < 3 ? `C${i + 1}` : `S${i - 2}`, name: s.how === "Open" ? s.wiki : s.name, role: (job || "Pick") + (back && i >= 3 ? " · back row" : "") + swapped,
+        img: id ? `npc_t_${id}.png` : "", id: id || undefined, sub: i >= 3 } as M;
+    }),
+  ] : PARTY);
+  const headline = $derived(real ? {
+    title: `${cap(el)} ${real.class}, from a recorded clear`,
+    text: `${real.title ? real.title + ", " : ""}${[...new Set(real.setup.map((t) => SETUP[t]).filter(Boolean))].join(", ") || "as the wiki ran it"}, changed only where your collection differs.`,
+  } : HEADLINE);
+  const numbers = $derived(real ? [
+    { v: `${real.slots.filter((s) => s.how === "Kept").length}`, u: `/${real.slots.length}`, t: "Characters yours", s: "as the wiki's team has them" },
+    { v: `${real.weapons.filter((s) => s.how === "Kept").length}`, u: `/${real.weapons.length}`, t: "Weapons yours", s: "the rest swapped to stand-ins" },
+    { v: `${real.covered.length}`, u: `/${real.covered.length + real.missing.length}`, t: "Raid needs covered", s: real.missing.length ? "see Proven teams" : real.covered.length ? "all of them" : "none special here", hot: real.missing.length > 0 },
+    { v: real.damage ? big(real.damage) : "–", u: real.damage && real.damage >= 1e6 ? "M" : real.damage && real.damage >= 1e3 ? "K" : "", t: "Damage per turn", s: "by our formula, rough" },
+  ] : NUMBERS);
 
   const active = $derived(ui.screen === "team" && ui.teamTab === 0);
   let shown = $state(false);
@@ -12,39 +42,42 @@
     const t = setTimeout(() => (shown = true), 80);
     return () => clearTimeout(t);
   });
-  const mains = PARTY.filter((m) => !m.sub), subs = PARTY.filter((m) => m.sub);
+  const mains = $derived(party.filter((m) => !m.sub)), subs = $derived(party.filter((m) => m.sub));
   const why = (line?: string) => { if (line) { ui.whyLine = line; ui.teamTab = 2; } };
 </script>
 
-{#snippet slot(m: (typeof PARTY)[number], i: number)}
+{#snippet slot(m: M, i: number)}
   <!-- The frame is slanted; the text sits above it untransformed, so it stays sharp. -->
   <button class="pcard" data-tip={m.id ? `character:${m.id}` : undefined} class:s={m.sub} class:in={shown} style:transition-delay="{i * 70}ms" onclick={() => why(m.line)}>
     <span class="frame">
-      <span class="ph"><img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: m.sub ? .86 : .8 }} /></span>
+      <span class="ph">{#if m.img}<img class="face" src={art(m.img)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = "hidden")} use:portrait={{ zoom: m.sub ? .86 : .8, key: m.img }} />{/if}</span>
       <span class="sh"></span><span class="edge"></span><span class="trim"></span><span class="sweep"></span>
     </span>
-    <span class="gem" title="Fire"></span>
+    <span class="gem" title={cap(el)}></span>
     <span class="code">{m.code}</span>
     {#if m.line}<span class="whyq">?</span>{/if}
     <span class="cap"><b>{m.name}</b><span class="tags"><span>{m.role}</span>{#if m.awk}<em class="awk" title="Suggested awakening: {m.awk}"><svg viewBox="0 0 16 16" aria-hidden="true">{#if m.awk === "Attack"}<path d="M3 13 11 5M9 3h4v4M4.5 9.5l2 2" />{:else if m.awk === "Defense"}<path d="M8 2 13 4v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z" />{:else}<path d="M3 4l4 4-4 4M9 4l4 4-4 4" />{/if}</svg>{m.awk}</em>{/if}</span></span>
   </button>
 {/snippet}
 
-<div class="tabpane" class:on={ui.teamTab === 0} class:left={ui.teamTab > 0}>
-  <div class="verdict"><h2 class="ptitle">{HEADLINE.title}</h2><p>{HEADLINE.text}<button onclick={() => (ui.teamTab = 2)}>Read the reasoning</button></p></div>
+<div class="tabpane" class:on={ui.teamTab === 0} class:left={ui.teamTab > 0} style:--elc="var(--{el})">
+  {#if !real && !current.loading && current.raid && current.raid !== "tiamat-impossible"}
+    <p class="nosample"><b>No recorded clears for this raid yet.</b> Showing the sample team; building from damage maths comes next.</p>
+  {/if}
+  <div class="verdict"><h2 class="ptitle">{headline.title}</h2><p>{headline.text}<button onclick={() => (ui.teamTab = real ? 3 : 2)}>{real ? "See what changed" : "Read the reasoning"}</button></p></div>
   <div class="acts">
     <button class="btn dark" onclick={() => toast('✓ Saved as "Tiamat farm"')}>Save team</button>
     <button class="btn" onclick={() => toast("Share codes are coming soon")}>Share code</button>
     <button class="btn" onclick={() => toast("More options are coming with the builder")}>Another option ↻</button>
   </div>
   <div class="spot" aria-hidden="true"></div>
-  <div class="mark" aria-hidden="true" lang="ja">火</div>
+  <div class="mark" aria-hidden="true" lang="ja">{KANJI[el] ?? "火"}</div>
   <div class="lineup">
     {#each mains as m, i}{@render slot(m, i)}{/each}
     <div class="subsl"><span>SUBS</span><div>{#each subs as m, i}{@render slot(m, mains.length + i)}{/each}</div></div>
   </div>
   <div class="nums card">
-    {#each NUMBERS as n}
+    {#each numbers as n}
       <div class="num"><b class:hot={n.hot}>{n.v}<small>{n.u}</small></b><div><b>{n.t}</b><span>{n.s}</span></div></div>
     {/each}
   </div>
@@ -75,14 +108,14 @@
     background: radial-gradient(50% 50% at 50% 50%, #ffd98a99, #ffd98a26 55%, transparent 75%); }
   /* the party's element, large and faint behind the lineup (as in the game's menus) */
   .mark { position: absolute; left: 50%; top: 118px; transform: translateX(-50%); font-size: 380px; font-weight: 900; line-height: 1; pointer-events: none;
-    color: var(--fire); opacity: .07; filter: blur(.5px); }
+    color: var(--elc, var(--fire)); opacity: .07; filter: blur(.5px); }
   .spot { position: absolute; left: 50%; top: 98px; width: 980px; height: 420px; transform: translateX(-50%); pointer-events: none;
-    background: radial-gradient(50% 55% at 50% 55%, color-mix(in srgb, var(--fire) 16%, transparent), transparent 70%); }
+    background: radial-gradient(50% 55% at 50% 55%, color-mix(in srgb, var(--elc, var(--fire)) 16%, transparent), transparent 70%); }
   .ph { position: absolute; top: 0; bottom: 0; left: -34px; right: -34px; transform: skewX(10deg); }
   .ph img { transition: transform .7s var(--ease); }
   .pcard:hover .ph img { transform: scale(1.05); }
   .sh { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 50%, #0a1422b8 78%, #0a1422f2); }
-  .edge { position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: linear-gradient(180deg, #ffb08a, var(--fire)); }
+  .edge { position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: linear-gradient(180deg, color-mix(in srgb, var(--elc, var(--fire)) 50%, #fff), var(--elc, var(--fire))); }
   /* inner gold hairline and corner diamonds */
   .trim { position: absolute; inset: 6px; border-radius: 9px; border: 1px solid #f6d27e8c; pointer-events: none; }
   .trim::before, .trim::after { content: ""; position: absolute; width: 7px; height: 7px; background: var(--gold-2); transform: rotate(45deg); box-shadow: 0 0 6px #e0ad4a; }
@@ -92,7 +125,8 @@
   .pcard:hover .sweep { transform: translateX(120%); transition: transform .9s ease; }
   /* element gem and slot code, placed along the slanted top edge */
   .gem { position: absolute; top: -9px; left: calc(50% + var(--k) * .02); width: 18px; height: 18px; margin-left: -9px; transform: rotate(45deg); border-radius: 4px; z-index: 2;
-    background: radial-gradient(circle at 35% 30%, #ffe2d2, #ff6a3d 60%, #b8432a); border: 2px solid var(--gold-2); box-shadow: 0 0 12px #ff6a3dcc, 0 2px 4px #0005; }
+    background: radial-gradient(circle at 35% 30%, #fff, var(--elc, var(--fire)) 60%, color-mix(in srgb, var(--elc, var(--fire)) 70%, #000)); border: 2px solid var(--gold-2);
+    box-shadow: 0 0 12px color-mix(in srgb, var(--elc, var(--fire)) 80%, transparent), 0 2px 4px #0005; }
   .code { position: absolute; top: 14px; left: calc(var(--k) + 12px); z-index: 2; font-size: 10px; font-weight: 850; letter-spacing: .12em; color: #fff;
     padding: 3px 8px; border-radius: 5px; background: #0a1422a6; border: 1px solid var(--gold-2); box-shadow: 0 2px 6px #0004; }
   .whyq { position: absolute; right: calc(12px - var(--k)); top: 12px; z-index: 2; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
@@ -119,4 +153,7 @@
   .num + .num { border-left: 1px solid var(--edge-2); }
   .num > b { font-size: 30px; font-weight: 850; letter-spacing: -.04em; line-height: 1; } .num > b small { font-size: 16px; } .num > b.hot { color: var(--warn); }
   .num div b { display: block; font-size: 12px; font-weight: 800; } .num div span { color: var(--ink-2); font-size: 10.5px; font-weight: 550; }
+  .nosample { position: absolute; left: 50%; top: -2px; transform: translateX(-50%); z-index: 6; padding: 4px 12px; border-radius: 999px; font-size: 10.5px; font-weight: 750;
+    color: var(--ink-2); background: var(--card); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 55%, var(--edge)), 0 4px 12px var(--shadow); white-space: nowrap; }
+  .nosample b { color: var(--warn); }
 </style>

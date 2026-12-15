@@ -5,26 +5,51 @@
   import { art } from "../../lib/art";
   import { blade } from "../../lib/fit";
   import { ui, toast } from "../../lib/state.svelte";
-  import { MAIN_WEAPON, GRID, GRID_ADDS, SUMMON_GROUPS, weaponArt, summonArt } from "../../lib/sample";
+  import { MAIN_WEAPON, GRID, GRID_ADDS, SUMMON_GROUPS, weaponArt, summonArt, type Weapon } from "../../lib/sample";
+  import { team, current } from "../../lib/current.svelte";
+  import type { ProvenSlot } from "../../lib/api";
+
+  // The picked raid's team (a recorded clear adapted to the collection), else the sample.
+  const real = $derived(team());
+  const tagOf = (s: ProvenSlot) => (s.how === "Kept" ? "Yours" : s.how === "Swapped" ? "Swap" : "Open");
+  const idOf = (s: ProvenSlot) => (s.how === "Open" ? "" : s.id);
+  const nameOf = (s: ProvenSlot) => (s.how === "Open" ? s.wiki : s.name);
+  type W = Weapon & { img?: string; swap?: boolean };
+  const main = $derived(real && real.weapons[0] ? {
+    id: idOf(real.weapons[0]), name: nameOf(real.weapons[0]), img: `weapon_b_${idOf(real.weapons[0])}.png`,
+    note: real.weapons[0].how === "Swapped" ? `for ${real.weapons[0].wiki}` : real.weapons[0].how === "Kept" ? "the wiki's own pick" : "nothing owned fits",
+    uncap: 0, maxUncap: 0, sl: 0, element: real.element,
+  } : { ...MAIN_WEAPON, img: undefined as string | undefined });
+  const grid: W[] = $derived(real ? real.weapons.slice(1).map((s) => ({ id: idOf(s), name: nameOf(s), tag: tagOf(s), img: `weapon_b_${idOf(s)}.png`, open: s.how === "Open", swap: s.how === "Swapped" })) : GRID);
+  const summons = $derived(real ? [
+    { label: "Main & support", size: "big" as const, items: real.summons.slice(0, 2).map((s, i) => ({ id: idOf(s), role: i ? "SUPPORT" : "MAIN", name: nameOf(s).replace(" (friend summon)", ""), note: i ? "a friend's summon" : tagOf(s) === "Yours" ? "yours" : tagOf(s).toLowerCase() })) },
+    { label: "Sub summons", size: "" as const, items: real.summons.slice(2, 6).map((s) => ({ id: idOf(s), role: "SUB", name: nameOf(s), note: tagOf(s) === "Yours" ? "yours" : tagOf(s).toLowerCase() })) },
+    { label: "Extra subs", size: "ex" as const, items: real.summons.slice(6).map((s) => ({ id: idOf(s), role: "EXTRA", name: nameOf(s), note: "" })) },
+  ].filter((g) => g.items.length) : SUMMON_GROUPS);
+  // for a real team: every piece that differs from the wiki's, and why
+  const changes = $derived(real ? [...real.weapons, ...real.summons].filter((s) => s.how !== "Kept") : []);
 </script>
 
 <div class="tabpane" class:on={ui.teamTab === 1} class:left={ui.teamTab > 1}>
-  <div class="panel gp" class:extra={ADDITIONAL}>
-    <div class="pnh"><b>Weapon grid</b><span>Omega · katana</span></div>
+  {#if !real && !current.loading && current.raid && current.raid !== "tiamat-impossible"}
+    <p class="nosample"><b>No recorded clears for this raid yet.</b> Showing the sample team; building from damage maths comes next.</p>
+  {/if}
+  <div class="panel gp" class:extra={ADDITIONAL} class:wide={grid.length > 9}>
+    <div class="pnh"><b>Weapon grid</b><span>{real ? "from a recorded clear" : "Omega · katana"}</span></div>
     <div class="gbody">
-      <div class="tl wt main" data-tip="weapon:{MAIN_WEAPON.id}"><div class="fc"><div class="in">
-        <img class="wf" src={art(weaponArt(MAIN_WEAPON.id))} alt="" use:blade={{ angle: 64, inset: 22 }} />
-        <span class="tg">MAIN</span><b class="nm">{MAIN_WEAPON.name}<small>{MAIN_WEAPON.note}</small></b>
-        <span class="stars">{#each Array(MAIN_WEAPON.maxUncap) as _, k}<i class:on={k < MAIN_WEAPON.uncap}>★</i>{/each}</span>
-        <span class="el"><ElementMark el={MAIN_WEAPON.element} size={18} /></span>
-        <span class="sl">SL {MAIN_WEAPON.sl}</span>
+      <div class="tl wt main" data-tip={main.id ? `weapon:${main.id}` : undefined}><div class="fc"><div class="in">
+        {#if main.id}<img class="wf" src={art(main.img ?? weaponArt(main.id))} alt="" use:blade={{ angle: 64, inset: 22 }} />{/if}
+        <span class="tg">MAIN</span><b class="nm">{main.name}<small>{main.note}</small></b>
+        {#if main.maxUncap}<span class="stars">{#each Array(main.maxUncap) as _, k}<i class:on={k < main.uncap}>★</i>{/each}</span>{/if}
+        <span class="el"><ElementMark el={main.element} size={18} /></span>
+        {#if main.sl}<span class="sl">SL {main.sl}</span>{/if}
       </div></div></div>
       <div class="ggrid">
-        {#each GRID as w}
+        {#each grid as w}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-          <div class="tl wt" data-tip="weapon:{w.id}" class:om={w.omega} class:open={w.open} onclick={() => w.open && toast("Added Heat of the Sun to slot 9")}><div class="fc"><div class="in">
-            <img class="wf" src={art(weaponArt(w.id))} alt="" use:blade={{ blob: w.blob, inset: 14 }} />
-            <span class="tg" class:add={w.open}>{w.tag}</span>
+          <div class="tl wt" data-tip={w.id ? `weapon:${w.id}` : undefined} class:om={w.omega} class:open={w.open} onclick={() => !real && w.open && toast("Added Heat of the Sun to slot 9")}><div class="fc"><div class="in">
+            {#if w.id}<img class="wf" src={art(w.img ?? weaponArt(w.id))} alt="" use:blade={{ blob: w.blob, inset: 14 }} />{/if}
+            <span class="tg" class:add={w.open && !real} class:swap={w.swap}>{w.tag}</span>
             {#if !w.open && w.maxUncap}<span class="stars">{#each Array(w.maxUncap) as _, k}<i class:on={k < (w.uncap ?? 0)}>★</i>{/each}</span>
               <span class="sl">SL {w.sl}</span>{/if}
             <b class="nm">{w.name}{#if w.open}<em> +6%</em>{/if}</b>
@@ -43,6 +68,14 @@
   </div>
 
   <div class="panel ap">
+    {#if real}
+      <div class="pnh"><b>What changed from the wiki's grid</b><span>{changes.length ? `${changes.length} piece${changes.length === 1 ? "" : "s"}` : "nothing"}</span></div>
+      <div class="pnb chg">
+        {#each changes as c}
+          <div class="cg">{#if c.how === "Swapped"}<p><span class="was">{c.wiki}</span> → <b>{c.name}</b></p><span>{c.why}</span>{:else if c.how === "Open"}<p><b>{c.wiki}</b></p><span>Nothing you own fits this slot.</span>{/if}</div>
+        {:else}<p class="same">You own the whole grid and summons as the wiki ran them.</p>{/each}
+      </div>
+    {:else}
     <div class="pnh"><b>What the grid adds</b><span>vs. cap</span></div>
     <div class="pnb">
       {#each GRID_ADDS as a}
@@ -50,17 +83,18 @@
       {/each}
       <div class="tip"><i>!</i><span><b>Slot 9 is open:</b> Heat of the Sun (owned) adds about 6%.</span></div>
     </div>
+    {/if}
   </div>
 
   <div class="panel spn">
-    <div class="pnh"><b>Summons</b><span>140% Omega aura</span></div>
+    <div class="pnh"><b>Summons</b><span>{real ? "main, a friend's support, subs" : "140% Omega aura"}</span></div>
     <div class="srow">
-      {#each SUMMON_GROUPS as g}
+      {#each summons as g}
         <div class="grp"><span class="eye">{g.label}</span><div>
           {#each g.items as s}
             <div class="tl sm {g.size}" class:main={s.role === "MAIN"} data-tip="summon:{s.id}"><div class="fc"><div class="in">
               <img src={art(summonArt(s.id))} alt="" /><span class="shd"></span><span class="sheen"></span>
-              <span class="sel"><ElementMark el="fire" size={g.size === "ex" ? 15 : 17} /></span>
+              <span class="sel"><ElementMark el={real?.element || "fire"} size={g.size === "ex" ? 15 : 17} /></span>
               <span class="lab"><small>{s.role}</small><b>{s.name}</b><span>{s.note}</span></span>
             </div></div></div>
           {/each}
@@ -78,6 +112,9 @@
   /* raids with additional weapon slots: shorter rows make room for the extra strip */
   .gp.extra .ggrid { grid-auto-rows: 74px; gap: 9px 6px; }
   .gp.extra .wt.main { height: 240px; }
+  /* raids with extra weapon slots: twelve weapons as three rows of four */
+  .gp.wide .ggrid { grid-template-columns: repeat(4, 137px); }
+  .gp.wide .nm { font-size: 10px; }
   .addl { display: flex; align-items: center; gap: 12px; margin: 0 18px; padding: 6px 12px; border-radius: 10px; background: var(--card-2); box-shadow: 0 0 0 1px var(--gold); }
   .al { font-size: 9.5px; font-weight: 850; letter-spacing: .14em; text-transform: uppercase; color: var(--gold-ink); }
   :global(:root[data-style$="dark"]) .al { color: var(--gold-2); }
@@ -151,4 +188,13 @@
   .sheen { position: absolute; inset: 0; background: linear-gradient(115deg, #ffffff40 0, #ffffff10 30%, transparent 31%); pointer-events: none; }
   .sm.main .in::after { content: ""; position: absolute; right: calc(var(--k) + 8px); top: 8px; width: 12px; height: 12px; transform: rotate(45deg); border-radius: 2px;
     background: radial-gradient(circle at 35% 30%, #fff, var(--gold-2) 45%, var(--gold) 80%); box-shadow: 0 0 0 1.5px #fff8, 0 0 8px #ffd98a; }
+  .tg.swap { background: linear-gradient(180deg, #6fb8ff, #2f7fd6); color: #fff; }
+  .chg { display: flex; flex-direction: column; gap: 8px; max-height: 268px; overflow-y: auto; }
+  .cg p { font-weight: 700; color: var(--ink-2); } .cg b { color: var(--ink); font-weight: 850; }
+  .cg .was { text-decoration: line-through; text-decoration-color: #c8432f99; color: var(--ink-3); }
+  .cg > span { display: block; margin-top: 1px; font-size: 10.5px; font-weight: 600; color: var(--ink-3); line-height: 1.35; }
+  .same { color: var(--ink-3); font-weight: 650; }
+  .nosample { position: absolute; left: 50%; top: -2px; transform: translateX(-50%); z-index: 6; padding: 4px 12px; border-radius: 999px; font-size: 10.5px; font-weight: 750;
+    color: var(--ink-2); background: var(--card); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 55%, var(--edge)), 0 4px 12px var(--shadow); white-space: nowrap; }
+  .nosample b { color: var(--warn); }
 </style>
