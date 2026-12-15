@@ -142,3 +142,16 @@ export async function provenTeams(raid: string): Promise<ProvenTeam[]> {
   previewProven ??= fetch("/design/proven.json").then((r) => r.json()).catch(() => ({}));
   return (await previewProven)[raid] ?? [];
 }
+
+export interface CatalogEntry { id: string; name: string; title: string | null; element: string }
+export interface Catalog { characters: CatalogEntry[]; summons: CatalogEntry[] }
+
+/** Every SSR character and summon (for the favourites pickers). */
+export async function getCatalog(): Promise<Catalog> {
+  if (inApp) return invoke<Catalog>("catalog").catch(() => ({ characters: [], summons: [] }));
+  try {
+    return await (await fetch("/design/catalog.json")).json();
+  } catch {
+    return { characters: [], summons: [] };
+  }
+}

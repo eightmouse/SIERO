@@ -3,8 +3,8 @@
   import { ui, useSample, toast } from "../lib/state.svelte";
   import { COLLECTION_BY_ELEMENT, summonArt } from "../lib/sample";
   import { portrait } from "../lib/fit";
+  import { profile, saveProfile, move, toggle, charOf, mcOf, summonOf, catalog, SLOTS, ELEMENTS, BACKGROUNDS } from "../lib/profile.svelte";
   import ElementMark from "../lib/components/ElementMark.svelte";
-  import { profile, saveProfile, move, toggle, charOf, mcOf, summonOf, CHAR_POOL, SUMMON_POOL, SLOTS, ELEMENTS, BACKGROUNDS } from "../lib/profile.svelte";
   import type { Status } from "../lib/api";
 
   let { fresh, status }: { fresh: boolean; status: Status | null } = $props();
@@ -30,6 +30,12 @@
   }
 
   let picking: "chars" | "summons" | null = $state(null);
+  let query = $state("");
+  let pickEl = $state<string>(profile.mains[0] ?? "fire");
+  const match = (name: string, title = "") => (name + " " + title).toLowerCase().includes(query.trim().toLowerCase());
+  // a search looks across every element; otherwise one element's list
+  const shownChars = $derived(catalog.chars.filter((c) => (query ? match(c.name, c.title) : c.el === pickEl)).slice(0, 120));
+  const shownSummons = $derived(catalog.summons.filter((s) => (query ? match(s.name) : s.el === pickEl)).slice(0, 120));
   let bgOpen = $state(false);
 
   // collection totals
@@ -203,18 +209,24 @@
     <div class="veil" onclick={() => (picking = null)}>
       <div class="picker card" onclick={(e) => e.stopPropagation()}>
         <div class="ph"><b>{picking === "chars" ? "Favourite characters" : "Favourite summons"}</b><span>{picking === "chars" ? profile.chars.length : profile.summons.length} / {picking === "chars" ? SLOTS.chars : SLOTS.summons}</span><button onclick={() => (picking = null)}>Done</button></div>
+        <!-- one element at a time (or a search across all), so a thousand entries stay quick -->
+        <div class="pfilter">
+          <input class="psearch" bind:value={query} placeholder={picking === "chars" ? "Search characters…" : "Search summons…"} />
+          <div class="ptabs">{#each ELEMENTS as e}<button class:on={pickEl === e && !query} onclick={() => { pickEl = e; query = ""; }}><ElementMark el={e} size={18} dim={pickEl !== e || !!query} /></button>{/each}</div>
+        </div>
         <div class="pool">
           {#if picking === "chars"}
-            {#each CHAR_POOL as c}
-              <button class="pi" class:on={profile.chars.includes(c.key)} onclick={() => toggle(profile.chars, c.key, SLOTS.chars)}><span class="pf"><img src={art(c.img)} alt="" use:portrait={{ zoom: .9 }} /></span><b>{c.name}</b></button>
-            {/each}
+            {#each shownChars as c (c.id)}
+              <button class="pi" class:on={profile.chars.includes(c.id ?? c.key)} onclick={() => toggle(profile.chars, c.id ?? c.key, SLOTS.chars)} title={c.title ? `${c.name} (${c.title})` : c.name}>
+                <span class="pf tall"><img src={art(c.img)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = "hidden")} /></span><b>{c.name}</b>{#if c.title}<small>{c.title}</small>{/if}</button>
+            {:else}<p class="none">{catalog.ready ? "No match." : "Loading the characters…"}</p>{/each}
           {:else}
-            {#each SUMMON_POOL as sm}
-              <button class="pi" class:on={profile.summons.includes(sm.id)} onclick={() => toggle(profile.summons, sm.id, SLOTS.summons)}><span class="pf sq"><img src={art(summonArt(sm.id))} alt="" /></span><b>{sm.name}</b></button>
-            {/each}
+            {#each shownSummons as sm (sm.id)}
+              <button class="pi" class:on={profile.summons.includes(sm.id)} onclick={() => toggle(profile.summons, sm.id, SLOTS.summons)}><span class="pf sq"><img src={art(summonArt(sm.id))} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = "hidden")} /></span><b>{sm.name}</b></button>
+            {:else}<p class="none">{catalog.ready ? "No match." : "Loading the summons…"}</p>{/each}
           {/if}
         </div>
-        <p class="note">Picking from the sample collection for now; your own collection shows here once import lands.</p>
+        <p class="note">Every SSR in the game for now; once import lands, this shows what you own.</p>
       </div>
     </div>
   {/if}
@@ -400,11 +412,11 @@
 
   /* picker */
   .veil { position: absolute; inset: 0; z-index: 50; background: #0a14228c; backdrop-filter: blur(3px); display: grid; place-items: center; }
-  .picker { width: 640px; padding: 16px 18px; background: var(--overlay); box-shadow: 0 30px 70px #0007; }
+  .picker { width: 680px; padding: 16px 18px; background: var(--overlay); box-shadow: 0 30px 70px #0007; }
   .ph { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
   .ph b { font-size: 15px; font-weight: 850; } .ph span { color: var(--ink-3); font-weight: 700; }
   .ph button { margin-left: auto; padding: 6px 14px; border-radius: 999px; font-weight: 750; background: var(--btn); color: var(--btn-ink); border: 1px solid var(--btn-edge); }
-  .pool { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+  .pool { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; max-height: 470px; overflow-y: auto; padding-right: 4px; align-content: start; }
   .pi { text-align: center; border-radius: 12px; padding: 6px; border: 1.5px solid transparent; transition: background .2s; }
   .pi:hover { background: var(--card-2); }
   .pi.on { border-color: var(--gold); background: var(--card-2); }
@@ -413,4 +425,14 @@
   .pf.sq { height: 84px; } .pf.sq img { inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 20%; }
   .pi b { display: block; margin-top: 5px; font-size: 11px; font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .note { margin-top: 12px; font-size: 11px; color: var(--ink-3); font-weight: 600; }
+  .pfilter { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .psearch { flex: 1; padding: 8px 12px; border-radius: 999px; font: inherit; font-weight: 650; color: var(--ink); background: var(--card-2); border: 1px solid var(--edge-2); outline: none; }
+  .psearch:focus { border-color: var(--gold); }
+  .ptabs { display: flex; gap: 4px; }
+  .ptabs button { padding: 3px; border-radius: 50%; border: 1.5px solid transparent; }
+  .ptabs button.on { border-color: var(--gold); }
+  .pi small { display: block; font-size: 9.5px; font-weight: 650; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .none { grid-column: 1 / -1; padding: 20px; text-align: center; color: var(--ink-3); font-weight: 650; }
+  /* tall portraits in small tiles: full width, head and shoulders from the top */
+  .pf.tall img { left: 0; top: -4%; width: 100%; height: auto; }
 </style>

@@ -3,11 +3,12 @@
  * and summons, background) and profile card details. Kept on this computer only.
  */
 import { PARTY, SUMMON_GROUPS } from "./sample";
+import { getCatalog } from "./api";
 
-export interface FavChar { key: string; name: string; img: string; el: string; alt?: string; id?: string }
+export interface FavChar { key: string; name: string; img: string; el: string; alt?: string; id?: string; title?: string }
 export interface FavSummon { id: string; name: string }
 
-/** What can be picked as a favourite. The sample collection until import lands. */
+/** The sample team's characters, with their hand-picked art (and hover poses). */
 export const CHAR_POOL: FavChar[] = [
   ...PARTY.filter((m) => m.code !== "MC").map((m) => ({ key: m.img.replace(/^t_|\.png$/g, ""), name: m.name, img: m.img, el: "fire", alt: m.img.replace(".png", "_b.png"), id: m.id })),
   { key: "metera", name: "Metera", img: "t_metera.png", el: "wind", alt: "t_metera_b.png", id: "3040012000" },
@@ -16,6 +17,16 @@ export const CHAR_POOL: FavChar[] = [
 /** The MC's class look. Only the sample class until classes get portraits. */
 export const MC_POOL: FavChar[] = [{ key: "kengo", name: "Kengo", img: "t_kengo.png", el: "fire" }];
 export const SUMMON_POOL: FavSummon[] = SUMMON_GROUPS.flatMap((g) => g.items.map((s) => ({ id: s.id, name: s.name })));
+
+/** Every SSR character and summon in the data pack, for the pickers (filled on start). */
+export const catalog = $state<{ chars: FavChar[]; summons: (FavSummon & { el: string })[]; ready: boolean }>({ chars: [], summons: [], ready: false });
+
+export async function loadCatalog() {
+  const c = await getCatalog();
+  catalog.chars = c.characters.map((x) => ({ key: x.id, id: x.id, name: x.name, el: x.element, img: `npc_t_${x.id}.png`, alt: `npc_t_${x.id}_02.png`, title: x.title ?? "" }));
+  catalog.summons = c.summons.map((x) => ({ id: x.id, name: x.name, el: x.element }));
+  catalog.ready = true;
+}
 
 /** Showcase backdrops: battle scenes from the game. */
 export const BACKGROUNDS: [string, string][] = [
@@ -33,7 +44,7 @@ interface Saved {
   playerId: string; rank: string; mains: string[]; crew: string; hideId: boolean; comment: string;
 }
 const DEFAULT: Saved = {
-  name: "Captain", mc: "kengo", chars: ["zeta", "shiva", "michael", "percival"],
+  name: "Captain", mc: "kengo", chars: ["3040028000", "3040196000", "3040440000", "3040050000"],
   summons: ["2040034000", "2040185000", "2040306000", "2040398000"], bg: "bg_bg_323.jpg",
   playerId: "", rank: "", mains: ["fire"], crew: "", hideId: false, comment: "",
 };
@@ -41,7 +52,8 @@ const DEFAULT: Saved = {
 function load(): Saved {
   try {
     const saved = { ...DEFAULT, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
-    saved.chars = saved.chars.filter((k: string) => CHAR_POOL.some((c) => c.key === k)).slice(0, SLOTS.chars);
+    // favourites are character ids; profiles saved with the sample's names carry over
+    saved.chars = saved.chars.map((k: string) => CHAR_POOL.find((c) => c.key === k)?.id ?? k).slice(0, SLOTS.chars);
     return saved;
   } catch {
     return { ...DEFAULT };
@@ -69,6 +81,7 @@ export function toggle(list: string[], key: string, max: number) {
   saveProfile();
 }
 
-export const charOf = (key: string) => CHAR_POOL.find((c) => c.key === key);
+/** A favourite by id: the sample's own art when it has it, otherwise the catalog's. */
+export const charOf = (key: string) => CHAR_POOL.find((c) => c.id === key || c.key === key) ?? catalog.chars.find((c) => c.id === key);
 export const mcOf = (key: string) => MC_POOL.find((c) => c.key === key) ?? MC_POOL[0];
-export const summonOf = (id: string) => SUMMON_POOL.find((s) => s.id === id);
+export const summonOf = (id: string) => SUMMON_POOL.find((s) => s.id === id) ?? catalog.summons.find((s) => s.id === id);

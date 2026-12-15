@@ -12,5 +12,5 @@ pub mod party;
 pub mod proven;
 pub mod team;
 
-pub use db::{Database, ItemInfo, Raid, Status, GAME_SCHEMA_VERSION};
+pub use db::{Catalog, CatalogEntry, Database, ItemInfo, Raid, Status, GAME_SCHEMA_VERSION};
 pub use error::{Error, Result};

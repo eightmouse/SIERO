@@ -31,6 +31,13 @@ fn item_info(state: State<'_, AppState>, kind: String, id: String) -> Result<Opt
     db.item_info(&kind, &id).map_err(|e| e.to_string())
 }
 
+/// Every SSR character and summon, for the favourites pickers.
+#[tauri::command]
+fn catalog(state: State<'_, AppState>) -> Result<siero_core::Catalog, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.catalog().map_err(|e| e.to_string())
+}
+
 /// The raid's proven teams for the (sample) collection, best first.
 #[tauri::command]
 fn proven_teams(state: State<'_, AppState>, raid: String) -> Result<Vec<siero_core::proven::ProvenTeam>, String> {
@@ -296,7 +303,7 @@ pub fn run() {
             window.show()?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status, raids, item_info, proven_teams, window_material, window_tint, open_link])
+        .invoke_handler(tauri::generate_handler![status, raids, item_info, catalog, proven_teams, window_material, window_tint, open_link])
         .run(tauri::generate_context!())
         .expect("error while running SIERO");
 }

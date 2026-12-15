@@ -26,6 +26,22 @@ pub struct Database {
     user: Connection,
 }
 
+/// One character or summon the player can pick (favourites, collection).
+#[derive(Debug, Clone, Serialize)]
+pub struct CatalogEntry {
+    pub id: String,
+    pub name: String,
+    pub title: Option<String>,
+    pub element: String,
+}
+
+/// Every SSR character and summon in the pack.
+#[derive(Debug, Clone, Serialize)]
+pub struct Catalog {
+    pub characters: Vec<CatalogEntry>,
+    pub summons: Vec<CatalogEntry>,
+}
+
 /// What the interface shows about the data on hand.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Status {
@@ -128,6 +144,20 @@ impl Database {
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Every SSR character and summon, for pickers.
+    pub fn catalog(&self) -> Result<Catalog> {
+        let rows = |sql: &str| -> Result<Vec<CatalogEntry>> {
+            let mut st = self.game.prepare(sql)?;
+            let v = st.query_map([], |r| Ok(CatalogEntry { id: r.get(0)?, name: r.get(1)?, title: r.get(2)?, element: r.get(3)? }))?
+                .collect::<std::result::Result<_, _>>()?;
+            Ok(v)
+        };
+        Ok(Catalog {
+            characters: rows("SELECT id, name, title, element FROM characters WHERE rarity = 'SSR' ORDER BY name, id")?,
+            summons: rows("SELECT id, name, NULL, element FROM summons WHERE rarity = 'SSR' ORDER BY name, id")?,
+        })
     }
 
     /// The raid's wiki teams adapted to a collection (the sample one until import

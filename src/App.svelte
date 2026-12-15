@@ -9,6 +9,7 @@
   import Team from "./pages/Team.svelte";
   import Collection from "./pages/Collection.svelte";
   import { ui, tintWindow } from "./lib/state.svelte";
+  import { loadCatalog } from "./lib/profile.svelte";
   import { getStatus, getMaterial, type Status } from "./lib/api";
 
   let status = $state<Status | null>(null);
@@ -33,6 +34,7 @@
     setTimeout(() => (booting = false), 80);
     document.documentElement.dataset.material = await getMaterial().catch(() => "none");
     tintWindow(ui.look);
+    loadCatalog();
     status = await getStatus().catch(() => null);
   });
 </script>
