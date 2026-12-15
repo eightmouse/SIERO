@@ -9,6 +9,7 @@ pub mod engine;
 pub mod error;
 pub mod model;
 pub mod party;
+pub mod proven;
 pub mod team;
 
 pub use db::{Database, ItemInfo, Raid, Status, GAME_SCHEMA_VERSION};
