@@ -101,7 +101,8 @@
   /* caption: not transformed, nudged to follow the slant at the bottom */
   /* centred on the card: the frame is slanted, so its middle near the bottom sits ~0.8 × k to the left */
   .cap { position: absolute; left: calc(10px - var(--k) * .8); right: calc(10px + var(--k) * .8); bottom: 18px; z-index: 2; color: #fff; text-align: center; text-shadow: 0 2px 8px #000a; }
-  .tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin-top: 6px; }
+  /* role, then the awakening chip on its own line: the same layout on every card */
+  .tags { display: flex; flex-direction: column; align-items: center; gap: 4px; margin-top: 6px; }
   .tags > span { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700; text-shadow: none; background: #0a1422a6; border: 1px solid #f6d27e99; }
   .awk { display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px 2px 5px; border-radius: 999px; font-style: normal; font-size: 9.5px; font-weight: 800; text-shadow: none;
     color: #5a3a06; background: linear-gradient(180deg, var(--gold-2), var(--gold)); box-shadow: inset 0 1px 0 #fff8; }

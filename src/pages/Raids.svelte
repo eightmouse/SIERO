@@ -1,6 +1,11 @@
 <script lang="ts">
   import ElementMark from "../lib/components/ElementMark.svelte";
   // Raids with no single element: a bar in all six element colours.
+  /** Long host costs (several items) shown as the first two, with the rest on hover. */
+  function shortCost(c: string | null | undefined): { text: string; more: number } {
+    const parts = (c ?? "").split(/,\s*/).filter(Boolean);
+    return parts.length <= 2 ? { text: parts.join(", "), more: 0 } : { text: parts.slice(0, 2).join(", "), more: parts.length - 2 };
+  }
   const ANY = "linear-gradient(180deg, var(--fire), var(--water), var(--earth), var(--wind), var(--light), var(--dark))";
   import { onMount } from "svelte";
   import { art } from "../lib/art";
@@ -68,6 +73,9 @@
         {#key boss.id}
           {#if BOSS_ART[boss.id]}<img class="wide" src={art(BOSS_ART[boss.id])} alt="" />{:else if boss.image}<img class="thumb" src={art(raidThumb(boss))} alt="" />{/if}
         {/key}
+        {#if boss.unlock}
+          <button class="unl" aria-label="How to unlock">?<span class="pop" role="tooltip"><b>How to unlock</b>{boss.unlock}</span></button>
+        {/if}
       </div>
       <div class="dbody">
         <h3>{boss.name.replace(/ \((Impossible|Hard)\)$/, "")}</h3>
@@ -86,11 +94,10 @@
           </div>
         {/if}
         {#if boss?.host_cost || boss?.join_cost}
+          {@const host = shortCost(boss.host_cost)}
           <div class="meta">
-            {#if boss.host_cost}<div><span>Host</span><b>{boss.host_cost}</b></div>{/if}
-            {#if boss.join_cost}<div><span>Join</span><b>{boss.join_cost}</b></div>{/if}
-            {#if boss.players}<div><span>Players</span><b>up to {boss.players}</b></div>{/if}
-            {#if boss.unlock}<div><span>Unlock</span><b>{boss.unlock}</b></div>{/if}
+            {#if boss.host_cost}<div><span>Host</span><b title={host.more ? boss.host_cost : undefined}>{host.text}{#if host.more}<em> +{host.more} more</em>{/if}</b></div>{/if}
+            {#if boss.join_cost}<div><span>Join</span><b>{boss.join_cost}{boss.players ? ` · up to ${boss.players}` : ""}</b></div>{/if}
           </div>
         {/if}
         <button class="btn dark big" onclick={() => go("think")}>Build my team →</button>
@@ -145,7 +152,15 @@
     background: linear-gradient(180deg, #8cc8ff, #2f7fe0 55%, #1d58b0); box-shadow: inset 0 0 0 1.5px var(--gold-2), 0 2px 4px #1d58b055; }
   .blue .bi::after { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 2px; background: var(--gold-2); }
   .blue b { display: block; font-weight: 850; font-variant-numeric: tabular-nums; } .blue small { font-size: 10.5px; font-weight: 600; color: var(--ink-2); }
-  .meta { margin-top: 10px; display: grid; gap: 4px; font-size: 11px; }
-  .meta div { display: grid; grid-template-columns: 52px 1fr; gap: 8px; }
-  .meta span { color: var(--ink-3); font-weight: 700; } .meta b { font-weight: 650; color: var(--ink-2); line-height: 1.35; }
+  .meta { margin: 10px 0 14px; display: grid; gap: 5px; font-size: 11px; }
+  .meta div { display: grid; grid-template-columns: 40px 1fr; gap: 8px; }
+  .meta span { color: var(--ink-3); font-weight: 700; } .meta b { font-weight: 650; color: var(--ink-2); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meta em { font-style: normal; color: var(--gold-ink); font-weight: 750; cursor: help; }
+  /* how to unlock: a "?" on the raid art, the condition on hover */
+  .unl { position: absolute; right: 10px; top: 10px; z-index: 3; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; cursor: help;
+    font-weight: 900; font-size: 13px; color: #fff; background: radial-gradient(circle at 35% 30%, #2a3a5c, #0d1628); box-shadow: 0 0 0 1.5px var(--gold-2), 0 2px 6px #0006; }
+  .unl .pop { position: absolute; right: 0; top: 30px; width: 230px; padding: 9px 11px; border-radius: 12px; font-size: 11px; font-weight: 600; line-height: 1.4; text-align: left;
+    color: var(--ink); background: var(--overlay); box-shadow: 0 12px 30px #0005, 0 0 0 1px color-mix(in srgb, var(--gold) 50%, var(--edge)); opacity: 0; transform: translateY(-4px); pointer-events: none; transition: opacity .15s, transform .15s; }
+  .unl .pop b { display: block; font-size: 9.5px; font-weight: 850; letter-spacing: .14em; text-transform: uppercase; color: var(--gold-ink); margin-bottom: 3px; }
+  .unl:hover .pop, .unl:focus .pop { opacity: 1; transform: none; }
 </style>

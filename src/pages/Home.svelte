@@ -101,14 +101,15 @@
         <div class="fc mc">
           <div class="fr"><span class="un"><img src={art(mc.img)} alt="" draggable="false" use:portrait={{ zoom: 1 }} /></span><span class="shd"></span></div>
           <span class="ped" aria-hidden="true"></span>
-          <i class="gem" style:background="var(--{mc.el})"></i><em class="tag">MC</em>
-          <b class="plate">{mc.name}</b>
+          <i class="gem" style:background="var(--{mc.el})"></i><em class="tag">MC</em><em class="lv">Lv 100</em>
+          <span class="info"><b>{mc.name}</b><span class="cls">Class</span></span>
         </div>
       {/each}
       {#each Array(SLOTS.chars) as _, i}
         {@const c = charOf(profile.chars[i] ?? "")}
         {#if c}
-          <div class="fc" data-tip={c.id ? `character:${c.id}` : undefined} class:over={over === `c${i}`} draggable="true" role="listitem"
+          <div class="fc" data-tip={c.id ? `character:${c.id}` : undefined} class:over={over === `c${i}`} draggable="true" role="button" tabindex="0"
+            title="Drag to reorder, click to change" onclick={() => (picking = "chars")} onkeydown={(e) => { if (e.key === "Enter") picking = "chars"; }}
             ondragstart={() => (drag = { list: "chars", from: i })} ondragover={(e) => { e.preventDefault(); over = `c${i}`; }}
             ondragleave={() => (over = "")} ondrop={() => drop("chars", i)} ondragend={() => { drag = null; over = ""; }}>
             <div class="fr" class:poses={ui.hoverPoses && c.alt}>
@@ -117,12 +118,11 @@
               <span class="shd"></span><span class="glint"></span>
             </div>
             <span class="ped" aria-hidden="true"></span>
-            <i class="gem" style:background="var(--{c.el})"></i>
-            <b class="plate">{c.name}</b>
-            <button class="x" title="Remove" aria-label="Remove" onclick={() => toggle(profile.chars, c.key, SLOTS.chars)}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" /></svg></button>
+            <i class="gem" style:background="var(--{c.el})"></i><em class="lv">Lv 100</em>
+            <span class="info"><b>{c.name}</b><span class="stars" aria-label="5 star uncap">{#each [0, 1, 2, 3, 4] as k}<i>★</i>{/each}</span></span>
           </div>
         {:else}
-          <button class="fc empty" onclick={() => (picking = "chars")}><span class="fr"><span class="plus">+</span></span><b class="plate">Add</b></button>
+          <button class="fc empty" onclick={() => (picking = "chars")}><span class="fr"><span class="plus">+</span></span><span class="info"><b>Add</b></span></button>
         {/if}
       {/each}
     </div>
@@ -132,12 +132,12 @@
       {#each Array(SLOTS.summons) as _, i}
         {@const sm = summonOf(profile.summons[i] ?? "")}
         {#if sm}
-          <div class="stile" data-tip="summon:{sm.id}" class:over={over === `s${i}`} draggable="true" role="listitem"
+          <div class="stile" data-tip="summon:{sm.id}" class:over={over === `s${i}`} draggable="true" role="button" tabindex="0"
+            title="Drag to reorder, click to change" onclick={() => (picking = "summons")} onkeydown={(e) => { if (e.key === "Enter") picking = "summons"; }}
             ondragstart={() => (drag = { list: "summons", from: i })} ondragover={(e) => { e.preventDefault(); over = `s${i}`; }}
             ondragleave={() => (over = "")} ondrop={() => drop("summons", i)} ondragend={() => { drag = null; over = ""; }}>
             <img src={art(summonArt(sm.id))} alt="" draggable="false" />
             <span class="sname">{sm.name}</span>
-            <button class="x" title="Remove" aria-label="Remove" onclick={() => toggle(profile.summons, sm.id, SLOTS.summons)}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" /></svg></button>
           </div>
         {:else}
           <button class="stile empty" onclick={() => (picking = "summons")}>+</button>
@@ -296,19 +296,22 @@
   .fc .gem { position: absolute; top: -6px; left: 50%; width: 12px; height: 12px; transform: translateX(-50%) rotate(45deg); border: 2px solid var(--gold-2); box-shadow: 0 2px 6px #0004; }
   .fc .tag { position: absolute; left: 6px; top: 10px; font-style: normal; font-size: 10px; font-weight: 850; letter-spacing: .08em; padding: 2px 7px; border-radius: 6px;
     color: #5a3a06; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
-  .plate { display: inline-block; margin-top: 9px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 800; color: var(--ink); background: color-mix(in srgb, var(--panel) 82%, transparent); box-shadow: 0 0 0 1px var(--edge-2); }
-  /* remove: a round dark badge with a gold rim, the cross drawn so it sits dead centre */
-  .fc .x, .stile .x { position: absolute; top: 6px; right: 4px; z-index: 3; width: 22px; height: 22px; padding: 0; border-radius: 50%; display: grid; place-items: center;
-    background: radial-gradient(circle at 35% 30%, #2a3a5c, #0d1628); box-shadow: 0 0 0 1.5px var(--gold-2), 0 2px 6px #0006; color: #fff; opacity: 0; transform: scale(.85); transition: opacity .2s, transform .2s, background .2s; }
-  .fc .x :global(svg), .stile .x :global(svg) { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-  .fc .x:hover, .stile .x:hover { background: radial-gradient(circle at 35% 30%, #e0604a, #9c2a1a); }
-  .fc .x { right: 10px; }
-  .fc:hover .x, .stile:hover .x { opacity: 1; transform: none; }
+  /* name, class or uncap stars, written on the portrait's lower edge (outside the slanted frame, so it stays sharp) */
+  .info { position: absolute; left: 0; right: 0; bottom: 10px; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 1px; transform: translateX(calc(var(--fh) * -.055));
+    color: #fff; text-shadow: 0 1px 4px #000c; pointer-events: none; }
+  .info b { font-size: 13px; font-weight: 850; letter-spacing: -.01em; }
+  .info .cls { font-size: 9.5px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--gold-2); }
+  .stars { display: flex; gap: 1px; font-size: 10px; line-height: 1; }
+  .stars i { font-style: normal; color: #ffcf4d; text-shadow: 0 0 1px #8a5a00, 0 1px 0 #8a5a00; }
+  .fc .lv { position: absolute; right: 2px; top: 8px; z-index: 2; font-style: normal; font-size: 9.5px; font-weight: 850; padding: 1px 6px; border-radius: 5px;
+    color: #fff; background: #0a1422b3; box-shadow: 0 0 0 1px var(--gold-2); }
+  .fc.mc .lv { right: 6px; }
+  .fc .shd { background: linear-gradient(180deg, transparent 58%, #0a1422d0) !important; }
+  .fc.empty .info { color: var(--ink-3); text-shadow: none; bottom: 46%; }
   .fc.empty { cursor: pointer; }
   .fc.empty .fr { border: 1.5px dashed var(--edge); box-shadow: none; background: transparent; display: grid; place-items: center; }
   .fc.empty:hover .fr { border-color: var(--gold); }
   .fc.empty .plus { transform: skewX(8deg); font-size: 28px; color: var(--ink-3); }
-  .fc.empty .plate { color: var(--ink-3); }
 
   .sums { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin: 0 24px 20px; padding: 12px 16px; border-radius: 16px;
     background: color-mix(in srgb, var(--panel) 60%, transparent); backdrop-filter: blur(8px); box-shadow: inset 0 1px 0 var(--hi), 0 0 0 1px var(--edge-2); }
