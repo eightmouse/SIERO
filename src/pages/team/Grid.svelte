@@ -88,12 +88,12 @@
   .wt { --k: 14px; }
   /* the outside of each tile: a metal rim (gold on Omega and main picks), studs on the two sharp
      corners, and a fine inner line, like the game's equipment frames */
-  .wt > .fc, .sm > .fc { background: linear-gradient(160deg, #ffffff, color-mix(in srgb, var(--edge) 80%, #b8b2a4) 55%, #a8a294); }
+  .wt > .fc, .sm > .fc { background: linear-gradient(160deg, #d8d2c4, #bcb5a5 55%, #a29b8b); }
   :global(:root[data-style$="dark"]) .wt:not(.om):not(.main):not(.open) > .fc, :global(:root[data-style$="dark"]) .sm:not(.big) > .fc { background: linear-gradient(160deg, #7a88a8, #3a4868 55%, #222c44); }
-  .wt.om > .fc, .wt.main > .fc, .sm.big > .fc { background: linear-gradient(160deg, #fff4cf, var(--gold-2) 30%, var(--gold) 60%, #9a6a1c); }
+  .wt.om > .fc, .wt.main > .fc, .sm.big > .fc { background: linear-gradient(160deg, var(--gold-2), var(--gold) 55%, #9a6a1c); }
   .wt.open > .fc { background: var(--warn); }
   .wt:hover > .fc, .sm:hover > .fc { background: linear-gradient(160deg, #fff8e0, var(--gold-2) 40%, var(--gold)); }
-  .wt .in, .sm .in { box-shadow: inset 0 0 0 1px #ffffff80, inset 0 1px 0 1px #ffffffa0; }
+  .wt .in, .sm .in { box-shadow: inset 0 0 0 1px #ffffff59; }
   .wt::before, .wt::after, .sm::before, .sm::after { content: ""; position: absolute; z-index: 2; width: 7px; height: 7px; transform: rotate(45deg); border-radius: 1.5px;
     background: linear-gradient(135deg, #fff6d8, var(--gold) 70%); box-shadow: 0 0 0 1px #9a6a1c66, 0 0 5px #e0ad4a99; pointer-events: none; }
   .wt::before, .sm::before { left: calc(var(--k) - 3px); top: -3px; }

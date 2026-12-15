@@ -52,6 +52,10 @@ pub struct TeamComparison {
     /// Damage per turn, ours vs theirs, both scored by our formula.
     pub wiki_score: f64,
     pub our_score: f64,
+    /// Raw damage per turn by our formula (no survival weighting), for calibration
+    /// against the wiki's clear times.
+    pub wiki_per_turn: f64,
+    pub our_per_turn: f64,
     pub notes: Vec<PieceNote>,
     /// Wiki pieces we couldn't match to the data pack.
     pub unknown: Vec<String>,
@@ -79,6 +83,14 @@ fn verdict(delta: f64, unread: u32) -> String {
     } else {
         format!("{delta:.1}% weaker here by our math, with everything on it read.")
     }
+}
+
+/// A team's raw damage per turn by our formula.
+fn per_turn(grid: &[&GridWeapon], party: &[&Member], ctx: &Context) -> f64 {
+    let mut c = ctx.clone();
+    c.party_specialties = party.iter().map(|m| m.specialty.clone()).collect();
+    let g = crate::engine::evaluate(grid, &c);
+    evaluate_party(party, &g, ctx.enemy_def).per_turn
 }
 
 /// Compares the engine with every wiki team for a raid.
@@ -277,6 +289,8 @@ pub fn compare_raid_some(game: &Connection, raid_id: &str, per_setup: usize) -> 
             }).collect(),
             our_mc: our_party[0].name.clone(),
             our_party: our_party.iter().skip(1).map(|m| m.name.clone()).collect(),
+            wiki_per_turn: per_turn(&wiki_grid_refs, &wiki_party, &ctx),
+            our_per_turn: per_turn(&our_grid, &our_party, &ctx),
             wiki_score, our_score, notes, unknown,
         });
     }

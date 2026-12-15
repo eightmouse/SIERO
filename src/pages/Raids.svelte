@@ -112,8 +112,10 @@
   .f-head h2 { font-size: 30px; font-weight: 850; letter-spacing: -.03em; }
   .f-head p { color: var(--ink-2); margin-top: 3px; font-weight: 550; }
   .chips { margin-left: auto; display: flex; gap: 6px; }
-  .chip { display: flex; align-items: center; gap: 6px; white-space: nowrap; padding: 7px 12px; border-radius: 999px; font-weight: 700; background: var(--card-2); border: 1px solid var(--edge-2); color: var(--ink-2); transition: .25s; }
-  .chip.on { background: var(--btn); color: var(--btn-ink); border: 1px solid var(--btn-edge); text-shadow: 0 1px 0 #1f62ad; }
+  .chip { display: flex; align-items: center; gap: 6px; white-space: nowrap; padding: 7px 12px; border-radius: 999px; font-weight: 700; background: var(--card); border: 1px solid var(--edge); color: var(--ink-2); transition: .25s;
+    box-shadow: inset 0 1px 0 var(--hi), 0 3px 10px var(--shadow); }
+  .chip:not(.on):hover { color: var(--ink); border-color: color-mix(in srgb, var(--gold) 70%, var(--edge)); transform: translateY(-1px); }
+  .chip.on { background: var(--btn); color: var(--btn-ink); border: 1px solid var(--btn-edge); text-shadow: 0 1px 0 var(--btn-edge); }
   .tierpanel { left: 40px; top: 92px; width: 884px; bottom: 24px; display: flex; flex-direction: column; }
   .tiers { flex: 1; overflow-y: auto; padding: 0 14px 0 20px; margin-right: 6px; scrollbar-width: thin; scrollbar-color: #e0ad4a80 transparent; }
   .tier { display: flex; align-items: center; min-height: 104px; padding: 10px 0; }

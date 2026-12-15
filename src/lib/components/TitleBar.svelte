@@ -3,7 +3,7 @@
   import { inApp, openLink, bugReportUrl, REPO, KOFI, type Status } from "../api";
   import pkg from "../../../package.json";
   import { art } from "../art";
-  import { ui, go, setLook, setHoverPoses, type Look, type Screen } from "../state.svelte";
+  import { ui, go, setLook, setPalette, setHoverPoses, type Look, type Palette, type Screen } from "../state.svelte";
 
   let { status }: { status: Status | null } = $props();
   const APP_VERSION = pkg.version;
@@ -18,6 +18,11 @@
     { look: "glass-dark", label: "Dark glass", win: "linear-gradient(135deg,#5b3d8f,#c0567e 60%,#2c7f8a)", panel: "#0d1830c4", line: "#ffffff33" },
     { look: "solid", label: "Solid", win: "#e9eef6", panel: "#fffdf8", line: "#1b274726" },
     { look: "solid-dark", label: "Solid dark", win: "#0e1526", panel: "#16233f", line: "#ffffff2e" },
+  ];
+  /** Accent palettes taken from the game's own screens. */
+  const PALETTES: { id: Palette; label: string; note: string; btn: string; gold: string }[] = [
+    { id: "sky", label: "Sky", note: "the menus", btn: "linear-gradient(180deg,#6ccfff,#3aa2ee 48%,#2a7fd4)", gold: "#e0ad4a" },
+    { id: "battle", label: "Battle", note: "the battle screen", btn: "linear-gradient(180deg,#ffb35c,#f2702e 48%,#d4471c)", gold: "#e0ad4a" },
   ];
   let page = $state<"menu" | "look" | "effects" | "language">("menu");
   const PAGE_TITLE = { look: "Look", effects: "Effects", language: "Language", menu: "" };
@@ -89,6 +94,15 @@
         {/each}
       </div>
       <p class="hint">Glass looks let your desktop show through. Solid looks don't.</p>
+      <span class="sub">Colours</span>
+      <div class="pals">
+        {#each PALETTES as p}
+          <button class:on={ui.palette === p.id} onclick={() => setPalette(p.id)}>
+            <span class="chip" style:background={p.btn}></span><span class="gem" style:background={p.gold}></span>
+            <b>{p.label}</b><small>{p.note}</small>
+          </button>
+        {/each}
+      </div>
     {:else if page === "language"}
       <div class="langs">
         <button class="lang on"><b>English</b><span>Interface and data</span><i>✓</i></button>
@@ -135,7 +149,7 @@
   .nav { position: absolute; left: 50%; transform: translateX(-50%); display: flex; padding: 3px; border-radius: 999px; background: var(--card); border: 1px solid var(--edge-2);
     box-shadow: inset 0 1px 0 var(--hi), 0 4px 14px var(--shadow); }
   .nav button { position: relative; z-index: 1; width: 96px; padding: 7px 0; border-radius: 999px; font-weight: 700; color: var(--ink-2); transition: color .3s; }
-  .nav button.on { color: var(--btn-ink); text-shadow: 0 1px 0 #1f62ad; }
+  .nav button.on { color: var(--btn-ink); text-shadow: 0 1px 0 var(--btn-edge); }
   .pill { position: absolute; top: 3px; left: 3px; width: 96px; height: calc(100% - 6px); border-radius: 999px; background: var(--btn); box-shadow: inset 0 1px 0 #ffffff8c, 0 0 0 1px var(--btn-edge); transition: transform .5s var(--ease); }
   .right { margin-left: auto; height: 100%; display: flex; align-items: center; gap: 4px; }
   .ib { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; color: var(--ink-2); }
@@ -206,4 +220,13 @@
   .links { display: flex; gap: 8px; margin-top: 16px; }
   .links button { padding: 7px 14px; border-radius: 999px; font-size: 12px; font-weight: 750; background: var(--card-2); border: 1px solid var(--edge-2); }
   .links button:hover { border-color: var(--gold); }
+  .sub { display: block; margin: 12px 4px 6px; font-size: 9.5px; font-weight: 850; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); }
+  .pals { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; padding: 0 4px; }
+  .pals button { display: grid; grid-template-columns: auto auto 1fr; grid-template-rows: auto auto; align-items: center; column-gap: 7px; padding: 8px 10px; border-radius: 12px; text-align: left;
+    background: var(--card-2); border: 1px solid var(--edge-2); transition: border-color .2s; }
+  .pals button:hover { border-color: var(--gold); }
+  .pals button.on { border-color: var(--gold); box-shadow: 0 0 0 2px #e0ad4a40; }
+  .pals .chip { grid-row: 1 / 3; width: 26px; height: 16px; border-radius: 999px; box-shadow: inset 0 1px 0 #fff8; }
+  .pals .gem { grid-row: 1 / 3; width: 8px; height: 8px; transform: rotate(45deg); border-radius: 2px; }
+  .pals b { font-size: 11.5px; font-weight: 800; } .pals small { grid-column: 3; font-size: 9.5px; color: var(--ink-3); font-weight: 650; }
 </style>

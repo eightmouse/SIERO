@@ -42,17 +42,28 @@
   let score = $state(0); // whole-team check, 0..1
   let tick = $state(0); // drives the candidate flicker
   let launching = $state(false); // the team is ready: play the exit before Team opens
-  /** Overall progress, filling as each piece settles (not all at once at the end). */
-  const progress = $derived(Math.min(1,
-    (stage >= 1 ? .1 : 0) + .3 * (wpnLocked / 10) + .15 * (sumLocked / SUMMONS.length) + .25 * (charLocked / 6) + .2 * score));
-  // What the bar shows: glides toward the real progress every frame, so it never steps.
+  /** Each stage's share of the bar, and how far the current stage has got: its live
+   *  counter, or the pieces it has settled, whichever is further. So the bar follows the
+   *  work as it happens instead of waiting for pieces to land. */
+  const WEIGHT = [.1, .3, .15, .25, .2];
+  const progress = $derived.by(() => {
+    if (stage >= STAGES.length) return 1;
+    const done = WEIGHT.slice(0, stage).reduce((a, b) => a + b, 0);
+    const settled = [0, wpnLocked / 10, sumLocked / SUMMONS.length, charLocked / 6, score][stage] ?? 0;
+    const counted = STAGES[stage] ? count / STAGES[stage].max : 0;
+    return Math.min(1, done + WEIGHT[stage] * Math.min(1, Math.max(settled, counted * .95)));
+  });
+  // What the bar shows: eases toward the progress on the frame clock, never faster than a
+  // set speed and never backwards, so it moves steadily instead of in jumps.
   let shownProgress = $state(0);
   $effect(() => {
     if (ui.screen !== "think") return;
-    let raf = 0;
-    const step = () => {
-      // glide toward the real progress and never step back
-      shownProgress = Math.max(shownProgress, shownProgress + (progress - shownProgress) * 0.1);
+    let raf = 0, last = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(.05, (now - last) / 1000);
+      last = now;
+      const gap = progress - shownProgress;
+      if (gap > 0) shownProgress += Math.min(gap * (1 - Math.exp(-dt * 5)), .45 * dt);
       raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
@@ -81,7 +92,7 @@
     at(1050, next);
     // the flare, then the ring opens into the Team screen
     at(250, () => (launching = true));
-    at(820, () => { ui.freshBuild = true; ui.teamTab = 0; go("team"); });
+    at(500, () => { ui.freshBuild = true; ui.teamTab = 0; go("team"); });
     return () => timers.forEach(clearTimeout);
   }
 
@@ -106,8 +117,8 @@
 </script>
 
 <section class="screen think" class:on={ui.screen === "think"} class:launching>
-  <!-- the exit: a gold ring opens out from the finished team and the Team screen comes up inside it -->
-  <div class="iris" aria-hidden="true"><span class="ring"></span><span class="ring two"></span></div>
+  <!-- the exit: the finished team glows, then the screen eases forward and dissolves into Team -->
+  <div class="bloom" aria-hidden="true"></div>
   <div class="left">
     <div class="boss" class:still={stage >= STAGES.length}>
       {#if boss?.image}<img src={art(raidThumb(boss))} alt="" />{/if}
@@ -136,8 +147,8 @@
           <div class="pc {st}" class:bench={m.sub}>
             <div class="fr">
               <!-- placed by where each character's head actually is (same fit as the Home showcase) -->
-              {#if st === "lock"}<span class="un"><img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: 1 }} /><b class="nm">{m.name}</b></span>
-              {:else if st === "seek"}{@const g = pick(CHAR_POOL, i)}<span class="un"><img class="face ghost" src={art(g)} alt="" use:portrait={{ zoom: 1, key: g }} /></span>{/if}
+              {#if st === "lock"}<span class="un"><img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: 1, lift: .06 }} /><b class="nm">{m.name}</b></span>
+              {:else if st === "seek"}{@const g = pick(CHAR_POOL, i)}<span class="un"><img class="face ghost" src={art(g)} alt="" use:portrait={{ zoom: 1, lift: .06, key: g }} /></span>{/if}
             </div>
             <em class="code">{m.code.replace(" · LEAD", "")}</em>
             {#if st === "lock"}<i class="gem"></i>{/if}
@@ -228,7 +239,7 @@
   .fr { position: relative; height: 158px; overflow: hidden; transform: skewX(-8deg); border-radius: 7px; background: var(--tile); border: 1.5px solid var(--edge); }
   .pc.bench .fr { height: 134px; }
   /* the name sits inside the portrait, on a dark fade at its foot */
-  .nm { position: absolute; left: 12px; right: 12px; bottom: 0; z-index: 1; padding: 22px 0 7px; font-size: 12px; font-weight: 850; color: #fff; letter-spacing: -.01em;
+  .nm { position: absolute; left: 0; right: 0; bottom: -1px; z-index: 1; padding: 24px 14px 8px; font-size: 12px; font-weight: 850; color: #fff; letter-spacing: -.01em;
     background: linear-gradient(180deg, transparent, #0a1422d9 70%); text-shadow: 0 1px 2px #000a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pc.lock .fr { border-color: var(--gold); box-shadow: inset 0 0 0 1px #fff8, 0 0 12px color-mix(in srgb, var(--fire) 35%, transparent), 0 6px 14px var(--shadow); }
   .un { position: absolute; inset: 0 -12px; transform: skewX(8deg); }
@@ -272,19 +283,14 @@
     max-width: calc(100% - 8px); overflow: hidden; white-space: nowrap; line-height: 1.3; }
   .mtag { right: 6px; top: 6px; color: var(--btn-ink); background: var(--btn); }
   .role { left: 4px; top: 4px; color: #fff; background: #0a1422a6; }
-  /* the exit: the panel flares gold, the content lifts away, and a gold ring opens out from the
-     team, filling the window with the page colour the Team screen then comes up on */
-  .think.launching .loadout { box-shadow: 0 0 0 2px var(--gold-2), 0 0 40px #e0ad4a99, 0 20px 50px var(--shadow); transition: box-shadow .2s; }
-  .think.launching > :not(.iris) { transform: scale(.985); filter: blur(2px); opacity: 0; transition: transform .5s .15s var(--ease), filter .5s .15s, opacity .35s .3s; }
-  .iris { position: absolute; inset: 0; z-index: 8; pointer-events: none; visibility: hidden;
-    background: radial-gradient(circle at 66% 42%, color-mix(in srgb, var(--gold-2) 30%, var(--panel)), var(--panel) 45%);
-    clip-path: circle(0% at 66% 42%); }
-  .ring { position: absolute; left: 66%; top: 42%; width: 40px; height: 40px; margin: -20px; border-radius: 50%; border: 2px solid var(--gold-2);
-    box-shadow: 0 0 18px #e0ad4acc, inset 0 0 18px #e0ad4a88; opacity: 0; }
-  .think.launching .iris { visibility: visible; animation: iris .7s .18s cubic-bezier(.6, 0, .2, 1) both; }
-  .think.launching .ring { animation: ring .75s .12s cubic-bezier(.3, .6, .2, 1) both; }
-  .think.launching .ring.two { animation-delay: .24s; border-width: 1px; }
-  @keyframes iris { to { clip-path: circle(150% at 66% 42%); } }
-  @keyframes ring { 0% { opacity: 0; transform: scale(.4); } 20% { opacity: 1; } 100% { opacity: 0; transform: scale(34); } }
+  /* the exit: the finished team glows gold, a soft light blooms over it, then the whole
+     screen eases toward you and dissolves while Team settles in from slightly behind */
+  .bloom { position: absolute; inset: -10% -10%; pointer-events: none; opacity: 0; z-index: 5;
+    background: radial-gradient(40% 50% at 62% 46%, #fff6dcb0, #ffe6a840 45%, transparent 70%); }
+  .think.launching .bloom { animation: bloom .75s ease-out both; }
+  @keyframes bloom { 0% { opacity: 0; transform: scale(.85); } 40% { opacity: 1; } 100% { opacity: 0; transform: scale(1.15); } }
+  .think.launching .loadout { box-shadow: 0 0 0 2px var(--gold-2), 0 0 44px #e0ad4a88, 0 20px 50px var(--shadow); transition: box-shadow .3s; }
+  .think.launching > :not(.bloom) { animation: through .7s .15s cubic-bezier(.5, 0, .3, 1) both; }
+  @keyframes through { 0% { transform: none; filter: blur(0); opacity: 1; } 100% { transform: scale(1.05); filter: blur(10px); opacity: 0; } }
   .check b { color: var(--ink); }
 </style>

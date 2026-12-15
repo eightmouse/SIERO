@@ -136,11 +136,12 @@
             title="Drag to reorder, click to change" onclick={() => (picking = "summons")} onkeydown={(e) => { if (e.key === "Enter") picking = "summons"; }}
             ondragstart={() => (drag = { list: "summons", from: i })} ondragover={(e) => { e.preventDefault(); over = `s${i}`; }}
             ondragleave={() => (over = "")} ondrop={() => drop("summons", i)} ondragend={() => { drag = null; over = ""; }}>
-            <img src={art(summonArt(sm.id))} alt="" draggable="false" />
-            <span class="sname">{sm.name}</span>
+            <span class="sfr"><span class="sun"><img src={art(summonArt(sm.id))} alt="" draggable="false" /></span><span class="sglint"></span>
+              <span class="sname">{sm.name}</span></span>
+            <i class="sgem" aria-hidden="true"></i>
           </div>
         {:else}
-          <button class="stile empty" onclick={() => (picking = "summons")}>+</button>
+          <button class="stile empty" onclick={() => (picking = "summons")}><span class="sfr">+</span></button>
         {/if}
       {/each}
     </div>
@@ -259,7 +260,7 @@
   /* where each character stands: a soft gold pedestal glow, under the frame */
   /* where each character stands: a light pooled under the frame's slanted foot (the frame leans,
      so its foot sits left of centre by fh/2 * tan 8deg) */
-  .ped { position: absolute; left: 50%; top: calc(var(--fh) - 11px); width: 118%; height: 28px; z-index: -1; pointer-events: none;
+  .ped { position: absolute; left: 50%; top: calc(var(--fh) - 18px); width: 118%; height: 28px; z-index: -1; pointer-events: none;
     transform: translateX(calc(-50% - var(--fh) * .07));
     background: radial-gradient(50% 50% at 50% 50%, #ffe3a6e6, #f6c86a66 45%, transparent 72%); mix-blend-mode: screen; }
   .comment { position: relative; z-index: 1; align-self: center; display: flex; align-items: center; gap: 2px; margin-top: 12px; padding: 4px 12px; border-radius: 999px;
@@ -316,17 +317,33 @@
   .fc.empty:hover .fr { border-color: var(--gold); }
   .fc.empty .plus { transform: skewX(8deg); font-size: 28px; color: var(--ink-3); }
 
-  .sums { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin: 0 24px 20px; padding: 12px 16px; border-radius: 16px;
-    background: color-mix(in srgb, var(--panel) 60%, transparent); backdrop-filter: blur(8px); box-shadow: inset 0 1px 0 var(--hi), 0 0 0 1px var(--edge-2); }
+  /* the summons sit on a lit shelf under the cards: a glass ledge with a gold edge */
+  .sums { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; margin: 0 24px 20px; padding: 14px 22px 12px; border-radius: 16px;
+    background: linear-gradient(180deg, #0a142233, #0a142299);
+    backdrop-filter: blur(8px); box-shadow: inset 0 1px 0 #e0ad4a99, inset 0 0 0 1px var(--edge-2), 0 10px 24px #0003; }
+  .sums::before { content: ""; position: absolute; left: 24px; right: 24px; top: 0; height: 1px; background: linear-gradient(90deg, transparent, var(--gold-2), transparent); }
   .slab { position: relative; padding: 0 40px 6px; }
-  .slab span { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 10px; font-weight: 850; letter-spacing: .14em; text-transform: uppercase; color: var(--ink);
-    background: color-mix(in srgb, var(--panel) 85%, transparent); box-shadow: 0 0 0 1px var(--edge-2); }
-  .stile { position: relative; height: 88px; border-radius: 12px; overflow: hidden; background: var(--tile); border: 1.5px solid color-mix(in srgb, var(--gold) 75%, var(--edge)); box-shadow: 0 6px 14px var(--shadow); cursor: grab; }
-  .stile img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 22%; }
-  .stile .sname { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 6px 4px; font-size: 10.5px; font-weight: 800; color: #fff; text-align: center; background: linear-gradient(transparent, #000b); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .stile.over { outline: 2px solid var(--gold); }
-  .stile.empty { border: 1.5px dashed var(--edge); background: transparent; font-size: 22px; color: var(--ink-3); cursor: pointer; box-shadow: none; }
-  .stile.empty:hover { border-color: var(--gold); }
+  .slab span { display: inline-flex; align-items: center; gap: 6px; padding: 2px 11px 2px 9px; font-size: 10px; font-weight: 850; letter-spacing: .14em; text-transform: uppercase; color: #fff;
+    background: linear-gradient(90deg, var(--gold-ink), var(--gold)); clip-path: polygon(0 0, 100% 0, calc(100% - 7px) 100%, 0 100%); text-shadow: 0 1px 0 #0004; }
+  .slab span::before { content: ""; width: 5px; height: 5px; transform: rotate(45deg); background: #fff; }
+  /* each summon: a leaning gold frame like the character cards, a gem on top, the name inside */
+  .stile { position: relative; height: 84px; cursor: grab; transition: transform .3s var(--ease); }
+  .stile:hover, .stile.over { transform: translateY(-4px); }
+  .sfr { position: absolute; inset: 0; display: block; overflow: hidden; transform: skewX(-8deg); border-radius: 7px; background: var(--tile);
+    border: 1.5px solid var(--gold); box-shadow: inset 0 0 0 1px #fff8, 0 8px 16px var(--shadow); }
+  .stile:hover .sfr, .stile.over .sfr { box-shadow: inset 0 0 0 1px #fff8, 0 0 14px #e0ad4a88, 0 8px 16px var(--shadow); }
+  .sun { position: absolute; inset: 0 -12px; transform: skewX(8deg); }
+  .sun img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 22%; transform: scale(1.08); transition: transform .6s var(--ease); }
+  .stile:hover .sun img { transform: scale(1.15); }
+  .sglint { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(105deg, transparent 35%, #ffffff66 50%, transparent 65%); background-size: 260% 100%; background-position: 130% 0; }
+  .stile:hover .sglint { background-position: -130% 0; transition: background-position .8s ease; }
+  .sname { position: absolute; left: -10px; right: -10px; bottom: 0; padding: 16px 14px 5px; transform: skewX(8deg); font-size: 10.5px; font-weight: 850; color: #fff; text-align: center;
+    background: linear-gradient(transparent, #0a1422d0); text-shadow: 0 1px 2px #000a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sgem { position: absolute; top: -5px; left: 50%; width: 10px; height: 10px; margin-left: -5px; transform: rotate(45deg); border-radius: 2px; z-index: 1;
+    background: radial-gradient(circle at 35% 30%, #fff, var(--gold-2) 45%, var(--gold) 85%); border: 1.5px solid #fff; box-shadow: 0 0 8px #ffd98a, 0 2px 4px #0004; }
+  .stile.empty { cursor: pointer; }
+  .stile.empty .sfr { display: grid; place-items: center; border: 1.5px dashed var(--edge); background: transparent; box-shadow: none; font-size: 22px; color: var(--ink-3); }
+  .stile.empty:hover .sfr { border-color: var(--gold); }
 
   .side { position: absolute; right: 40px; top: 84px; width: 410px; bottom: 28px; display: flex; flex-direction: column; gap: 14px; }
   .side .panel { position: relative; }

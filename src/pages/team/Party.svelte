@@ -74,7 +74,7 @@
   .pcard::after { content: ""; position: absolute; left: -10%; right: -10%; bottom: -16px; height: 28px; z-index: -1; pointer-events: none;
     background: radial-gradient(50% 50% at 50% 50%, #ffd98a99, #ffd98a26 55%, transparent 75%); }
   /* the party's element, large and faint behind the lineup (as in the game's menus) */
-  .mark { position: absolute; left: 50%; top: 68px; transform: translateX(-50%); font-size: 380px; font-weight: 900; line-height: 1; pointer-events: none;
+  .mark { position: absolute; left: 50%; top: 118px; transform: translateX(-50%); font-size: 380px; font-weight: 900; line-height: 1; pointer-events: none;
     color: var(--fire); opacity: .07; filter: blur(.5px); }
   .spot { position: absolute; left: 50%; top: 98px; width: 980px; height: 420px; transform: translateX(-50%); pointer-events: none;
     background: radial-gradient(50% 55% at 50% 55%, color-mix(in srgb, var(--fire) 16%, transparent), transparent 70%); }

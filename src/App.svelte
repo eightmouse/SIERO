@@ -21,6 +21,7 @@
 
   $effect(() => {
     document.documentElement.dataset.style = ui.look;
+    document.documentElement.dataset.palette = ui.palette;
   });
 
   function fit() {

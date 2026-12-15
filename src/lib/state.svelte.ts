@@ -1,7 +1,9 @@
 export type Screen = "home" | "raids" | "think" | "team" | "collection";
 export type Look = "glass" | "glass-dark" | "solid" | "solid-dark";
+export type Palette = "sky" | "battle";
 
 const LOOK_KEY = "siero.look";
+const PALETTE_KEY = "siero.palette";
 const SAMPLE_KEY = "siero.sample";
 const POSES_KEY = "siero.fx.poses";
 
@@ -25,6 +27,8 @@ function save(key: string, value: string | null) {
 export const ui = $state({
   screen: "home" as Screen,
   look: stored<Look>(LOOK_KEY, "glass"),
+  /** Accent colours: the game's sky-blue menus, or its orange-red battle screen. */
+  palette: stored<Palette>(PALETTE_KEY, "sky"),
   /** Browsing with the sample collection instead of the user's own. */
   sample: stored<string>(SAMPLE_KEY, "") === "1",
   /** Boss picked on the Raids screen (its file key). */
@@ -50,6 +54,11 @@ export function setLook(look: Look) {
   ui.look = look;
   save(LOOK_KEY, look);
   tintWindow(look);
+}
+
+export function setPalette(p: Palette) {
+  ui.palette = p;
+  save(PALETTE_KEY, p);
 }
 
 /** Matches the OS blur's tint to the look (desktop app only). */

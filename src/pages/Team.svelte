@@ -18,7 +18,7 @@
     <span class="tmini"><img src={art(bossThumb(boss.key))} alt="" /></span>
     <div class="who"><b>{boss.name}</b><span>Lv {boss.lv} · Wind <button onclick={() => go("raids")}>Change raid</button></span></div>
     <button class="statsbtn" class:on={statsOpen} onclick={(e) => { e.stopPropagation(); statsOpen = !statsOpen; }}>
-      <svg viewBox="0 0 14 14" aria-hidden="true"><rect x="1" y="8" width="3" height="5" rx="1" /><rect x="5.5" y="5" width="3" height="8" rx="1" /><rect x="10" y="1.5" width="3" height="11.5" rx="1" /></svg>Build stats<em>{BUILD_STATS.length}</em></button>
+      Details</button>
     <nav class="seg">
       <span class="pill" style:transform="translateX({112 * ui.teamTab}px)"></span>
       {#each TABS as label, i}<button class:on={ui.teamTab === i} onclick={() => (ui.teamTab = i)}>{label}</button>{/each}
@@ -28,7 +28,7 @@
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="stats card" onclick={(e) => e.stopPropagation()}>
       <div class="sh"><svg viewBox="0 0 14 14" aria-hidden="true"><rect x="1" y="8" width="3" height="5" rx="1" /><rect x="5.5" y="5" width="3" height="8" rx="1" /><rect x="10" y="1.5" width="3" height="11.5" rx="1" /></svg>
-        <b>Build stats</b><span>what the grid and summons add up to</span></div>
+        <b>Details</b><span>what the grid and summons add up to</span></div>
       <div class="sbody">
         {#each groups as g}
           <div class="sg"><span class="sgl">{g}</span>
@@ -51,7 +51,7 @@
 
 <style>
   /* Build stats has its own look: a navy, gold-trimmed button and a character-sheet window */
-  .statsbtn { margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 13px; border-radius: 10px; font-weight: 800; font-size: 12px; color: #f8ecd0;
+  .statsbtn { margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 7px 18px; border-radius: 10px; letter-spacing: .03em; font-weight: 800; font-size: 12px; color: #f8ecd0;
     background: linear-gradient(180deg, #2a3d68, #16223f); border: 1px solid var(--gold); text-shadow: 0 1px 0 #0008;
     box-shadow: inset 0 1px 0 #ffffff2e, inset 0 0 0 2px #16223f, inset 0 0 0 3px #e0ad4a55, 0 4px 12px var(--shadow); transition: transform .2s, box-shadow .25s; }
   .statsbtn svg { width: 13px; height: 13px; fill: var(--gold-2); filter: drop-shadow(0 0 3px #e0ad4a88); }
@@ -87,7 +87,7 @@
   .who button { margin-left: 6px; color: var(--ink); font-weight: 650; text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; }
   .seg { position: relative; display: flex; padding: 3px; border-radius: 999px; background: var(--card); border: 1px solid var(--edge-2); box-shadow: inset 0 1px 0 var(--hi), 0 4px 14px var(--shadow); }
   .seg button { position: relative; z-index: 1; width: 112px; padding: 7px 0; border-radius: 999px; font-weight: 700; color: var(--ink-2); transition: color .3s; }
-  .seg button.on { color: var(--btn-ink); text-shadow: 0 1px 0 #1f62ad; }
+  .seg button.on { color: var(--btn-ink); text-shadow: 0 1px 0 var(--btn-edge); }
   .pill { position: absolute; top: 3px; left: 3px; width: 112px; height: calc(100% - 6px); border-radius: 999px; background: var(--btn); box-shadow: inset 0 1px 0 #ffffff8c, 0 0 0 1px var(--btn-edge); transition: transform .5s var(--ease); }
   :global(.tabpane) { position: absolute; left: 0; right: 0; top: 70px; bottom: 0; opacity: 0; transform: translateX(24px); pointer-events: none; transition: opacity .4s, transform .55s var(--ease); }
   :global(.tabpane.on) { opacity: 1; transform: none; }

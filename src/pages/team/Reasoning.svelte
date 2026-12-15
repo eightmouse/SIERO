@@ -189,7 +189,7 @@
   .pc .in > span { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 14px 6px; font-size: 10.5px; font-weight: 850; color: #fff; background: linear-gradient(180deg, transparent, #0a1422cc); }
   .pc.wpn .in > span { color: var(--ink); background: none; text-shadow: 0 0 6px var(--panel); }
   /* the chosen pieces: a gold rim, their slot, a crown on the lead, and the value that earned the spot */
-  .pc > .fc { background: linear-gradient(160deg, #fff4cf, var(--gold-2) 30%, var(--gold) 60%, #9a6a1c); }
+  .pc > .fc { background: linear-gradient(160deg, var(--gold-2), var(--gold) 55%, #9a6a1c); }
   .pc:hover > .fc, .pc.lit > .fc { background: linear-gradient(160deg, #fff, #ffe9a8 40%, var(--gold-2)); }
   .gist { display: block; margin-top: 1px; font-size: 9px; font-weight: 800; letter-spacing: .02em; color: #ffd98a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pc.wpn .gist { color: var(--gold-ink); }
@@ -218,7 +218,7 @@
   @keyframes pop { from { opacity: 0; transform: translateY(6px); } }
   .at .in { background: linear-gradient(180deg, #ffe1d2, #d9603e); }
   /* the alternatives: a silver rim (not picked), what kind they are, and how much damage each keeps */
-  .at > .fc { background: linear-gradient(160deg, #ffffff, #c9ced8 50%, #8d94a3); }
+  .at > .fc { background: linear-gradient(160deg, #d3d8e0, #b4bac6 50%, #8d94a3); }
   .kind { position: absolute; left: calc(var(--k) + 6px); top: 6px; z-index: 1; font-size: 8.5px; font-weight: 850; letter-spacing: .1em; text-transform: uppercase; padding: 1px 5px; border-radius: 4px;
     color: #fff; background: #0a1422a6; box-shadow: 0 0 0 1px #dfe3ea; }
   .kind.lock { letter-spacing: .04em; }
