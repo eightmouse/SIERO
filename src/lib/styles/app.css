@@ -13,13 +13,14 @@
   --meter: linear-gradient(90deg, #6fd2ff, #2f8ee0);
   --ease: cubic-bezier(.2, .85, .2, 1);
 }
-:root[data-style="glass"] { --overlay: #fffcf5f7; --tile: linear-gradient(160deg, #fffdf8f2, #f7edd9e0); --panel: #fffdf7d4; --hi: #ffffffe6; --win: #fffaf259; --ink: #1d2848; --ink-2: #1d2848bd; --ink-3: #1d28487d; --card: #fffcf4a8; --card-2: #fff8ec80; --edge: #ffffffd6; --edge-2: #8a6a3a1f; --shadow: #4a3a1a24;
+:root[data-style="glass"] { --overlay: #fffffff2; --tile: linear-gradient(160deg, #ffffffe6, #f3f6fbcc); --panel: #ffffffc7; --hi: #ffffff; --win: #ffffff73;
+  --ink: #1d2848; --ink-2: #1d2848c2; --ink-3: #1d284880; --card: #ffffffb3; --card-2: #ffffff80; --edge: #ffffffe6; --edge-2: #1d284814; --shadow: #1d28481f;
   --btn: linear-gradient(180deg, #6ccfff 0%, #3aa2ee 48%, #2a7fd4 100%); --btn-edge: #1f62ad; }
 :root[data-style="glass-dark"] { --btn: linear-gradient(180deg, #4fb4f2 0%, #2b86d6 50%, #1c5fae 100%); --btn-edge: #133f78; --meter: linear-gradient(90deg, #58b8f5, #2470c4); --overlay: #142240f7; --tile: linear-gradient(160deg, #263a64, #15233f); --panel: #142240dc; --hi: #f6d27e26; --win: #0b1428b3; --ink: #f5eedc; --ink-2: #f5eedcb8; --ink-3: #f5eedc75; --card: #1c2d52b3; --card-2: #ffffff0d; --edge: #e0ad4a4d; --edge-2: #f5eedc17; --shadow: #0008; }
 :root[data-style="solid"] { --overlay: #fffdf8; --tile: linear-gradient(160deg, #ffffff, #f3ecdf); --panel: #fffdf8; --hi: #ffffff; --win: #e9eef6; --ink: #1b2747; --ink-2: #1b2747b8; --ink-3: #1b274778; --card: #fffdf8; --card-2: #f4f1ea; --edge: #d9d2c2; --edge-2: #ebe5d8; --shadow: #1b274717; }
 :root[data-style="solid-dark"] { --btn: linear-gradient(180deg, #4fb4f2 0%, #2b86d6 50%, #1c5fae 100%); --btn-edge: #133f78; --meter: linear-gradient(90deg, #58b8f5, #2470c4); --overlay: #16233f; --tile: linear-gradient(160deg, #24375f, #16233f); --panel: #16233f; --hi: #f6d27e1f; --win: #0d1629; --ink: #f5eedc; --ink-2: #f5eedcb8; --ink-3: #f5eedc75; --card: #1b2b4c; --card-2: #121e37; --edge: #e0ad4a40; --edge-2: #f5eedc14; --shadow: #0007; }
 /* No OS blur available: glass looks get a fallback backdrop so text stays readable. */
-:root[data-material="none"][data-style="glass"] { --win: linear-gradient(160deg, #f4ead8, #e3d6bf); }
+:root[data-material="none"][data-style="glass"] { --win: linear-gradient(160deg, #f5f8fc, #e6ecf4); }
 :root[data-material="none"][data-style="glass-dark"] { --win: linear-gradient(160deg, #18222f, #0c121a); }
 
 /* ---------- base ---------- */
@@ -92,3 +93,10 @@ svg.thread path { fill: none; stroke: var(--gold); stroke-width: 2; stroke-dasha
   clip-path: polygon(calc(var(--cut) - 1px) 0, 100% 0, calc(100% - var(--cut) + 1px) 100%, 0 100%);
   background: var(--fill, var(--meter)); }
 .gbar > i::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 42%; background: #ffffff70; }
+
+/* ---------- page titles: a soft lift and a gold flourish (diamond + tapering line) ---------- */
+.ptitle { position: relative; padding-bottom: 11px; margin-bottom: 4px; text-shadow: 0 1px 0 var(--hi), 0 8px 22px var(--shadow); }
+.ptitle::before { content: ""; position: absolute; left: 1px; bottom: 0; width: 7px; height: 7px; transform: rotate(45deg); border-radius: 1px;
+  background: linear-gradient(135deg, var(--gold-2), var(--gold)); box-shadow: 0 0 6px #e0ad4a99; }
+.ptitle::after { content: ""; position: absolute; left: 13px; bottom: 3px; width: 120px; height: 1.5px; border-radius: 2px;
+  background: linear-gradient(90deg, var(--gold), #e0ad4a00); }

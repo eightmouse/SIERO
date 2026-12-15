@@ -66,7 +66,7 @@
 
 <!-- returning: the player's profile -->
 <section class="screen" class:on={ui.screen === "home" && !fresh}>
-  <h1 class="hello">{greeting},
+  <h1 class="hello ptitle">{greeting},
     {#if editing}
       <input class="nm" bind:this={nameInput} bind:value={profile.name} style:width="{Math.max(4, profile.name.length + 1)}ch"
         onblur={endEdit} onkeydown={(e) => { if (e.key === "Enter" || e.key === "Escape") endEdit(); }} maxlength="24" />

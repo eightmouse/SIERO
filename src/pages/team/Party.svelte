@@ -31,7 +31,7 @@
 {/snippet}
 
 <div class="tabpane" class:on={ui.teamTab === 0} class:left={ui.teamTab > 0}>
-  <div class="verdict"><h2>{HEADLINE.title}</h2><p>{HEADLINE.text}<button onclick={() => (ui.teamTab = 2)}>Read the reasoning</button></p></div>
+  <div class="verdict"><h2 class="ptitle">{HEADLINE.title}</h2><p>{HEADLINE.text}<button onclick={() => (ui.teamTab = 2)}>Read the reasoning</button></p></div>
   <div class="acts">
     <button class="btn dark" onclick={() => toast('✓ Saved as "Tiamat farm"')}>Save team</button>
     <button class="btn" onclick={() => toast("Share codes are coming soon")}>Share code</button>

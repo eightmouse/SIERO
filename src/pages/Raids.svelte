@@ -34,7 +34,7 @@
 
 <section class="screen" class:on={ui.screen === "raids"}>
   <div class="f-head">
-    <div><h2>Pick a raid</h2><p>Everyday raids first, endgame further down. The dot shows how ready you are.</p></div>
+    <div><h2 class="ptitle">Pick a raid</h2><p>Everyday raids first, endgame further down. The dot shows how ready you are.</p></div>
     <div class="chips">
       {#each FILTERS as [key, label]}
         <button class="chip" class:on={filter === key} onclick={() => (filter = key)}>
