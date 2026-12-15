@@ -50,12 +50,10 @@
 <svelte:window onclick={() => (statsOpen = false)} onkeydown={(e) => { if (e.key === "Escape") statsOpen = false; }} />
 
 <style>
-  /* Build stats has its own look: a navy, gold-trimmed button and a character-sheet window */
+  /* Details has its own look: a navy, gold-trimmed button and a character-sheet window */
   .statsbtn { margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 7px 18px; border-radius: 10px; letter-spacing: .03em; font-weight: 800; font-size: 12px; color: #f8ecd0;
     background: linear-gradient(180deg, #2a3d68, #16223f); border: 1px solid var(--gold); text-shadow: 0 1px 0 #0008;
     box-shadow: inset 0 1px 0 #ffffff2e, inset 0 0 0 2px #16223f, inset 0 0 0 3px #e0ad4a55, 0 4px 12px var(--shadow); transition: transform .2s, box-shadow .25s; }
-  .statsbtn svg { width: 13px; height: 13px; fill: var(--gold-2); filter: drop-shadow(0 0 3px #e0ad4a88); }
-  .statsbtn em { font-style: normal; font-size: 10px; font-weight: 850; min-width: 18px; padding: 1px 5px; border-radius: 6px; color: #16223f; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
   .statsbtn:hover { transform: translateY(-1px); box-shadow: inset 0 1px 0 #ffffff2e, inset 0 0 0 2px #16223f, inset 0 0 0 3px #e0ad4a99, 0 0 14px #e0ad4a66, 0 4px 12px var(--shadow); }
   .statsbtn.on { transform: translateY(1px); background: linear-gradient(180deg, #16223f, #22335a); }
   .stats { position: absolute; right: 396px; top: 62px; z-index: 40; width: 396px; padding: 0; overflow: visible; background: var(--overlay); border-radius: 14px;
