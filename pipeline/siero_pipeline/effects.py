@@ -187,6 +187,21 @@ def sentence_effects(name: str, desc: str) -> list[tuple[str, str, dict, str | N
         wtype = _VOLTAGE_TYPES.get(m.group(1), m.group(1)) if m else None
         per = 8.0 if level >= 2 else 4.0
         out.append(("atk_per_type", "ex", {"value": per, "cap": 80.0, "unit": "%"}, f"weapon_type:{wtype}" if wtype else None))
+    # Vivification (Omega III): +2% EX ATK and +1% DMG cap (max 20%) per weapon in the grid
+    # carrying that element's Omega family (gbf.wiki, Template:WpnSkillVivification)
+    if fam == "Vivification":
+        m = re.search(r"weapons with ([a-z]+'s) weapon skills", (desc or "").lower())
+        if m:
+            out.append(("atk_per_type", "ex", {"value": 2.0, "cap": 20.0, "unit": "%"}, f"family:{m.group(1)}"))
+            out.append(("cap_per_type", "other", {"value": 1.0, "cap": 20.0, "unit": "%"}, f"family:{m.group(1)}"))
+    # Wrath: +2% EX ATK, +1% HP, +1% multiattack per weapon of a type (up to 10); shares the
+    # 80% ATK cap with Voltage (gbf.wiki, Template:WpnSkillWrath)
+    if fam == "Wrath":
+        m = re.search(r"many ([a-z]+?)s? (?:weapons )?are equipped", (desc or "").lower())
+        wtype = _VOLTAGE_TYPES.get(m.group(1), m.group(1)) if m else None
+        if wtype:
+            for st, v, cap, grp in (("atk_per_type", 2.0, 80.0, "ex"), ("hp_per_type", 1.0, 10.0, "other"), ("da_per_type", 1.0, 10.0, "other"), ("ta_per_type", 1.0, 10.0, "other")):
+                out.append((st, grp, {"value": v, "cap": cap, "unit": "%"}, f"weapon_type:{wtype}"))
     return out
 
 

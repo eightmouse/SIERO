@@ -80,3 +80,12 @@ class AuraTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CountSkillTest(unittest.TestCase):
+    def test_vivification_and_wrath(self):
+        from pipeline.siero_pipeline.effects import sentence_effects
+        viv = sentence_effects("Iron's Vivification", "Boost to ATK and DMG cap based on how many weapons with Ironflame's weapon skills are equipped")
+        self.assertIn(("atk_per_type", "ex", {"value": 2.0, "cap": 20.0, "unit": "%"}, "family:ironflame's"), viv)
+        wrath = sentence_effects("Sword's Wrath", "Boost to ATK, max HP, and multiattack rate based on how many sabres are equipped")
+        self.assertIn(("atk_per_type", "ex", {"value": 2.0, "cap": 80.0, "unit": "%"}, "weapon_type:sabre"), wrath)

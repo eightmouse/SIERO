@@ -64,6 +64,9 @@ pub struct GridWeapon {
     pub chosen: Vec<usize>,
     /// Unread skills outside the key slots.
     pub base_unread: u32,
+    /// Skill families on this weapon ("ironflame's"...), counted by Vivification-type skills.
+    #[serde(default)]
+    pub families: Vec<String>,
 }
 
 impl GridWeapon {
@@ -432,11 +435,17 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
             }
         }
         let fixed: Vec<Bonus> = by_slot.into_values().flat_map(|(_, b)| b).collect();
+        let id_for_families = id.clone();
         let base_unread = total.saturating_sub(read).saturating_sub(key_slots.len() as u32);
         let w = GridWeapon {
             id, name, weapon_type: wtype, atk: atk as f64, skill_level: sl,
             bonuses: fixed.clone(), unread_skills: base_unread, series, fixed, chosen: vec![0; key_slots.len()],
             key_slots, base_unread,
+            families: {
+                let mut f: Vec<String> = slot_names.iter().filter(|((w, _), _)| *w == id_for_families).flat_map(|(_, ns)| ns.iter())
+                    .filter_map(|n| { let l = n.to_lowercase(); FAMILIES.iter().find(|f| l.starts_with(**f)).map(|f| f.to_string()) }).collect();
+                f.sort(); f.dedup(); f
+            },
         };
         let chosen = w.chosen.clone();
         out.push(w.with_choice(chosen));
@@ -599,19 +608,33 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
                     if bonus.condition.as_deref() != Some("advantage") || has_advantage { amp += v }
                 }
                 ("def_ignore", _) => b.def_ignore += v,
-                ("atk_per_type", _) => {
-                    if let Some(t) = bonus.condition.as_deref().and_then(|c| c.strip_prefix("weapon_type:")) {
-                        let e = per_type.entry(t.to_string()).or_insert((0.0, bonus.cap.unwrap_or(80.0)));
-                        e.0 = e.0.max(bonus.value); // the strongest Voltage of a type applies, per weapon of that type
+                ("atk_per_type" | "cap_per_type" | "hp_per_type" | "da_per_type" | "ta_per_type", _) => {
+                    // key: what is counted ("weapon_type:sabre" or "family:ironflame's") and the stat
+                    if let Some(c) = bonus.condition.as_deref().filter(|c| c.starts_with("weapon_type:") || c.starts_with("family:")) {
+                        let e = per_type.entry(format!("{}|{c}", bonus.stat)).or_insert((0.0, bonus.cap.unwrap_or(80.0)));
+                        e.0 = e.0.max(bonus.value); // the strongest skill of a kind applies, per weapon counted
                     }
                 }
                 _ => {}
             }
         }
     }
-    for (t, (per, cap)) in &per_type {
-        let count = grid.iter().filter(|w| &w.weapon_type == t).count() as f64;
-        ex += (per * count).min(*cap);
+    for (key, (per, cap)) in &per_type {
+        let (stat, what) = key.split_once('|').unwrap_or(("", ""));
+        let count = if let Some(t) = what.strip_prefix("weapon_type:") {
+            grid.iter().filter(|w| w.weapon_type == t).count()
+        } else if let Some(f) = what.strip_prefix("family:") {
+            grid.iter().filter(|w| w.families.iter().any(|x| x == f)).count()
+        } else { 0 } as f64;
+        let v = (per * count.min(10.0)).min(*cap);
+        match stat {
+            "atk_per_type" => ex += v,
+            "cap_per_type" => b.damage_cap += v,
+            "hp_per_type" => hp += v,
+            "da_per_type" => da += v,
+            "ta_per_type" => ta += v,
+            _ => {}
+        }
     }
     for a in &ctx.auras {
         match (a.stat.as_str(), a.group.as_str()) {
@@ -824,8 +847,21 @@ mod tests {
         let bonuses = vec![Bonus { stat: stat.into(), group: group.into(), value, formula: None, condition: None, cap: None }];
         GridWeapon {
             id: id.into(), name: id.into(), weapon_type: "sabre".into(), atk: 3000.0, skill_level: 20,
-            bonuses: bonuses.clone(), unread_skills: 0, series: None, fixed: bonuses, key_slots: vec![], chosen: vec![], base_unread: 0,
+            bonuses: bonuses.clone(), unread_skills: 0, series: None, fixed: bonuses, key_slots: vec![], chosen: vec![], base_unread: 0, families: vec![],
         }
+    }
+
+    #[test]
+    fn vivification_counts_family_weapons() {
+        let viv = Bonus { stat: "atk_per_type".into(), group: "ex".into(), value: 2.0, formula: None, condition: Some("family:ironflame's".into()), cap: Some(20.0) };
+        let mut a = weapon("a", "ex", "atk", 0.0);
+        a.bonuses = vec![viv.clone()];
+        let mut fam = weapon("b", "omega", "atk", 0.0);
+        fam.families = vec!["ironflame's".into()];
+        let plain = weapon("c", "omega", "atk", 0.0);
+        let one = evaluate(&[&a, &fam, &plain], &ctx(vec![]));
+        let two = evaluate(&[&a, &fam, &fam], &ctx(vec![]));
+        assert!(two.ex > one.ex, "each family weapon adds to the boost");
     }
 
     fn ctx(auras: Vec<Bonus>) -> Context {
