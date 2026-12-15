@@ -154,3 +154,50 @@ def requirements(db) -> int:
     db.execute("DELETE FROM raid_requirements")
     db.executemany("INSERT INTO raid_requirements VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
     return len(rows)
+
+
+def swaps(db) -> int:
+    """Fills character_swaps: who replaces whom, from the wiki's teams.
+
+    Two kinds of evidence, both from players: a slot's listed alternatives (the
+    character in the slot and each alternative replace each other, and so do
+    alternatives listed together), and near-identical teams for the same raid that
+    differ by one character. Each pair keeps how many times it was seen and in how
+    many raids, so a link seen across several raids can be trusted more.
+    """
+    seen: dict[tuple[str, str], dict] = {}
+
+    def link(a: str, b: str, raid: str, kind: str):
+        for x, y in ((a, b), (b, a)):
+            e = seen.setdefault((x, y), {"lists": 0, "teams": 0, "raids": set()})
+            e[kind] += 1
+            e["raids"].add(raid)
+
+    by_raid: dict[str, list[set[str]]] = {}
+    for raid, chars, sw in db.execute("SELECT raid_id, characters, swaps FROM reference_teams"):
+        ids = [c.get("id") for c in json.loads(chars or "[]")]
+        by_raid.setdefault(raid, []).append({c for c in ids if c})
+        for s in json.loads(sw or "[]"):
+            if not s["slot"].startswith("char"):
+                continue
+            # filler slots ("Any non-Water character") list examples, not the same job
+            if re.search(r"(?i)non-\w+|any (character|ally)\b(?! (that|with|who))|dies", s.get("role") or ""):
+                continue
+            i = int(s["slot"][4:]) - 1
+            group = [p["id"] for p in s["picks"] if p.get("id")]
+            if i < len(ids) and ids[i]:
+                group.append(ids[i])
+            group = list(dict.fromkeys(group))
+            for x in range(len(group)):
+                for y in range(x + 1, len(group)):
+                    link(group[x], group[y], raid, "lists")
+    for raid, sets in by_raid.items():
+        for i in range(len(sets)):
+            for j in range(i + 1, len(sets)):
+                a, b = sets[i] - sets[j], sets[j] - sets[i]
+                if len(a) == 1 and len(b) == 1 and len(sets[i] & sets[j]) >= 2:
+                    link(next(iter(a)), next(iter(b)), raid, "teams")
+    db.execute("DELETE FROM character_swaps")
+    db.executemany("INSERT INTO character_swaps VALUES (?, ?, ?, ?, ?)",
+                   [(a, b, e["lists"], e["teams"], len(e["raids"])) for (a, b), e in seen.items()])
+    return len(seen)

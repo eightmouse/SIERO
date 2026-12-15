@@ -241,3 +241,13 @@ CREATE TABLE IF NOT EXISTS raid_requirements (
     lift     REAL NOT NULL,   -- how many times more often than teams in general
     teams    INTEGER NOT NULL -- how many teams that share is out of
 );
+
+-- Who replaces whom, from the wiki's teams: a slot's listed alternatives, and
+-- near-identical teams for the same raid that differ by one character.
+CREATE TABLE IF NOT EXISTS character_swaps (
+    character   TEXT NOT NULL,
+    replacement TEXT NOT NULL,
+    from_lists  INTEGER NOT NULL,  -- times listed as each other's alternatives
+    from_teams  INTEGER NOT NULL,  -- times two teams differed only by this pair
+    raids       INTEGER NOT NULL   -- in how many raids the pair was seen
+);

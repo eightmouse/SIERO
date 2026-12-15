@@ -110,6 +110,7 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
     reference_count = references.write(db, wiki)
     abilities.build(db)
     abilities.requirements(db)
+    abilities.swaps(db)
 
     now = dt.datetime.now(dt.timezone.utc)
     db.executemany(
@@ -128,7 +129,7 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
     counts = {
         t: db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
         for t in ("weapons", "weapon_skills", "summons", "characters", "character_skills", "classes",
-                  "class_skills", "raids", "raid_enemies", "reference_teams", "effects", "character_abilities", "raid_requirements")
+                  "class_skills", "raids", "raid_enemies", "reference_teams", "effects", "character_abilities", "raid_requirements", "character_swaps")
     }
     counts["weapon skills read"] = f"{ws_matched}/{ws_total}"
     counts["selectable skills read"] = f"{option_rows}/{db.execute('SELECT COUNT(*) FROM weapon_skill_options').fetchone()[0]}"

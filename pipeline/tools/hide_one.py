@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import collections
 import json
+import math
 import random
 import re
 import sqlite3
@@ -35,7 +36,48 @@ def load(db):
     return ab, element, req, teams
 
 
+def swap_edges(teams):
+    """Who replaces whom, per raid: the character in a slot and each listed
+    alternative replace each other, and alternatives listed together replace each
+    other too. Kept per raid so a test can leave its own raid out."""
+    edges = collections.defaultdict(collections.Counter)  # (a, b) -> raid -> count
+    for t in teams:
+        for sw in t["swaps"]:
+            if not sw["slot"].startswith("char"):
+                continue
+            i = int(sw["slot"][4:]) - 1
+            group = [p["id"] for p in sw["picks"] if p.get("id")]
+            if i < len(t["chars"]) and t["chars"][i]:
+                group.append(t["chars"][i])
+            group = list(dict.fromkeys(group))
+            for a in group:
+                for b in group:
+                    if a != b:
+                        edges[(a, b)][t["raid"]] += 1
+    # Near-identical teams for the same raid: when two teams share every character but
+    # one, the differing pair did the same job there.
+    by_raid = collections.defaultdict(list)
+    for t in teams:
+        by_raid[t["raid"]].append({c for c in t["chars"] if c})
+    for raid, sets in by_raid.items():
+        for i in range(len(sets)):
+            for j in range(i + 1, len(sets)):
+                a, b = sets[i] - sets[j], sets[j] - sets[i]
+                if len(a) == 1 and len(b) == 1 and len(sets[i] & sets[j]) >= 2:
+                    x, y = next(iter(a)), next(iter(b))
+                    edges[(x, y)][raid] += 1
+                    edges[(y, x)][raid] += 1
+    return edges
+
+
 def scorers(ab, req, teams):
+    edges = swap_edges(teams)
+    nbrs = collections.defaultdict(set)
+    for a, b in edges:
+        nbrs[a].add(b)
+
+    def link(a, b, raid):
+        return sum(n for r, n in edges.get((a, b), {}).items() if r != raid)
     use = collections.Counter(c for t in teams for c in t["chars"] if c)
     raid_use = collections.Counter((t["raid"], c) for t in teams for c in t["chars"] if c)
 
@@ -43,7 +85,6 @@ def scorers(ab, req, teams):
         return len(a & b) / len(a | b) if a | b else 0.0
 
     # rare abilities say more about a character's job than ones nearly everyone has
-    import math
     n_chars = max(1, len(ab))
     df = collections.Counter(a for s in ab.values() for a in s)
     idf = {a: math.log(n_chars / (1 + c)) for a, c in df.items()}
@@ -70,7 +111,18 @@ def scorers(ab, req, teams):
         here = (raid_use[(team["raid"], cand)] - (cand == hidden)) / 5
         return 2.0 * weighted(ab[hidden], ab[cand]) + 1.5 * covers + 1.0 * pop + 0.5 * min(1.0, here)
 
-    return {"popular": popular, "same job": same_job, "rare job": rare_job, "combined": combined}
+    def swap_map(team, hidden, cand):
+        """Listed as each other's alternatives in other raids; two steps away counts less."""
+        direct = link(hidden, cand, team["raid"])
+        two = sum(min(link(hidden, m, team["raid"]), link(m, cand, team["raid"])) for m in nbrs[hidden] if m != cand)
+        return direct + 0.3 * two
+
+    def swap_plus(team, hidden, cand):
+        pop = (use[cand] - (cand == hidden)) / max(1, max(use.values()))
+        return math.log1p(swap_map(team, hidden, cand)) + 0.5 * weighted(ab[hidden], ab[cand]) + 0.8 * pop
+
+    return {"popular": popular, "same job": same_job, "rare job": rare_job, "combined": combined,
+            "swap map": swap_map, "swap+pop+job": swap_plus}
 
 
 def main():
@@ -105,7 +157,7 @@ def main():
             hits[name] += any(a in top for a in alts)
     n = len(cases)
     print(f"{n} hidden slots with wiki-listed alternatives; hit = a listed alternative in the top {k}")
-    for name in ("random", "popular", "same job", "rare job", "combined"):
+    for name in ("random", "popular", "same job", "rare job", "combined", "swap map", "swap+pop+job"):
         print(f"  {name:10} {hits[name]:4} / {n}  ({100 * hits[name] / max(1, n):.0f}%)")
 
 
