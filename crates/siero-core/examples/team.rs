@@ -18,7 +18,7 @@ fn main() {
 
     let members = load_members(&game, Element::Fire).unwrap();
     println!("{} fire SSR characters loaded", members.len());
-    let mc = Member { id: "mc".into(), name: "MC".into(), atk: 8_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, specialty: vec![], effects: vec![], unmodelled: 0 };
+    let mc = Member { id: "mc".into(), name: "MC".into(), atk: 8_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, ougi_cap: 0.0, specialty: vec![], effects: vec![], unmodelled: 0 };
     for (label, weight) in [("damage first", 0.0), ("safer on auto", 0.6)] {
         let (team, pb) = optimize_party(&mc, &members, &gb, 10.0, weight, &ctx.threats);
         println!("\n== Party, {label}: {:.0} dmg/turn, survival {:.1}, boss DEF down {:.0}%", pb.per_turn, pb.survival, pb.def_down);

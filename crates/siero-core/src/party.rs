@@ -45,6 +45,9 @@ pub struct Member {
     pub base_da: f64,
     pub base_ta: f64,
     pub ougi_multiplier: f64,
+    /// Charge attack damage cap (0 = not known: estimated from the multiplier).
+    #[serde(default)]
+    pub ougi_cap: f64,
     /// Weapon specialties, lower-case ("sabre", "staff"...).
     pub specialty: Vec<String>,
     pub effects: Vec<CharEffect>,
@@ -93,7 +96,7 @@ pub fn load_members(game: &Connection, element: Element) -> Result<Vec<Member>> 
         .query_map([&el], |r| {
             Ok(Member {
                 id: r.get(0)?, name: r.get(1)?, atk: r.get::<_, i64>(2)? as f64,
-                base_da: r.get(3)?, base_ta: r.get(4)?, ougi_multiplier: 450.0,
+                base_da: r.get(3)?, base_ta: r.get(4)?, ougi_multiplier: 450.0, ougi_cap: 0.0,
                 specialty: r.get::<_, String>(5)?.to_lowercase().split(|c| c == ',' || c == '/').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
                 effects: vec![], unmodelled: 0,
             })
@@ -115,6 +118,10 @@ pub fn load_members(game: &Connection, element: Element) -> Result<Vec<Member>> 
         let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
         if stat == "ougi_multiplier" {
             members[i].ougi_multiplier = v["value"].as_f64().unwrap_or(450.0);
+            continue;
+        }
+        if stat == "ougi_cap" {
+            members[i].ougi_cap = v["value"].as_f64().unwrap_or(0.0);
             continue;
         }
         if stat == "status" {
@@ -335,10 +342,12 @@ pub fn evaluate_party(members: &[&Member], grid: &Breakdown, enemy_def: f64) -> 
         let pda = ((m.base_da + grid.double_attack - 6.5 + da) / 100.0).clamp(0.0, 1.0);
         let hits = 3.0 * pta + 2.0 * (1.0 - pta) * pda + (1.0 - pta) * (1.0 - pda);
         let normal_dmg = capped * hits * pct(echo + grid.echo) * (1.0 + double_strike.min(1.0));
-        // C.A. damage boosts are read but not counted yet: charge attacks have their own
-        // damage cap, which isn't modelled, so counting them would overrate big boosts.
-        let _ = ougi_up;
-        let ougi = capped * (m.ougi_multiplier / 100.0) / OUGI_EVERY * pct(charge.min(100.0));
+        // Charge attacks: the raw hit times the multiplier (and any C.A. damage boosts),
+        // held to the charge attack's own cap, raised by damage cap boosts. Without a known
+        // cap, the classic SSR ratio holds (450% → about 635,000).
+        let ougi_cap = if m.ougi_cap > 0.0 { m.ougi_cap } else { m.ougi_multiplier * (635_000.0 / 450.0) };
+        let ougi_hit = (raw * (m.ougi_multiplier / 100.0) * pct(ougi_up.min(100.0))).min(ougi_cap * pct(cap));
+        let ougi = ougi_hit / OUGI_EVERY * pct(charge.min(100.0));
         per_member[i] = normal_dmg + ougi;
     }
     b.per_turn = per_member.iter().sum();
@@ -436,7 +445,7 @@ mod tests {
     }
 
     fn member(id: &str, effects: Vec<CharEffect>) -> Member {
-        Member { id: id.into(), name: id.into(), atk: 10_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, specialty: vec![], effects, unmodelled: 0 }
+        Member { id: id.into(), name: id.into(), atk: 10_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, ougi_cap: 0.0, specialty: vec![], effects, unmodelled: 0 }
     }
 
     fn grid() -> Breakdown {
@@ -589,7 +598,7 @@ pub fn mc_member(class: &ClassDef, subs: &[(String, Vec<CharEffect>)]) -> Member
     Member {
         id: format!("mc:{}", class.id),
         name: format!("MC ({}{})", class.name, if subs.is_empty() { String::new() } else { format!(": {}", subs.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")) }),
-        atk: 8_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0,
+        atk: 8_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, ougi_cap: 0.0,
         specialty: class.weapons.clone(), effects, unmodelled: 0,
     }
 }

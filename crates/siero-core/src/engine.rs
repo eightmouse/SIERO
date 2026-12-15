@@ -301,6 +301,16 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
         }
     }
 
+    // Skill names per weapon slot, to tell which skills summon auras and Exalto can boost.
+    let mut slot_names: HashMap<(String, String), Vec<String>> = HashMap::new();
+    {
+        let mut s = game.prepare("SELECT weapon_id, slot, name FROM weapon_skills")?;
+        for r in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))? {
+            let (w, slot, name) = r?;
+            slot_names.entry((w, slot.to_string())).or_default().push(name);
+        }
+    }
+
     // Selectable skills: weapon -> slot -> key -> [(upgrade, unlock level, name)]
     let mut options: HashMap<String, HashMap<u32, HashMap<String, Vec<(i64, i64, String)>>>> = HashMap::new();
     {
@@ -371,6 +381,10 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
                     None => continue,
                 }
             };
+            let mut bonus = bonus;
+            if !slot_names.get(&(id.clone(), slot.clone())).map_or(false, |ns| ns.iter().any(|n| boostable_family(n))) {
+                mark_fixed(&mut bonus);
+            }
             let e = by_slot.entry(slot).or_insert((unlock, Vec::new()));
             if unlock > e.0 {
                 *e = (unlock, Vec::new());
@@ -398,7 +412,10 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
                     for (stat, group, json, cond) in option_effects.get(&format!("{id}:{ix}:{key}:{up}")).map(|v| v.as_slice()).unwrap_or(&[]) {
                         let (ok, extra) = keep(cond);
                         if ok {
-                            if let Some(b) = bonus_from_json(stat, group, json, sl, extra) { bonuses.push(b); }
+                            if let Some(mut b) = bonus_from_json(stat, group, json, sl, extra) {
+                                if !boostable_family(oname) { mark_fixed(&mut b); }
+                                bonuses.push(b);
+                            }
                         }
                     }
                     opts.push(KeyOption { key: key.clone(), name: oname.clone(), bonuses });
@@ -419,6 +436,27 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
         out.push(w.with_choice(chosen));
     }
     Ok(out)
+}
+
+/// Skill families that summon auras and Exalto-type skills boost: Optimus ("Fire's",
+/// "Hellfire's", "Inferno's"...) and Omega ("Ironflame's", "Oceansoul's"...). Skills
+/// without one (Ultima and Opus keys, most series skills) are never boosted.
+const FAMILIES: [&str; 24] = [
+    "fire's", "hellfire's", "inferno's", "water's", "tsunami's", "hoarfrost's", "earth's", "mountain's", "terra's",
+    "wind's", "whirlwind's", "ventosus's", "light's", "thunder's", "zion's", "dark's", "hatred's", "oblivion's",
+    "ironflame's", "oceansoul's", "lifetree's", "stormwyrm's", "knightcode's", "mistfall's",
+];
+
+pub fn boostable_family(skill_name: &str) -> bool {
+    let n = skill_name.to_lowercase();
+    FAMILIES.iter().any(|f| n.starts_with(f))
+}
+
+/// Tags a Normal/Omega bonus as one auras and Exalto don't boost.
+fn mark_fixed(b: &mut Bonus) {
+    if b.group == "normal" || b.group == "omega" {
+        b.condition = Some(match b.condition.take() { Some(c) => format!("{c};fixed"), None => "fixed".into() });
+    }
 }
 
 /// Stamina strength per the wiki: (HP% / (coefficient - SL))^2.9 + 2.1, for SL ≤ 15.
@@ -496,6 +534,10 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
         }
     }
     let mut used_unique: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+    // Weapon bonus damage doesn't add up: passive effects sit on an A side or a B side and
+    // only the strongest of each applies (gbf.wiki, Bonus Damage). Which side a weapon is on
+    // isn't published, so the two strongest count: the best case, two different sides.
+    let mut echoes: Vec<f64> = Vec::new();
     for w in grid {
         b.unread_skills += w.unread_skills;
         for bonus in &w.bonuses {
@@ -508,7 +550,9 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
                     continue;
                 }
             }
+            let fixed = bonus.condition.as_deref().map_or(false, |c| c.split(';').any(|p| p == "fixed"));
             let mult = match bonus.group.as_str() {
+                _ if fixed => 1.0,
                 "normal" => 1.0 + normal_boost,
                 "omega" => 1.0 + omega_boost,
                 _ => 1.0,
@@ -542,7 +586,7 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
                 ("hp", _) => hp += v,
                 ("critical_rate", _) => crit_rate += v,
                 ("crit_damage", _) => crit_amp += v,
-                ("echo", _) => b.echo += v,
+                ("echo", _) => echoes.push(v),
                 ("damage_cap", _) => b.damage_cap += v,
                 ("supplemental", _) => b.supplemental += v,
                 ("normal_amp" | "damage_amp", _) => {
@@ -596,6 +640,8 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
     b.capped_per_hit = normal_soft_cap(raw / cap) * cap * mult(b.amplify) + b.supplemental;
     let (pta, pda) = (b.triple_attack / 100.0, b.double_attack / 100.0);
     b.expected_hits = 3.0 * pta + 2.0 * (1.0 - pta) * pda + (1.0 - pta) * (1.0 - pda);
+    echoes.sort_by(|a, b| b.partial_cmp(a).unwrap());
+    b.echo = echoes.iter().take(2).sum();
     b.per_turn = b.capped_per_hit * b.expected_hits * mult(b.echo);
     // Staying alive on full auto: max HP counts, with diminishing returns past +80%.
     b.hp = hp;
@@ -783,6 +829,17 @@ mod tests {
 
     fn aura(group: &str, value: f64) -> Bonus {
         Bonus { stat: "aura_boost".into(), group: group.into(), value, formula: None, condition: None, cap: None }
+    }
+
+    #[test]
+    fn only_family_skills_are_boosted() {
+        assert!(boostable_family("Inferno's Majesty II"));
+        assert!(boostable_family("Ironflame's Stamina III"));
+        assert!(!boostable_family("β Revelation Albus II"));
+        assert!(!boostable_family("Gladius Dominion"));
+        let mut b = Bonus { stat: "atk".into(), group: "normal".into(), value: 20.0, formula: None, condition: None, cap: None };
+        mark_fixed(&mut b);
+        assert_eq!(b.condition.as_deref(), Some("fixed"));
     }
 
     #[test]

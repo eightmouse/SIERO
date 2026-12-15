@@ -16,7 +16,7 @@ use crate::engine::{apply_wiki_keys, load_threats, load_weapons_for, summon_aura
 use crate::team::{build_team, team_score};
 use crate::error::Result;
 use crate::model::Element;
-use crate::party::{load_classes, load_members, mc_member, ClassDef, Member};
+use crate::party::{evaluate_party, load_classes, load_members, mc_member, ClassDef, Member};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PieceNote {
@@ -42,6 +42,9 @@ pub struct TeamComparison {
     pub our_party: Vec<String>,
     /// Character ids of our party (MC excluded), for usage studies.
     pub our_party_ids: Vec<String>,
+    /// Where each team's score comes from (grid buckets, party buffs, damage shares).
+    pub wiki_detail: Vec<String>,
+    pub our_detail: Vec<String>,
     /// Character ids of their party.
     pub wiki_party_ids: Vec<String>,
     /// Damage per turn, ours vs theirs, both scored by our formula.
@@ -61,7 +64,7 @@ fn json_list(s: &str) -> Vec<serde_json::Value> {
 }
 
 fn mc() -> Member {
-    Member { id: "mc".into(), name: "MC".into(), atk: 8_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, specialty: vec![], effects: vec![], unmodelled: 0 }
+    Member { id: "mc".into(), name: "MC".into(), atk: 8_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, ougi_cap: 0.0, specialty: vec![], effects: vec![], unmodelled: 0 }
 }
 
 fn verdict(delta: f64, unread: u32) -> String {
@@ -77,6 +80,21 @@ fn verdict(delta: f64, unread: u32) -> String {
 }
 
 /// Compares the engine with every wiki team for a raid.
+/// A team's score taken apart: the grid's buckets, the party's buffs, each member's share.
+fn explain(grid: &[&GridWeapon], party: &[&Member], ctx: &Context) -> Vec<String> {
+    let mut c = ctx.clone();
+    c.party_specialties = party.iter().map(|m| m.specialty.clone()).collect();
+    let g = crate::engine::evaluate(grid, &c);
+    let p = evaluate_party(party, &g, ctx.enemy_def);
+    vec![
+        format!("grid: base {:.0} · normal {:.0}% · omega {:.0}% · ex {:.0}% · elem {:.0}% · echo {:.0}% · cap +{:.0}% · amplify {:.0}% · crit {:.0}% · per turn {:.0}",
+            g.base_atk, g.normal, g.omega, g.ex, g.elemental, g.echo, g.damage_cap, g.amplify, g.crit, g.per_turn),
+        format!("party: per turn {:.0} · team ATK normal +{:.0}% unique +{:.0}% · DA +{:.0} TA +{:.0} · echo +{:.0}% · cap +{:.0}% · DEF down {:.0}% · unread {}",
+            p.per_turn, p.team_atk_normal, p.team_atk_unique, p.team_da, p.team_ta, p.echo, p.damage_cap, p.def_down, p.unmodelled),
+        format!("shares: {}", party.iter().zip(&p.shares).map(|(m, s)| format!("{} {:.0}%", m.name, s * 100.0)).collect::<Vec<_>>().join(", ")),
+    ]
+}
+
 pub fn compare_raid(game: &Connection, raid_id: &str) -> Result<Vec<TeamComparison>> {
     compare_raid_some(game, raid_id, usize::MAX)
 }
@@ -244,6 +262,8 @@ pub fn compare_raid_some(game: &Connection, raid_id: &str, per_setup: usize) -> 
                 if k.is_empty() { w.name.clone() } else { format!("{} [{}]", w.name, k.join(", ")) }
             }).collect(),
             wiki_mc: wiki_mc.name.clone(),
+            wiki_detail: explain(&wiki_grid_refs, &wiki_party, &ctx),
+            our_detail: explain(&our_grid, &our_party, &ctx),
             wiki_party_ids: wiki_party.iter().skip(1).map(|m| m.id.clone()).collect(),
             our_party_ids: our_party.iter().skip(1).map(|m| m.id.clone()).collect(),
             wiki_party: wiki_party.iter().skip(1).map(|m| m.name.clone()).collect(),

@@ -97,3 +97,16 @@ class RaidInfoTest(unittest.TestCase):
         self.assertEqual(info["players"], 30)
         self.assertEqual(info["blue_pct"], "18.5%")
         self.assertEqual(info["blue_honors"], 288000)
+
+
+class UsesAndCooldownTest(unittest.TestCase):
+    def test_n_uses_limit_an_indefinite_status(self):
+        from pipeline.siero_pipeline.character_effects import statuses
+        e = statuses("All allies gain {{Status|Guaranteed TA|n=1|t=i}}.")[0]
+        self.assertEqual(e["turns"], 1.0)
+
+    def test_cooldown_upon_use_wins(self):
+        from pipeline.siero_pipeline.character_effects import _cooldown
+        cd = "{{tt|Ready in <br /> {{InfoCd|num=0|cooldown=2}}|2-turn cooldown at start of battle.}} / <br /> {{tt|{{InfoCd|num=0|cooldown=8}}|8-turn cooldown upon use.}}"
+        self.assertEqual(_cooldown(cd), 8.0)
+        self.assertEqual(_cooldown("{{InfoCd|num=0|cooldown=6|cooldown1=5}}"), 5.0)

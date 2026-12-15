@@ -340,7 +340,12 @@ def statuses(text: str) -> list[dict]:
         stat, group = STATUS.get(key, ("status", "other"))
         mcode = _param(args, "m")
         a = _param(args, "a")
-        base = {"name": raw, "rate": _percent(_param(args, "p")), "turns": _turns(_param(args, "t")),
+        # n=N: the status is spent after N attacks, whatever its duration says
+        uses = _param(args, "n")
+        turns = _turns(_param(args, "t"))
+        if uses and uses.strip().isdigit():
+            turns = float(uses.strip())
+        base = {"name": raw, "rate": _percent(_param(args, "p")), "turns": turns,
                 "target": _target(text[:m.start()], raw)}
         if stat == "status" and a and "/" in a:
             # several numbers in one status: place each one by its own label
@@ -453,14 +458,24 @@ def _field(page: str, name: str) -> str | None:
 
 
 def _cooldown(cd: str | None) -> float | None:
-    """Best cooldown from {{InfoCd|cooldown=6|cooldown1=5|...}}."""
+    """Best cooldown from {{InfoCd|cooldown=6|cooldown1=5|...}}. When the text separates a
+    start-of-battle wait from the cooldown "upon use", the latter is the real one."""
     if not cd:
         return None
+    m = re.search(r"cooldown\s*=\s*(\d+(?:\.\d+)?)\s*\}\}[^/]*?upon use", cd, re.S)
+    if m:
+        return float(m.group(1))
     vals = [float(v) for k, v in re.findall(r"\|(cooldown\d*)\s*=\s*(\d+(?:\.\d+)?)", cd)]
     if vals:
         return min(vals)
     m = re.search(r"\d+", cd)
     return float(m.group(0)) if m else None
+
+
+def _ougi_cap(desc: str | None) -> float | None:
+    """'(Damage cap: ~2,900,000)' in a charge attack's description."""
+    m = re.search(r"Damage cap:\s*~?\s*([\d,]+)", desc or "")
+    return float(m.group(1).replace(",", "")) if m else None
 
 
 def _ougi_multiplier(desc: str | None) -> float | None:
@@ -484,7 +499,7 @@ def parse_page(page: str) -> dict:
         d = _field(page, f"{key}_desc")
         if d:
             ougi = {"kind": "ougi", "ix": 1, "name": clean(_field(page, f"{key}_name")), "cooldown": None,
-                    "multiplier": _ougi_multiplier(d), "effects": effects_by_mode(d)}
+                    "multiplier": _ougi_multiplier(d), "cap": _ougi_cap(d), "effects": effects_by_mode(d)}
             break
     if ougi:
         skills.append(ougi)
@@ -531,6 +546,16 @@ def write(db, wiki) -> dict[str, int]:
     texts = wiki.wikitext(pages)
     known = {r[0] for r in db.execute("SELECT id FROM characters")}
     counts = {"characters": 0, "effects": 0, "modelled": 0}
+    parsed_all = []
+    for page in pages:
+        text = texts.get(page)
+        if text:
+            parsed_all.append(parse_page(text))
+    # Charge attack caps: stated on many pages; for the rest, estimated from how the stated
+    # ones scale with the multiplier (the median cap per 1% of multiplier).
+    ratios = sorted(s["cap"] / s["multiplier"] for p in parsed_all for s in p["skills"]
+                    if s["kind"] == "ougi" and s.get("cap") and s.get("multiplier"))
+    cap_per_pct = ratios[len(ratios) // 2] if ratios else None
     for page in pages:
         text = texts.get(page)
         if not text:
@@ -548,6 +573,14 @@ def write(db, wiki) -> dict[str, int]:
                     "INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition, certainty, note)"
                     " VALUES (?, ?, 'ougi_multiplier', 'other', ?, 'target:self', 'documented', ?)",
                     (kind, src, json.dumps({"value": s["multiplier"]}), s["name"]))
+                cap, certainty = s.get("cap"), "documented"
+                if not cap and cap_per_pct:
+                    cap, certainty = round(s["multiplier"] * cap_per_pct, -4), "estimated"
+                if cap:
+                    db.execute(
+                        "INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition, certainty, note)"
+                        " VALUES (?, ?, 'ougi_cap', 'other', ?, 'target:self', ?, ?)",
+                        (kind, src, json.dumps({"value": cap}), certainty, s["name"]))
             for e in s["effects"]:
                 value = {"value": e["value"], "rate": e["rate"], "turns": e["turns"], "cooldown": s["cooldown"]}
                 if s.get("once"):
