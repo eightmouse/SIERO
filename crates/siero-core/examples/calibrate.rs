@@ -24,12 +24,14 @@ fn main() {
         if hp <= 0.0 { continue; }
         let Ok(report) = compare_raid(&game, raid) else { continue };
         let mut rows = Vec::new();
+        let mut raid_r = Vec::new();
         for t in report.iter().filter(|t| t.setup == "fa") {
             let Some(s) = secs(&t.clear_time) else { continue };
             let real = hp / (s / turn_secs).max(1.0);
             ratios.push(t.wiki_per_turn / real);
             ours_vs_real.push(t.our_per_turn / real);
             rows.push((s, t.wiki_per_turn));
+            raid_r.push(t.wiki_per_turn / real);
         }
         // does our formula rank the faster clear higher?
         for i in 0..rows.len() {
@@ -39,7 +41,10 @@ fn main() {
                 if (rows[i].0 < rows[j].0) == (rows[i].1 > rows[j].1) { agree += 1; }
             }
         }
-        println!("{raid}: {} teams", rows.len());
+        if !raid_r.is_empty() {
+            raid_r.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            println!("RAID {raid:40} hp {:>14.0} teams {:2} median ratio {:.3}", hp, raid_r.len(), raid_r[raid_r.len() / 2]);
+        }
     }
     let q = |v: &mut Vec<f64>, f: f64| { v.sort_by(|a, b| a.partial_cmp(b).unwrap()); v[((v.len() - 1) as f64 * f) as usize] };
     println!("\n{} full-auto clears, assuming {turn_secs}s per turn", ratios.len());

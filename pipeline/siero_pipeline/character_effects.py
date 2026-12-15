@@ -349,7 +349,7 @@ def _target(before: str, name: str) -> str:
     s = re.split(r"<br\s*/?>|\.\s|\n|\|des\d*\s*=", before)[-1].lower()
     if "inflict" in s or "foe" in s or "enem" in s:
         return "foe"
-    if "all allies" in s or "allies" in s or "party" in s:
+    if "all allies" in s or "allies" in s or "party" in s or "parties" in s:
         return "team"
     if "an ally" in s or "the ally" in s or "target" in s:
         return "ally"

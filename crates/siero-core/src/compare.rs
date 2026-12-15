@@ -105,6 +105,7 @@ fn explain(grid: &[&GridWeapon], party: &[&Member], ctx: &Context) -> Vec<String
             g.base_atk, g.normal, g.omega, g.ex, g.elemental, g.echo, g.damage_cap, g.amplify, g.crit, g.per_turn),
         format!("party: per turn {:.0} · team ATK normal +{:.0}% unique +{:.0}% · DA +{:.0} TA +{:.0} · echo +{:.0}% · cap +{:.0}% · DEF down {:.0}% · unread {}",
             p.per_turn, p.team_atk_normal, p.team_atk_unique, p.team_da, p.team_ta, p.echo, p.damage_cap, p.def_down, p.unmodelled),
+        format!("split: normal {:.0} · C.A. {:.0} · one hit raw {:.0} → capped {:.0} · hits/turn {:.2}", p.from_normal, p.from_ougi, p.hit_raw, p.hit_capped, p.hits),
         format!("shares: {}", party.iter().zip(&p.shares).map(|(m, s)| format!("{} {:.0}%", m.name, s * 100.0)).collect::<Vec<_>>().join(", ")),
     ]
 }
@@ -204,7 +205,8 @@ pub fn compare_raid_some(game: &Connection, raid_id: &str, per_setup: usize) -> 
         // Full-auto setups need to survive; speed setups only care about damage.
         let survival_weight = if setup == "fa" { 0.35 } else { 0.0 };
         let threats = load_threats(game, raid_id);
-        let enemy_def = load_boss_def(game, raid_id);
+        // SIERO_DEF overrides every boss's DEF (calibration experiments only)
+        let enemy_def = std::env::var("SIERO_DEF").ok().and_then(|v| v.parse().ok()).unwrap_or_else(|| load_boss_def(game, raid_id));
         let ctx = Context { element, foe, base_atk: 9_000.0, summon_atk: 6_000.0, hp: 1.0, auras, main_types: vec![], enemy_def, survival_weight, party_specialties: vec![], threats };
 
         // Their team, scored our way: their MC is their class with the sub-skills they list.

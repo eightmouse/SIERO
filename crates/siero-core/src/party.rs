@@ -71,6 +71,13 @@ pub struct Contribution {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct PartyBreakdown {
     pub per_turn: f64,
+    /// Of per_turn: from normal attacks (with echoes) and from charge attacks.
+    pub from_normal: f64,
+    pub from_ougi: f64,
+    /// Average per member: one normal hit before and after the cap, and hits per turn.
+    pub hit_raw: f64,
+    pub hit_capped: f64,
+    pub hits: f64,
     /// General survival (heals, shields, mitigation, dodges...), uptime-weighted.
     pub survival: f64,
     /// Answers to boss debuffs: cleanses, debuff duration cuts, veils, debuff resistance.
@@ -399,6 +406,11 @@ pub fn evaluate_party(members: &[&Member], grid: &Breakdown, enemy_def: f64) -> 
         let ougi_hit = (raw * (m.ougi_multiplier / 100.0) * pct(ougi_up.min(100.0))).min(ougi_cap * pct(cap));
         let ougi = ougi_hit / OUGI_EVERY * pct(charge.min(100.0));
         per_member[i] = normal_dmg + ougi;
+        b.from_normal += normal_dmg;
+        b.from_ougi += ougi;
+        b.hit_raw += raw / n as f64;
+        b.hit_capped += capped / n as f64;
+        b.hits += hits / n as f64;
     }
     b.per_turn = per_member.iter().sum();
     b.shares = per_member.iter().map(|d| if b.per_turn > 0.0 { d / b.per_turn } else { 0.0 }).collect();

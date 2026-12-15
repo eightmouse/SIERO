@@ -187,7 +187,11 @@ CREATE TABLE IF NOT EXISTS reference_teams (
     main_summon    TEXT,                   -- JSON {name, id}
     support_summon TEXT,
     subs           TEXT,                   -- JSON list of {name, id}
-    weapon_keys    TEXT                    -- JSON {"opus": [...], "ultima": [...], ...} as the wiki writes them
+    weapon_keys    TEXT,                   -- JSON {"opus": [...], "ultima": [...], ...} as the wiki writes them
+    setup_tags     TEXT,                   -- JSON list from {{Setup|...}}: fa, noca, blue, hideca, guard, caoff, refresh, manual...
+    swaps          TEXT,                   -- JSON list of {slot, picks: [{name, id}], role}: the team's listed alternatives
+    comments       TEXT,                   -- the team's notes, plain text (why picks were made, how to play it)
+    rotation       TEXT                    -- the input order, one line per action, turns separated by "--"
 );
 
 -- Everything that changes a number. Filled by the annotation layer.
@@ -212,3 +216,28 @@ CREATE INDEX IF NOT EXISTS idx_characters_element ON characters(element);
 CREATE INDEX IF NOT EXISTS idx_effects_source ON effects(source_kind, source_id);
 CREATE INDEX IF NOT EXISTS idx_character_skills ON character_skills(character_id);
 CREATE INDEX IF NOT EXISTS idx_raids_category ON raids(category, sort_order);
+
+-- What each character (or class skill) can do in a fight: dispel, cleanse, cover,
+-- DEF down, team ATK... Built from effects and skill text. owner is a character id,
+-- or a class skill's name (lower case) for owner_kind 'class_skill'.
+CREATE TABLE IF NOT EXISTS character_abilities (
+    owner      TEXT NOT NULL,
+    owner_kind TEXT NOT NULL,            -- character | class_skill
+    ability    TEXT NOT NULL,
+    scope      TEXT NOT NULL,            -- team | self | foe
+    source     TEXT,                     -- which skill, and its effect name
+    strength   REAL                      -- for counted abilities (number of distinct debuffs)
+);
+
+-- What a raid asks of a team, learned from its wiki teams: abilities most of them
+-- bring, clearly more often than teams do elsewhere. kind: "speed" (burst setups) or
+-- "steady" (full auto and the rest), since a burst can skip mechanics.
+CREATE TABLE IF NOT EXISTS raid_requirements (
+    raid_id  TEXT NOT NULL,
+    kind     TEXT NOT NULL,
+    ability  TEXT NOT NULL,
+    scope    TEXT NOT NULL,
+    share    REAL NOT NULL,   -- share of the raid's teams that bring it
+    lift     REAL NOT NULL,   -- how many times more often than teams in general
+    teams    INTEGER NOT NULL -- how many teams that share is out of
+);

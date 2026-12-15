@@ -161,3 +161,9 @@ class NoNumberAndNotedTest(unittest.TestCase):
 
     def test_gradually_boosted(self):
         self.assertEqual(self.ce.detail_stats("ATK and DEF are gradually boosted"), ["atk_up", "def_up"])
+
+
+class PartiesTargetTest(unittest.TestCase):
+    def test_all_parties_is_team_wide(self):
+        got = statuses("All parties gain {{status|ATK Up|a=40%|t=3T|m=n}}.")
+        self.assertEqual(got[0]["target"], "team")
