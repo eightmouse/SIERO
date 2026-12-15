@@ -82,6 +82,8 @@ pub struct Knowledge {
     swaps: HashMap<(String, String), (f64, f64, f64)>,
     usage: HashMap<String, f64>,
     max_usage: f64,
+    /// Role scores (support, healer, defender, debuffer, NA, CA, skill), roles, back-row passive.
+    roles: HashMap<String, (Vec<f64>, Vec<String>, bool)>,
     items: HashMap<String, Item>,
     /// (wiki item, alternative, team element) -> times listed
     item_swaps: HashMap<(String, String, String), f64>,
@@ -136,6 +138,17 @@ impl Knowledge {
             }
         }
         let max_usage = usage.values().cloned().fold(1.0, f64::max);
+        let mut roles = HashMap::new();
+        if let Ok(mut s) = game.prepare("SELECT character_id, scores, roles, backline FROM character_roles") {
+            for r in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))? {
+                let (id, sc, rl, back) = r?;
+                let v: serde_json::Value = serde_json::from_str(&sc).unwrap_or_default();
+                let vec = ["support", "healer", "defender", "debuffer", "dps_na", "dps_ca", "dps_skill"].iter().map(|k| v[k].as_f64().unwrap_or(0.0)).collect();
+                let rl: Vec<String> = serde_json::from_str(&rl).unwrap_or_default();
+                let back = serde_json::from_str::<Vec<serde_json::Value>>(&back).map(|b| !b.is_empty()).unwrap_or(false);
+                roles.insert(id, (vec, rl, back));
+            }
+        }
 
         // weapons and summons: what they are, which skills they carry
         let mut items: HashMap<String, Item> = HashMap::new();
@@ -186,7 +199,7 @@ impl Knowledge {
                 }
             }
         }
-        Ok(Self { names, element, abilities, class_abilities, idf, swaps, usage, max_usage, items, item_swaps, item_usage })
+        Ok(Self { names, element, abilities, class_abilities, idf, swaps, usage, max_usage, roles, items, item_swaps, item_usage })
     }
 
     fn name(&self, id: &str) -> String {
@@ -237,6 +250,17 @@ impl Knowledge {
                 let mut k: Vec<String> = kept.iter().map(|a| a.split('/').next().unwrap_or("").replace('_', " ")).collect();
                 k.sort();
                 why.push(format!("keeps what this raid needs: {}", k.join(", ")));
+            }
+        }
+        // the same job: role scores alike (and both, or neither, working from the back row)
+        if let (Some(a), Some(b)) = (self.roles.get(wiki), self.roles.get(cand)) {
+            let dot: f64 = a.0.iter().zip(&b.0).map(|(x, y)| x * y).sum();
+            let n = |v: &Vec<f64>| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+            let cos = if n(&a.0) > 0.0 && n(&b.0) > 0.0 { dot / (n(&a.0) * n(&b.0)) } else { 0.0 };
+            score += cos + if a.2 == b.2 { 0.2 } else { 0.0 };
+            let shared: Vec<&String> = a.1.iter().filter(|r| b.1.contains(r)).collect();
+            if cos >= 0.8 && !shared.is_empty() {
+                why.push(format!("same role ({})", shared.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")));
             }
         }
         let sim = self.similarity(&self.of(wiki), &cand_ab);

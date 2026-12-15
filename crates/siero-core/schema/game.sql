@@ -266,3 +266,16 @@ CREATE TABLE IF NOT EXISTS character_strategy (
     synergy      TEXT,     -- JSON {classes: [...], characters: [...], weapons: [...], summons: [...]}
     stub         INTEGER   -- 1 when the wiki marks the strategy page as incomplete
 );
+
+-- What job each character does, read from their kit: roles (attacker, support,
+-- healer, defender, debuffer), the damage-style mix for attackers (normal attack,
+-- charge attack, skill), the raw scores and the kit lines behind them, and the
+-- passives that keep working from the back row.
+CREATE TABLE IF NOT EXISTS character_roles (
+    character_id TEXT PRIMARY KEY,
+    roles        TEXT,   -- JSON list
+    dps_mix      TEXT,   -- JSON {na, ca, skill}: shares of the damage-style scores
+    scores       TEXT,   -- JSON {support, healer, defender, debuffer, dps_na, dps_ca, dps_skill}
+    why          TEXT,   -- JSON {role: [kit lines]}
+    backline     TEXT    -- JSON list of passives that work as a sub ally
+);

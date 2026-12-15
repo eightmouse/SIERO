@@ -70,6 +70,19 @@ def swap_edges(teams):
     return edges
 
 
+def role_vectors(db):
+    """Each character's role scores (support, healer, defender, debuffer, and the three
+    damage styles) as a vector, plus whether a passive works from the back row."""
+    out = {}
+    for cid, sc, back in db.execute("SELECT character_id, scores, backline FROM character_roles"):
+        v = json.loads(sc)
+        out[cid] = ([v[k] for k in ("support", "healer", "defender", "debuffer", "dps_na", "dps_ca", "dps_skill")], bool(json.loads(back)))
+    return out
+
+
+ROLES = {}
+
+
 def scorers(ab, req, teams):
     edges = swap_edges(teams)
     nbrs = collections.defaultdict(set)
@@ -117,12 +130,28 @@ def scorers(ab, req, teams):
         two = sum(min(link(hidden, m, team["raid"]), link(m, cand, team["raid"])) for m in nbrs[hidden] if m != cand)
         return direct + 0.3 * two
 
+    def role_sim(hidden, cand):
+        a, b = ROLES.get(hidden), ROLES.get(cand)
+        if not a or not b:
+            return 0.0
+        dot = sum(x * y for x, y in zip(a[0], b[0]))
+        na = math.sqrt(sum(x * x for x in a[0])); nb = math.sqrt(sum(y * y for y in b[0]))
+        sim = dot / (na * nb) if na and nb else 0.0
+        return sim + (0.2 if a[1] == b[1] else 0.0)
+
+    def same_role(team, hidden, cand):
+        return role_sim(hidden, cand)
+
+    def roles_plus(team, hidden, cand):
+        pop = (use[cand] - (cand == hidden)) / max(1, max(use.values()))
+        return math.log1p(swap_map(team, hidden, cand)) + 1.0 * role_sim(hidden, cand) + 0.8 * pop
+
     def swap_plus(team, hidden, cand):
         pop = (use[cand] - (cand == hidden)) / max(1, max(use.values()))
         return math.log1p(swap_map(team, hidden, cand)) + 0.5 * weighted(ab[hidden], ab[cand]) + 0.8 * pop
 
     return {"popular": popular, "same job": same_job, "rare job": rare_job, "combined": combined,
-            "swap map": swap_map, "swap+pop+job": swap_plus}
+            "swap map": swap_map, "swap+pop+job": swap_plus, "same role": same_role, "swap+pop+role": roles_plus}
 
 
 def main():
@@ -131,6 +160,7 @@ def main():
     k = ap.parse_args().k
     db = sqlite3.connect(PACK)
     ab, element, req, teams = load(db)
+    ROLES.update(role_vectors(db))
     cases = []
     for t in teams:
         for sw in t["swaps"]:
@@ -157,7 +187,7 @@ def main():
             hits[name] += any(a in top for a in alts)
     n = len(cases)
     print(f"{n} hidden slots with wiki-listed alternatives; hit = a listed alternative in the top {k}")
-    for name in ("random", "popular", "same job", "rare job", "combined", "swap map", "swap+pop+job"):
+    for name in ("random", "popular", "same job", "same role", "swap map", "swap+pop+job", "swap+pop+role"):
         print(f"  {name:10} {hits[name]:4} / {n}  ({100 * hits[name] / max(1, n):.0f}%)")
 
 
