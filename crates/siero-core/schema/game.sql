@@ -251,3 +251,18 @@ CREATE TABLE IF NOT EXISTS character_swaps (
     from_teams  INTEGER NOT NULL,  -- times two teams differed only by this pair
     raids       INTEGER NOT NULL   -- in how many raids the pair was seen
 );
+
+-- What players wrote about each character on the wiki's Strategy and Ratings pages.
+-- Ratings are opinions (a single skill, passive or the character's weapon can inflate
+-- them): a weak hint only. Roles, reasons and synergies are what the engine learns from.
+CREATE TABLE IF NOT EXISTS character_strategy (
+    character_id TEXT PRIMARY KEY,
+    roles        TEXT,     -- JSON list from "Role: Attacker/Debuffer/Support"
+    reasons      TEXT,     -- the ratings page's reasons, one per line
+    ratings      TEXT,     -- JSON {gw_rating, gw_rating_grind, gw_rating_fa, gw_rating_hl, kg_...}
+    overview     TEXT,
+    how_to_play  TEXT,
+    priorities   TEXT,
+    synergy      TEXT,     -- JSON {classes: [...], characters: [...], weapons: [...], summons: [...]}
+    stub         INTEGER   -- 1 when the wiki marks the strategy page as incomplete
+);

@@ -18,7 +18,7 @@ from pathlib import Path
 
 from .wiki import Wiki
 from .build_util import ELEMENTS, clean, element, integer, last, text  # noqa: F401 (re-exported for tests)
-from . import abilities, character_effects, class_effects, content, effects, raid_threats, references, sources
+from . import abilities, strategy, character_effects, class_effects, content, effects, raid_threats, references, sources
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "crates" / "siero-core" / "schema" / "game.sql"
@@ -108,6 +108,7 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
     raid_threats.write(db, raid_raw)
     sources.write(db, wiki)
     reference_count = references.write(db, wiki)
+    strategy.write(db, wiki)
     abilities.build(db)
     abilities.requirements(db)
     abilities.swaps(db)
@@ -129,7 +130,7 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
     counts = {
         t: db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
         for t in ("weapons", "weapon_skills", "summons", "characters", "character_skills", "classes",
-                  "class_skills", "raids", "raid_enemies", "reference_teams", "effects", "character_abilities", "raid_requirements", "character_swaps")
+                  "class_skills", "raids", "raid_enemies", "reference_teams", "effects", "character_abilities", "raid_requirements", "character_swaps", "character_strategy")
     }
     counts["weapon skills read"] = f"{ws_matched}/{ws_total}"
     counts["selectable skills read"] = f"{option_rows}/{db.execute('SELECT COUNT(*) FROM weapon_skill_options').fetchone()[0]}"
