@@ -20,6 +20,7 @@ use serde::Serialize;
 use crate::Result;
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(tag = "how")]
 pub enum Slot {
     /// The player owns the wiki's pick.
     Kept { id: String, name: String },
@@ -50,6 +51,7 @@ pub struct Collection {
 #[derive(Debug, Clone, Serialize)]
 pub struct ProvenTeam {
     pub title: String,
+    pub element: String,
     pub setup: Vec<String>,
     pub class: String,
     pub mc_skills: Vec<String>,
@@ -406,8 +408,37 @@ pub fn proven_teams(game: &Connection, know: &Knowledge, raid_id: &str, have: &C
         // fewer than four characters is a support or honors setup (joining someone
         // else's raid), not a team that clears the fight
         if wiki.len() < 4 { score -= 2.0; }
-        out.push(ProvenTeam { title, setup, class, mc_skills, slots, weapons, summons, covered, missing, wiki_covered: wiki_cov, comments, rotation, score, damage: None });
+        out.push(ProvenTeam { title, element: team_el.clone(), setup, class, mc_skills, slots, weapons, summons, covered, missing, wiki_covered: wiki_cov, comments, rotation, score, damage: None });
     }
     out.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap());
     Ok(out)
+}
+
+/// A stand-in collection until the player's own can be imported: a mid-level account
+/// that owns everything in the pack except about half of what wiki teams use (the
+/// same half every time), with three copies of each weapon.
+pub fn sample_collection(game: &Connection) -> Result<Collection> {
+    fn keep(id: &str) -> bool {
+        let mut h: u64 = 1469598103934665603 ^ 7;
+        for b in id.bytes() { h = (h ^ b as u64).wrapping_mul(1099511628211); }
+        h % 100 >= 50
+    }
+    let list = |sql: &str| -> Result<Vec<String>> {
+        Ok(game.prepare(sql)?.query_map([], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?)
+    };
+    let mut used: HashSet<String> = HashSet::new();
+    let mut s = game.prepare("SELECT characters, weapons, subs, main_summon FROM reference_teams")?;
+    for r in s.query_map([], |r| Ok([r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?]))? {
+        for col in r? {
+            let v: serde_json::Value = serde_json::from_str(&col).unwrap_or_default();
+            let items = if let Some(a) = v.as_array() { a.clone() } else { vec![v] };
+            used.extend(items.iter().filter_map(|x| x["id"].as_str().map(str::to_string)));
+        }
+    }
+    let pick = |all: Vec<String>| all.into_iter().filter(|c| !used.contains(c) || keep(c)).collect::<Vec<_>>();
+    Ok(Collection {
+        characters: pick(list("SELECT id FROM characters WHERE rarity = 'SSR'")?).into_iter().collect(),
+        weapons: pick(list("SELECT id FROM weapons WHERE rarity = 'SSR'")?).into_iter().map(|w| (w, 3)).collect(),
+        summons: pick(list("SELECT id FROM summons WHERE rarity = 'SSR'")?).into_iter().collect(),
+    })
 }

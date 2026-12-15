@@ -31,6 +31,13 @@ fn item_info(state: State<'_, AppState>, kind: String, id: String) -> Result<Opt
     db.item_info(&kind, &id).map_err(|e| e.to_string())
 }
 
+/// The raid's proven teams for the (sample) collection, best first.
+#[tauri::command]
+fn proven_teams(state: State<'_, AppState>, raid: String) -> Result<Vec<siero_core::proven::ProvenTeam>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.proven_teams(&raid, 3).map_err(|e| e.to_string())
+}
+
 /// Pages SIERO may open in the user's browser. Anything else is refused.
 const LINK_PREFIXES: &[&str] = &[
     "https://github.com/eightmouse/SIERO",
@@ -289,7 +296,7 @@ pub fn run() {
             window.show()?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status, raids, item_info, window_material, window_tint, open_link])
+        .invoke_handler(tauri::generate_handler![status, raids, item_info, proven_teams, window_material, window_tint, open_link])
         .run(tauri::generate_context!())
         .expect("error while running SIERO");
 }

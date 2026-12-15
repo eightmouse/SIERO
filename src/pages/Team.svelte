@@ -5,18 +5,28 @@
   import Party from "./team/Party.svelte";
   import Grid from "./team/Grid.svelte";
   import Reasoning from "./team/Reasoning.svelte";
+  import Proven from "./team/Proven.svelte";
+  import { raidById, raidThumb } from "../lib/raids.svelte";
 
-  const TABS = ["Party", "Grid & summons", "Reasoning"];
+  const TABS = ["Party", "Grid & summons", "Reasoning", "Proven teams"];
   // The sample team is built for Tiamat Omega whichever raid is picked, until the builder lands.
   const boss = BOSSES.find((b) => b.key === "tiamat")!;
   let statsOpen = $state(false);
   const groups = [...new Set(BUILD_STATS.map((s) => s.group))];
+  // the Proven tab works on the raid picked in Raids; the other tabs still show the sample
+  const picked = $derived(raidById(ui.pick));
+  const real = $derived(ui.teamTab === 3 && picked);
 </script>
 
 <section class="screen" class:on={ui.screen === "team"}>
   <div class="t-head">
-    <span class="tmini"><img src={art(bossThumb(boss.key))} alt="" /></span>
-    <div class="who"><b>{boss.name}</b><span>Lv {boss.lv} · Wind <button onclick={() => go("raids")}>Change raid</button></span></div>
+    {#if real && picked}
+      <span class="tmini"><img src={art(raidThumb(picked))} alt="" /></span>
+      <div class="who"><b>{picked.name}</b><span>{picked.level ? `Lv ${picked.level} · ` : ""}{!picked.element || picked.element === "any" ? "Any element" : picked.element[0].toUpperCase() + picked.element.slice(1)} <button onclick={() => go("raids")}>Change raid</button></span></div>
+    {:else}
+      <span class="tmini"><img src={art(bossThumb(boss.key))} alt="" /></span>
+      <div class="who"><b>{boss.name}</b><span>Lv {boss.lv} · Wind <button onclick={() => go("raids")}>Change raid</button></span></div>
+    {/if}
     <button class="statsbtn" class:on={statsOpen} onclick={(e) => { e.stopPropagation(); statsOpen = !statsOpen; }}>
       Details</button>
     <nav class="seg">
@@ -45,6 +55,7 @@
   <Party />
   <Grid />
   <Reasoning />
+  <Proven />
 </section>
 
 <svelte:window onclick={() => (statsOpen = false)} onkeydown={(e) => { if (e.key === "Escape") statsOpen = false; }} />

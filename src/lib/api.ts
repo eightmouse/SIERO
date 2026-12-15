@@ -108,3 +108,37 @@ export function itemInfo(kind: ItemKind, id: string): Promise<ItemInfo | null> {
   }
   return p;
 }
+
+/** One slot of a proven team: the wiki's pick kept, a replacement (with why), or open. */
+export type ProvenSlot =
+  | { how: "Kept"; id: string; name: string }
+  | { how: "Swapped"; wiki: string; id: string; name: string; why: string; confidence: number }
+  | { how: "Open"; wiki: string };
+
+/** A wiki team for the raid, adapted to the collection. */
+export interface ProvenTeam {
+  title: string;
+  element: string;
+  setup: string[];
+  class: string;
+  mc_skills: string[];
+  slots: ProvenSlot[];
+  weapons: ProvenSlot[];
+  summons: ProvenSlot[];
+  covered: string[];
+  missing: string[];
+  wiki_covered: number;
+  comments: string;
+  rotation: string;
+  score: number;
+  damage: number | null;
+}
+
+let previewProven: Promise<Record<string, ProvenTeam[]>> | null = null;
+
+/** The raid's wiki teams adapted to the collection (the sample one for now), best first. */
+export async function provenTeams(raid: string): Promise<ProvenTeam[]> {
+  if (inApp) return invoke<ProvenTeam[]>("proven_teams", { raid }).catch(() => []);
+  previewProven ??= fetch("/design/proven.json").then((r) => r.json()).catch(() => ({}));
+  return (await previewProven)[raid] ?? [];
+}

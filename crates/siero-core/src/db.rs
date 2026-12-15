@@ -130,6 +130,17 @@ impl Database {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    /// The raid's wiki teams adapted to a collection (the sample one until import
+    /// exists), best first, with damage as the tie-breaker.
+    pub fn proven_teams(&self, raid_id: &str, limit: usize) -> Result<Vec<crate::proven::ProvenTeam>> {
+        let know = crate::proven::Knowledge::load(&self.game)?;
+        let have = crate::proven::sample_collection(&self.game)?;
+        let mut teams = crate::proven::proven_teams(&self.game, &know, raid_id, &have)?;
+        crate::compare::DamageScorer::new(&self.game, raid_id)?.rank(&mut teams)?;
+        teams.truncate(limit);
+        Ok(teams)
+    }
+
     pub fn item_info(&self, kind: &str, id: &str) -> Result<Option<ItemInfo>> {
         let sql = match kind {
             "weapon" => "SELECT name, element, TRIM(COALESCE(weapon_type,'') || ' · ' || COALESCE(series,''), ' ·'), rarity FROM weapons WHERE id = ?1",
