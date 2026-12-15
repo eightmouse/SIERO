@@ -277,5 +277,7 @@ CREATE TABLE IF NOT EXISTS character_roles (
     dps_mix      TEXT,   -- JSON {na, ca, skill}: shares of the damage-style scores
     scores       TEXT,   -- JSON {support, healer, defender, debuffer, dps_na, dps_ca, dps_skill}
     why          TEXT,   -- JSON {role: [kit lines]}
-    backline     TEXT    -- JSON list of passives that work as a sub ally
+    backline     TEXT,   -- JSON list of passives that work as a sub ally
+    strength     TEXT    -- JSON, same keys as scores: each weighted by size (next to a typical
+                         -- effect) and uptime, to rank characters within a role
 );

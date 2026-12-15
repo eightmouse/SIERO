@@ -32,6 +32,33 @@ NA_SELF = {"guaranteed_ta": 1.5, "ta_up": 1.0, "da_up": .8, "double_strike": 1.5
            "damage_amplify": .6, "atk_up": .5}
 CA_SELF = {"ougi_damage_up": 1.2, "ougi_cap_up": 1.0, "ougi_again": 2.0, "charge_bar": .8, "charge_gain": .8, "hype": .6}
 
+# Typical size of an effect, so strength reads "how big compared with a usual one".
+REF = {"atk_up": 20, "da_up": 20, "ta_up": 20, "echo": 20, "damage_cap_up": 10, "crit_up": 30, "ougi_damage_up": 30,
+       "ougi_cap_up": 20, "charge_bar": 20, "charge_gain": 20, "supplemental": 50000, "damage_amplify": 10, "def_up": 30,
+       "mitigation": 30, "def_down": 25, "def_down_stack": 25, "atk_down": 25, "atk_down_stack": 25, "debuff_res_down": 20,
+       "heal": 2000, "refresh": 1000, "shield": 2000, "dodge_rate": 30, "cooldown_cut": 1, "buff_extension": 1}
+
+
+def _size(stat: str, value) -> float:
+    """How big an effect is next to a typical one (1 = typical), within 0.3-2."""
+    if value is None or stat not in REF:
+        return 1.0
+    return max(.3, min(2.0, abs(float(value)) / REF[stat]))
+
+
+def _uptime(kind: str, turns, cooldown) -> float:
+    """Share of the fight an effect is up: passives always; skills by duration over cooldown."""
+    if kind == "support_skill":
+        return 1.0
+    if kind == "ougi":
+        return .4
+    if turns is not None and turns < 0:
+        return 1.0
+    if turns and cooldown:
+        return max(.15, min(1.0, float(turns) / float(cooldown)))
+    return .5
+
+
 BACKLINE = re.compile(r"sub ally|backline|back row|even when .{0,40}(sub|back)|when in the sub", re.I)
 DMG_SKILL = re.compile(r"(\d+)(?:%|% ?-? ?\d*%)?\s*[\w ]{0,20}damage to (a|all) foes?", re.I)
 HITS = re.compile(r"(\d+)-hit|(\d+) times", re.I)
@@ -47,49 +74,58 @@ def profile(db, cid: str) -> dict:
     why: dict[str, list[str]] = {k: [] for k in s}
     back: list[str] = []
 
-    def add(role: str, w: float, note: str):
+    strength = {k: 0.0 for k in s}
+
+    def add(role: str, w: float, note: str, power: float = 1.0):
         s[role] += w
+        strength[role] += w * power
         if note and note not in why[role]:
             why[role].append(note)
 
-    for src, stat, cond, val, note in db.execute(
-            "SELECT source_id, stat, condition, value_json, note FROM effects WHERE source_kind IN ('character_skill', 'ougi', 'support_skill') AND source_id LIKE ?",
+    for kind_, src, stat, cond, val, note in db.execute(
+            "SELECT source_kind, source_id, stat, condition, value_json, note FROM effects WHERE source_kind IN ('character_skill', 'ougi', 'support_skill') AND source_id LIKE ?",
             (f"{cid}:%",)):
         t = _target(cond)
         name = (note or stat)[:50]
+        vj = json.loads(val or "{}")
+        power = _size(stat, vj.get("value")) * _uptime(kind_, vj.get("turns"), vj.get("cooldown"))
         if stat == "ougi_multiplier":
             m = json.loads(val or "{}").get("value") or 0
             if m >= 1000:
-                add("dps_ca", 1.5, f"{m:.0f}% charge attack")
+                add("dps_ca", 1.5, f"{m:.0f}% charge attack", m / 1000)
             elif m >= 600:
-                add("dps_ca", .7, f"{m:.0f}% charge attack")
+                add("dps_ca", .7, f"{m:.0f}% charge attack", m / 1000)
             continue
         if t in ("team", "ally"):
             if stat in TEAM:
-                add("support", TEAM[stat], name)
+                add("support", TEAM[stat], name, power)
             if stat in HEAL:
-                add("healer", HEAL[stat], name)
+                add("healer", HEAL[stat], name, power)
         elif t == "foe":
             if stat in DEBUFF:
-                add("debuffer", DEBUFF[stat], name)
+                add("debuffer", DEBUFF[stat], name, power)
         else:
             if stat in DEFEND:
-                add("defender", DEFEND[stat], name)
+                add("defender", DEFEND[stat], name, power)
             if stat in NA_SELF:
-                add("dps_na", NA_SELF[stat], name)
+                add("dps_na", NA_SELF[stat], name, power)
             if stat in CA_SELF:
-                add("dps_ca", CA_SELF[stat], name)
+                add("dps_ca", CA_SELF[stat], name, power)
             if stat in HEAL and stat != "drain":
-                add("healer", .3 * HEAL[stat], name)
+                add("healer", .3 * HEAL[stat], name, power)
 
     # skill damage and multi-hits, and passives that work from the back row
-    for kind, ix, name, desc in db.execute("SELECT kind, ix, name, description FROM character_skills WHERE character_id = ?", (cid,)):
+    for kind, ix, name, desc, cd in db.execute("SELECT kind, ix, name, description, cooldown FROM character_skills WHERE character_id = ?", (cid,)):
         d = desc or ""
         if kind == "skill":
             dm = DMG_SKILL.search(d)
             if dm:
                 hits = max([int(a or b) for a, b in HITS.findall(d)] or [1])
-                add("dps_skill", 1.0 + min(hits, 10) * .15, f"{name} ({hits}-hit)" if hits > 1 else name)
+                # damage per turn of cooldown: multiplier x hits over the wait
+                mult = max([int(x) for x in re.findall(r"(\d{3,4})%", d)[:2]] or [300])
+                wait = max([int(x) for x in re.findall(r"\d+", cd or "")[:1]] or [7])
+                add("dps_skill", 1.0 + min(hits, 10) * .15, f"{name} ({hits}-hit)" if hits > 1 else name,
+                    min(3.0, mult * min(hits, 10) / 100 / max(1, wait) / 1.5))
             if re.search(r"end cooldown for|cooldown.*reset|reactivat", d, re.I):
                 add("dps_skill", .3, f"{name}: resets")
             if re.search(r"hostility|chance to be targeted", d, re.I):
@@ -107,7 +143,7 @@ def profile(db, cid: str) -> dict:
                 add("dps_ca", .4, f"{name} (passive)")
             if re.search(r"skill (dmg|damage)", d, re.I):
                 add("dps_skill", .4, f"{name} (passive)")
-    return {"scores": {k: round(v, 2) for k, v in s.items()}, "why": why, "backline": back}
+    return {"scores": {k: round(v, 2) for k, v in s.items()}, "strength": {k: round(v, 2) for k, v in strength.items()}, "why": why, "backline": back}
 
 
 # Fitted to the wiki's role lines (best balance of agreeing and finding): see
@@ -136,7 +172,7 @@ def write(db) -> int:
     for (cid,) in db.execute("SELECT id FROM characters WHERE rarity IN ('SSR', 'SR')").fetchall():
         p = profile(db, cid)
         roles, mix = roles_of(p)
-        db.execute("INSERT INTO character_roles VALUES (?, ?, ?, ?, ?, ?)",
-                   (cid, json.dumps(roles), json.dumps(mix), json.dumps(p["scores"]), json.dumps(p["why"]), json.dumps(p["backline"])))
+        db.execute("INSERT INTO character_roles VALUES (?, ?, ?, ?, ?, ?, ?)",
+                   (cid, json.dumps(roles), json.dumps(mix), json.dumps(p["scores"]), json.dumps(p["why"]), json.dumps(p["backline"]), json.dumps(p["strength"])))
         n += 1
     return n

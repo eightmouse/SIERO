@@ -74,9 +74,11 @@ def role_vectors(db):
     """Each character's role scores (support, healer, defender, debuffer, and the three
     damage styles) as a vector, plus whether a passive works from the back row."""
     out = {}
-    for cid, sc, back in db.execute("SELECT character_id, scores, backline FROM character_roles"):
+    keys = ("support", "healer", "defender", "debuffer", "dps_na", "dps_ca", "dps_skill")
+    for cid, sc, back, st in db.execute("SELECT character_id, scores, backline, strength FROM character_roles"):
         v = json.loads(sc)
-        out[cid] = ([v[k] for k in ("support", "healer", "defender", "debuffer", "dps_na", "dps_ca", "dps_skill")], bool(json.loads(back)))
+        w = json.loads(st or "{}")
+        out[cid] = ([v[k] for k in keys], bool(json.loads(back)), [w.get(k, 0.0) for k in keys])
     return out
 
 
@@ -146,12 +148,27 @@ def scorers(ab, req, teams):
         pop = (use[cand] - (cand == hidden)) / max(1, max(use.values()))
         return math.log1p(swap_map(team, hidden, cand)) + 1.0 * role_sim(hidden, cand) + 0.8 * pop
 
+    top = [max((r[2][i] for r in ROLES.values()), default=1.0) or 1.0 for i in range(7)]
+
+    def strength_in_role(hidden, cand):
+        """The candidate's strength in the hidden character's main job (0-1 across all characters)."""
+        a, b = ROLES.get(hidden), ROLES.get(cand)
+        if not a or not b:
+            return 0.0
+        i = max(range(7), key=lambda k: a[0][k])
+        return min(1.0, b[2][i] / top[i] * 3)
+
+    def roles_strength(team, hidden, cand):
+        pop = (use[cand] - (cand == hidden)) / max(1, max(use.values()))
+        return math.log1p(swap_map(team, hidden, cand)) + 1.0 * role_sim(hidden, cand) + 0.8 * pop + 0.6 * strength_in_role(hidden, cand)
+
     def swap_plus(team, hidden, cand):
         pop = (use[cand] - (cand == hidden)) / max(1, max(use.values()))
         return math.log1p(swap_map(team, hidden, cand)) + 0.5 * weighted(ab[hidden], ab[cand]) + 0.8 * pop
 
     return {"popular": popular, "same job": same_job, "rare job": rare_job, "combined": combined,
-            "swap map": swap_map, "swap+pop+job": swap_plus, "same role": same_role, "swap+pop+role": roles_plus}
+            "swap map": swap_map, "swap+pop+job": swap_plus, "same role": same_role, "swap+pop+role": roles_plus,
+            "+strength": roles_strength}
 
 
 def main():
@@ -187,7 +204,7 @@ def main():
             hits[name] += any(a in top for a in alts)
     n = len(cases)
     print(f"{n} hidden slots with wiki-listed alternatives; hit = a listed alternative in the top {k}")
-    for name in ("random", "popular", "same job", "same role", "swap map", "swap+pop+job", "swap+pop+role"):
+    for name in ("random", "popular", "same role", "swap map", "swap+pop+role", "+strength"):
         print(f"  {name:10} {hits[name]:4} / {n}  ({100 * hits[name] / max(1, n):.0f}%)")
 
 
