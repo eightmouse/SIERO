@@ -25,7 +25,9 @@
   ] : PARTY);
   const headline = $derived(real ? {
     title: `${cap(el)} ${real.class}, from a recorded clear`,
-    text: `${real.title ? real.title + ", " : ""}${[...new Set(real.setup.map((t) => SETUP[t]).filter(Boolean))].join(", ") || "as the wiki ran it"}, changed only where your collection differs.`,
+    text: real.built_for
+      ? `No team of its own yet: this one is built for ${real.built_for}, a harder fight of the same element, and clears this one too.`
+      : `${real.title ? real.title + ", " : ""}${[...new Set(real.setup.map((t) => SETUP[t]).filter(Boolean))].join(", ") || "a proven setup"}, fitted to your collection.`,
   } : HEADLINE);
   const numbers = $derived(real ? [
     { v: `${real.slots.filter((s) => s.how === "Kept").length}`, u: `/${real.slots.length}`, t: "Characters yours", s: "as the wiki's team has them" },

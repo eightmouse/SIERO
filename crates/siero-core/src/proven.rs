@@ -86,6 +86,9 @@ pub struct ProvenTeam {
     pub slot_options: Vec<Vec<Alt>>,
     pub weapon_options: Vec<Vec<Alt>>,
     pub summon_options: Vec<Vec<Alt>>,
+    /// Set when the raid has no teams of its own: the (harder) raid against a boss of the
+    /// same element this team was built for, which clears this one too.
+    pub built_for: Option<String>,
 }
 
 /// Everything the builder looks up, loaded once.
@@ -401,8 +404,39 @@ impl Knowledge {
     }
 }
 
-/// The raid's wiki teams, adapted to an owned collection, best first.
+/// The raid's teams adapted to an owned collection, best first. A raid with no teams of
+/// its own borrows them from the closest raid against a boss of the same element (the
+/// same boss line first, e.g. Tiamat from Tiamat Aura Omega), marked with `built_for`.
 pub fn proven_teams(game: &Connection, know: &Knowledge, raid_id: &str, have: &Collection) -> Result<Vec<ProvenTeam>> {
+    let own = teams_for(game, know, raid_id, have)?;
+    if !own.is_empty() {
+        return Ok(own);
+    }
+    let (el, line): (String, String) = game
+        .query_row("SELECT COALESCE(element, ''), id FROM raids WHERE id = ?1", [raid_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap_or_default();
+    let boss = line.split('-').next().unwrap_or("").to_string();
+    let mut s = game.prepare(
+        "SELECT r.id, r.name, COUNT(t.id) FROM raids r JOIN reference_teams t ON t.raid_id = r.id
+         WHERE COALESCE(r.element, '') = ?1 AND r.id != ?2 GROUP BY r.id",
+    )?;
+    let mut donors: Vec<(i64, String, String)> = s
+        .query_map([&el, &raid_id.to_string()], |r| {
+            let id: String = r.get(0)?;
+            let same_line = (id.split('-').next() == Some(boss.as_str())) as i64;
+            Ok((same_line * 1000 + r.get::<_, i64>(2)?, id, r.get(1)?))
+        })?
+        .collect::<std::result::Result<_, _>>()?;
+    donors.sort_by(|a, b| b.0.cmp(&a.0));
+    let Some((_, donor, name)) = donors.into_iter().next() else { return Ok(vec![]) };
+    let mut teams = teams_for(game, know, &donor, have)?;
+    for t in &mut teams {
+        t.built_for = Some(name.clone());
+    }
+    Ok(teams)
+}
+
+fn teams_for(game: &Connection, know: &Knowledge, raid_id: &str, have: &Collection) -> Result<Vec<ProvenTeam>> {
     let owned = &have.characters;
     let mut req: HashSet<String> = HashSet::new();
     let mut s = game.prepare("SELECT ability, scope FROM raid_requirements WHERE raid_id = ?1 AND kind = 'steady'")?;
@@ -514,7 +548,7 @@ pub fn proven_teams(game: &Connection, know: &Knowledge, raid_id: &str, have: &C
         out.push(ProvenTeam { title, element: team_el.clone(), setup, class, mc_skills, slots, weapons, summons, covered, missing, wiki_covered: wiki_cov, comments, rotation, score, damage: None,
             roles: picked.iter().map(|id| (id.to_string(), know.role_label(id)))
                 .chain(slot_options.iter().flatten().map(|a| (a.id.clone(), know.role_label(&a.id)))).collect(),
-            slot_options, weapon_options, summon_options });
+            slot_options, weapon_options, summon_options, built_for: None });
     }
     out.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap());
     Ok(out)

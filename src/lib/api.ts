@@ -138,6 +138,8 @@ export interface ProvenTeam {
   slot_options: Alt[][];
   weapon_options: Alt[][];
   summon_options: Alt[][];
+  /** set when the raid has no team of its own: the raid this one was built for */
+  built_for: string | null;
 }
 
 export interface Alt { id: string; name: string; why: string }

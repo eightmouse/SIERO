@@ -80,7 +80,8 @@
           </span>
         </button>
       {/each}
-      <p class="note">Each one is a clear recorded on the wiki, changed only where your collection differs. Collection: sample mid-level account (import comes later).</p>
+      {#if team.built_for}<p class="note borrowed">No team of its own yet: these are built for <b>{team.built_for}</b>, a harder fight of the same element, and clear this one too.</p>{/if}
+      <p class="note">Proven setups fitted to your collection. Collection: sample mid-level account (import comes later).</p>
     </div>
 
     <!-- middle: the team -->
@@ -266,4 +267,5 @@
   .oo span { display: block; font-size: 10px; font-weight: 600; color: var(--ink-3); line-height: 1.3; }
   .oo button { flex: none; padding: 3px 11px; border-radius: 999px; font-size: 10.5px; font-weight: 800; color: var(--btn-ink); background: var(--btn); border: 1px solid var(--btn-edge); }
   .undo { align-self: flex-start; margin-top: 2px; font-size: 10.5px; font-weight: 750; color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; }
+  .note.borrowed { margin-top: 4px; color: var(--ink-2); } .note.borrowed b { color: var(--ink); }
 </style>

@@ -38,7 +38,7 @@
     <div class="pnh"><b>Weapon grid</b><span>{real ? "from a recorded clear" : "Omega · katana"}</span></div>
     <div class="gbody">
       <div class="tl wt main" data-tip={main.id ? `weapon:${main.id}` : undefined}><div class="fc"><div class="in">
-        {#if main.id}<img class="wf" src={art(main.img ?? weaponArt(main.id))} alt="" use:blade={{ angle: 64, inset: 22 }} />{/if}
+        {#if main.id && main.img}<img class="wflat main" src={art(main.img)} alt="" />{:else if main.id}<img class="wf" src={art(weaponArt(main.id))} alt="" use:blade={{ angle: 64, inset: 22 }} />{/if}
         <span class="tg">MAIN</span><b class="nm">{main.name}<small>{main.note}</small></b>
         {#if main.maxUncap}<span class="stars">{#each Array(main.maxUncap) as _, k}<i class:on={k < main.uncap}>★</i>{/each}</span>{/if}
         <span class="el"><ElementMark el={main.element} size={18} /></span>
@@ -48,7 +48,7 @@
         {#each grid as w}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
           <div class="tl wt" data-tip={w.id ? `weapon:${w.id}` : undefined} class:om={w.omega} class:open={w.open} onclick={() => !real && w.open && toast("Added Heat of the Sun to slot 9")}><div class="fc"><div class="in">
-            {#if w.id}<img class="wf" src={art(w.img ?? weaponArt(w.id))} alt="" use:blade={{ blob: w.blob, inset: 14 }} />{/if}
+            {#if w.id && w.img}<img class="wflat" src={art(w.img)} alt="" />{:else if w.id}<img class="wf" src={art(weaponArt(w.id))} alt="" use:blade={{ blob: w.blob, inset: 14 }} />{/if}
             <span class="tg" class:add={w.open && !real} class:swap={w.swap}>{w.tag}</span>
             {#if !w.open && w.maxUncap}<span class="stars">{#each Array(w.maxUncap) as _, k}<i class:on={k < (w.uncap ?? 0)}>★</i>{/each}</span>
               <span class="sl">SL {w.sl}</span>{/if}
@@ -197,4 +197,7 @@
   .nosample { position: absolute; left: 50%; top: -2px; transform: translateX(-50%); z-index: 6; padding: 4px 12px; border-radius: 999px; font-size: 10.5px; font-weight: 750;
     color: var(--ink-2); background: var(--card); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 55%, var(--edge)), 0 4px 12px var(--shadow); white-space: nowrap; }
   .nosample b { color: var(--warn); }
+  /* real teams use the game's weapon art as drawn: upright, centred, never rotated */
+  .wflat { position: absolute; left: 50%; top: 46%; height: 112%; width: auto; max-width: 70%; object-fit: contain; transform: translate(-50%, -50%); }
+  .wflat.main { height: 74%; max-width: 92%; top: 46%; }
 </style>

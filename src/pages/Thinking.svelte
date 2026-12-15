@@ -168,13 +168,13 @@
       <div class="label"><span>Weapon grid</span></div>
       <div class="grid">
         <div class="w main {slot(wpnLocked, 0, 1)}"><em class="mtag">MAIN</em>
-          {#if wpnLocked > 0}<img class="bl" src={art(wart(MAIN_ID))} alt="" use:blade={{ angle: 64, inset: 4 }} />{:else if stage === 1}<img class="ghost" src={art(wart(pick(WPN_POOL, 0)))} alt="" />{/if}
+          {#if wpnLocked > 0 && real}<img class="flat" src={art(wart(MAIN_ID))} alt="" />{:else if wpnLocked > 0}<img class="bl" src={art(wart(MAIN_ID))} alt="" use:blade={{ angle: 64, inset: 4 }} />{:else if stage === 1}<img class="ghost" src={art(wart(pick(WPN_POOL, 0)))} alt="" />{/if}
         </div>
         <div class="nine">
           {#each WEAPONS as w, i}
             {@const st = slot(wpnLocked, i + 1, 1)}
             <div class="w {st}">
-              {#if st === "lock"}<img class="bl" src={art(wart(w.id))} alt="" use:blade={{ blob: w.blob, inset: 4 }} />{:else if st === "seek"}<img class="ghost" src={art(wart(pick(WPN_POOL, i + 1)))} alt="" />{/if}
+              {#if st === "lock" && real}<img class="flat" src={art(wart(w.id))} alt="" />{:else if st === "lock"}<img class="bl" src={art(wart(w.id))} alt="" use:blade={{ blob: w.blob, inset: 4 }} />{:else if st === "seek"}<img class="ghost" src={art(wart(pick(WPN_POOL, i + 1)))} alt="" />{/if}
             </div>
           {/each}
         </div>
@@ -302,4 +302,5 @@
   .think.launching > :not(.bloom) { animation: through .7s .15s cubic-bezier(.5, 0, .3, 1) both; }
   @keyframes through { 0% { transform: none; filter: blur(0); opacity: 1; } 100% { transform: scale(1.05); filter: blur(10px); opacity: 0; } }
   .check b { color: var(--ink); }
+  .w img.flat { position: absolute; inset: 6%; width: 88%; height: 88%; object-fit: contain; }
 </style>
