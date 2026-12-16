@@ -1,0 +1,1520 @@
+//! Inventory-only, headless composition pilot. The only external facts are catalog
+//! records, original skill text and encounter clauses. No reference-team fallback.
+use crate::engine::{self, Bonus, Context, GridWeapon};
+use crate::model::Element;
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+type Result<T> = std::result::Result<T, String>;
+
+#[derive(Default, Debug, Clone, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct Skill {
+    source: String,
+    name: String,
+    hits: u16,
+    dispel: bool,
+    debuffs: Vec<String>,
+    bar: u16,
+    ca_up: bool,
+    instant: bool,
+    ca_self: bool,
+    echo: bool,
+    multi: bool,
+    triple: bool,
+    triple_skill: bool,
+    split: u16,
+    personal_echo: bool,
+    triple_echo: bool,
+    protect: bool,
+    cuts: Vec<Element>,
+    heal: bool,
+    starting_bar: u16,
+    family_passive: u16,
+    family: String,
+}
+
+#[derive(Deserialize)]
+struct Actor {
+    name: String,
+    element: Element,
+    uncap: u32,
+    skills: Vec<Skill>,
+    #[serde(default)]
+    delayed: usize,
+}
+#[derive(Deserialize)]
+struct Class {
+    name: String,
+    weapons: Vec<String>,
+    own: Vec<Skill>,
+    options: BTreeMap<String, Skill>,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Focus {
+    SkillDamage,
+    ChargeOrSkill,
+    Debuff,
+    NormalOrSkill,
+    Dispel,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Window {
+    focus: Focus,
+    clause: String,
+    target: Option<u16>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Encounter {
+    foe: Element,
+    digest: String,
+    party_pressure: bool,
+    hits: Option<u16>,
+    debuffs: Option<usize>,
+    ca_damage: Option<u64>,
+    skill_reduction: Option<u16>,
+    family: Option<String>,
+    boost: Option<u16>,
+    window: Option<Window>,
+    unverified_window: Option<String>,
+    #[serde(default)]
+    unmodelled: Vec<String>,
+}
+
+impl Encounter {
+    fn supports(&self, element: Element) -> bool {
+        if element.advantage() != Some(self.foe) {
+            return false;
+        }
+        if self.family.is_some() || self.boost.is_some() {
+            if self.family.as_deref() != engine::omega_family(element) || self.boost.unwrap_or(0) == 0 {
+                return false;
+            }
+        }
+        // A family boost or generic pressure alone says too little about the fight.
+        self.hits.is_some_and(|n| n > 0)
+            || self.skill_reduction.is_some_and(|n| n > 0)
+            || (self.window.is_some() && self.unverified_window.is_none() && self.family.is_some())
+    }
+}
+#[derive(Deserialize)]
+struct Facts {
+    version: u32,
+    built_at: String,
+    actors: BTreeMap<String, Actor>,
+    classes: BTreeMap<String, Class>,
+    raids: BTreeMap<String, Encounter>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Job {
+    pub id: String,
+    /// Confirmed unlocked skills in this loadout.
+    pub skills: Vec<String>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct CopyState {
+    pub uid: u32,
+    pub id: String,
+    pub uncap: u32,
+    pub skill_level: u32,
+}
+/// These are confirmed max-level variants at the supplied stage. Lower stages
+/// without a verified table are excluded. Slot locks refer to physical copies.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Inventory {
+    pub front: BTreeMap<String, u32>,
+    pub reserves: BTreeMap<String, u32>,
+    pub jobs: Vec<Job>,
+    pub weapons: Vec<CopyState>,
+    pub locked_subs: Vec<u32>,
+    pub summons: BTreeMap<String, u32>,
+    pub mains: Vec<String>,
+    pub fixed_subs: Vec<String>,
+    pub sub_options: Vec<String>,
+    pub support: String,
+    pub support_stage: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Search {
+    Bounded,
+    Exhaustive,
+    SingleStart,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Build {
+    pub raid_id: String,
+    pub class_id: String,
+    pub encounter_digest: String,
+    pub strategy: String,
+    pub class: String,
+    pub skills: Vec<String>,
+    pub front: Vec<String>,
+    pub reserves: Vec<String>,
+    pub weapons: Vec<String>,
+    pub summons: Vec<String>,
+    pub reasons: Vec<String>,
+    pub limits: Vec<String>,
+    pub evaluated: usize,
+    /// Ordered decision criteria, exposed for the small-pool control.
+    pub priority: Vec<i64>,
+}
+
+struct Summon {
+    name: String,
+    stage: u32,
+    atk: f64,
+    main: Vec<Bonus>,
+    sub: Vec<Bonus>,
+}
+pub struct Catalog {
+    element: Element,
+    facts: Facts,
+    weapons: BTreeMap<String, (u32, GridWeapon)>,
+    summons: BTreeMap<String, Summon>,
+}
+
+fn bonus(stat: &str, group: &str, value: f64) -> Bonus {
+    Bonus {
+        stat: stat.into(),
+        group: group.into(),
+        value,
+        condition: None,
+        formula: None,
+        cap: None,
+    }
+}
+
+impl Catalog {
+    pub fn load(game: &Connection, json: &str, element: Element) -> Result<Self> {
+        let facts: Facts = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let read = || -> crate::Result<_> {
+            let built: String = game.query_row("SELECT value FROM meta WHERE key='built_at'", [], |r| r.get(0))?;
+            let el = serde_json::to_value(element).unwrap();
+            // Only ordinary series with reviewed slot rules. Exclude class-only
+            // and special-series weapons until their constraints are represented.
+            let mut query = game.prepare(
+                "SELECT id,max_uncap FROM weapons WHERE element=?1 AND rarity='SSR'
+                AND (series IS NULL OR series IN ('omega','omega rebirth','xeno','proven','olden primal','regalia'))",
+            )?;
+            let stages = query
+                .query_map([el.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))?
+                .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+            let weapons = engine::load_weapons(game, element)?
+                .into_iter()
+                .filter_map(|w| {
+                    let stage = stages.get(&w.id)?;
+                    // No key defaults, specialty averaging or incomplete skill variants.
+                    if !w.key_slots.is_empty()
+                        || w.unread_skills > 0
+                        || w.bonuses.is_empty()
+                        || w.atk <= 0.
+                        || w.bonuses.iter().any(|b| {
+                            b.condition.as_deref().is_some_and(|c| {
+                                !c.split(';').all(|p| {
+                                    matches!(p, "fixed" | "advantage")
+                                        || p.starts_with("family:")
+                                        || p.starts_with("weapon_type:")
+                                        || p.starts_with("boost_at_least:")
+                                        || p.starts_with("element:")
+                                })
+                            })
+                        })
+                    {
+                        return None;
+                    }
+                    Some((w.id.clone(), (*stage, w)))
+                })
+                .collect();
+            let mut summons = BTreeMap::new();
+            let mut query = game.prepare(
+                "SELECT id,name,max_uncap,atk_max FROM summons WHERE element=?1 AND rarity='SSR' AND atk_max>0",
+            )?;
+            let mut rows = query.query([el.as_str()])?;
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                // build_pack currently reads through aura5 / atk5, even for transcendence.
+                let stage = row.get::<_, u32>(2)?.min(5);
+                summons.insert(
+                    id.clone(),
+                    Summon {
+                        name: row.get(1)?,
+                        stage,
+                        atk: row.get::<_, i64>(3)? as f64,
+                        main: engine::summon_auras(game, &id, "main")?,
+                        sub: engine::summon_auras(game, &id, "sub")?,
+                    },
+                );
+            }
+            Ok((built, weapons, summons))
+        };
+        let (built, weapons, summons) = read().map_err(|e| e.to_string())?;
+        if facts.version != 2 || facts.built_at != built {
+            return Err("Mechanics snapshot mismatch. Recompile the offline facts for this pack.".into());
+        }
+        Ok(Self {
+            element,
+            facts,
+            weapons,
+            summons,
+        })
+    }
+}
+
+// These are available tools, not simultaneous casts. Count a status family
+// only once and take the strongest single charge source, never sum durations.
+#[derive(Default, Clone, Copy, Debug)]
+struct Tools {
+    hits: u16,
+    dispels: u16,
+    debuffs: u16,
+    bar: u16,
+    ca_up: bool,
+    instant: bool,
+    ca_self: bool,
+    echo: bool,
+    multi: bool,
+    triple: bool,
+    split: u16,
+    protect: bool,
+    heal: bool,
+    personal_echo: bool,
+    triple_echo: bool,
+}
+impl Tools {
+    fn read<'a>(skills: impl Iterator<Item = &'a Skill>, foe: Element) -> Self {
+        let mut t = Self::default();
+        for s in skills {
+            t.hits = t.hits.saturating_add(s.hits);
+            t.dispels = t.dispels.saturating_add(u16::from(s.dispel));
+            for name in &s.debuffs {
+                if let Some(i) = [
+                    "atk down",
+                    "def down",
+                    "da down",
+                    "ta down",
+                    "debuff res. down",
+                    "blind",
+                    "foxflame",
+                    "petrified",
+                ]
+                .iter()
+                .position(|&n| n == name)
+                {
+                    t.debuffs |= 1 << i;
+                }
+            }
+            t.bar = t.bar.max(s.bar);
+            t.ca_up |= s.ca_up;
+            t.instant |= s.instant;
+            t.ca_self |= s.ca_self;
+            t.echo |= s.echo;
+            t.multi |= s.multi;
+            t.triple |= s.triple || s.triple_skill;
+            t.personal_echo |= s.personal_echo;
+            t.triple_echo |= s.triple_echo;
+            t.split = t.split.max(s.split);
+            t.protect |= s.protect || s.cuts.contains(&foe);
+            t.heal |= s.heal;
+        }
+        t
+    }
+    fn relevant(self, ca: bool) -> bool {
+        self.hits > 0
+            || self.debuffs > 0
+            || self.echo
+            || self.multi
+            || self.triple
+            || self.heal
+            || self.protect
+            || (ca && (self.bar > 0 || self.ca_up || self.ca_self || self.instant))
+    }
+}
+
+struct Gear<'a> {
+    hand_and_subs: Vec<(&'a CopyState, &'a GridWeapon)>,
+    summons: Vec<&'a str>,
+    reserve: [&'a str; 2],
+    reserve_names: [&'a str; 2],
+    grid: engine::Breakdown,
+    ca_weapon: bool,
+    family_count: usize,
+    starting_bar: u16,
+    reserve_boost: u16,
+    sub_cap: f64,
+    sub_hp: f64,
+}
+struct Loadout<'a> {
+    class: &'a Class,
+    job: &'a Job,
+    mc: Tools,
+    gear: Vec<Gear<'a>>,
+}
+
+fn pairs<T: Copy>(items: &[T]) -> impl Iterator<Item = [T; 2]> + '_ {
+    items
+        .iter()
+        .enumerate()
+        .flat_map(|(i, &a)| items[i + 1..].iter().map(move |&b| [a, b]))
+}
+fn distinct<'a>(values: impl Iterator<Item = &'a str>) -> bool {
+    let mut seen = BTreeSet::new();
+    values.into_iter().all(|v| seen.insert(v))
+}
+type Piece<'a> = (&'a CopyState, &'a GridWeapon);
+
+impl Catalog {
+    fn actor(&self, id: &str, stage: u32) -> Option<&Actor> {
+        self.facts
+            .actors
+            .get(id)
+            .filter(|a| a.uncap == stage && a.element == self.element)
+    }
+
+    fn equipment<'a>(&'a self, inv: &'a Inventory, raid: &Encounter, search: Search) -> Result<Vec<Loadout<'a>>> {
+        let mut copies = BTreeMap::new();
+        for w in &inv.weapons {
+            if copies.insert(w.uid, w).is_some() {
+                return Err("Repeated weapon UID".into());
+            }
+        }
+        let eligible: Vec<Piece> = copies
+            .values()
+            .filter_map(|&w| {
+                let (stage, item) = self.weapons.get(&w.id)?;
+                (*stage == w.uncap && item.skill_level == w.skill_level).then_some((w, item))
+            })
+            .collect();
+        let fixed: Vec<_> = eligible
+            .iter()
+            .copied()
+            .filter(|(w, _)| inv.locked_subs.contains(&w.uid))
+            .collect();
+        if fixed.len() != inv.locked_subs.len() || fixed.len() > 9 {
+            return Err("Unavailable or duplicate locked weapon".into());
+        }
+        if eligible.len() < 10 {
+            return Err("Need ten compatible, verified weapon copies".into());
+        }
+        if inv.fixed_subs.len() != 5 || !distinct(inv.fixed_subs.iter().map(String::as_str)) {
+            return Err("Expected five distinct locked sub summons".into());
+        }
+        let valid = |id: &str| {
+            self.summons
+                .get(id)
+                .is_some_and(|s| inv.summons.get(id) == Some(&s.stage))
+        };
+        if !inv.fixed_subs.iter().all(|id| valid(id)) {
+            return Err("Missing locked summon or unsupported stage".into());
+        }
+        let valid_main = |s: &Summon| {
+            s.main.iter().any(|b| {
+                engine::applies_to_element(b, self.element)
+                    && matches!(b.stat.as_str(), "atk" | "aura_boost")
+                    && b.value > 0.
+            })
+        };
+        let support = self
+            .summons
+            .get(&inv.support)
+            .filter(|s| s.stage == inv.support_stage && valid_main(s))
+            .ok_or("Missing or unsupported friend aura")?;
+        let reserves: Vec<_> = inv
+            .reserves
+            .iter()
+            .filter(|(id, stage)| self.actor(id, **stage).is_some())
+            .map(|(id, _)| id.as_str())
+            .collect();
+        if reserves.len() < 2 {
+            return Err("Need two confirmed reserves for this format".into());
+        }
+        let mut result = Vec::new();
+        let mut remaining = 4096usize;
+        for job in &inv.jobs {
+            let Some(class) = self.facts.classes.get(&job.id) else {
+                continue;
+            };
+            if job.skills.len() > 3
+                || !distinct(job.skills.iter().map(String::as_str))
+                || !job.skills.iter().all(|s| class.options.contains_key(s))
+                || class.own.is_empty()
+            {
+                continue;
+            }
+            let mc = Tools::read(
+                class.own.iter().chain(job.skills.iter().map(|s| &class.options[s])),
+                raid.foe,
+            );
+            let unlocked: Vec<_> = eligible
+                .iter()
+                .copied()
+                .filter(|(w, _)| !inv.locked_subs.contains(&w.uid))
+                .collect();
+            let mut hands: Vec<_> = unlocked
+                .iter()
+                .copied()
+                .filter(|(_, w)| class.weapons.contains(&w.weapon_type))
+                .collect();
+            hands.sort_by(|a, b| b.1.atk.total_cmp(&a.1.atk));
+            if search != Search::Exhaustive {
+                // Equivalent hand copies leave the same multiset of spare weapons.
+                let mut seen = BTreeSet::new();
+                hands.retain(|(copy, _)| seen.insert(&copy.id));
+                hands.truncate(3);
+            }
+            let mut gear = Vec::new();
+            for hand in hands {
+                let mut free: Vec<_> = unlocked.iter().copied().filter(|x| x.0.uid != hand.0.uid).collect();
+                // For the pilot enumerate the final two flexible slots together. If
+                // fewer slots are locked, greedily seed the other slots first.
+                let mut base = vec![hand];
+                base.extend(&fixed);
+                if search == Search::Exhaustive && base.len() < 8 {
+                    return Err("Exact control requires seven locked subs".into());
+                }
+                if search != Search::Exhaustive {
+                    free.sort_by_key(|(_, w)| {
+                        std::cmp::Reverse((w.bonuses.iter().any(|b| b.stat == "atk"), w.atk as i64))
+                    });
+                    while base.len() < 8 {
+                        base.push(free.remove(0));
+                    }
+                    if free.len() > 8 {
+                        // Retain channel-specific and defensive options as well as raw ATK.
+                        let mut keep = BTreeSet::new();
+                        for stat in [
+                            "ougi_damage",
+                            "triple_attack_rate",
+                            "hp",
+                            "aura_boost",
+                            "double_attack_rate",
+                            "stamina",
+                        ] {
+                            if let Some((w, _)) = free
+                                .iter()
+                                .find(|(_, item)| item.bonuses.iter().any(|b| b.stat == stat))
+                            {
+                                keep.insert(w.uid);
+                            }
+                        }
+                        // Keep two usable copies without allowing a large stack of
+                        // one ID to crowd all other options out of the shortlist.
+                        for _ in 0..2 {
+                            let mut seen = BTreeSet::new();
+                            for (w, _) in &free {
+                                if keep.len() < 8 && !keep.contains(&w.uid) && seen.insert(&w.id) {
+                                    keep.insert(w.uid);
+                                }
+                            }
+                        }
+                        free.retain(|(w, _)| keep.contains(&w.uid));
+                    }
+                }
+                let sets: Vec<Vec<_>> = match 10 - base.len() {
+                    0 => vec![vec![]],
+                    1 => free.iter().map(|&x| vec![x]).collect(),
+                    _ => pairs(&free).map(|p| p.to_vec()).collect(),
+                };
+                for extra in sets {
+                    let mut grid = base.clone();
+                    grid.extend(extra);
+                    let weapons: Vec<_> = grid.iter().map(|x| x.1).collect();
+                    let family_count = weapons
+                        .iter()
+                        .filter(|w| {
+                            raid.family.as_ref().is_some_and(|f| {
+                                w.families.contains(f) && Some(f.as_str()) == engine::omega_family(self.element)
+                            })
+                        })
+                        .count();
+                    let ca_weapon = weapons.iter().any(|w| self.supports_ca(w));
+                    for main in inv.mains.iter().filter(|id| valid(id) && !inv.fixed_subs.contains(id)) {
+                        let aura = &self.summons[main];
+                        if !valid_main(aura) {
+                            continue;
+                        }
+                        for sub in inv
+                            .sub_options
+                            .iter()
+                            .filter(|id| valid(id) && *id != main && !inv.fixed_subs.contains(id))
+                        {
+                            let mut ids = vec![main.as_str(), inv.support.as_str()];
+                            ids.extend(inv.fixed_subs.iter().map(String::as_str));
+                            ids.push(sub);
+                            let mut auras = aura.main.clone();
+                            auras.extend(support.main.clone());
+                            let mut atk = aura.atk;
+                            let (mut sub_cap, mut sub_hp) = (0.0f64, 0.0f64);
+                            for (i, &id) in ids.iter().enumerate().skip(2) {
+                                let s = &self.summons[id];
+                                if i < 6 {
+                                    atk += s.atk;
+                                }
+                                for b in &s.sub {
+                                    if !engine::applies_to_element(b, self.element) {
+                                        continue;
+                                    }
+                                    match b.stat.as_str() {
+                                        "damage_cap" => sub_cap = sub_cap.max(b.value),
+                                        "hp" => sub_hp = sub_hp.max(b.value),
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            auras.push(bonus("damage_cap", "other", sub_cap));
+                            if family_count > 0 {
+                                auras.push(bonus("aura_boost", "omega", raid.boost.unwrap_or(0) as f64));
+                            }
+                            for reserve in pairs(&reserves) {
+                                // Resolve once per loadout instead of twice per front-line triple.
+                                let reserve_names = reserve.map(|id| self.facts.actors[id].name.as_str());
+                                if reserve_names[0] == reserve_names[1] {
+                                    continue;
+                                }
+                                remaining = remaining
+                                    .checked_sub(1)
+                                    .ok_or("Equipment search limit. Narrow reserve, hand or summon choices.")?;
+                                let mut start = 0;
+                                let mut boost = 0;
+                                for id in reserve {
+                                    for s in &self.facts.actors[id].skills {
+                                        start = start.max(s.starting_bar);
+                                        if Some(s.family.as_str()) == engine::omega_family(self.element)
+                                            && weapons.iter().any(|w| w.families.contains(&s.family))
+                                        {
+                                            boost = boost.max(s.family_passive);
+                                        }
+                                    }
+                                }
+                                let mut all = auras.clone();
+                                all.push(bonus("aura_boost", "omega", boost as f64));
+                                let ctx = Context {
+                                    element: self.element,
+                                    foe: Some(raid.foe),
+                                    base_atk: 0.,
+                                    summon_atk: atk,
+                                    hp: 1.,
+                                    auras: all,
+                                    main_types: class.weapons.clone(),
+                                    enemy_def: 1.,
+                                    survival_weight: 0.,
+                                    party_specialties: vec![],
+                                    threats: Default::default(),
+                                };
+                                let mut g = engine::evaluate(&weapons, &ctx);
+                                g.hp += sub_hp
+                                    + ctx
+                                        .auras
+                                        .iter()
+                                        .filter(|b| b.stat == "hp" && engine::applies_to_element(b, self.element))
+                                        .map(|b| b.value)
+                                        .sum::<f64>();
+                                if !g.raw_per_hit.is_finite() || g.normal + g.omega + g.ex <= 0. {
+                                    continue;
+                                }
+                                gear.push(Gear {
+                                    hand_and_subs: grid.clone(),
+                                    summons: ids.clone(),
+                                    reserve,
+                                    reserve_names,
+                                    grid: g,
+                                    ca_weapon,
+                                    family_count,
+                                    starting_bar: start,
+                                    reserve_boost: boost,
+                                    sub_cap,
+                                    sub_hp,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            if search == Search::SingleStart {
+                // Control: keep only the strongest standalone normal grid per job.
+                gear.sort_by_key(|g| {
+                    std::cmp::Reverse((
+                        (g.grid.raw_per_hit * g.grid.expected_hits * 100.).round() as i64,
+                        (g.grid.hp * 100.).round() as i64,
+                    ))
+                });
+                gear.truncate(1);
+            }
+            if !gear.is_empty() {
+                result.push(Loadout { job, class, mc, gear });
+            }
+        }
+        if result.is_empty() {
+            return Err("No legal class, hand, grid and summon configuration".into());
+        }
+        Ok(result)
+    }
+}
+
+// Three actors are exchangeable in the supported facts. No position or
+// turn-order bonuses are inferred, so ordered permutations are redundant.
+#[derive(Clone, Copy)]
+struct Pick<'a> {
+    id: &'a str,
+    actor: &'a Actor,
+    tools: Tools,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Strategy {
+    Charge,
+    Normal,
+    Mixed,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Summary {
+    hits: u16,
+    dispels: u16,
+    debuffs: usize,
+    protection: bool,
+    heal: bool,
+    bar: u16,
+    echo: bool,
+    multi: bool,
+    triples: usize,
+    charge_users: usize,
+    charge_buff: bool,
+    split: u16,
+    instant: usize,
+    front_charge: bool,
+    front_payoff: bool,
+    front_tools: [Tools; 3],
+    personal_echo: bool,
+    triple_echo: bool,
+}
+impl Summary {
+    fn new(front: [Pick; 3], mc: Tools) -> Self {
+        let all = [mc, front[0].tools, front[1].tools, front[2].tools];
+        Self {
+            hits: all.iter().fold(0u16, |n, t| n.saturating_add(t.hits)),
+            dispels: all.iter().fold(0u16, |n, t| n.saturating_add(t.dispels)),
+            debuffs: all.iter().fold(0, |mask, t| mask | t.debuffs).count_ones() as usize,
+            protection: all.iter().any(|t| t.protect),
+            heal: all.iter().any(|t| t.heal),
+            bar: all.iter().map(|t| t.bar).max().unwrap_or_default(),
+            echo: all.iter().any(|t| t.echo),
+            multi: all.iter().any(|t| t.multi),
+            triples: all.iter().filter(|t| t.triple).count(),
+            charge_users: all.iter().filter(|t| t.instant || t.ca_self).count(),
+            charge_buff: all.iter().any(|t| t.ca_up),
+            split: all.iter().map(|t| t.split).max().unwrap_or_default(),
+            instant: all.iter().filter(|t| t.instant).count(),
+            front_charge: front
+                .iter()
+                .any(|p| p.tools.instant || p.tools.bar > 0 || p.tools.ca_self || p.tools.ca_up),
+            front_payoff: front.iter().any(|p| p.tools.instant || p.tools.ca_self),
+            front_tools: front.map(|p| p.tools),
+            personal_echo: all.iter().any(|t| t.triple && t.personal_echo),
+            triple_echo: all.iter().any(|t| t.triple_echo),
+        }
+    }
+
+    fn contributors(&self, raid: &Encounter, strategy: Strategy) -> usize {
+        self.front_tools
+            .iter()
+            .filter(|t| {
+                t.protect
+                    || t.heal
+                    || t.debuffs != 0
+                    || (raid.hits.is_some() && t.hits > 0)
+                    || raid.window.as_ref().is_some_and(|w| match w.focus {
+                        Focus::Dispel => t.dispels > 0,
+                        Focus::Debuff => false,
+                        _ => t.hits > 0,
+                    })
+                    || match strategy {
+                        Strategy::Charge => t.bar > 0 || t.ca_up || t.instant || t.ca_self,
+                        Strategy::Normal => t.echo || t.triple_echo || t.multi || t.triple,
+                        Strategy::Mixed => false,
+                    }
+            })
+            .count()
+    }
+
+    // Presence of a relevant tool, never a count of successful actions. Keep
+    // normal hits, skill hits and skill uses separate for alternative windows.
+    fn window_tool(&self, focus: Focus, strategy: Strategy) -> Option<&'static str> {
+        match focus {
+            Focus::Dispel if self.dispels > 0 => Some("buff removal"),
+            Focus::Debuff if self.debuffs > 0 => Some("debuffs"),
+            Focus::ChargeOrSkill if strategy == Strategy::Charge => Some("charge attack support"),
+            Focus::NormalOrSkill if strategy == Strategy::Normal => Some("normal attack support"),
+            Focus::SkillDamage | Focus::ChargeOrSkill | Focus::NormalOrSkill if self.hits > 0 => {
+                Some("multi-hit damage skills")
+            }
+            _ => None,
+        }
+    }
+
+    fn evaluate(&self, raid: &Encounter, gear: &Gear, ca: bool) -> Option<(Strategy, [i64; 11])> {
+        if raid.party_pressure && !self.protection && !self.heal {
+            return None;
+        }
+        let g = &gear.grid;
+        // A resource source and a payoff must both be present. The alternative
+        // NA route needs multiple compatible tools, not three unrelated attackers.
+        let charge = ca
+            && self.front_charge
+            && (self.charge_buff || self.front_payoff)
+            && (self.bar > 0 || self.instant > 0)
+            && (self.charge_buff || gear.ca_weapon || self.charge_users >= 2);
+        let na = (self.echo && (self.triples > 0 || self.multi || g.double_attack > 6.5))
+            || self.triples >= 2
+            || (self.multi && self.triples > 0)
+            || ((self.personal_echo || self.triple_echo) && self.debuffs > 0 && g.double_attack > 6.5);
+        let mixed = raid.hits.is_some_and(|goal| self.hits >= goal) && self.debuffs > 0;
+        // Prefer a concrete utility plan over a specialist label supported
+        // only by a generic grid effect and a single incidental skill.
+        let specialist_na = na && (self.triples >= 2 || self.multi || (self.echo && self.triples > 0));
+        let prefer_normal = raid.window.as_ref().is_some_and(|w| w.focus == Focus::NormalOrSkill);
+        let strategy = if prefer_normal && specialist_na {
+            Strategy::Normal
+        } else if mixed && !charge && !specialist_na {
+            Strategy::Mixed
+        } else if charge && (!na || self.charge_buff || self.charge_users >= 2) {
+            Strategy::Charge
+        } else if na {
+            Strategy::Normal
+        } else if mixed {
+            Strategy::Mixed
+        } else {
+            return None;
+        };
+        let hit_goal = raid.hits.unwrap_or(0);
+        let window_depth = match &raid.window {
+            Some(w) => {
+                self.window_tool(w.focus, strategy)?;
+                // A capped proxy for relevant tools, never a success flag.
+                // Alternative channels have no common unit to add together.
+                let cap = w.target.unwrap_or(0);
+                match w.focus {
+                    Focus::SkillDamage => self.hits.min(cap) as i64,
+                    Focus::Debuff => self.debuffs.min(cap as usize) as i64,
+                    Focus::Dispel => self.dispels.min(cap) as i64,
+                    Focus::NormalOrSkill => i64::from(strategy == Strategy::Normal && specialist_na),
+                    _ => 0,
+                }
+            }
+            None => 0,
+        };
+        let debuff_goal = raid.debuffs.unwrap_or(0);
+        // A charge source alone is no evidence for a damage threshold.
+        let useful_routes =
+            (hit_goal > 0 && self.hits >= hit_goal) as i64 + (debuff_goal > 0 && self.debuffs >= debuff_goal) as i64;
+        let assisted = match strategy {
+            Strategy::Charge => self.bar > 0,
+            Strategy::Normal => {
+                (self.echo && (self.multi || self.triples > 0)) || (self.triple_echo && self.triples >= 2)
+            }
+            Strategy::Mixed => self.hits >= hit_goal && self.debuffs >= debuff_goal,
+        };
+        let contributors = self.contributors(raid, strategy);
+        if raid.skill_reduction.is_some() && contributors < 2 {
+            return None;
+        }
+        let channel = match strategy {
+            Strategy::Charge => gear.ca_weapon,
+            Strategy::Normal => g.double_attack > 6.5 || g.triple_attack > 3.0 || g.echo > 0.,
+            Strategy::Mixed => g.damage_cap > 0.,
+        };
+        // Compare like-for-like availability, then the equipment contribution.
+        // raw_per_hit here has unit DEF and no actor ATK. It is not damage.
+        let equipment = g.raw_per_hit
+            * if strategy == Strategy::Normal {
+                g.expected_hits
+            } else {
+                1.
+            };
+        let depth = match strategy {
+            Strategy::Charge => self.charge_users as i64 + self.charge_buff as i64,
+            Strategy::Normal => self.triples as i64 + self.multi as i64 + (self.triple_echo && self.triples > 0) as i64,
+            Strategy::Mixed => 0,
+        };
+        Some((
+            strategy,
+            [
+                useful_routes,
+                self.hits.min(hit_goal) as i64,
+                (self.debuffs.min(debuff_goal) as i64).max(window_depth),
+                assisted as i64,
+                contributors as i64,
+                channel as i64,
+                (self.protection && self.heal) as i64,
+                depth,
+                if strategy == Strategy::Normal {
+                    self.split as i64
+                } else if strategy == Strategy::Charge {
+                    self.bar as i64 + gear.starting_bar as i64
+                } else {
+                    0
+                },
+                (equipment * 100.).round() as i64,
+                (g.hp * 100.).round() as i64,
+            ],
+        ))
+    }
+}
+
+impl Catalog {
+    fn supports_ca(&self, w: &GridWeapon) -> bool {
+        w.bonuses.iter().any(|b| {
+            b.stat == "ougi_damage"
+                && b.value > 0.
+                && engine::applies_to_element(b, self.element)
+                && b.condition
+                    .as_deref()
+                    .unwrap_or("")
+                    .split(';')
+                    .all(|p| p.is_empty() || p == "fixed" || p.starts_with("element:"))
+        })
+    }
+
+    pub fn build(&self, inv: &Inventory, raid_id: &str, ca: bool, search: Search) -> Result<Build> {
+        let raid = self.facts.raids.get(raid_id).ok_or("Unknown encounter")?;
+        if inv.reserves.len() > 6 || inv.jobs.len() > 4 || inv.mains.len() > 4 || inv.sub_options.len() > 4 {
+            return Err("Pilot search limit. Narrow reserve, class or summon choices.".into());
+        }
+        if !raid.supports(self.element) {
+            return Err("No supported encounter profile for this element".into());
+        }
+        if search == Search::Exhaustive && (inv.front.len() > 24 || inv.weapons.len() > 32) {
+            return Err("Exact search is limited to small controls".into());
+        }
+        let dispel_check = raid.window.as_ref().is_some_and(|w| w.focus == Focus::Dispel);
+        let mut pool: Vec<_> = inv
+            .front
+            .iter()
+            .filter_map(|(id, &stage)| {
+                let actor = self.actor(id, stage)?;
+                let tools = Tools::read(actor.skills.iter(), raid.foe);
+                (tools.relevant(ca) || (dispel_check && tools.dispels > 0)).then_some(Pick { id, actor, tools })
+            })
+            .collect();
+        if pool.len() < 3 {
+            return Err("Fewer than three eligible characters with relevant verified tools".into());
+        }
+        let shortened = search != Search::Exhaustive && pool.len() > 16;
+        if shortened {
+            // Keep complementary tools. A single sorted top-N discards scarce enablers.
+            let mut ids = BTreeSet::new();
+            for key in 0..8 {
+                let mut ranked = pool.clone();
+                let value = |p: &Pick| {
+                    let t = p.tools;
+                    match key {
+                        0 => t.hits,
+                        1 if dispel_check => t.dispels,
+                        1 => t.debuffs.count_ones() as u16,
+                        2 => {
+                            if ca {
+                                t.bar
+                            } else {
+                                0
+                            }
+                        }
+                        3 => t.echo as u16,
+                        4 => t.multi as u16 + t.triple as u16 + t.split,
+                        5 => t.protect as u16 + t.heal as u16,
+                        6 => {
+                            if ca {
+                                t.ca_self as u16 + t.instant as u16 + t.ca_up as u16
+                            } else {
+                                0
+                            }
+                        }
+                        // Preserve actors who combine party safety with a check.
+                        _ => {
+                            if t.protect || t.heal {
+                                t.debuffs.count_ones() as u16 + t.hits.min(raid.hits.unwrap_or(0))
+                            } else {
+                                0
+                            }
+                        }
+                    }
+                };
+                ranked.sort_by_key(|p| std::cmp::Reverse(value(p)));
+                for p in ranked.iter().take(2).filter(|p| value(p) > 0) {
+                    ids.insert(p.id);
+                }
+            }
+            for p in &pool {
+                if ids.len() < 16 {
+                    ids.insert(p.id);
+                }
+            }
+            pool.retain(|p| ids.contains(p.id));
+        }
+        let jobs = self.equipment(inv, raid, search)?;
+        let mut evaluated = 0;
+        let mut best = None;
+        for job in &jobs {
+            for i in 0..pool.len() {
+                for j in i + 1..pool.len() {
+                    for &third in &pool[j + 1..] {
+                        let front = [pool[i], pool[j], third];
+                        if !distinct(front.iter().map(|p| p.actor.name.as_str())) {
+                            continue;
+                        }
+                        let summary = Summary::new(front, job.mc);
+                        for gear in &job.gear {
+                            if front
+                                .iter()
+                                .any(|p| gear.reserve_names.contains(&p.actor.name.as_str()))
+                            {
+                                continue;
+                            }
+                            evaluated += 1;
+                            let Some((strategy, rank)) = summary.evaluate(raid, gear, ca) else {
+                                continue;
+                            };
+                            if best
+                                .as_ref()
+                                .map_or(true, |(old, ..): &([i64; 11], _, _, _, _, _)| rank > *old)
+                            {
+                                best = Some((rank, strategy, front, job, gear, summary));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let Some((rank, strategy, front, job, gear, t)) = best else {
+            let mut reason = String::from("No supported build found.");
+            if raid.party_pressure
+                && !pool.iter().any(|p| p.tools.protect || p.tools.heal)
+                && !jobs.iter().any(|j| j.mc.protect || j.mc.heal)
+            {
+                reason.push_str(" No verified party protection or recovery.");
+            } else if ca
+                && !pool.iter().any(|p| p.tools.ca_self || p.tools.instant || p.tools.ca_up)
+                && !jobs.iter().any(|j| j.mc.ca_up)
+            {
+                reason.push_str(" No active ally with a verified CA payoff or party CA buff. No qualifying fallback.");
+            } else if !ca {
+                reason.push_str(" Charge attacks are disabled. No qualifying normal or mixed route.");
+            } else {
+                reason.push_str(" No compatible attack route with the required party tools.");
+            }
+            if let Some(w) = &raid.window {
+                reason.push_str(&format!(" Required tool check: {} (timing unverified).", w.clause));
+            }
+            if shortened {
+                reason.push_str(" Search was limited to a shortlist.");
+            }
+            return Err(reason);
+        };
+        let mut reasons = Vec::new();
+        let mut limits =
+            vec!["Tool availability only. No timing, landed debuff, damage threshold or clear is guaranteed.".into()];
+        if let Some(w) = &raid.window {
+            let tool = t.window_tool(w.focus, strategy).ok_or("Missing encounter tool")?;
+            let evidence = match w.focus {
+                Focus::Dispel => format!("{} removal skills", t.dispels),
+                Focus::Debuff => format!("{} distinct status families", t.debuffs),
+                Focus::NormalOrSkill if strategy == Strategy::Normal => format!("{} triple attack sources", t.triples),
+                Focus::ChargeOrSkill if strategy == Strategy::Charge => "CA route enabled".into(),
+                _ => format!("{} listed skill hits across the kit", t.hits),
+            };
+            reasons.push(format!("Encounter tools include {tool} ({evidence})."));
+            limits.push(format!(
+                "Unverified condition: {}. No simultaneous use or threshold is assumed.",
+                w.clause
+            ));
+        }
+        if let Some(clause) = &raid.unverified_window {
+            limits.push(format!("Unsupported timing or damage condition: {clause}."));
+        }
+        if !raid.unmodelled.is_empty() {
+            limits.push(format!(
+                "Encounter effects outside this evaluation include {}.",
+                raid.unmodelled.join(", ")
+            ));
+        }
+        for p in front {
+            if p.actor.delayed > 0 {
+                limits.push(format!(
+                    "{} has {} initially unavailable skill(s) excluded from evaluation.",
+                    p.actor.name, p.actor.delayed
+                ));
+            }
+        }
+        if shortened {
+            limits.push("Only a shortlist of complementary character tools was searched.".into());
+        }
+        if inv.front.len() > pool.len() && !shortened {
+            limits
+                .push("Some candidates lack a verified stage or relevant supported skills for these settings.".into());
+        }
+        if let Some(reduction) = raid.skill_reduction {
+            reasons.push(format!(
+                "Skill damage is reduced by {reduction}% per level while active. Prefer a non-skill damage route."
+            ));
+        }
+        if let Some(goal) = raid.hits {
+            reasons.push(format!(
+                "Hit check {goal}. Listed multi-hit skills total {} hits across the kit.",
+                t.hits
+            ));
+            if t.hits < goal {
+                limits.push("Listed skill hits alone fall short of the hit check.".into());
+            }
+        }
+        if let Some(goal) = raid.debuffs {
+            reasons.push(format!(
+                "Debuff check {goal}. {} distinct recognized debuff families available.",
+                t.debuffs
+            ));
+            if t.debuffs < goal {
+                limits.push("Recognized debuff families fall short of this check.".into());
+            }
+        }
+        if let Some(goal) = raid.ca_damage {
+            limits.push(if ca {
+                format!("CA check {goal} damage remains unverified.")
+            } else {
+                "CA disabled. The CA check is unavailable.".into()
+            });
+        }
+        if !ca {
+            reasons.push("Charge attacks disabled. Charge tools receive no credit.".into());
+        }
+        let contributors = t.contributors(raid, strategy);
+        reasons.push(format!(
+            "{contributors} of 3 active allies supply a strategy tool, encounter check, debuff or party safety."
+        ));
+        if contributors < 3 {
+            limits.push("One or more slots have limited verified utility for this approach.".into());
+        }
+        let route = match strategy {
+            Strategy::Charge => {
+                if t.bar > 0 {
+                    reasons.push(format!(
+                        "Party charge source +{}%. Actors with personal charge tools: {}.",
+                        t.bar, t.charge_users
+                    ));
+                }
+                if t.bar == 0 {
+                    limits.push("Only personal charge tools were verified. No party charge supplier.".into());
+                }
+                if gear.ca_weapon {
+                    let names = gear
+                        .hand_and_subs
+                        .iter()
+                        .filter(|(_, w)| self.supports_ca(w))
+                        .map(|(_, w)| w.name.as_str())
+                        .collect::<Vec<_>>();
+                    reasons.push(format!("CA damage support from {}.", names.join(", ")));
+                }
+                "Charge Attack"
+            }
+            Strategy::Normal => {
+                if t.echo && t.multi {
+                    reasons.push("Party multiattack buffs give party bonus damage more opportunities to apply.".into());
+                }
+                if t.triples > 0 && (t.echo || t.triple_echo) {
+                    reasons.push(format!(
+                        "Actors with triple attacks that can benefit from bonus damage: {}.",
+                        t.triples
+                    ));
+                }
+                if !t.echo && !t.triple_echo && t.personal_echo {
+                    reasons.push("A personal bonus damage effect accompanies guaranteed triple attacks.".into());
+                }
+                if !t.multi && !t.echo && t.triples == 1 {
+                    limits.push("Normal damage depends heavily on one triple attacker.".into());
+                }
+                if t.triples >= 2 {
+                    reasons.push(format!("{} actors have a triple attack source.", t.triples));
+                }
+                if !t.echo && !t.triple_echo && t.multi {
+                    reasons.push("The party multiattack buff supplements the individual triple attack sources.".into());
+                }
+                "Normal Attack"
+            }
+            Strategy::Mixed => {
+                reasons.push("The hit and debuff tools give stronger evidence for a mixed plan than the available attack synergies.".into());
+                limits.push("No strong specialized attack pairing was established.".into());
+                "Mixed"
+            }
+        };
+        let mut explain = |actor: &str, skills: Vec<&Skill>| {
+            for s in skills {
+                let mut parts = Vec::new();
+                if dispel_check && s.dispel {
+                    parts.push("buff removal".into());
+                }
+                if s.hits > 0 {
+                    parts.push(format!("{} skill hits", s.hits));
+                }
+                if !s.debuffs.is_empty() {
+                    parts.push(s.debuffs.join(", "));
+                }
+                if s.triple_echo {
+                    parts.push("party bonus damage on triple attacks".into());
+                }
+                if s.personal_echo {
+                    parts.push("personal bonus damage".into());
+                }
+                if s.split > 1 {
+                    parts.push(format!("{} hits per normal attack", s.split));
+                }
+                if ca && s.bar > 0 {
+                    parts.push(format!("party charge +{}%", s.bar));
+                }
+                for (active, label) in [
+                    (s.protect || s.cuts.contains(&raid.foe), "party protection"),
+                    (s.heal, "party healing"),
+                    (s.multi, "party multiattack"),
+                    (s.echo, "party bonus damage"),
+                    (s.triple || s.triple_skill, "triple attack"),
+                    (ca && s.ca_up, "party CA boost"),
+                    (ca && s.ca_self, "personal CA boost"),
+                    (ca && s.instant, "instant charge"),
+                ] {
+                    if active {
+                        parts.push(label.into());
+                    }
+                }
+                if !parts.is_empty() {
+                    reasons.push(format!("{} · {} [{}] — {}", actor, s.name, s.source, parts.join(", ")));
+                }
+            }
+        };
+        explain(
+            &job.class.name,
+            job.class
+                .own
+                .iter()
+                .chain(job.job.skills.iter().map(|s| &job.class.options[s]))
+                .collect(),
+        );
+        for p in front {
+            explain(&p.actor.name, p.actor.skills.iter().collect());
+        }
+        if raid.party_pressure {
+            reasons.push(
+                "Multi-target attacks make protection or recovery a requirement for this general-play profile.".into(),
+            );
+        }
+        if gear.family_count > 0 {
+            reasons.push(format!(
+                "{} weapons carry {} skills. The encounter adds {}% family boost.",
+                gear.family_count,
+                raid.family.as_deref().unwrap_or_default(),
+                raid.boost.unwrap_or_default()
+            ));
+        }
+        for id in gear.reserve {
+            let a = &self.facts.actors[id];
+            for s in &a.skills {
+                if ca && s.starting_bar > 0 {
+                    reasons.push(format!(
+                        "{} · {} supplies {}% starting charge from reserve.",
+                        a.name, s.name, s.starting_bar
+                    ));
+                }
+                if gear.reserve_boost > 0
+                    && s.family_passive == gear.reserve_boost
+                    && Some(s.family.as_str()) == engine::omega_family(self.element)
+                {
+                    reasons.push(format!(
+                        "{} · {} adds {}% to {} skills from reserve.",
+                        a.name, s.name, s.family_passive, s.family
+                    ));
+                }
+            }
+        }
+        let g = &gear.grid;
+        reasons.push(format!(
+            "{} can wield {}. Grid at full HP includes +{:.1}% Omega ATK and +{:.1}% EX ATK.",
+            job.class.name, gear.hand_and_subs[0].1.name, g.omega, g.ex
+        ));
+        for (i, slot) in ["Main", "Support"].iter().enumerate() {
+            let summon = &self.summons[gear.summons[i]];
+            for b in summon
+                .main
+                .iter()
+                .filter(|b| engine::applies_to_element(b, self.element))
+            {
+                let effect = match b.stat.as_str() {
+                    "aura_boost" => "weapon skill boost",
+                    "atk" => "ATK",
+                    "hp" => "HP",
+                    _ => continue,
+                };
+                reasons.push(format!(
+                    "{slot} {} supplies +{:.0}% {} {effect}.",
+                    summon.name, b.value, b.group
+                ));
+            }
+        }
+        for id in &gear.summons[2..] {
+            let summon = &self.summons[*id];
+            for b in summon
+                .sub
+                .iter()
+                .filter(|b| engine::applies_to_element(b, self.element))
+            {
+                if (b.stat == "hp" && b.value == gear.sub_hp) || (b.stat == "damage_cap" && b.value == gear.sub_cap) {
+                    reasons.push(format!(
+                        "{} provides the strongest recognized sub aura for {} (+{:.0}%).",
+                        summon.name,
+                        b.stat.replace('_', " "),
+                        b.value
+                    ));
+                }
+            }
+        }
+        if strategy == Strategy::Normal && (g.double_attack > 6.5 || g.triple_attack > 3.) {
+            reasons.push(format!(
+                "Grid multiattack bonuses add {:.1} DA and {:.1} TA percentage points.",
+                g.double_attack - 6.5,
+                g.triple_attack - 3.
+            ));
+        }
+        limits.push(
+            "No summon calls, unparsed clauses, special grid slots or position-dependent interactions evaluated."
+                .into(),
+        );
+        Ok(Build {
+            raid_id: raid_id.into(),
+            class_id: job.job.id.clone(),
+            encounter_digest: raid.digest.clone(),
+            strategy: route.into(),
+            class: job.class.name.clone(),
+            skills: job.job.skills.clone(),
+            front: front.iter().map(|p| format!("{} [{}]", p.actor.name, p.id)).collect(),
+            reserves: gear
+                .reserve
+                .iter()
+                .map(|id| format!("{} [{}]", self.facts.actors[*id].name, id))
+                .collect(),
+            weapons: gear
+                .hand_and_subs
+                .iter()
+                .map(|(copy, w)| format!("{} [{} #{}]", w.name, w.id, copy.uid))
+                .collect(),
+            summons: gear
+                .summons
+                .iter()
+                .map(|id| format!("{} [{}]", self.summons[*id].name, id))
+                .collect(),
+            reasons,
+            limits,
+            evaluated,
+            priority: rank.to_vec(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn gear() -> Gear<'static> {
+        Gear {
+            hand_and_subs: vec![],
+            summons: vec![],
+            reserve: ["a", "b"],
+            reserve_names: ["first", "second"],
+            grid: Default::default(),
+            ca_weapon: true,
+            family_count: 0,
+            starting_bar: 5,
+            reserve_boost: 0,
+            sub_cap: 0.,
+            sub_hp: 0.,
+        }
+    }
+
+    #[test]
+    fn a_matching_family_is_insufficient_without_a_supported_encounter_tool() {
+        let mut raid: Encounter = serde_json::from_str(
+            r#"{"digest":"fixture","foe":"light","party_pressure":true,
+            "boost":60,"family":"mistfall's"}"#,
+        )
+        .unwrap();
+        assert!(!raid.supports(Element::Dark));
+        raid.window = Some(Window {
+            focus: Focus::Dispel,
+            clause: "test".into(),
+            target: Some(3),
+        });
+        assert!(raid.supports(Element::Dark));
+        assert!(!raid.supports(Element::Light));
+        raid.family = Some("oceansoul's".into());
+        assert!(!raid.supports(Element::Dark));
+        raid.family = Some("mistfall's".into());
+        let mut t = Summary {
+            heal: true,
+            triples: 2,
+            ..Default::default()
+        };
+        assert!(t.evaluate(&raid, &gear(), false).is_none());
+        t.dispels = 1;
+        assert!(t.evaluate(&raid, &gear(), false).is_some());
+        raid.unverified_window = Some("ambiguous counter".into());
+        assert!(!raid.supports(Element::Dark));
+    }
+
+    #[test]
+    fn alternative_windows_never_substitute_uses_for_hits_or_debuffs() {
+        let mut t = Summary::default();
+        for focus in [
+            Focus::SkillDamage,
+            Focus::Debuff,
+            Focus::NormalOrSkill,
+            Focus::ChargeOrSkill,
+        ] {
+            assert!(t.window_tool(focus, Strategy::Mixed).is_none());
+        }
+        assert!(t.window_tool(Focus::ChargeOrSkill, Strategy::Charge).is_some());
+        assert!(t.window_tool(Focus::NormalOrSkill, Strategy::Normal).is_some());
+        t.hits = 20;
+        assert!(t.window_tool(Focus::SkillDamage, Strategy::Normal).is_some());
+        assert!(t.window_tool(Focus::Debuff, Strategy::Normal).is_none());
+        t.debuffs = 3;
+        assert!(t.window_tool(Focus::Debuff, Strategy::Normal).is_some());
+        let raid: Encounter = serde_json::from_str(
+            r#"{"digest":"fixture","foe":"dark","party_pressure":false,
+            "window":{"focus":"normal_or_skill","clause":"test"}}"#,
+        )
+        .unwrap();
+        t.triples = 2;
+        t.charge_buff = true;
+        t.front_charge = true;
+        t.bar = 30;
+        assert_eq!(t.evaluate(&raid, &gear(), true).unwrap().0, Strategy::Normal);
+    }
+
+    #[test]
+    fn no_charge_credit_with_only_mc_or_disabled_ca() {
+        let raid: Encounter =
+            serde_json::from_str(r#"{"digest":"fixture","foe":"fire","party_pressure":true,"ca_damage":1000}"#)
+                .unwrap();
+        let mut t = Summary {
+            instant: 1,
+            charge_users: 1,
+            ..Default::default()
+        };
+        assert!(t.evaluate(&raid, &gear(), true).is_none());
+        t.protection = true;
+        assert!(t.evaluate(&raid, &gear(), true).is_none());
+        t.front_charge = true;
+        t.bar = 30;
+        assert!(t.evaluate(&raid, &gear(), true).is_none());
+        t.front_payoff = true;
+        assert!(t.evaluate(&raid, &gear(), false).is_none());
+        let (route, rank) = t.evaluate(&raid, &gear(), true).unwrap();
+        assert_eq!(route, Strategy::Charge);
+        assert_eq!(rank[0], 0);
+        t.protection = false;
+        assert!(t.evaluate(&raid, &gear(), true).is_none());
+        t.heal = true;
+        let mut plain = gear();
+        plain.ca_weapon = false;
+        assert!(t.evaluate(&raid, &plain, true).is_none());
+        t.charge_buff = true;
+        assert!(t.evaluate(&raid, &plain, true).is_some());
+    }
+
+    #[test]
+    fn classify_incidental_gauge_or_single_attacker_as_mixed_when_checks_are_stronger() {
+        let raid: Encounter =
+            serde_json::from_str(r#"{"digest":"fixture","foe":"fire","party_pressure":true,"hits":15,"debuffs":3}"#)
+                .unwrap();
+        let mut g = gear();
+        g.grid.double_attack = 15.;
+        let mut t = Summary {
+            front_charge: true,
+            bar: 10,
+            hits: 15,
+            debuffs: 3,
+            heal: true,
+            ..Default::default()
+        };
+        assert_eq!(t.evaluate(&raid, &g, true).unwrap().0, Strategy::Mixed);
+        t.instant = 1;
+        t.charge_users = 1;
+        assert_eq!(t.evaluate(&raid, &g, true).unwrap().0, Strategy::Mixed);
+        t.triples = 1;
+        t.triple_echo = true;
+        assert_eq!(t.evaluate(&raid, &g, false).unwrap().0, Strategy::Mixed);
+        t.triples = 2;
+        assert_eq!(t.evaluate(&raid, &g, false).unwrap().0, Strategy::Normal);
+    }
+
+    #[test]
+    fn skill_hits_alone_do_not_support_a_charge_plan_under_skill_resistance() {
+        let raid: Encounter =
+            serde_json::from_str(r#"{"digest":"fixture","foe":"fire","party_pressure":true,"skill_reduction":8}"#)
+                .unwrap();
+        let mut t = Summary {
+            front_charge: true,
+            front_payoff: true,
+            bar: 20,
+            heal: true,
+            ..Default::default()
+        };
+        t.front_tools[0].heal = true;
+        t.front_tools[0].ca_self = true;
+        t.front_tools[1].hits = 8;
+        t.front_tools[2].hits = 16;
+        assert!(t.evaluate(&raid, &gear(), true).is_none());
+        t.front_tools[1].debuffs = 3;
+        assert_eq!(t.evaluate(&raid, &gear(), true).unwrap().0, Strategy::Charge);
+    }
+
+    #[test]
+    fn independent_checks_and_nonstacking_effects() {
+        let skills: Vec<Skill> = serde_json::from_str(
+            r#"[{"bar":20,"debuffs":["def down"],"hits":6},
+            {"bar":30,"debuffs":["def down","atk down"],"hits":4}]"#,
+        )
+        .unwrap();
+        let tools = Tools::read(skills.iter(), Element::Fire);
+        assert_eq!((tools.hits, tools.bar, tools.debuffs.count_ones()), (10, 30, 2));
+        let mut raid: Encounter =
+            serde_json::from_str(r#"{"digest":"fixture","foe":"fire","party_pressure":false,"hits":10,"debuffs":3}"#)
+                .unwrap();
+        let mut t = Summary {
+            hits: tools.hits,
+            debuffs: 2,
+            ..Default::default()
+        };
+        let (route, rank) = t.evaluate(&raid, &gear(), false).unwrap();
+        assert_eq!(route, Strategy::Mixed);
+        assert_eq!(rank[0], 1);
+        raid.hits = Some(11);
+        assert!(t.evaluate(&raid, &gear(), false).is_none());
+        t.echo = true;
+        assert!(t.evaluate(&raid, &gear(), false).is_none());
+        t.multi = true;
+        assert_eq!(t.evaluate(&raid, &gear(), false).unwrap().0, Strategy::Normal);
+        raid.debuffs = Some(2);
+        assert_eq!(t.evaluate(&raid, &gear(), false).unwrap().1[0], 1);
+    }
+
+    #[test]
+    fn damage_cut_requires_the_incoming_element() {
+        let cut = Skill {
+            cuts: vec![Element::Wind],
+            ..Default::default()
+        };
+        assert!(Tools::read([&cut].into_iter(), Element::Wind).protect);
+        assert!(!Tools::read([&cut].into_iter(), Element::Dark).protect);
+    }
+}

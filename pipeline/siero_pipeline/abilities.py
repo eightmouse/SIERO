@@ -44,7 +44,7 @@ TEXT_ABILITIES = [
 
 def _scope(condition: str | None) -> str:
     t = (condition or "").replace("target:", "")
-    return {"team": "team", "ally": "team", "foe": "foe"}.get(t, "self")
+    return {"team": "team", "ally": "ally", "foe": "foe"}.get(t, "self")
 
 
 def build(db) -> int:

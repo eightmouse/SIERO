@@ -26,14 +26,14 @@
   const headline = $derived(real ? {
     title: `${cap(el)} ${real.class}, from a recorded clear`,
     text: real.built_for
-      ? `No team of its own yet: this one is built for ${real.built_for}, a harder fight of the same element, and clears this one too.`
+      ? `Reference from ${real.built_for}. Suitability for this fight is unverified.`
       : `${real.title ? real.title + ", " : ""}${[...new Set(real.setup.map((t) => SETUP[t]).filter(Boolean))].join(", ") || "a proven setup"}, fitted to your collection.`,
   } : HEADLINE);
   const numbers = $derived(real ? [
     { v: `${real.slots.filter((s) => s.how === "Kept").length}`, u: `/${real.slots.length}`, t: "Characters yours", s: "as the wiki's team has them" },
     { v: `${real.weapons.filter((s) => s.how === "Kept").length}`, u: `/${real.weapons.length}`, t: "Weapons yours", s: "the rest swapped to stand-ins" },
-    { v: `${real.covered.length}`, u: `/${real.covered.length + real.missing.length}`, t: "Raid needs covered", s: real.missing.length ? "see Proven teams" : real.covered.length ? "all of them" : "none special here", hot: real.missing.length > 0 },
-    { v: real.damage ? big(real.damage) : "–", u: real.damage && real.damage >= 1e6 ? "M" : real.damage && real.damage >= 1e3 ? "K" : "", t: "Damage per turn", s: "by our formula, rough" },
+    { v: real.covered.length + real.missing.length ? `${real.covered.length}` : "–", u: real.covered.length + real.missing.length ? `/${real.covered.length + real.missing.length}` : "", t: "Reference traits", s: real.missing.length ? "see Proven teams" : real.covered.length ? "all present" : "coverage unknown", hot: real.missing.length > 0 },
+    { v: real.damage ? big(real.damage) : "–", u: real.damage && real.damage >= 1e6 ? "M" : real.damage && real.damage >= 1e3 ? "K" : "", t: "Damage per turn", s: real.damage ? "rough estimate" : "unverified" },
   ] : NUMBERS);
 
   const active = $derived(ui.screen === "team" && ui.teamTab === 0);

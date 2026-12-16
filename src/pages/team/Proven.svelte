@@ -9,7 +9,7 @@
   import { portrait } from "../../lib/fit";
   import { ui } from "../../lib/state.svelte";
   import type { ProvenTeam, ProvenSlot } from "../../lib/api";
-  import { current, choose, team as withSwaps, swapIn, type Kind } from "../../lib/current.svelte";
+  import { available, current, choose, team as withSwaps, swapIn, type Kind } from "../../lib/current.svelte";
   import { raidById } from "../../lib/raids.svelte";
   import ElementMark from "../../lib/components/ElementMark.svelte";
 
@@ -29,7 +29,7 @@
   // the first replacement explains itself until another piece is picked
   const sel = $derived(focus ?? (team ? firstSwap(team) : null));
   const shown = $derived(sel && team ? { kind: LABEL[sel.kind], slot: team[sel.kind][sel.i] } : null);
-  const options = $derived(sel && base ? (base[`${sel.kind === "slots" ? "slot" : sel.kind === "weapons" ? "weapon" : "summon"}_options`][sel.i] ?? []) : []);
+  const options = $derived(sel && base ? available(sel.kind, sel.i) : []);
   const swapped = $derived(sel ? !!current.overrides[`${sel.kind}:${sel.i}`] : false);
 
   function firstSwap(t: ProvenTeam): { kind: Kind; i: number } | null {
@@ -63,7 +63,7 @@
   {:else if !team}
     <div class="empty panel">
       <b>{current.error ? "Couldn't build this raid's team" : `No recorded teams for ${boss?.name ?? "this raid"} yet`}</b>{#if current.error}<p class="err">{current.error}</p>{/if}
-      <p>Proven teams start from clears the wiki has on record. This raid has none, so SIERO falls back to building from damage maths.</p>
+      <p>No reference team is available.</p>
     </div>
   {:else}
     <!-- left: the teams to choose from -->
@@ -76,11 +76,11 @@
           <span class="meta">
             <span><i>{kept(t.slots)}/{t.slots.length}</i> characters yours</span>
             <span><i>{kept(t.weapons)}/{t.weapons.length}</i> weapons</span>
-            <span>{#if t.covered.length + t.missing.length}<i>{t.covered.length}/{t.covered.length + t.missing.length}</i> raid needs{:else}no special raid needs{/if}</span>
+            <span>{#if t.covered.length + t.missing.length}<i>{t.covered.length}/{t.covered.length + t.missing.length}</i> reference traits{:else}coverage unknown{/if}</span>
           </span>
         </button>
       {/each}
-      {#if team.built_for}<p class="note borrowed">No team of its own yet: these are built for <b>{team.built_for}</b>, a harder fight of the same element, and clear this one too.</p>{/if}
+      {#if team.built_for}<p class="note borrowed">Reference from <b>{team.built_for}</b>. Suitability for this fight is unverified.</p>{/if}
       <p class="note">Proven setups fitted to your collection. Collection: sample mid-level account (import comes later).</p>
     </div>
 
@@ -154,7 +154,7 @@
         <div class="pnh"><b>What this raid needs</b><span>from its wiki teams</span></div>
         <div class="pnb">
           {#if team.covered.length + team.missing.length === 0}
-            <p class="all">Nothing beyond what any team brings: damage decides this one.</p>
+            <p class="all">Coverage is unknown for this setup.</p>
           {:else}
             <div class="nchips">
               {#each team.covered as a}<span class="ok">✓ {need(a)}</span>{/each}

@@ -1,0 +1,54 @@
+# Composition pilot
+
+The Rust example exercises the inventory builder separately from Proven. The desktop app still uses the sample collection and reference teams. No user database or network connection is needed for the pilot.
+
+## Reproduce the checks
+
+Use the repository root, an existing schema 8 pack in `pipeline/out/game.sqlite` and the matching wiki responses in `pipeline/.cache/`. See [Development](development.md) for the prerequisites. Use a fresh output directory for each review. The checker writes its own fixture, result and review files there.
+
+```powershell
+cargo build --locked --release -p siero-core --example composition
+python -B -m pipeline.tools.check_composition target/release/examples/composition.exe pipeline/out/pilot --seed 509221
+```
+
+With a custom Cargo target directory, use the corresponding executable path. The Python tool creates a temporary backup of the game pack and compares results after emptying and then dropping six reference and derived tables on the backup. It repeats 100 warm runs per timing workload on the original pack. Use `--runs 1` for a smoke test. Run the normal Rust, Python and Svelte checks separately.
+
+To try a different inventory, copy the emitted `inventory.json` to a new file, edit the copy, then pass the path as the third argument. Append `--no-ca` to disable charge attacks.
+
+```powershell
+target/release/examples/composition.exe pipeline/out/pilot/facts.json pipeline/out/game.sqlite pipeline/out/pilot/inventory.json atum-impossible
+```
+
+The other reviewed encounter is `colossus-ira-omega-impossible`. Water is the default. For a different inventory and encounter append `--element fire`, substituting the inventory's element. Rebuild old facts files with the checker or `python -B -m pipeline.siero_pipeline.composition --out pipeline/out/composition.json`. The example expects version 2 facts and the matching schema 8 pack. The objective is general play. No turn order, skill rotation, Full Auto clear, hit timing, debuff success or damage thresholds are certified.
+
+## Cross-element checks
+
+```powershell
+python -B -m pipeline.tools.check_scaling target/release/examples/composition.exe pipeline/out/pilot/scale
+```
+
+Use the release executable and leave Python assertions enabled. Use `--runs 1 --stress-runs 1` for a smoke test. The default records 100 warm calls per timed case in `scaling.json`. Catalog loading, process startup and JSON transfer are outside the timed interval. The local p95 regression limits at 100 or more calls are 5 ms for small and synthetic cases, 15 ms for expanded character pools and 50 ms for large inventories. Compare candidate counts alongside timings when investigating changes.
+
+The five other elements each have one Omega encounter, nine small controls (including invalid inputs), a larger roster and a larger inventory. Compare bounded priority or decline against exhaustive search on the small controls. Check that the larger pools preserve or improve priority on these fixtures. This is a regression check for these inputs only. The large pools keep seven grid slots locked and the summon menus narrow. Repeat with the reference tables removed from a temporary copy. A separate control changes character and encounter IDs, repeats nonstacking effects and checks the search budget.
+
+The encounter text identifies relevant tools. Keep skill hits, skill uses, status families and removal effects distinct. Inspect `limits` for the original one-turn requirement, excluded skills and unmodelled risks. A recommendation does not confirm the requirement can be met in one turn.
+
+## What the inputs mean
+
+- The fixture supplies confirmed, max-level variants at the specified uncap and skill levels. The builder excludes unverified stages and weapons with unread skills, choice slots or unsupported specialty restrictions. Weapon UIDs identify copies. Locked sub slots refer to those UIDs.
+- The active and reserve pools are separate. A job entry is an unlocked class and a confirmed legal subskill package. The builder checks skill availability against the class catalog and matches the main hand to its weapon types. It does not infer unlocks.
+- The main summon and six sub summons come from the supplied inventory. The first four fixed sub slots supply stats. The fifth fixed and the variable sub slot are for sub auras. Support is a separately declared friend summon. The pilot reads through stage five of the current summon data.
+- The pilot limits choices to six reserve candidates, four class packages, four mains and four variable sub summons. The reviewed workloads use smaller domains. A decline means no supported build was established within these limits.
+- Bounded search keeps up to 16 active candidates, three hands per job and eight copies for the two flexible grid slots. A build stops with a decline if it would exceed 4,096 equipment combinations. Exhaustive controls allow up to 24 front candidates and 32 weapon copies and share the equipment budget.
+
+## How to extend it
+
+Keep selection independent of character IDs, encounter names and reference teams. Add a reusable clause and positive and negative fixtures in `pipeline/tests/test_composition.py`. Preserve source IDs, activation conditions and recipients. Add a consuming rule and a counterexample in the core. A newly parsed record alone does not establish support. Rebuild the sidecar after data changes. Its version, pack build stamp and encounter hashes allow mismatches to be investigated. Keep pack-derived files local under the existing [data licence](data-license.md).
+
+`Search::Bounded` shortlists complementary character tools for larger pools. It compares class and main hand, reserves, two flexible grid slots and summon choices together. Order is immaterial for the supported effects. `Search::Exhaustive` is a small control with at least seven subweapons fixed. `Search::SingleStart` freezes each class's best standalone normal grid first. All three share the evaluator, so agreement measures search quality only.
+
+Read `review.json` before `key.json`. Record pass or fail against strategy support, interaction, equipment compatibility, encounter fit, setting and caveats. Count abstentions on viable cases as misses. Reveal the method after recording judgments. Keep earlier review scores if a failure informed a change. The original seed was 91337.
+
+## Integration boundary
+
+Generation and validation stop at the Rust API and example. Before adding a desktop command, carry typed slot IDs and decision evidence through to the UI, confirm actual inventory fields, separate generated results from reference teams and rerun the evaluator after each change. Keep unsupported facts visible. Retain the dual search control when changing pruning or ranking.

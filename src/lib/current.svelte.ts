@@ -7,6 +7,7 @@ import { provenTeams, teamNeeds, type Alt, type ProvenSlot, type ProvenTeam } fr
 import { ui } from "./state.svelte";
 
 export type Kind = "slots" | "weapons" | "summons";
+let revision = 0;
 
 export const current = $state<{
   raid: string; teams: ProvenTeam[]; pick: number; loading: boolean;
@@ -24,6 +25,8 @@ export function followRaid() {
     const raid = ui.pick;
     if (raid === current.raid) return;
     current.raid = raid;
+    current.teams = [];
+    choose(0);
     current.loading = true;
     current.error = "";
     provenTeams(raid).then((t) => {
@@ -42,6 +45,7 @@ export function followRaid() {
 
 /** Picks one of the raid's teams (clearing the player's swaps). */
 export function choose(i: number) {
+  revision++;
   current.pick = i;
   current.overrides = {};
   current.needs = null;
@@ -60,18 +64,42 @@ export function team(): ProvenTeam | undefined {
       : { how: "Swapped", wiki, id: o.id, name: o.name, why: `your choice: ${o.why}`, confidence: 0 };
   });
   const t = { ...base, slots: apply("slots", base.slots), weapons: apply("weapons", base.weapons), summons: apply("summons", base.summons) };
+  if (Object.keys(current.overrides).length) {
+    t.damage = null;
+    t.grid_stats = [];
+    t.rotation = "";
+    t.comments = "";
+    if (Object.keys(current.overrides).some(k => k.startsWith("slots:"))) {
+      t.covered = [];
+      t.missing = [];
+    }
+  }
   if (current.needs) [t.covered, t.missing] = current.needs;
   return t;
 }
 
-/** Swaps a piece for one of its options (or back, with `null`), and rechecks the raid's needs. */
+// Each base option promises one spare copy. Don't promise the same spare twice.
+export function available(kind: Kind, i: number): Alt[] {
+  const base = current.teams[current.pick];
+  if (!base) return [];
+  const list = kind === "slots" ? base.slot_options : kind === "weapons" ? base.weapon_options : base.summon_options;
+  return (list[i] ?? []).filter(a => !Object.entries(current.overrides).some(
+    ([key, used]) => key !== `${kind}:${i}` && key.startsWith(kind + ":") &&
+      (used.id === a.id || (kind === "slots" && used.name === a.name))));
+}
+
 export async function swapIn(kind: Kind, i: number, alt: Alt | null) {
+  if (alt && !available(kind, i).some(a => a.id === alt.id)) return;
   const key = `${kind}:${i}`;
   if (alt) current.overrides[key] = alt;
   else delete current.overrides[key];
   if (kind !== "slots") return;
+  const request = ++revision;
+  current.needs = null;
   const t = team();
   if (!t) return;
   const ids = t.slots.map((s) => (s.how === "Open" ? "" : s.id)).filter(Boolean);
-  current.needs = Object.keys(current.overrides).some((k) => k.startsWith("slots:")) ? await teamNeeds(current.raid, ids, t.mc_skills) : null;
+  if (!Object.keys(current.overrides).some(k => k.startsWith("slots:"))) return;
+  const result = await teamNeeds(current.raid, ids, t.mc_skills);
+  if (revision === request) current.needs = result;
 }

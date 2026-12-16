@@ -284,14 +284,38 @@ pub fn tempos(members: &[&Member]) -> (Vec<Tempo>, Vec<f64>) {
 
 fn reaches(e: &CharEffect, member: usize, caster: usize) -> bool {
     match e.target.as_str() {
-        "team" | "ally" => true,
+        "team" => true,
         "self" => member == caster,
-        _ => false,
+        target => target.strip_prefix("selected:").and_then(|n| n.parse().ok()) == Some(member),
     }
 }
 
 /// Party damage per turn with these members (MC first), on top of a grid.
 pub fn evaluate_party(members: &[&Member], grid: &Breakdown, enemy_def: f64) -> PartyBreakdown {
+    evaluate_with_settings(members, grid, enemy_def, true, &HashMap::new())
+}
+
+/// One recipient per source skill. Without an explicit selection the buff is unavailable.
+pub fn evaluate_with_settings(members: &[&Member], grid: &Breakdown, enemy_def: f64, ca: bool, targets: &HashMap<String, usize>) -> PartyBreakdown {
+    let mut resolved;
+    let refs;
+    let members = if !ca || members.iter().any(|m| m.effects.iter().any(|e| e.target == "ally")) {
+        resolved = members.iter().map(|m| (*m).clone()).collect::<Vec<_>>();
+        for m in &mut resolved {
+            m.effects.retain_mut(|e| {
+                if !ca && e.source == "ougi" { return false; }
+                if e.target != "ally" { return true; }
+                // Keep the caster's cooldown and the recipient's buff extension.
+                if let Some(&to) = targets.get(&e.skill).filter(|&&i| i < members.len()) {
+                    e.target = format!("selected:{to}");
+                    return true;
+                }
+                false
+            });
+        }
+        refs = resolved.iter().collect::<Vec<_>>();
+        &refs[..]
+    } else { members };
     let mut b = PartyBreakdown::default();
     let n = members.len();
     let (tempo, ext) = tempos(members);
@@ -404,7 +428,7 @@ pub fn evaluate_party(members: &[&Member], grid: &Breakdown, enemy_def: f64) -> 
         // cap, the classic SSR ratio holds (450% → about 635,000).
         let ougi_cap = if m.ougi_cap > 0.0 { m.ougi_cap } else { m.ougi_multiplier * (635_000.0 / 450.0) };
         let ougi_hit = (raw * (m.ougi_multiplier / 100.0) * pct(ougi_up.min(100.0))).min(ougi_cap * pct(cap));
-        let ougi = ougi_hit / OUGI_EVERY * pct(charge.min(100.0));
+        let ougi = if ca { ougi_hit / OUGI_EVERY * pct(charge.min(100.0)) } else { 0.0 };
         per_member[i] = normal_dmg + ougi;
         b.from_normal += normal_dmg;
         b.from_ougi += ougi;
@@ -424,7 +448,7 @@ pub fn contributions(m: &Member) -> Vec<Contribution> {
         .iter()
         .filter(|e| e.value.is_some() || e.stat == "guaranteed_ta" || e.stat == "delay")
         .map(|e| {
-            let who = match e.target.as_str() { "team" => "Team", "foe" => "Boss", _ => "Own" };
+            let who = match e.target.as_str() { "team" => "Team", "foe" => "Boss", "ally" => "One ally", _ => "Own" };
             let flat = e.group == "survival" || e.stat == "supplemental";
             Contribution { label: format!("{who} {}", e.name), value: e.value.unwrap_or(0.0), unit: if flat { "" } else { "%" }, uptime: uptime(e) }
         })
@@ -515,11 +539,36 @@ mod tests {
     }
 
     #[test]
+    fn targeted_grants_have_one_recipient_and_ca_off_removes_charge_effects() {
+        let mut buff = eff("atk_up", "normal", 50.0, 4.0, 4.0, "ally");
+        buff.skill = "3040225000:skill:2".into();
+        let mut echo = eff("echo", "other", 30.0, 4.0, 4.0, "team");
+        echo.source = "ougi".into();
+        let mut multi = eff("ta_up", "other", 30.0, 4.0, 4.0, "ally");
+        multi.skill = buff.skill.clone();
+        let caster = member("caster", vec![buff.clone(), multi, echo]);
+        let mc = member("mc", vec![]);
+        let other = member("other", vec![]);
+        let party = [&mc, &caster, &other];
+        let auto = evaluate_with_settings(&party, &grid(), 10.0, false, &HashMap::new());
+        assert_eq!((auto.from_ougi, auto.echo, auto.team_atk_normal), (0.0, 0.0, 0.0));
+        let invalid = evaluate_with_settings(&party, &grid(), 10.0, false, &HashMap::from([(buff.skill.clone(), 3)]));
+        assert_eq!(invalid.per_turn, auto.per_turn);
+        let manual = evaluate_with_settings(&party, &grid(), 10.0, false, &HashMap::from([(buff.skill, 2)]));
+        // The MC panel stays unchanged when the last actor receives both components.
+        assert_eq!(manual.team_ta, auto.team_ta);
+        assert!(manual.hits > auto.hits && manual.hit_raw > auto.hit_raw);
+        assert!(manual.shares[2] > manual.shares[0]);
+        assert_eq!(manual.shares[0], manual.shares[1]);
+    }
+
+    #[test]
     fn debuff_answers_matter_more_against_debuff_heavy_raids() {
         let cleanse = eff("cleanse", "survival", 0.0, 1.0, 5.0, "team");
         let healer = member("healer", vec![cleanse]);
         let mc = member("mc", vec![]);
         let b = evaluate_party(&[&mc, &healer], &grid(), 10.0);
+        assert_eq!(b.per_turn, evaluate_party(&[&mc, &mc], &grid(), 10.0).per_turn);
         assert!(b.anti_debuff > 0.0 && b.survival == 0.0);
         let calm = party_value(&b, 0.35, &Threats { debuff: 0.0, dispel: 0.0, burst: 0.0 });
         let nasty = party_value(&b, 0.35, &Threats { debuff: 1.5, dispel: 0.0, burst: 0.0 });

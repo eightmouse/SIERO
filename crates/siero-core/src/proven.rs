@@ -86,8 +86,7 @@ pub struct ProvenTeam {
     pub slot_options: Vec<Vec<Alt>>,
     pub weapon_options: Vec<Vec<Alt>>,
     pub summon_options: Vec<Vec<Alt>>,
-    /// Set when the raid has no teams of its own: the (harder) raid against a boss of the
-    /// same element this team was built for, which clears this one too.
+    /// Origin of a borrowed example. Suitability for this fight is unknown.
     pub built_for: Option<String>,
     /// Each weapon's and summon's own element (a Light summon can sit in an Earth team).
     pub elements: HashMap<String, String>,
@@ -95,6 +94,40 @@ pub struct ProvenTeam {
     pub grid_stats: Vec<(String, String, String, f64)>,
     /// Each party character's kit lines behind their job (for Reasoning), by id.
     pub kit: HashMap<String, Vec<String>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn borrowed_slots_and_legacy_targets_are_not_coverage() {
+        let db = crate::Database::open_in_memory().unwrap();
+        let game = db.game();
+        game.execute_batch(r#"
+            INSERT INTO raids(id,name,category,sort_order,element) VALUES
+                ('from','Other fight','test',1,'fire'), ('to','Requested','test',2,'fire');
+            INSERT INTO classes(id,name,weapons) VALUES ('j','Class','sabre');
+            INSERT INTO characters(id,name,rarity,element) VALUES ('a','Actor','SSR','water');
+            INSERT INTO weapons(id,name,rarity,element,weapon_type) VALUES ('w','Bow','SSR','water','bow');
+            INSERT INTO character_abilities VALUES ('a','character','atk_buff','team','a:skill:2: buff',NULL);
+            INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,condition,certainty)
+                VALUES ('character_skill','a:skill:2','atk_up','normal','{}','target:ally','documented');
+            INSERT INTO raid_requirements VALUES ('to','steady','atk_buff','team',1,1,1);
+            INSERT INTO reference_teams(raid_id,class,characters,weapons,main_summon,support_summon,subs)
+                VALUES ('from','Class','[{"id":"a"},{"name":"Open"},{"id":"a"}]',
+                        '[{"id":"w","main":true}]','{}','{}','[]');
+        "#).unwrap();
+        let own = Collection { characters: HashSet::from(["a".into()]), weapons: HashMap::from([("w".into(), 1)]), summons: HashSet::new() };
+        let k = Knowledge::load(game).unwrap();
+        let t = proven_teams(game, &k, "to", &own).unwrap().remove(0);
+        assert_eq!(t.built_for.as_deref(), Some("Other fight"));
+        assert_eq!(t.slots.iter().map(Slot::id).collect::<Vec<_>>(), vec![Some("a"), None, None]);
+        assert_eq!(t.weapons[0].id(), None);
+        assert_eq!(t.summons.len(), 2);
+        assert!(t.covered.is_empty());
+        assert_eq!(t.missing, ["atk_buff/team"]);
+    }
 }
 
 /// Everything the builder looks up, loaded once.
@@ -138,9 +171,14 @@ impl Knowledge {
         }
         let mut abilities: HashMap<String, HashSet<String>> = HashMap::new();
         let mut class_abilities: HashMap<String, HashSet<String>> = HashMap::new();
-        let mut s = game.prepare("SELECT owner, owner_kind, ability, scope FROM character_abilities")?;
-        for r in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))? {
-            let (owner, kind, a, scope) = r?;
+        // Existing schema-8 packs flattened single-target grants into team scope.
+        // Recover those selectors from the original skill until the next rebuild.
+        let mut s = game.prepare("SELECT DISTINCT source_id FROM effects WHERE condition='target:ally'")?;
+        let targeted = s.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<HashSet<_>>>()?;
+        let mut s = game.prepare("SELECT owner, owner_kind, ability, scope, COALESCE(source, '') FROM character_abilities")?;
+        for r in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))? {
+            let (owner, kind, a, scope, source) = r?;
+            if scope == "team" && source.split_once(": ").is_some_and(|(id, _)| targeted.contains(id)) { continue; }
             let key = format!("{a}/{scope}");
             if kind == "character" { abilities.entry(owner).or_default().insert(key); } else { class_abilities.entry(owner).or_default().insert(key); }
         }
@@ -263,11 +301,11 @@ impl Knowledge {
     fn team_side(&self, ids: &[&str], mc_skills: &[String]) -> HashSet<String> {
         let mut out = HashSet::new();
         for id in ids {
-            out.extend(self.of(id).into_iter().filter(|a| !a.ends_with("/self")));
+            out.extend(self.of(id).into_iter().filter(|a| a.ends_with("/team") || a.ends_with("/foe")));
         }
         for s in mc_skills {
             if let Some(a) = self.class_abilities.get(&s.trim().to_lowercase()) {
-                out.extend(a.iter().filter(|a| !a.ends_with("/self")).cloned());
+                out.extend(a.iter().filter(|a| a.ends_with("/team") || a.ends_with("/foe")).cloned());
             }
         }
         out
@@ -428,6 +466,11 @@ impl Knowledge {
         let mut left = owned.clone();
         let mut out: Vec<Option<Slot>> = vec![None; wiki.len()];
         for (i, id) in wiki.iter().enumerate() {
+            if !self.items.contains_key(id) || (i == 0 && !main_types.is_empty()
+                && !main_types.contains(&self.items[id].kind)) {
+                out[i] = Some(Slot::Open { wiki: self.item_name(id) });
+                continue;
+            }
             if let Some(n) = left.get_mut(id) {
                 if *n > 0 {
                     *n -= 1;
@@ -486,6 +529,9 @@ pub fn proven_teams(game: &Connection, know: &Knowledge, raid_id: &str, have: &C
     let mut teams = teams_for(game, know, &donor, have)?;
     for t in &mut teams {
         t.built_for = Some(name.clone());
+        let ids = t.slots.iter().filter_map(|s| s.id().map(str::to_string)).collect::<Vec<_>>();
+        (t.covered, t.missing) = check_needs(game, know, raid_id, &ids, &t.mc_skills)?;
+        t.wiki_covered = 0;
     }
     Ok(teams)
 }
@@ -506,7 +552,8 @@ fn teams_for(game: &Connection, know: &Knowledge, raid_id: &str, have: &Collecti
         .query_map([raid_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?)))?
         .collect::<std::result::Result<_, _>>()?;
     let ids = |v: &str| -> Vec<String> {
-        serde_json::from_str::<Vec<serde_json::Value>>(v).unwrap_or_default().iter().filter_map(|x| x["id"].as_str().map(str::to_string)).collect()
+        serde_json::from_str::<Vec<serde_json::Value>>(v).unwrap_or_default().iter()
+            .map(|x| x["id"].as_str().or_else(|| x["name"].as_str()).unwrap_or("Unknown").to_string()).collect()
     };
     let one = |v: &str| serde_json::from_str::<serde_json::Value>(v).ok().and_then(|x| x["id"].as_str().map(str::to_string));
     let owned_summons: HashMap<String, usize> = have.summons.iter().map(|s| (s.clone(), 1)).collect();
@@ -515,15 +562,15 @@ fn teams_for(game: &Connection, know: &Knowledge, raid_id: &str, have: &Collecti
     for (title, setup, class, skills, chars, comments, rotation, weapons_json, main_json, support_json, subs_json, team_el) in rows {
         let setup: Vec<String> = serde_json::from_str(&setup).unwrap_or_default();
         let mc_skills: Vec<String> = serde_json::from_str(&skills).unwrap_or_default();
-        let wiki: Vec<String> = serde_json::from_str::<Vec<serde_json::Value>>(&chars).unwrap_or_default()
-            .iter().filter_map(|c| c["id"].as_str().map(str::to_string)).collect();
+        let wiki = ids(&chars);
         if wiki.is_empty() { continue; }
         let wiki_refs: Vec<&str> = wiki.iter().map(String::as_str).collect();
         let wiki_cov = know.team_side(&wiki_refs, &mc_skills).intersection(&req).count();
 
         // Owned picks first, so replacements know what the rest of the team already covers.
-        let mut chosen: Vec<Option<String>> = wiki.iter().map(|c| owned.contains(c).then(|| c.clone())).collect();
-        let mut slots: Vec<Option<Slot>> = wiki.iter().map(|c| owned.contains(c).then(|| Slot::Kept { id: c.clone(), name: know.name(c) })).collect();
+        let mut seen = HashSet::new();
+        let mut chosen: Vec<Option<String>> = wiki.iter().map(|c| (owned.contains(c) && seen.insert(know.name(c))).then(|| c.clone())).collect();
+        let mut slots: Vec<Option<Slot>> = chosen.iter().map(|c| c.as_ref().map(|c| Slot::Kept { id: c.clone(), name: know.name(c) })).collect();
         for i in 0..wiki.len() {
             if chosen[i].is_some() { continue; }
             let others: Vec<&str> = chosen.iter().enumerate().filter(|(j, _)| *j != i).filter_map(|(_, c)| c.as_deref()).collect();
@@ -531,13 +578,14 @@ fn teams_for(game: &Connection, know: &Knowledge, raid_id: &str, have: &Collecti
             let lost: HashSet<String> = know.of(&wiki[i]).into_iter().filter(|a| req.contains(a) && !rest.contains(a)).collect();
             let el = know.element.get(&wiki[i]).cloned().unwrap_or_default();
             let best = owned.iter()
-                .filter(|c| know.element.get(*c) == Some(&el) && !chosen.iter().flatten().any(|x| x == *c))
+                .filter(|c| know.element.get(*c) == Some(&el) && !seen.contains(&know.name(c)))
                 .map(|c| { let (sc, why) = know.replace_score(&wiki[i], c, &lost); (sc, c, why) })
                 .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then_with(|| b.1.cmp(a.1)));
             match best {
                 Some((sc, c, why)) if sc > 0.05 => {
                     let why = if why.is_empty() { "the closest owned option for this element".to_string() } else { why.join("; ") };
                     slots[i] = Some(Slot::Swapped { wiki: know.name(&wiki[i]), id: c.clone(), name: know.name(c), why, confidence: sc });
+                    seen.insert(know.name(c));
                     chosen[i] = Some(c.clone());
                 }
                 _ => slots[i] = Some(Slot::Open { wiki: know.name(&wiki[i]) }),
@@ -550,7 +598,7 @@ fn teams_for(game: &Connection, know: &Knowledge, raid_id: &str, have: &Collecti
             let lost: HashSet<String> = know.of(&wiki[i]).into_iter().filter(|a| req.contains(a) && !rest.contains(a)).collect();
             let el = know.element.get(&wiki[i]).cloned().unwrap_or_default();
             let mut alts: Vec<(f64, Alt)> = owned.iter()
-                .filter(|c| know.element.get(*c) == Some(&el) && !chosen.iter().flatten().any(|x| x == *c))
+                .filter(|c| know.element.get(*c) == Some(&el) && !seen.contains(&know.name(c)))
                 .map(|c| {
                     let (sc, why) = if *c == wiki[i] { (9.0, vec!["the wiki's own pick".to_string()]) } else { know.replace_score(&wiki[i], c, &lost) };
                     let (job, _) = know.role_label(c);
@@ -570,7 +618,10 @@ fn teams_for(game: &Connection, know: &Knowledge, raid_id: &str, have: &Collecti
         covered.sort();
         missing.sort();
         let slots: Vec<Slot> = slots.into_iter().map(|s| s.unwrap()).collect();
-        let wiki_weapons = ids(&weapons_json);
+        let mut wiki_weapons = ids(&weapons_json);
+        if !serde_json::from_str::<serde_json::Value>(&weapons_json).unwrap_or_default()[0]["main"].as_bool().unwrap_or(false) {
+            wiki_weapons.insert(0, "Unknown main hand".into());
+        }
         // the main hand must be a weapon type the MC's class can wield
         let main_types: Vec<String> = game
             .query_row("SELECT weapons FROM classes WHERE lower(name) = lower(?1)", [class.trim()], |r| r.get::<_, String>(0))
@@ -580,14 +631,15 @@ fn teams_for(game: &Connection, know: &Knowledge, raid_id: &str, have: &Collecti
         let weapon_options = know.item_options(&wiki_weapons, &weapons, &have.weapons, &team_el, &main_types);
         let (weapons, weapon_options) = know.grid_order(weapons, weapon_options);
         // main summon and subs from the collection; the support is a friend's
-        let mut own_summons: Vec<String> = one(&main_json).into_iter().collect();
+        let mut own_summons = vec![one(&main_json).unwrap_or_else(|| "Unknown main".into())];
         own_summons.extend(ids(&subs_json));
         let mut summons = know.adapt_items(&own_summons, &owned_summons, &team_el, &[]);
         let mut summon_options = know.item_options(&own_summons, &summons, &owned_summons, &team_el, &[]);
-        if let Some(sup) = one(&support_json) {
-            summons.insert(summons.len().min(1), Slot::Kept { id: sup.clone(), name: format!("{} (friend summon)", know.item_name(&sup)) });
-            summon_options.insert(summon_options.len().min(1), vec![]); // a friend's: nothing to swap
-        }
+        let support = one(&support_json).map(|sup| Slot::Kept {
+            id: sup.clone(), name: format!("{} (friend summon)", know.item_name(&sup))
+        }).unwrap_or_else(|| Slot::Open { wiki: "Unknown support".into() });
+        summons.insert(1, support);
+        summon_options.insert(1, vec![]);
         let kept = slots.iter().filter(|s| matches!(s, Slot::Kept { .. })).count() as f64;
         let open = slots.iter().filter(|s| matches!(s, Slot::Open { .. })).count() as f64;
         let conf: f64 = slots.iter().map(|s| if let Slot::Swapped { confidence, .. } = s { confidence.min(3.0) / 3.0 } else { 0.0 }).sum();

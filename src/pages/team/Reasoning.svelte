@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { team } from "../../lib/current.svelte";
+  import { available, team } from "../../lib/current.svelte";
   import { tick } from "svelte";
   import { art } from "../../lib/art";
   import { portrait, blade } from "../../lib/fit";
@@ -73,7 +73,7 @@
   const S = $derived(real ? [
     { id: "mc", k: `CLASS ${real.class}`, v: real.mc_skills[0] ?? "", target: "mc" },
     ...real.slots.map((x, i) => ({ id: i < 3 ? `c${i}` : `s${i}`, k: nmOf(x).toUpperCase(), v: ((real.roles[sidOf(x)] ?? [""])[0] || "pick") + (i >= 3 ? " · back" : ""), target: i < 3 ? `c${i}` : "", na: x.how === "Open" })),
-    { id: "grid", k: `GRID ${nmOf(real.weapons[0])}`, v: real.grid_stats.find((g) => g[1] === "Ω ATK" && g[2] !== "+0%")?.slice(1, 3).join(" ") ?? real.grid_stats[0]?.slice(1, 3).join(" ") ?? "", target: "grid" },
+    { id: "grid", k: `GRID ${nmOf(real.weapons[0])}`, v: real.grid_stats.length ? "fixed effects only" : "unverified", target: "grid" },
     { id: "sum", k: `SUMMON ${nmOf(real.summons[0])}`, v: "main", target: "sum" },
     ...real.missing.map((m, i) => ({ id: `miss${i}`, k: `NEED ${needName(m)}`, v: "not covered", target: "", na: true })),
   ] : SLIP);
@@ -85,10 +85,10 @@
       return [`c${i}`, {
         why: x.how === "Swapped" ? `In for ${x.wiki}: ${x.why}.` : x.how === "Kept" ? `${x.name}: the planned pick, and you own them.` : `Nothing you own fits this slot.`,
         name: nmOf(x), brings: clean(real.kit[id]).slice(0, 3).map((k) => [job.replace(" DPS", "").replace("Normal attack", "N.A").replace("Charge attack", "C.A") || "Kit", k] as [string, string]),
-        alts: (real.slot_options[i] ?? []).map((o) => [o.id, o.why] as [string, string]),
+        alts: available("slots", i).filter(o => o.id !== id).map((o) => [o.id, o.why] as [string, string]),
       }];
     }),
-    ["grid", { why: `The grid around ${nmOf(real.weapons[0])}.`, name: "the grid", brings: real.grid_stats.slice(0, 3).map((g) => [g[2], g[1]] as [string, string]), alts: [] }],
+    ["grid", { why: `The grid around ${nmOf(real.weapons[0])}. Known effects at pack levels, excluding keys.`, name: "the grid", brings: real.grid_stats.slice(0, 3).map((g) => [g[2], g[1]] as [string, string]), alts: [] }],
     ["sum", { why: `${nmOf(real.summons[0])} as the main summon.`, name: "the summons", brings: [], alts: [] }],
   ]) : WHY);
   const N = $derived(real ? [...real.covered.map((a) => ({ t: needName(a), s: "covered", warn: false })), ...real.missing.map((a) => ({ t: needName(a), s: "not covered yet", warn: true }))] : NEEDS);
@@ -121,7 +121,7 @@
       {/if}
     {/each}
     <div class="hr"></div>
-    {#if real}<div class="tot"><span>RAID NEEDS</span><span>{real.covered.length}/{real.covered.length + real.missing.length} covered</span></div>
+    {#if real}<div class="tot"><span>RAID NEEDS</span><span>{real.covered.length + real.missing.length ? `${real.covered.length}/${real.covered.length + real.missing.length} covered` : "Unverified"}</span></div>
     <div class="tot small"><span>damage per turn (rough)</span><span>{real.damage ? (real.damage / 1e6).toFixed(1) + "M" : "–"}</span></div>{:else}<div class="tot"><span>MVP CHANCE</span><span>high</span></div>
     <div class="tot small"><span>vs. your last team</span><span>+18% damage</span></div>{/if}
     <div class="stamp" class:hidden={stamp === "waiting"} class:down={stamp === "down"}><div><small>APPRAISED</small>FULL<br />AUTO<small>OK</small></div></div>

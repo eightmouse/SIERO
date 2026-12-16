@@ -344,7 +344,9 @@ impl<'a> DamageScorer<'a> {
     }
 
     fn per_turn(&mut self, t: &mut crate::proven::ProvenTeam) -> Result<Option<f64>> {
-        let chars: Vec<&str> = t.slots.iter().filter_map(|s| s.id()).collect();
+        t.grid_stats.clear();
+        if t.built_for.is_some() { return Ok(None); }
+        let chars: Vec<&str> = t.slots.iter().take(3).filter_map(|s| s.id()).collect();
         let Some(el) = chars.iter().find_map(|id| {
             self.game.query_row("SELECT element FROM characters WHERE id = ?1", [id], |r| r.get::<_, String>(0)).ok().and_then(|e| element_of(&e))
         }) else { return Ok(None) };
@@ -352,8 +354,13 @@ impl<'a> DamageScorer<'a> {
             self.cache.insert(el, (load_weapons_for(self.game, el, false)?, load_members(self.game, el)?));
         }
         let (weapons, members) = &self.cache[&el];
-        let grid: Vec<&GridWeapon> = t.weapons.iter().filter_map(|s| s.id()).filter_map(|id| weapons.iter().find(|w| w.id == id)).collect();
-        let mc = wiki_mc(&self.classes, &t.class, &t.mc_skills).unwrap_or_else(mc);
+        // The reference adapter doesn't carry installed keys. Report the known
+        // fixed effects separately and never score a made-up first option.
+        let fixed: Vec<_> = t.weapons.iter().filter_map(|s| s.id())
+            .filter_map(|id| weapons.iter().find(|w| w.id == id)).map(|w| w.with_choice(vec![])).collect();
+        if fixed.len() < 10 || fixed.len() != t.weapons.len() { return Ok(None); }
+        let grid: Vec<_> = fixed.iter().collect();
+        let Some(mc) = wiki_mc(&self.classes, &t.class, &t.mc_skills) else { return Ok(None) };
         let mut party: Vec<&Member> = vec![&mc];
         // the first four (front line) fight; a character with modes counts as its first mode
         for id in chars.iter().take(3) {
@@ -362,11 +369,15 @@ impl<'a> DamageScorer<'a> {
         let mut auras = Vec::new();
         // main and support summon auras (the first two summon slots)
         for s in t.summons.iter().take(2) {
-            if let Some(id) = s.id() { auras.extend(summon_auras(self.game, id, "main")?); }
+            let Some(id) = s.id() else { return Ok(None) };
+            let effects = summon_auras(self.game, id, "main")?;
+            if effects.is_empty() { return Ok(None); }
+            auras.extend(effects);
         }
         let ctx = Context { element: el, foe: self.foe, base_atk: 9_000.0, summon_atk: 6_000.0, hp: 1.0, auras, main_types: vec![],
-            enemy_def: load_boss_def(self.game, &self.raid), survival_weight: 0.0, party_specialties: vec![], threats: load_threats(self.game, &self.raid) };
-        let (score, g) = team_score(&grid, &party, &ctx);
+            enemy_def: load_boss_def(self.game, &self.raid), survival_weight: 0.0,
+            party_specialties: party.iter().map(|m| m.specialty.clone()).collect(), threats: load_threats(self.game, &self.raid) };
+        let g = crate::engine::evaluate(&grid, &ctx);
         // what the grid adds up to, for the Details window
         let pct = |v: f64| format!("+{:.0}%", v);
         let fill = |v: f64, full: f64| (v / full * 100.0).clamp(0.0, 100.0);
@@ -384,6 +395,15 @@ impl<'a> DamageScorer<'a> {
         if g.amplify > 0.0 { st.push(("Extra".into(), "Amplify".into(), pct(g.amplify), fill(g.amplify, 50.0))); }
         if g.supplemental > 0.0 { st.push(("Extra".into(), "Supplemental".into(), format!("+{:.0}", g.supplemental), fill(g.supplemental, 300_000.0))); }
         t.grid_stats = st;
-        Ok(Some(score))
+        if grid.iter().any(|w| !w.key_slots.is_empty()) || party.len() != 4 || g.unread_skills != 0 || party.iter().any(|m| m.unmodelled > 0)
+            || t.summons.len() < 2 || t.summons.iter().any(|s| s.id().is_none()) {
+            return Ok(None);
+        }
+        let ca = !t.setup.iter().any(|tag| matches!(tag.as_str(), "noca" | "caoff"));
+        if ca && grid.iter().flat_map(|w| &w.bonuses).chain(&ctx.auras).any(|b| b.stat.starts_with("ougi_")) {
+            return Ok(None);
+        }
+        let damage = crate::party::evaluate_with_settings(&party, &g, ctx.enemy_def, ca, &HashMap::new());
+        Ok(Some(damage.per_turn))
     }
 }

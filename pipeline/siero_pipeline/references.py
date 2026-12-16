@@ -147,24 +147,27 @@ def parse_grid_page(page: str) -> list[dict]:
                 if not spreads:
                     continue
                 f = _top_fields(spreads[0])
-                weapons = []
-                if text(f.get("mh")):
-                    weapons.append({"name": f["mh"], "uncap": text(f.get("umh")), "main": True})
-                for i in range(1, 13):
-                    w = text(f.get(f"wp{i}"))
-                    if w:
-                        weapons.append({"name": w, "uncap": text(f.get(f"u{i}"))})
+                # Preserve slot numbers, including an unspecified main hand.
+                def slots(keys):
+                    values = [text(f.get(k)) for k in keys]
+                    while values and not values[-1]:
+                        values.pop()
+                    return [value or "Open" for value in values]
+
+                weapons = [{"name": text(f.get("mh")) or "Open", "uncap": text(f.get("umh")), "main": True}]
+                for i, w in enumerate(slots(f"wp{j}" for j in range(1, 13)), 1):
+                    weapons.append({"name": w, "uncap": text(f.get(f"u{i}"))})
                 teams.append({
                     "setup": setup,
                     "title": clean(tf.get(f"title{n}")),
                     "time": text(tf.get(f"time{n}")),
                     "class": text(f.get("class")),
                     "skills": [s for s in (text(f.get(f"skill{i}")) for i in (1, 2, 3)) if s],
-                    "characters": [c for c in (text(f.get(f"char{i}")) for i in range(1, 6)) if c and not c.lower().startswith("any")],
+                    "characters": slots(f"char{i}" for i in range(1, 6)),
                     "weapons": weapons,
                     "main_summon": text(f.get("main")),
                     "support_summon": text(f.get("support")),
-                    "subs": [s for s in (text(f.get(k)) for k in ("s1", "s2", "s3", "s4", "sub1", "sub2")) if s],
+                    "subs": slots(("s1", "s2", "s3", "s4", "sub1", "sub2")),
                     "keys": {k: [x.strip().lower() for x in f[k].split(",") if x.strip()] for k in ("opus", "ultima", "draconic", "ccw", "destroyer") if text(f.get(k))},
                     "setup_tags": [t for m in re.findall(r"\{\{Setup\|([^}]*)\}\}", f.get("setup") or "") for t in m.split("|") if t.strip()],
                     "swaps": _swaps(f),

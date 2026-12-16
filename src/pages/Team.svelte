@@ -14,7 +14,7 @@
   const boss = BOSSES.find((b) => b.key === "tiamat")!;
   let statsOpen = $state(false);
   // Details: the real team's grid numbers when there is one, else the sample's
-  const stats = $derived(team()?.grid_stats.length ? team()!.grid_stats.map(([group, label, value, fill]) => ({ group, label, value, fill, from: "" })) : BUILD_STATS);
+  const stats = $derived(team()?.grid_stats.map(([group, label, value, fill]) => ({ group, label, value, fill, from: "" })) ?? BUILD_STATS);
   const groups = $derived([...new Set(stats.map((s) => s.group))]);
   // the Proven tab works on the raid picked in Raids; the other tabs still show the sample
   const picked = $derived(raidById(ui.pick));
@@ -42,8 +42,9 @@
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="stats card" onclick={(e) => e.stopPropagation()}>
       <div class="sh"><svg viewBox="0 0 14 14" aria-hidden="true"><rect x="1" y="8" width="3" height="5" rx="1" /><rect x="5.5" y="5" width="3" height="8" rx="1" /><rect x="10" y="1.5" width="3" height="11.5" rx="1" /></svg>
-        <b>Details</b><span>what the grid and summons add up to</span></div>
+        <b>Details</b><span>{real ? "Known effects at pack levels · keys excluded" : "what the grid and summons add up to"}</span></div>
       <div class="sbody">
+        {#if !stats.length}Grid details are unavailable for this configuration.{/if}
         {#each groups as g}
           <div class="sg"><span class="sgl">{g}</span>
             {#each stats.filter((s) => s.group === g) as s}

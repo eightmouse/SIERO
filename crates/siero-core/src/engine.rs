@@ -462,6 +462,14 @@ const FAMILIES: [&str; 24] = [
     "ironflame's", "oceansoul's", "lifetree's", "stormwyrm's", "knightcode's", "mistfall's",
 ];
 
+pub(crate) fn omega_family(element: Element) -> Option<&'static str> {
+    let index = match element {
+        Element::Fire => 0, Element::Water => 1, Element::Earth => 2,
+        Element::Wind => 3, Element::Light => 4, Element::Dark => 5, Element::Any => return None,
+    };
+    Some(FAMILIES[18 + index])
+}
+
 pub fn boostable_family(skill_name: &str) -> bool {
     let n = skill_name.to_lowercase();
     FAMILIES.iter().any(|f| n.starts_with(f))
@@ -499,11 +507,22 @@ pub fn normal_soft_cap(raw: f64) -> f64 {
     out
 }
 
+pub(crate) fn applies_to_element(a: &Bonus, element: Element) -> bool {
+    let element = match element {
+        Element::Fire => "fire", Element::Water => "water", Element::Earth => "earth",
+        Element::Wind => "wind", Element::Light => "light", Element::Dark => "dark", Element::Any => "any",
+    };
+    a.condition.as_deref().unwrap_or("").split(';').all(|part| {
+        part.strip_prefix("element:").map_or(true, |els| els.split('|').any(|el| el == element))
+    })
+}
+
 pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
     let mut b = Breakdown::default();
+    let applies = |a: &Bonus| applies_to_element(a, ctx.element);
     // Weapon skills are boosted by summon auras and by Exalto-type weapon skills.
     for w in grid {
-        for x in w.bonuses.iter().filter(|x| x.stat == "aura_boost") {
+        for x in w.bonuses.iter().filter(|x| x.stat == "aura_boost" && applies(x)) {
             match x.group.as_str() {
                 "normal" => b.weapon_boost_normal += x.value,
                 "omega" => b.weapon_boost_omega += x.value,
@@ -512,7 +531,7 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
         }
     }
     let boost = |group: &str| -> f64 {
-        ctx.auras.iter().filter(|a| a.stat == "aura_boost" && a.group == group).map(|a| a.value).sum::<f64>() / 100.0
+        ctx.auras.iter().filter(|a| applies(a) && a.stat == "aura_boost" && a.group == group).map(|a| a.value).sum::<f64>() / 100.0
     };
     // Exalto boosts stack across copies up to their caps (wiki: Optimus 90%, Omega 100%).
     b.weapon_boost_normal = b.weapon_boost_normal.min(90.0);
@@ -532,8 +551,9 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
     // Skills that only switch on at a high enough Omega/Optimus/Taboo boost.
     let top_boost = normal_boost.max(omega_boost) * 100.0;
     let gated_off = |b: &Bonus| -> bool {
-        b.condition.as_deref().map_or(false, |c| c.split(';').any(|p| {
-            p.strip_prefix("boost_at_least:").and_then(|n| n.parse::<f64>().ok()).map_or(false, |n| top_boost < n)
+        !applies(b) || b.condition.as_deref().map_or(false, |c| c.split(';').any(|p| {
+            (p == "advantage" && !has_advantage) ||
+            p.strip_prefix("boost_at_least:").is_some_and(|n| n.parse::<f64>().map_or(true, |n| !(top_boost >= n)))
         }))
     };
     let mut hp = 0.0;
@@ -542,6 +562,7 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
     let mut best_unique: HashMap<(String, String), f64> = HashMap::new();
     for w in grid {
         for x in &w.bonuses {
+            if gated_off(x) { continue; }
             if let Some(tag) = x.condition.as_deref().and_then(|c| c.split(';').find(|p| p.starts_with("unique:"))) {
                 let e = best_unique.entry((tag.to_string(), x.stat.clone())).or_insert(f64::MIN);
                 *e = e.max(x.value);
@@ -604,13 +625,11 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
                 ("echo", _) => echoes.push(v),
                 ("damage_cap", _) => b.damage_cap += v,
                 ("supplemental", _) => b.supplemental += v,
-                ("normal_amp" | "damage_amp", _) => {
-                    if bonus.condition.as_deref() != Some("advantage") || has_advantage { amp += v }
-                }
+                ("normal_amp" | "damage_amp", _) => amp += v,
                 ("def_ignore", _) => b.def_ignore += v,
                 ("atk_per_type" | "cap_per_type" | "hp_per_type" | "da_per_type" | "ta_per_type", _) => {
                     // key: what is counted ("weapon_type:sabre" or "family:ironflame's") and the stat
-                    if let Some(c) = bonus.condition.as_deref().filter(|c| c.starts_with("weapon_type:") || c.starts_with("family:")) {
+                    if let Some(c) = bonus.condition.as_deref().and_then(|s| s.split(';').find(|c| c.starts_with("weapon_type:") || c.starts_with("family:"))) {
                         let e = per_type.entry(format!("{}|{c}", bonus.stat)).or_insert((0.0, bonus.cap.unwrap_or(80.0)));
                         e.0 = e.0.max(bonus.value); // the strongest skill of a kind applies, per weapon counted
                     }
@@ -637,6 +656,7 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
         }
     }
     for a in &ctx.auras {
+        if gated_off(a) { continue; }
         match (a.stat.as_str(), a.group.as_str()) {
             ("atk", "normal") => normal += a.value,
             ("atk", "elemental") => b.elemental += a.value,
@@ -827,14 +847,14 @@ pub fn apply_wiki_keys(w: &GridWeapon, codes: &[String]) -> GridWeapon {
 /// Main-summon aura bonuses for a summon, from the pack.
 pub fn summon_auras(game: &Connection, summon_id: &str, kind: &str) -> Result<Vec<Bonus>> {
     let mut s = game.prepare(
-        "SELECT stat, modifier_group, value_json FROM effects WHERE source_kind = 'summon_aura' AND source_id = ?1",
+        "SELECT stat, modifier_group, value_json, condition FROM effects WHERE source_kind = 'summon_aura' AND source_id = ?1",
     )?;
-    let rows = s.query_map([format!("{summon_id}:{kind}")], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
+    let rows = s.query_map([format!("{summon_id}:{kind}")], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?)))?;
     let mut out = Vec::new();
     for r in rows {
-        let (stat, group, json) = r?;
+        let (stat, group, json, condition) = r?;
         let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
-        out.push(Bonus { stat, group, value: v["value"].as_f64().unwrap_or(0.0), formula: None, condition: None, cap: None });
+        out.push(Bonus { stat, group, value: v["value"].as_f64().unwrap_or(0.0), formula: None, condition, cap: None });
     }
     Ok(out)
 }
@@ -849,6 +869,33 @@ mod tests {
             id: id.into(), name: id.into(), weapon_type: "sabre".into(), atk: 3000.0, skill_level: 20,
             bonuses: bonuses.clone(), unread_skills: 0, series: None, fixed: bonuses, key_slots: vec![], chosen: vec![], base_unread: 0, families: vec![],
         }
+    }
+
+    #[test]
+    fn aura_and_key_predicates_survive_loading_and_stacking() {
+        let db = crate::Database::open_in_memory().unwrap();
+        db.game().execute("INSERT INTO effects (source_kind,source_id,stat,modifier_group,value_json,condition,certainty)
+            VALUES ('summon_aura','2040008000:main','atk','elemental','{\"value\":50}','element:fire','documented')", []).unwrap();
+        let mut c = ctx(summon_auras(db.game(), "2040008000", "main").unwrap());
+        c.foe = None;
+        assert_eq!(evaluate(&[], &c).elemental, 50.0);
+        c.element = Element::Water;
+        assert_eq!(evaluate(&[], &c).elemental, 0.0);
+        let mut key = weapon("k", "other", "damage_amp", 15.0);
+        key.bonuses[0].condition = Some("advantage;unique:key".into());
+        let mut weaker = key.clone();
+        weaker.bonuses[0].condition = Some("unique:key".into());
+        weaker.bonuses[0].value = 5.0;
+        assert_eq!(evaluate(&[&key, &weaker], &c).amplify, 5.0);
+        c.foe = Some(Element::Fire);
+        assert_eq!(evaluate(&[&key, &weaker], &c).amplify, 15.0);
+        key.bonuses[0].condition = Some("unique:key;boost_at_least:200;advantage".into());
+        c.auras = vec![aura("omega", 140.0)];
+        assert_eq!(evaluate(&[&key, &weaker], &c).amplify, 5.0);
+        c.auras.push(aura("omega", 60.0));
+        assert_eq!(evaluate(&[&key, &weaker], &c).amplify, 15.0);
+        c.auras[1].condition = Some("element:fire|dark".into());
+        assert_eq!(evaluate(&[&key, &weaker], &c).amplify, 5.0);
     }
 
     #[test]

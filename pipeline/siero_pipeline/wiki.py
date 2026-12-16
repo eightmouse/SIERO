@@ -20,9 +20,10 @@ DELAY_SECONDS = 1.0
 
 
 class Wiki:
-    def __init__(self, cache_dir: Path, use_cache: bool = True):
+    def __init__(self, cache_dir: Path, use_cache: bool = True, *, offline: bool = False):
         self.cache_dir = cache_dir
         self.use_cache = use_cache
+        self.offline = offline
         self._last_request = 0.0
         cache_dir.mkdir(parents=True, exist_ok=True)
 
@@ -32,6 +33,8 @@ class Wiki:
         cached = self.cache_dir / f"{key}.json"
         if self.use_cache and cached.exists():
             return json.loads(cached.read_text(encoding="utf-8"))
+        if self.offline:
+            raise FileNotFoundError(f"Missing wiki snapshot: {cached.name}")
 
         wait = DELAY_SECONDS - (time.monotonic() - self._last_request)
         if wait > 0:

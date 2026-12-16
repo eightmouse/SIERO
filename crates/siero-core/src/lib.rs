@@ -4,6 +4,7 @@
 //! testable without the UI.
 
 pub mod compare;
+pub mod composition;
 pub mod db;
 pub mod engine;
 pub mod error;

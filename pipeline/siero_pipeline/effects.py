@@ -315,8 +315,8 @@ def _aura_effects(text: str) -> list[tuple[str, str, float, str | None]]:
         if not m:
             continue
         val, rest = float(m.group(1)), m.group(2)
-        el = next((e for e in _ELEMENTS if re.search(rf"\b{e}\b", rest)), None)
-        cond = f"element:{el}" if el and "all elemental" not in rest else None
+        elements = [e for e in _ELEMENTS if re.search(rf"\b{e}\b", rest)]
+        cond = "element:" + "|".join(elements) if elements and "all elemental" not in rest else None
         if "weapon skills" in rest:
             names = set(re.findall(r"([a-z]+)'s", rest))
             if names & _OMEGA_NAMES:
