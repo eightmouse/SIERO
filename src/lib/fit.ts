@@ -57,8 +57,11 @@ export function portrait(img: HTMLImageElement, opts: Portrait = {}) {
   let o = opts;
   const apply = () =>
     whenLoaded(img, async () => {
-      const top = await visibleTop(img.currentSrc || img.src);
-      const frame = img.parentElement!;
+      const source = img.currentSrc || img.src;
+      const top = await visibleTop(source);
+      const frame = img.parentElement;
+      // Changing raids can replace the slot before its art finishes loading.
+      if (!frame || source !== (img.currentSrc || img.src) || !img.naturalWidth) return;
       const W = frame.offsetWidth, w = W * (o.zoom ?? 1), h = (w * img.naturalHeight) / img.naturalWidth;
       img.style.width = `${w}px`;
       img.style.left = `${(W - w) / 2}px`;
@@ -75,7 +78,8 @@ export function portrait(img: HTMLImageElement, opts: Portrait = {}) {
  */
 export function blade(img: HTMLImageElement, opts: { angle?: number; blob?: boolean; inset?: number } = {}) {
   whenLoaded(img, () => {
-    const box = img.parentElement!;
+    const box = img.parentElement;
+    if (!box) return;
     // `inset` is the tile's slant: that much of each side is cut off, so it doesn't count as room.
     const W = box.offsetWidth - 2 * (opts.inset ?? 0), H = box.offsetHeight, w = img.naturalWidth, h = img.naturalHeight;
     if (opts.blob) {

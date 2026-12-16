@@ -6,18 +6,18 @@
   import { blade } from "../../lib/fit";
   import { ui, toast } from "../../lib/state.svelte";
   import { MAIN_WEAPON, GRID, GRID_ADDS, SUMMON_GROUPS, weaponArt, summonArt, type Weapon } from "../../lib/sample";
-  import { team, current } from "../../lib/current.svelte";
+  import { team, current, generated } from "../../lib/current.svelte";
+  const build = $derived(generated());
   import type { ProvenSlot } from "../../lib/api";
 
-  // The picked raid's team (a recorded clear adapted to the collection), else the sample.
   const real = $derived(team());
-  const tagOf = (s: ProvenSlot) => (s.how === "Kept" ? "Yours" : s.how === "Swapped" ? "Swap" : "Open");
+  const tagOf = (s: ProvenSlot) => (build ? "Test" : s.how === "Kept" ? "Yours" : s.how === "Swapped" ? "Swap" : "Open");
   const idOf = (s: ProvenSlot) => (s.how === "Open" ? "" : s.id);
   const nameOf = (s: ProvenSlot) => (s.how === "Open" ? s.wiki : s.name);
   type W = Weapon & { img?: string; swap?: boolean };
   const main = $derived(real && real.weapons[0] ? {
     id: idOf(real.weapons[0]), name: nameOf(real.weapons[0]), img: `weapon_b_${idOf(real.weapons[0])}.png`,
-    note: real.weapons[0].how === "Swapped" ? `for ${real.weapons[0].wiki}` : real.weapons[0].how === "Kept" ? "the wiki's own pick" : "nothing owned fits",
+    note: build ? build.class : real.weapons[0].how === "Swapped" ? `for ${real.weapons[0].wiki}` : real.weapons[0].how === "Kept" ? "the wiki's own pick" : "nothing owned fits",
     uncap: 0, maxUncap: 0, sl: 0, element: real.element,
   } : { ...MAIN_WEAPON, img: undefined as string | undefined });
   const grid: W[] = $derived(real ? real.weapons.slice(1).map((s) => ({ id: idOf(s), name: nameOf(s), tag: tagOf(s), img: `weapon_b_${idOf(s)}.png`, open: s.how === "Open", swap: s.how === "Swapped" })) : GRID);
@@ -35,7 +35,7 @@
     <p class="nosample">{#if current.error}<b>Couldn't build this raid's team:</b> {current.error}. Showing the sample.{:else}<b>No recorded clears for this raid yet.</b> Showing the sample team; building from damage maths comes next.{/if}</p>
   {/if}
   <div class="panel gp" class:extra={ADDITIONAL} class:wide={grid.length > 9}>
-    <div class="pnh"><b>Weapon grid</b><span>{real ? "from a recorded clear" : "Omega · katana"}</span></div>
+    <div class="pnh"><b>Weapon grid</b><span>{build ? build.strategy : real ? "from a recorded clear" : "Omega · katana"}</span></div>
     <div class="gbody">
       <div class="tl wt main" data-tip={main.id ? `weapon:${main.id}` : undefined}><div class="fc"><div class="in">
         {#if main.id && main.img}<img class="wflat main" src={art(main.img)} alt="" />{:else if main.id}<img class="wf" src={art(weaponArt(main.id))} alt="" use:blade={{ angle: 64, inset: 22 }} />{/if}
@@ -68,7 +68,14 @@
   </div>
 
   <div class="panel ap">
-    {#if real}
+    {#if build}
+      <div class="pnh"><b>Selected equipment</b><span>Wiki test inventory</span></div>
+      <div class="pnb chg">
+        {#each [...build.selections.weapons, ...build.selections.summons] as item, i}
+          <div class="cg"><p>{i === 0 ? "Main hand" : i < 10 ? "Grid " + i : i === 10 ? "Main" : i === 11 ? "Support" : i < 16 ? "Sub" : "Extra"} · <b>{item.name}</b></p></div>
+        {/each}
+      </div>
+    {:else if real}
       <div class="pnh"><b>What changed from the wiki's grid</b><span>{changes.length ? `${changes.length} piece${changes.length === 1 ? "" : "s"}` : "nothing"}</span></div>
       <div class="pnb chg">
         {#each changes as c}

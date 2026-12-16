@@ -1,10 +1,38 @@
 /**
- * The team every Team tab shows: the picked raid's proven teams (wiki clears adapted
- * to the collection), which one is chosen, and the player's own swaps on top of it.
- * Raids without recorded teams have none, and the tabs say so.
+ * Generated results and editable wiki references have separate lifetimes.
  */
-import { provenTeams, teamNeeds, type Alt, type ProvenSlot, type ProvenTeam } from "./api";
-import { ui } from "./state.svelte";
+import { buildTeam, inApp, provenTeams, teamNeeds, type Alt, type Generated, type Plan, type ProvenSlot, type ProvenTeam } from "./api";
+import { ui, go } from "./state.svelte";
+
+export const builder = $state({
+  result: null as Generated | null, decline: "", pending: false, show: false,
+  plan: "auto" as Plan,
+});
+let requestId = 0;
+
+export async function generate(raid: string) {
+  ui.pick = raid;
+  if (!inApp) return go("think");
+  const request = ++requestId;
+  const plan = builder.plan;
+  builder.pending = true;
+  builder.result = null;
+  builder.decline = "";
+  builder.show = true;
+  try {
+    const result = await buildTeam(raid, plan);
+    if (request !== requestId || raid !== ui.pick || plan !== builder.plan) return;
+    if (result.raid_id !== raid) throw new Error("Encounter changed. Build again.");
+    builder.result = result;
+    if (ui.screen === "raids") go("think");
+  } catch (e) {
+    if (request !== requestId || raid !== ui.pick || plan !== builder.plan) return;
+    builder.decline = String(e);
+    if (ui.screen === "raids") { ui.teamTab = 0; go("team"); }
+  } finally {
+    if (request === requestId) builder.pending = false;
+  }
+}
 
 export type Kind = "slots" | "weapons" | "summons";
 let revision = 0;
@@ -25,6 +53,11 @@ export function followRaid() {
     const raid = ui.pick;
     if (raid === current.raid) return;
     current.raid = raid;
+    if (inApp && ui.screen === "think") go("raids");
+    requestId++;
+    builder.show = builder.pending = false;
+    builder.result = null;
+    builder.decline = "";
     current.teams = [];
     choose(0);
     current.loading = true;
@@ -52,7 +85,7 @@ export function choose(i: number) {
 }
 
 /** The chosen team with the player's swaps applied. */
-export function team(): ProvenTeam | undefined {
+export function referenceTeam(): ProvenTeam | undefined {
   const base = current.teams[current.pick];
   if (!base) return undefined;
   const apply = (kind: Kind, list: ProvenSlot[]) => list.map((s, i): ProvenSlot => {
@@ -90,16 +123,37 @@ export function available(kind: Kind, i: number): Alt[] {
 
 export async function swapIn(kind: Kind, i: number, alt: Alt | null) {
   if (alt && !available(kind, i).some(a => a.id === alt.id)) return;
+  builder.show = false;
   const key = `${kind}:${i}`;
   if (alt) current.overrides[key] = alt;
   else delete current.overrides[key];
   if (kind !== "slots") return;
   const request = ++revision;
   current.needs = null;
-  const t = team();
+  const t = referenceTeam();
   if (!t) return;
   const ids = t.slots.map((s) => (s.how === "Open" ? "" : s.id)).filter(Boolean);
   if (!Object.keys(current.overrides).some(k => k.startsWith("slots:"))) return;
   const result = await teamNeeds(current.raid, ids, t.mc_skills);
   if (revision === request) current.needs = result;
+}
+
+export function generated() {
+  return builder.show && builder.result?.raid_id === ui.pick ? builder.result : null;
+}
+
+/** Reuse the slot visuals only. Reference scores and swaps never apply to a build. */
+export function team(): ProvenTeam | undefined {
+  if (!builder.show) return referenceTeam();
+  const b = generated();
+  if (!b) return undefined;
+  const slot = (item: { id: string; name: string }): ProvenSlot => ({ how: "Kept", ...item });
+  return {
+    title: b.strategy, element: b.element, class: b.class, mc_skills: b.skills,
+    slots: b.selections.characters.map(slot), weapons: b.selections.weapons.map(slot),
+    summons: b.selections.summons.map(slot), roles: {}, kit: {}, elements: {},
+    setup: [], covered: [], missing: [], wiki_covered: 0, score: 0, damage: null,
+    comments: "", rotation: "", built_for: null, grid_stats: [],
+    slot_options: [], weapon_options: [], summon_options: [],
+  };
 }

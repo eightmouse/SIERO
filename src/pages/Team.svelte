@@ -7,19 +7,18 @@
   import Reasoning from "./team/Reasoning.svelte";
   import Proven from "./team/Proven.svelte";
   import { raidById, raidThumb } from "../lib/raids.svelte";
-  import { team } from "../lib/current.svelte";
+  import { builder, generated, team } from "../lib/current.svelte";
+  const build = $derived(generated());
 
   const TABS = ["Party", "Grid & summons", "Reasoning", "Proven teams"];
-  // The sample team is built for Tiamat Omega whichever raid is picked, until the builder lands.
+  // The design preview uses the original Tiamat team.
   const boss = BOSSES.find((b) => b.key === "tiamat")!;
   let statsOpen = $state(false);
   // Details: the real team's grid numbers when there is one, else the sample's
   const stats = $derived(team()?.grid_stats.map(([group, label, value, fill]) => ({ group, label, value, fill, from: "" })) ?? BUILD_STATS);
   const groups = $derived([...new Set(stats.map((s) => s.group))]);
-  // the Proven tab works on the raid picked in Raids; the other tabs still show the sample
   const picked = $derived(raidById(ui.pick));
-  // every tab shows the picked raid's team when it has recorded clears
-  const real = $derived(!!team() && picked);
+  const real = $derived((!!team() || builder.show) && picked);
 </script>
 
 <section class="screen" class:on={ui.screen === "team"}>
@@ -31,14 +30,19 @@
       <span class="tmini"><img src={art(bossThumb(boss.key))} alt="" /></span>
       <div class="who"><b>{boss.name}</b><span>Lv {boss.lv} · Wind <button onclick={() => go("raids")}>Change raid</button></span></div>
     {/if}
-    <button class="statsbtn" class:on={statsOpen} onclick={(e) => { e.stopPropagation(); statsOpen = !statsOpen; }}>
-      Details</button>
+    {#if builder.show}
+      <button class="statsbtn" onclick={() => ui.teamTab = build ? 2 : 0}>Wiki test inventory · {ui.teamTab === 3 ? "Back to build" : build?.strategy ?? "Build"}</button>
+    {:else}
+      {#if builder.result || builder.decline}<button class="btn" onclick={() => { builder.show = true; ui.teamTab = 0; }}>Back to build</button>{/if}
+      <button class="statsbtn" class:on={statsOpen} onclick={(e) => { e.stopPropagation(); statsOpen = !statsOpen; }}>
+        Details</button>
+    {/if}
     <nav class="seg">
       <span class="pill" style:transform="translateX({112 * ui.teamTab}px)"></span>
       {#each TABS as label, i}<button class:on={ui.teamTab === i} onclick={() => (ui.teamTab = i)}>{label}</button>{/each}
     </nav>
   </div>
-  {#if statsOpen}
+  {#if statsOpen && !builder.show}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="stats card" onclick={(e) => e.stopPropagation()}>
       <div class="sh"><svg viewBox="0 0 14 14" aria-hidden="true"><rect x="1" y="8" width="3" height="5" rx="1" /><rect x="5.5" y="5" width="3" height="8" rx="1" /><rect x="10" y="1.5" width="3" height="11.5" rx="1" /></svg>
@@ -57,15 +61,29 @@
       </div>
     </div>
   {/if}
-  <Party />
-  <Grid />
-  <Reasoning />
+  {#if builder.show && !build}
+    <div class="tabpane decline" class:on={ui.teamTab !== 3}>
+      <div class="panel">
+        <h2>{builder.pending ? "Building…" : "No supported recommendation"}</h2>
+        <p>{builder.decline}</p>
+        <button class="btn dark" onclick={() => go("raids")}>Review raid and strategy</button>
+        <button class="btn" onclick={() => ui.teamTab = 3}>Proven teams</button>
+      </div>
+    </div>
+  {:else}
+    <Party />
+    <Grid />
+    <Reasoning />
+  {/if}
   <Proven />
 </section>
 
 <svelte:window onclick={() => (statsOpen = false)} onkeydown={(e) => { if (e.key === "Escape") statsOpen = false; }} />
 
 <style>
+  .decline { display: grid; place-items: center; }
+  .decline .panel { position: relative; max-width: 550px; padding: 32px; text-align: center; }
+  .decline p { margin: 14px 0 24px; line-height: 1.6; }
   /* Details has its own look: a navy, gold-trimmed button and a character-sheet window */
   .statsbtn { margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 7px 18px; border-radius: 10px; letter-spacing: .03em; font-weight: 800; font-size: 12px; color: #f8ecd0;
     background: linear-gradient(180deg, #2a3d68, #16223f); border: 1px solid var(--gold); text-shadow: 0 1px 0 #0008;

@@ -16,6 +16,23 @@ export type Material = "mica" | "acrylic" | "vibrancy" | "none";
 /** True inside the desktop app; false in a plain browser preview. */
 export const inApp = isTauri();
 
+export type Plan = "auto" | "charge" | "normal";
+type Selection = { id: string; name: string };
+export interface Generated {
+  raid_id: string;
+  element: string;
+  strategy: string;
+  class: string;
+  skills: string[];
+  selections: { characters: Selection[]; weapons: Selection[]; summons: Selection[] };
+  reasons: string[];
+  limits: string[];
+  evaluated: number;
+}
+
+export const encounterProfiles = () => invoke<Record<string, string>>("encounter_profiles");
+export const buildTeam = (raid: string, plan: Plan) => invoke<Generated>("build_team", { raid, plan });
+
 const EMPTY_STATUS: Status = {
   pack_version: null,
   pack_built_at: null,

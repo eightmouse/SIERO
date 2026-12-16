@@ -3,13 +3,31 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use siero_core::{Database, ItemInfo, Raid, Status};
+use siero_core::composition::{desktop, Plan};
 use tauri::http::{Request, Response, StatusCode};
 use tauri::{Manager, State, UriSchemeContext, WebviewWindow};
 
 struct AppState {
     db: Mutex<Database>,
+    mechanics: Option<String>,
     /// Which OS material sits behind the window: "mica", "acrylic", "vibrancy" or "none".
     material: &'static str,
+}
+
+fn mechanics(state: &AppState) -> Result<&str, String> {
+    state.mechanics.as_deref().ok_or_else(|| "No matching mechanics data installed. Rebuild the game pack.".into())
+}
+
+#[tauri::command]
+async fn encounter_profiles(state: State<'_, AppState>) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    desktop::profiles(db.game(), mechanics(&state)?)
+}
+
+#[tauri::command]
+async fn build_team(state: State<'_, AppState>, raid: String, plan: Plan) -> Result<desktop::Recommendation, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    desktop::recommend(db.game(), mechanics(&state)?, &raid, plan)
 }
 
 #[tauri::command]
@@ -299,7 +317,14 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             ratio::lock(&window);
 
+            let mechanics = db.game().query_row("SELECT value FROM meta WHERE key='composition'", [],
+                |row| row.get::<_, String>(0)).ok();
+            // Existing development packs predate embedded composition facts.
+            #[cfg(debug_assertions)]
+            let mechanics = mechanics.or_else(|| std::fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../pipeline/out/composition.json")).ok());
             app.manage(AppState {
+                mechanics,
                 db: Mutex::new(db),
                 material,
             });
@@ -308,7 +333,7 @@ pub fn run() {
             window.show()?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status, raids, item_info, catalog, proven_teams, team_needs, window_material, window_tint, open_link])
+        .invoke_handler(tauri::generate_handler![status, raids, item_info, catalog, proven_teams, team_needs, encounter_profiles, build_team, window_material, window_tint, open_link])
         .run(tauri::generate_context!())
         .expect("error while running SIERO");
 }

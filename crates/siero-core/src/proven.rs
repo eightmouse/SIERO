@@ -684,7 +684,13 @@ pub fn sample_collection(game: &Connection) -> Result<Collection> {
         Ok(game.prepare(sql)?.query_map([], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?)
     };
     let mut used: HashSet<String> = HashSet::new();
-    let mut s = game.prepare("SELECT characters, weapons, subs, main_summon FROM reference_teams")?;
+    // Packs without reference teams have no exclusions for the sample account.
+    let sql = if game.table_exists(None, "reference_teams")? {
+        "SELECT characters, weapons, subs, main_summon FROM reference_teams"
+    } else {
+        "SELECT NULL, NULL, NULL, NULL WHERE 0"
+    };
+    let mut s = game.prepare(sql)?;
     for r in s.query_map([], |r| Ok([r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?]))? {
         for col in r? {
             let v: serde_json::Value = serde_json::from_str(&col).unwrap_or_default();

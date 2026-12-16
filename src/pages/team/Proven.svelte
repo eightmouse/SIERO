@@ -9,7 +9,7 @@
   import { portrait } from "../../lib/fit";
   import { ui } from "../../lib/state.svelte";
   import type { ProvenTeam, ProvenSlot } from "../../lib/api";
-  import { available, current, choose, team as withSwaps, swapIn, type Kind } from "../../lib/current.svelte";
+  import { available, builder, current, choose, referenceTeam as withSwaps, swapIn, type Kind } from "../../lib/current.svelte";
   import { raidById } from "../../lib/raids.svelte";
   import ElementMark from "../../lib/components/ElementMark.svelte";
 
@@ -68,13 +68,13 @@
   {:else}
     <!-- left: the teams to choose from -->
     <div class="list">
-      <span class="eye">Proven teams · your collection</span>
+      <span class="eye">Proven teams · test inventory</span>
       {#each teams as t, i}
-        <button class="opt" class:on={i === pick} onclick={() => { choose(i); focus = null; }}>
+        <button class="opt" class:on={i === pick} onclick={() => { builder.show = false; choose(i); focus = null; }}>
           <span class="ot"><ElementMark el={t.element} size={16} /><b>{t.title || t.class}</b></span>
           <span class="chips">{#each setupLabels(t.setup) as l}<em>{l}</em>{/each}</span>
           <span class="meta">
-            <span><i>{kept(t.slots)}/{t.slots.length}</i> characters yours</span>
+            <span><i>{kept(t.slots)}/{t.slots.length}</i> characters kept</span>
             <span><i>{kept(t.weapons)}/{t.weapons.length}</i> weapons</span>
             <span>{#if t.covered.length + t.missing.length}<i>{t.covered.length}/{t.covered.length + t.missing.length}</i> reference traits{:else}coverage unknown{/if}</span>
           </span>

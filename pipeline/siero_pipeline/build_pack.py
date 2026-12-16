@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import json
 import re
 import sqlite3
 from pathlib import Path
@@ -126,6 +127,9 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
             ("changes", "Wiki pages and tables parsed and restructured into SQLite; skill text turned into numeric effects"),
         ],
     )
+    from .composition import compile_facts
+    db.execute("INSERT INTO meta VALUES (?, ?)",
+               ("composition", json.dumps(compile_facts(db, raid_raw), ensure_ascii=False, sort_keys=True)))
     db.commit()
 
     counts = {

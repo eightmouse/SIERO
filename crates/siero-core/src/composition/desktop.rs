@@ -1,0 +1,152 @@
+//! Desktop boundary for the wiki test account. The optimizer only sees Inventory.
+use super::*;
+use crate::proven::{sample_collection, Collection};
+use std::cmp::Reverse;
+
+// Desktop rollout only. A matching phrase alone does not qualify a new raid.
+const PILOT: [&str; 7] = [
+    "atum-impossible",
+    "colossus-ira-omega-impossible",
+    "tiamat-aura-omega-impossible",
+    "leviathan-mare-omega-impossible",
+    "yggdrasil-arbos-omega-impossible",
+    "celeste-ater-omega-impossible",
+    "luminiera-credo-omega-impossible",
+];
+
+#[derive(Serialize)]
+pub struct Recommendation {
+    pub element: Element,
+    #[serde(flatten)]
+    pub build: Build,
+}
+
+fn profile(id: &str, raid: &Encounter) -> Option<(Element, String)> {
+    if !PILOT.contains(&id) { return None; }
+    let element = Element::PLAYABLE.into_iter().find(|&el| raid.supports(el))?;
+    let advice = if let Some(window) = &raid.window {
+        match window.focus {
+            Focus::SkillDamage => "Look for multi-hit damage skills alongside CA or normal attacks.",
+            Focus::Debuff => "Bring multiple debuffs alongside CA or normal attacks.",
+            Focus::NormalOrSkill => "Favor normal attacks with multiattack support or multi-hit skills.",
+            Focus::ChargeOrSkill => "Favor charge attacks or bring multiple damage skills.",
+            Focus::Dispel => "Bring buff removal alongside CA or normal attacks.",
+        }.to_string()
+    } else if let Some(n) = raid.skill_reduction {
+        format!("Favor CA or normal attacks. Skill damage falls by {n}% per level.")
+    } else {
+        format!("Bring multi-hit skills for the {}-hit check. Auto can also consider a mixed team.", raid.hits?)
+    };
+    Some((element, advice))
+}
+
+pub fn profiles(game: &Connection, json: &str) -> Result<BTreeMap<String, String>> {
+    Ok(Catalog::read_facts(game, json)?.raids.into_iter().filter_map(|(id, raid)| {
+        profile(&id, &raid).map(|(_, text)| (id, text))
+    }).collect())
+}
+
+pub fn recommend(game: &Connection, json: &str, raid: &str, plan: Plan) -> Result<Recommendation> {
+    let facts = Catalog::read_facts(game, json)?;
+    let (element, _) = facts.raids.get(raid).and_then(|r| profile(raid, r))
+        .ok_or("This encounter has no supported profile yet. Check Proven teams for recorded setups.")?;
+    let catalog = Catalog::from_facts(game, facts, element)?;
+    let owned = sample_collection(game).map_err(|e| e.to_string())?;
+    let inventory = sample(&catalog, &owned)?;
+    let mut build = catalog.build_for(&inventory, raid, plan != Plan::Normal, Search::Bounded, plan)?;
+    build.limits.push("Wiki test inventory at pack levels. Two class packages, shortlisted reserves, fixed stat summons and a borrowed support aura.".into());
+    Ok(Recommendation { element, build })
+}
+
+fn sample(c: &Catalog, have: &Collection) -> Result<Inventory> {
+    let front: BTreeMap<_, _> = c.facts.actors.iter()
+        .filter(|(id, a)| a.element == c.element && have.characters.contains(*id))
+        .map(|(id, a)| (id.clone(), a.uncap)).collect();
+    // Allow overlap between candidate pools. The builder excludes active names.
+    let mut bench: Vec<_> = front.keys().collect();
+    bench.sort_by_key(|id| {
+        let skills = &c.facts.actors[*id].skills;
+        (Reverse(skills.iter().map(|s| s.starting_bar + s.family_passive).max().unwrap_or(0)), skills.len())
+    });
+    let reserves = bench.into_iter().take(3).map(|id| (id.clone(), front[id])).collect();
+    let mut weapons = Vec::new();
+    for (id, &(uncap, ref w)) in &c.weapons {
+        for _ in 0..have.weapons.get(id).copied().unwrap_or(0) {
+            weapons.push(CopyState { id: id.clone(), uid: weapons.len() as u32 + 1, uncap, skill_level: w.skill_level });
+        }
+    }
+    // Prefer a friend Omega boost. Rank owned main auras separately. A friend
+    // need not be owned. The four stat slots use the highest available ATK.
+    let aura = |list: &[Bonus], stat: &str| list.iter()
+        .filter(|b| b.stat == stat && (stat != "aura_boost" || b.group == "omega")
+            && engine::applies_to_element(b, c.element))
+        .map(|b| b.value as i32).max().unwrap_or(0);
+    let primary = |s: &Summon| (aura(&s.main, "aura_boost"), aura(&s.main, "atk"));
+    let (support, friend) = c.summons.iter().filter(|(_, s)| primary(s) > (0, 0))
+        .max_by_key(|(_, s)| primary(s)).ok_or("No verified friend aura for this element.")?;
+    let summons: BTreeMap<_, _> = c.summons.iter().filter(|(id, _)| have.summons.contains(*id))
+        .map(|(id, s)| (id.clone(), s.stage)).collect();
+    let mut ids: Vec<_> = summons.keys().cloned().collect();
+    ids.sort_by_key(|id| Reverse(primary(&c.summons[id])));
+    if ids.len() < 7 || primary(&c.summons[&ids[0]]) == (0, 0) {
+        return Err("Need a supported main and six eligible sub summons in the test inventory.".into());
+    }
+    let mains = vec![ids.remove(0)];
+    ids.sort_by_key(|id| Reverse(c.summons[id].atk as i64));
+    let mut fixed_subs: Vec<_> = ids.drain(..4).collect();
+    ids.sort_by_key(|id| Reverse(aura(&c.summons[id].sub, "hp")));
+    fixed_subs.push(ids.remove(0));
+    ids.sort_by_key(|id| Reverse(aura(&c.summons[id].sub, "damage_cap")));
+    let sub_options = ids.into_iter().take(2).collect();
+    let jobs = [("100301_sw", ["Armor Break II", "Rage IV", "Dispel"]),
+                ("150301_sw", ["Unpredictable", "Bleak Disorder", "Dispel"])]
+        .into_iter().map(|(id, skills)| Job { id: id.into(), skills: skills.map(String::from).to_vec() }).collect();
+    Ok(Inventory { front, reserves, weapons, locked_subs: vec![], jobs, summons,
+        mains, fixed_subs, sub_options, support: support.clone(), support_stage: friend.stage })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matching_text_does_not_enable_an_unreviewed_raid() {
+        let raid = serde_json::from_str(r#"{"digest":"test","foe":"fire","party_pressure":true,"hits":20}"#).unwrap();
+        assert_eq!(profile(PILOT[0], &raid).unwrap().0, Element::Water);
+        assert!(profile("other", &raid).is_none());
+    }
+
+    #[test]
+    #[ignore = "requires the local wiki pack and matching facts"]
+    fn desktop_sample_builds() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pipeline/out");
+        let db = Connection::open_with_flags(dir.join("game.sqlite"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let json: String = db.query_row("SELECT value FROM meta WHERE key='composition'", [], |r| r.get(0))
+            .unwrap_or_else(|_| std::fs::read_to_string(dir.join("composition.json")).unwrap());
+        let profiles = profiles(&db, &json).unwrap();
+        assert_eq!(profiles.len(), PILOT.len());
+        let mut have = sample_collection(&db).unwrap();
+        for id in PILOT {
+            assert!(profiles.contains_key(id));
+            for plan in [Plan::Auto, Plan::Charge, Plan::Normal] {
+                let result = recommend(&db, &json, id, plan).unwrap();
+                let b = &result.build;
+                let s = &b.selections;
+                assert_eq!(b.raid_id, id);
+                assert_eq!((s.characters.len(), s.weapons.len(), s.summons.len()), (5, 10, 8));
+                assert!(s.characters.iter().all(|p| have.characters.contains(&p.id)));
+                assert!(s.summons.iter().enumerate().all(|(i, p)| i == 1 || have.summons.contains(&p.id)));
+                assert!(s.weapons.iter().all(|p| s.weapons.iter().filter(|w| w.id == p.id).count() <= have.weapons[&p.id]));
+                assert!(!b.reasons.is_empty() && !b.limits.is_empty());
+                if plan != Plan::Auto {
+                    assert_eq!(b.strategy, if plan == Plan::Charge { "Charge Attack" } else { "Normal Attack" });
+                }
+                assert_eq!(serde_json::to_value(&result).unwrap()["selections"]["characters"][0]["id"], s.characters[0].id);
+            }
+        }
+        assert!(recommend(&db, &json, "unknown", Plan::Auto).is_err());
+        have.summons.clear();
+        let catalog = Catalog::load(&db, &json, Element::Water).unwrap();
+        assert!(sample(&catalog, &have).is_err());
+    }
+}

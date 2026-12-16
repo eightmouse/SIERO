@@ -1,35 +1,43 @@
 <script lang="ts">
   import { art } from "../../lib/art";
   import { portrait } from "../../lib/fit";
-  import { ui, toast } from "../../lib/state.svelte";
+  import { ui, toast, go } from "../../lib/state.svelte";
   import { PARTY, HEADLINE, NUMBERS } from "../../lib/sample";
-  import { team, current } from "../../lib/current.svelte";
+  import { team, current, generated } from "../../lib/current.svelte";
+  const build = $derived(generated());
 
   type M = (typeof PARTY)[number];
   const KANJI: Record<string, string> = { fire: "火", water: "水", earth: "土", wind: "風", light: "光", dark: "闇" };
   const SETUP: Record<string, string> = { fa: "full auto", noca: "CA off", caoff: "CA off", blue: "speed", guard: "guard on", manual: "manual" };
   const cap = (x: string) => (x ? x[0].toUpperCase() + x.slice(1) : x);
   const big = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}` : n >= 1e3 ? `${Math.round(n / 1e3)}` : `${Math.round(n)}`);
-  // The picked raid's team (a recorded clear adapted to the collection), else the sample.
   const real = $derived(team());
   const el = $derived(real?.element || "fire");
   const party: M[] = $derived(real ? [
     { code: "MC", name: real.class || "MC", role: real.mc_skills.slice(0, 2).join(" · ") || "Class", img: `class_${(real.class || "").toLowerCase().replace(/ /g, "_")}.png` } as M,
     ...real.slots.map((s, i): M => {
       const id = s.how === "Open" ? "" : s.id;
-      const [job, back] = real.roles[id] ?? ["", false];
+      const [job, back] = real.roles[id] ?? [build ? (i < 3 ? "Front line" : "Reserve") : "", false];
       const swapped = s.how === "Swapped" ? ` · for ${s.wiki}` : s.how === "Open" ? " · nothing owned fits" : "";
       return { code: i < 3 ? `C${i + 1}` : `S${i - 2}`, name: s.how === "Open" ? s.wiki : s.name, role: (job || "Pick") + (back && i >= 3 ? " · back row" : "") + swapped,
         img: id ? `npc_t_${id}.png` : "", id: id || undefined, sub: i >= 3 } as M;
     }),
   ] : PARTY);
-  const headline = $derived(real ? {
+  const headline = $derived(build ? {
+    title: `${cap(el)} ${build.class} · ${build.strategy}`,
+    text: build.skills.join(" · "),
+  } : real ? {
     title: `${cap(el)} ${real.class}, from a recorded clear`,
     text: real.built_for
       ? `Reference from ${real.built_for}. Suitability for this fight is unverified.`
       : `${real.title ? real.title + ", " : ""}${[...new Set(real.setup.map((t) => SETUP[t]).filter(Boolean))].join(", ") || "a proven setup"}, fitted to your collection.`,
   } : HEADLINE);
-  const numbers = $derived(real ? [
+  const numbers = $derived(build ? [
+    { v: String(build.selections.characters.length), u: "", t: "Characters", s: "3 active · 2 reserves" },
+    { v: String(build.selections.weapons.length), u: "", t: "Weapons", s: "including main hand" },
+    { v: String(build.selections.summons.length), u: "", t: "Summons", s: "including friend support" },
+    { v: String(build.limits.length), u: "", t: "Limitations", s: "see Reasoning", hot: true },
+  ] : real ? [
     { v: `${real.slots.filter((s) => s.how === "Kept").length}`, u: `/${real.slots.length}`, t: "Characters yours", s: "as the wiki's team has them" },
     { v: `${real.weapons.filter((s) => s.how === "Kept").length}`, u: `/${real.weapons.length}`, t: "Weapons yours", s: "the rest swapped to stand-ins" },
     { v: real.covered.length + real.missing.length ? `${real.covered.length}` : "–", u: real.covered.length + real.missing.length ? `/${real.covered.length + real.missing.length}` : "", t: "Reference traits", s: real.missing.length ? "see Proven teams" : real.covered.length ? "all present" : "coverage unknown", hot: real.missing.length > 0 },
@@ -66,11 +74,15 @@
   {#if !real && !current.loading && current.raid && current.raid !== "tiamat-impossible"}
     <p class="nosample">{#if current.error}<b>Couldn't build this raid's team:</b> {current.error}. Showing the sample.{:else}<b>No recorded clears for this raid yet.</b> Showing the sample team; building from damage maths comes next.{/if}</p>
   {/if}
-  <div class="verdict"><h2 class="ptitle">{headline.title}</h2><p>{headline.text}<button onclick={() => (ui.teamTab = real ? 3 : 2)}>{real ? "See what changed" : "Read the reasoning"}</button></p></div>
+  <div class="verdict"><h2 class="ptitle">{headline.title}</h2><p>{headline.text}<button onclick={() => (ui.teamTab = real && !build ? 3 : 2)}>{real && !build ? "See what changed" : "Read the reasoning"}</button></p></div>
   <div class="acts">
+    {#if build}
+    <button class="btn dark" onclick={() => go("raids")}>Change strategy</button>
+    {:else}
     <button class="btn dark" onclick={() => toast('✓ Saved as "Tiamat farm"')}>Save team</button>
     <button class="btn" onclick={() => toast("Share codes are coming soon")}>Share code</button>
     <button class="btn" onclick={() => toast("More options are coming with the builder")}>Another option ↻</button>
+    {/if}
   </div>
   <div class="spot" aria-hidden="true"></div>
   <div class="mark" aria-hidden="true" lang="ja">{KANJI[el] ?? "火"}</div>

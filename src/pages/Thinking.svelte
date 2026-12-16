@@ -2,18 +2,12 @@
   import { art } from "../lib/art";
   import { ui, go } from "../lib/state.svelte";
   import { BEATS, PARTY, GRID, SUMMON_GROUPS, weaponArt, summonArt, type El } from "../lib/sample";
-  import { team } from "../lib/current.svelte";
+  import { generated, team } from "../lib/current.svelte";
   import type { ProvenSlot } from "../lib/api";
   import { raidById, raids, raidThumb } from "../lib/raids.svelte";
   import { blade, portrait } from "../lib/fit";
 
-  /*
-   * The build screen. The real build time is unknown (it depends on the
-   * collection and the fight), so nothing here runs on a fixed clock: the
-   * builder reports which stage it is in and which slot it just settled, and
-   * the screen follows. Until the engine is wired in, `fakeRun` plays the
-   * same stages with made-up timings.
-   */
+  // The desktop reveals the finished build. Only the browser preview plays fakeRun.
 
   const boss = $derived(raidById(ui.pick) ?? raids.list[0]);
   const el = $derived(((boss?.element ?? "any") === "any" ? "none" : boss!.element) as El);
@@ -28,7 +22,6 @@
     { t: "Checking the whole team together", unit: "swaps tested", max: 486 },
   ]);
 
-  // The picked raid's real team when it has recorded clears; otherwise the sample.
   const real = $derived(team());
   const sid = (s: ProvenSlot) => (s.how === "Open" ? "" : s.id);
   const sname = (s: ProvenSlot) => (s.how === "Open" ? s.wiki : s.name);
@@ -110,6 +103,17 @@
   $effect(() => {
     if (ui.screen !== "think") return;
     reset();
+    if (generated()) {
+      // The command has finished. Reveal its actual slots without synthetic counters.
+      wpnLocked = WPN_TOTAL;
+      sumLocked = SUMMONS.length;
+      charLocked = 6;
+      stage = STAGES.length;
+      shownProgress = 1;
+      const flare = setTimeout(() => launching = true, 600);
+      const done = setTimeout(() => { ui.teamTab = 0; go("team"); }, 1200);
+      return () => { clearTimeout(flare); clearTimeout(done); };
+    }
     const stop = fakeRun();
     const flick = setInterval(() => {
       tick += 1;
@@ -140,16 +144,16 @@
       {#each STAGES as s, i}
         <li class:done={i < stage} class:now={i === stage}>
           <i>{#if i < stage}✓{:else}{i + 1}{/if}</i>
-          <div><b>{s.t}</b>{#if i === stage}<small>{fmt(count)} {s.unit}</small>{:else if i < stage}<small>{fmt(s.max)} {s.unit}</small>{/if}</div>
+          <div><b>{generated() && i === 0 ? "Reading wiki test inventory" : s.t}</b>{#if !generated()}{#if i === stage}<small>{fmt(count)} {s.unit}</small>{:else if i < stage}<small>{fmt(s.max)} {s.unit}</small>{/if}{/if}</div>
         </li>
       {/each}
     </ol>
-    <p class="note">Takes as long as your collection needs: the more you own, the more there is to compare.</p>
+    <p class="note">{generated() ? fmt(generated()!.evaluated) + " compositions evaluated" : "Comparing available equipment and characters."}</p>
   </div>
 
   <div class="loadout panel">
     <div class="pnh"><b>Your team</b><span>{stage >= STAGES.length ? "ready" : "taking shape"}</span></div>
-    <div class="stagebg" aria-hidden="true"><b lang="ja">火</b></div>
+    <div class="stagebg" aria-hidden="true"><b lang="ja">{({ fire: "火", water: "水", earth: "土", wind: "風", light: "光", dark: "闇" } as Record<string, string>)[real?.element ?? "fire"]}</b></div>
     <div class="body">
       <div class="label"><span>Party</span></div>
       <div class="party">
@@ -195,7 +199,7 @@
       <div class="check on">
         <span>Progress</span>
         <span class="gbar smooth"><i style:transform="scaleX({shownProgress})"></i></span>
-        <b>{stage >= STAGES.length ? "Best you can make" : STAGES[stage]?.t.split(" ")[0] + "…"}</b>
+        <b>{stage >= STAGES.length ? "Team ready" : STAGES[stage]?.t.split(" ")[0] + "…"}</b>
       </div>
     </div>
   </div>

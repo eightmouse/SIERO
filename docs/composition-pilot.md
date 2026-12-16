@@ -1,6 +1,25 @@
 # Composition pilot
 
-The Rust example exercises the inventory builder separately from Proven. The desktop app still uses the sample collection and reference teams. No user database or network connection is needed for the pilot.
+The desktop builder and Rust example use the same bounded search. The example runs without a user database or network connection. The desktop uses the wiki test account. Proven teams remain separate.
+
+## Try the desktop builder
+
+New game packs store the compiled mechanics in the existing metadata table. For a development pack made before P3, compile the matching facts once from the local cache before starting the desktop app.
+
+```powershell
+python -B -m pipeline.siero_pipeline.composition --out pipeline/out/composition.json
+npm run tauri dev
+```
+
+In Raids, use the Builder filter. The green dots mark Atum and the six Omega III encounters. They indicate profile support and say nothing about clear probability. Select a raid, choose Auto, Charge Attack or Normal Attack and press **Build my team**. Normal Attack disables CA. Auto may select a mixed route. A requested route can decline. The browser design preview has no desktop commands.
+
+Check the class, three skills, front line and reserves in Party. Grid & summons shows the ten weapons and eight summons including friend support. Reasoning shows the actual evaluation and its limits. Hover a skill line for its source. Choosing a recorded setup in Proven teams changes the displayed team. Back to build restores the generated result. Try an unsupported raid such as Tiamat Omega and confirm that a decline replaces the previous result.
+
+Run the local pack test explicitly after the regular workspace checks. It exercises all seven raids and three strategies against the test account and checks slot ownership, serialized selections and declines.
+
+```powershell
+cargo test --locked --release -p siero-core desktop_sample_builds -- --ignored
+```
 
 ## Reproduce the checks
 
@@ -51,4 +70,4 @@ Read `review.json` before `key.json`. Record pass or fail against strategy suppo
 
 ## Integration boundary
 
-Generation and validation stop at the Rust API and example. Before adding a desktop command, carry typed slot IDs and decision evidence through to the UI, confirm actual inventory fields, separate generated results from reference teams and rerun the evaluator after each change. Keep unsupported facts visible. Retain the dual search control when changing pruning or ranking.
+The desktop rollout list lives in `composition/desktop.rs`. Review new profiles before enabling them. The existing sample account excludes a deterministic subset of items used in recorded teams when those tables exist. The adapter supplies pack stages, three copies per owned weapon, two confirmed job packages, shortlisted reserves, fixed stat summons and a borrowed aura. It passes an ordinary `Inventory` to the optimizer. Generated slots are read-only. Reference swaps never modify the generated team. Retain the dual search control when changing pruning or ranking.

@@ -9,11 +9,21 @@
   const ANY = "linear-gradient(180deg, var(--fire), var(--water), var(--earth), var(--wind), var(--light), var(--dark))";
   import { onMount } from "svelte";
   import { art } from "../lib/art";
-  import { ui, go } from "../lib/state.svelte";
+  import { ui } from "../lib/state.svelte";
+  import { encounterProfiles, inApp } from "../lib/api";
+  import { builder, generate } from "../lib/current.svelte";
+  let profiles = $state<Record<string, string>>({});
+  let message = $state("Reading encounter data…");
+  onMount(() => {
+    if (inApp) encounterProfiles().then((items) => {
+      profiles = items;
+      message = "Encounter analysis unavailable. See Proven teams for recorded setups.";
+    }).catch(e => message = String(e));
+  });
   import { BOSS_ART, BEATS, READY_TEXT, type El } from "../lib/sample";
   import { raids, loadRaids, raidById, groups, groupLabel, readiness, raidThumb } from "../lib/raids.svelte";
 
-  const FILTERS: [string, string][] = [["all", "All"], ["fire", "Fire"], ["water", "Water"], ["earth", "Earth"], ["wind", "Wind"], ["light", "Light"], ["dark", "Dark"], ["ready", "Ready for me"]];
+  const FILTERS: [string, string][] = [["all", "All"], ["fire", "Fire"], ["water", "Water"], ["earth", "Earth"], ["wind", "Wind"], ["light", "Light"], ["dark", "Dark"], ["ready", inApp ? "Builder" : "Ready for me"]];
   let filter = $state("all");
   onMount(loadRaids);
   // Bring the picked raid into view (e.g. when it was chosen from search or Home).
@@ -34,7 +44,7 @@
 
 <section class="screen" class:on={ui.screen === "raids"}>
   <div class="f-head">
-    <div><h2 class="ptitle">Pick a raid</h2><p>Everyday raids first, endgame further down. The dot shows how ready you are.</p></div>
+    <div><h2 class="ptitle">Pick a raid</h2><p>{inApp ? "Green dots mark encounters supported by the test builder." : "Everyday raids first, endgame further down. The dot shows how ready you are."}</p></div>
     <div class="chips">
       {#each FILTERS as [key, label]}
         <button class="chip" class:on={filter === key} onclick={() => (filter = key)}>
@@ -52,7 +62,7 @@
           <div class="alt"><b>{groupLabel(g.name)}</b><span>{g.level}</span></div>
           <div class="bosses">
             {#each g.raids as r}
-              {@const ready = readiness(r)}
+              {@const ready = inApp ? (profiles[r.id] ? "g" : "x") : readiness(r)}
               {@const single = r.element && r.element !== "any"}
               <button class="bs" data-id={r.id} class:sel={r.id === ui.pick} class:off={!shown(r.element, ready)} style:--c={single ? `var(--${r.element})` : ANY} title={r.name} onclick={() => (ui.pick = r.id)}>
                 <span class="th">{#if r.image}<img src={art(raidThumb(r))} alt="" />{/if}</span>
@@ -63,7 +73,11 @@
         </div>
       {/each}
     </div>
-    <div class="legend"><span><span class="rd g"></span>You can clear this well</span><span><span class="rd a"></span>Workable, a few gaps</span><span><span class="rd x"></span>Not yet</span></div>
+    {#if inApp}
+      <div class="legend"><span><span class="rd g"></span>Builder available</span><span><span class="rd x"></span>Unsupported encounter</span></div>
+    {:else}
+      <div class="legend"><span><span class="rd g"></span>You can clear this well</span><span><span class="rd a"></span>Workable, a few gaps</span><span><span class="rd x"></span>Not yet</span></div>
+    {/if}
   </div>
 
   {#if boss}
@@ -84,9 +98,21 @@
           {#if boss.level}<span class="tag">Lv {boss.level}</span>{/if}
           <span class="tag">{groupLabel(boss.category)}</span>
         </div>
-        <div class="ready"><b><span class="rd {ready}"></span>{READY_TEXT[ready][0]}</b><p>{READY_TEXT[ready][1]}</p></div>
+        {#if inApp}
+          <div class="ready"><b>Wiki test inventory</b><p>{profiles[boss.id] ?? message}</p>
+            {#if profiles[boss.id]}
+              <label>Strategy <select bind:value={builder.plan} disabled={builder.pending}>
+                <option value="auto">Auto</option>
+                <option value="charge">Charge Attack</option>
+                <option value="normal">Normal Attack · CA off</option>
+              </select></label>
+            {/if}
+          </div>
+        {:else}
+          <div class="ready"><b><span class="rd {ready}"></span>{READY_TEXT[ready][0]}</b><p>{READY_TEXT[ready][1]}</p></div>
+        {/if}
         <div class="dline"><span>Boss HP</span><b>{hp(boss.hp)}</b></div>
-        <div class="dline"><span>Best element for you</span><b>{BEATS[el]}</b></div>
+        <div class="dline"><span>Element advantage</span><b>{BEATS[el]}</b></div>
         {#if boss?.blue_honors}
           <div class="blue" title="Blue chests drop by chance; at this share of the total damage they become close to guaranteed (gbf.wiki).">
             <span class="bi"></span>
@@ -101,7 +127,7 @@
             {#if boss.join_cost}<div><span>Join</span><b>{boss.join_cost}{boss.players ? ` · up to ${boss.players}` : ""}</b></div>{/if}
           </div>
         {/if}
-        <button class="btn dark big" onclick={() => go("think")}>Build my team →</button>
+        <button class="btn dark big" disabled={builder.pending} onclick={() => generate(boss.id)}>{builder.pending ? "Building…" : "Build my team →"}</button>
       </div>
     </aside>
   {/if}
@@ -141,7 +167,10 @@
   .dart img.thumb { width: 360px; left: -20px; top: -10px; }
   @keyframes fade { from { opacity: 0; } }
   .dart::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 50%, var(--panel)); }
-  .dbody { padding: 4px 18px 18px; flex: 1; display: flex; flex-direction: column; }
+  .dbody { padding: 4px 18px 18px; flex: 1; display: flex; flex-direction: column; overflow-y: auto; }
+  .ready label { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; font-weight: 700; }
+  select { border: 1px solid var(--edge-2); border-radius: 8px; padding: 4px; background: var(--panel); color: var(--ink); font: inherit; }
+  .dossier:has(select) .dart { height: 92px; }
   .dbody h3 { font-size: 22px; font-weight: 850; letter-spacing: -.02em; }
   .dmeta { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 14px; }
   .ready { padding: 9px 12px; border-radius: 14px; background: var(--card-2); border: 1px solid var(--edge-2); }

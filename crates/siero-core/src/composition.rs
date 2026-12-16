@@ -8,6 +8,31 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Result<T> = std::result::Result<T, String>;
 
+pub mod desktop;
+
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Plan { Auto, Charge, Normal }
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Selection {
+    pub id: String,
+    pub name: String,
+}
+
+impl Selection {
+    fn new(id: &str, name: &str) -> Self {
+        Self { id: id.into(), name: name.into() }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Selections {
+    pub characters: Vec<Selection>,
+    pub weapons: Vec<Selection>,
+    pub summons: Vec<Selection>,
+}
+
 #[derive(Default, Debug, Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Skill {
@@ -152,6 +177,8 @@ pub enum Search {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Build {
+    // Stable identifiers for display. Never recover IDs from the review labels.
+    pub selections: Selections,
     pub raid_id: String,
     pub class_id: String,
     pub encounter_digest: String,
@@ -196,9 +223,21 @@ fn bonus(stat: &str, group: &str, value: f64) -> Bonus {
 
 impl Catalog {
     pub fn load(game: &Connection, json: &str, element: Element) -> Result<Self> {
+        Self::from_facts(game, Self::read_facts(game, json)?, element)
+    }
+
+    fn read_facts(game: &Connection, json: &str) -> Result<Facts> {
         let facts: Facts = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let built: String = game.query_row("SELECT value FROM meta WHERE key='built_at'", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if facts.version != 2 || facts.built_at != built {
+            return Err("Mechanics snapshot mismatch. Recompile the offline facts for this pack.".into());
+        }
+        Ok(facts)
+    }
+
+    fn from_facts(game: &Connection, facts: Facts, element: Element) -> Result<Self> {
         let read = || -> crate::Result<_> {
-            let built: String = game.query_row("SELECT value FROM meta WHERE key='built_at'", [], |r| r.get(0))?;
             let el = serde_json::to_value(element).unwrap();
             // Only ordinary series with reviewed slot rules. Exclude class-only
             // and special-series weapons until their constraints are represented.
@@ -255,12 +294,9 @@ impl Catalog {
                     },
                 );
             }
-            Ok((built, weapons, summons))
+            Ok((weapons, summons))
         };
-        let (built, weapons, summons) = read().map_err(|e| e.to_string())?;
-        if facts.version != 2 || facts.built_at != built {
-            return Err("Mechanics snapshot mismatch. Recompile the offline facts for this pack.".into());
-        }
+        let (weapons, summons) = read().map_err(|e| e.to_string())?;
         Ok(Self {
             element,
             facts,
@@ -760,7 +796,12 @@ impl Summary {
         }
     }
 
+    #[cfg(test)]
     fn evaluate(&self, raid: &Encounter, gear: &Gear, ca: bool) -> Option<(Strategy, [i64; 11])> {
+        self.evaluate_for(raid, gear, ca, Plan::Auto)
+    }
+
+    fn evaluate_for(&self, raid: &Encounter, gear: &Gear, ca: bool, plan: Plan) -> Option<(Strategy, [i64; 11])> {
         if raid.party_pressure && !self.protection && !self.heal {
             return None;
         }
@@ -781,7 +822,11 @@ impl Summary {
         // only by a generic grid effect and a single incidental skill.
         let specialist_na = na && (self.triples >= 2 || self.multi || (self.echo && self.triples > 0));
         let prefer_normal = raid.window.as_ref().is_some_and(|w| w.focus == Focus::NormalOrSkill);
-        let strategy = if prefer_normal && specialist_na {
+        let strategy = if plan == Plan::Charge {
+            charge.then_some(Strategy::Charge)?
+        } else if plan == Plan::Normal {
+            na.then_some(Strategy::Normal)?
+        } else if prefer_normal && specialist_na {
             Strategy::Normal
         } else if mixed && !charge && !specialist_na {
             Strategy::Mixed
@@ -884,6 +929,10 @@ impl Catalog {
     }
 
     pub fn build(&self, inv: &Inventory, raid_id: &str, ca: bool, search: Search) -> Result<Build> {
+        self.build_for(inv, raid_id, ca, search, Plan::Auto)
+    }
+
+    pub fn build_for(&self, inv: &Inventory, raid_id: &str, ca: bool, search: Search, plan: Plan) -> Result<Build> {
         let raid = self.facts.raids.get(raid_id).ok_or("Unknown encounter")?;
         if inv.reserves.len() > 6 || inv.jobs.len() > 4 || inv.mains.len() > 4 || inv.sub_options.len() > 4 {
             return Err("Pilot search limit. Narrow reserve, class or summon choices.".into());
@@ -978,7 +1027,7 @@ impl Catalog {
                                 continue;
                             }
                             evaluated += 1;
-                            let Some((strategy, rank)) = summary.evaluate(raid, gear, ca) else {
+                            let Some((strategy, rank)) = summary.evaluate_for(raid, gear, ca, plan) else {
                                 continue;
                             };
                             if best
@@ -1014,6 +1063,9 @@ impl Catalog {
             }
             if shortened {
                 reason.push_str(" Search was limited to a shortlist.");
+            }
+            if plan != Plan::Auto {
+                reason = "No supported team for this strategy and encounter in the available inventory. Try Auto.".into();
             }
             return Err(reason);
         };
@@ -1291,6 +1343,12 @@ impl Catalog {
                 .into(),
         );
         Ok(Build {
+            selections: Selections {
+                characters: front.iter().map(|p| p.id).chain(gear.reserve.iter().copied())
+                    .map(|id| Selection::new(id, &self.facts.actors[id].name)).collect(),
+                weapons: gear.hand_and_subs.iter().map(|(copy, w)| Selection::new(&copy.id, &w.name)).collect(),
+                summons: gear.summons.iter().map(|id| Selection::new(id, &self.summons[*id].name)).collect(),
+            },
             raid_id: raid_id.into(),
             class_id: job.job.id.clone(),
             encounter_digest: raid.digest.clone(),
@@ -1398,6 +1456,10 @@ mod tests {
         t.front_charge = true;
         t.bar = 30;
         assert_eq!(t.evaluate(&raid, &gear(), true).unwrap().0, Strategy::Normal);
+        assert_eq!(t.evaluate_for(&raid, &gear(), true, Plan::Charge).unwrap().0, Strategy::Charge);
+        assert!(t.evaluate_for(&raid, &gear(), false, Plan::Charge).is_none());
+        t.triples = 0;
+        assert!(t.evaluate_for(&raid, &gear(), true, Plan::Normal).is_none());
     }
 
     #[test]
