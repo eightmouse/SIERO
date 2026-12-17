@@ -8,7 +8,7 @@ const labels: Record<string, string> = {
   "instant charge": "Instant charge",
 };
 function effect(text: string) {
-  return labels[text] ?? text.replace(/\batk\b/g, "ATK").replace(/\bdef\b/g, "DEF")
+  return labels[text] ?? text.replace(/\b(atk|def|da|ta)\b/g, stat => stat.toUpperCase())
     .replace(/^party charge /, "Party charge bar ").replace(/^./, c => c.toUpperCase());
 }
 
@@ -29,6 +29,28 @@ export function preview(item: Evidence) {
     first.includes(" down") ? "Debuff" : "Skill";
   const label = hits ? "Skill DMG" : charge ? "Party charge bar" : effect(first).replace(/^Party /, "");
   return [badge, [label, ...rest.map(effect)].join(" · ").replace(/^./, c => c.toUpperCase())];
+}
+
+/** Preserve engine order. The complete label and source are available on activation. */
+export function brief(item: Evidence) {
+  const [badge, label] = preview(item);
+  if (label.length <= 38) return [badge, label];
+  const parts = label.split(/ · |, /);
+  if (parts.length > 1 && parts[0].length <= 23) {
+    return [badge, parts[0] + " +" + (parts.length - 1) + " more"];
+  }
+  return [badge, label.slice(0, 29).trimEnd() + "…"];
+}
+
+function warningSummary(warnings: string[]) {
+  const lines = [...new Set(warnings)].map(w => {
+    if (w.startsWith("One or more slots")) return "Limited utility in some slots";
+    if (w.startsWith("Only personal charge")) return "No party charge supplier";
+    if (w.startsWith("Normal damage depends")) return "Relies on one triple attacker";
+    if (w.startsWith("No strong specialized")) return "No strong attack pairing";
+    return w.length > 29 ? w.slice(0, 28) + "…" : w;
+  });
+  return lines.length <= 3 ? lines : [...lines.slice(0, 2), "+" + (lines.length - 2) + " more in limitations"];
 }
 
 // P3 reports prose. Recognize its known labels only, never infer a successful check.
@@ -90,6 +112,6 @@ export function appraisal(build: Generated) {
   return {
     rows: [...rows, equipment("grid", "Grid", build.selections.weapons[0].name),
       equipment("sum", "Summons", build.selections.summons[0].name)],
-    needs, warnings, plan: messages.filter(e => e.kind === "strategy" || e.kind === "synergy"),
+    needs, warnings: warningSummary(warnings), plan: messages.filter(e => e.kind === "strategy" || e.kind === "synergy"),
   };
 }

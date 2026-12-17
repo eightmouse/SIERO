@@ -140,7 +140,7 @@
   .f-head { position: absolute; left: 40px; right: 40px; top: 20px; display: flex; align-items: flex-end; }
   .f-head h2 { font-size: 30px; font-weight: 850; letter-spacing: -.03em; }
   .f-head p { color: var(--ink-2); margin-top: 3px; font-weight: 550; }
-  .chips { margin-left: auto; display: flex; gap: 6px; }
+  .chips { margin: 0 0 9px auto; display: flex; gap: 6px; }
   .chip { display: flex; align-items: center; gap: 6px; white-space: nowrap; padding: 7px 12px; border-radius: 999px; font-weight: 700; background: var(--card); border: 1px solid var(--edge); color: var(--ink-2); transition: .25s;
     box-shadow: inset 0 1px 0 var(--hi), 0 3px 10px var(--shadow); }
   .chip:not(.on):hover { color: var(--ink); border-color: color-mix(in srgb, var(--gold) 70%, var(--edge)); transform: translateY(-1px); }

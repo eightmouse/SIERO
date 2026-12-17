@@ -89,6 +89,17 @@ async function walkthrough() {
   await tab("Grid & summons");
   const slots = document.querySelectorAll(".rack .strip button");
   check(slots.length === 18 && document.querySelectorAll(".inspect").length === 18, "Missing slots");
+  const weapons = [...document.querySelectorAll(".gp .inspect")];
+  const ids = weapons.map(w => w.closest("[data-tip]").dataset.tip);
+  check(weapons.length === 10 && weapons[0].dataset.slot === "0" &&
+    new Set(weapons.map(w => w.dataset.slot)).size === 10, "Lost weapon copy");
+  for (const [i, weapon] of weapons.entries()) {
+    if (i > 1 && ids[i] !== ids[i - 1]) check(!ids.slice(1, i).includes(ids[i]), "Split weapon group");
+    weapon.click();
+    await delay(40);
+    check(slots[i].dataset.slot === weapon.dataset.slot && slots[i].dataset.tip === ids[i] &&
+      slots[i].ariaPressed === "true" && $(".rack strong").innerText === weapon.ariaLabel, "Mismatched weapon");
+  }
   for (const index of [10, 11]) {
     slots[index].click();
     await delay(50);
@@ -120,21 +131,35 @@ async function walkthrough() {
   check(pieces.length === 6, "Expected class, front line, grid and summons");
   for (const [i, piece] of pieces.entries()) {
     piece.click();
-    await delay(100);
+    // Connector geometry is written on the next painted frame.
+    await until('.pieces .pc:nth-child(' + (i + 1) + ').lit');
+    await until('.thread path[d^="M"]');
     const kind = i < 4 ? "skill" : i === 4 ? "equipment" : "summon";
     check(piece.matches(".lit") && $(".ln.on") && $(".thread path").getAttribute("d"), "Lost connection");
     check(evidence.querySelector(".pnh b").title === piece.title, "Wrong contribution");
     const reasons = $(".reasons");
-    const entries = reasons.querySelectorAll("[data-kind=" + kind + "]");
-    check(entries.length && !reasons.querySelector("details[open]"), "Missing or expanded " + kind);
-    count += entries.length;
-    for (const summary of reasons.querySelectorAll("summary")) {
-      summary.click();
-      check(summary.parentElement.open && summary.parentElement.querySelector("small").innerText, "Missing source");
-    }
-    reasons.scrollTop = reasons.scrollHeight;
+    const trigger = reasons.querySelector("button");
+    check(trigger && !reasons.querySelector("details") && !$("dialog[open]"), "Expected compact contributions");
     check(reasons.scrollWidth <= reasons.clientWidth + 1 &&
-      reasons.lastElementChild.getBoundingClientRect().bottom <= reasons.getBoundingClientRect().bottom + 1, "Clipped evidence");
+      reasons.getBoundingClientRect().bottom <= evidence.getBoundingClientRect().bottom + 1, "Clipped summary");
+    trigger.focus();
+    trigger.click();
+    await delay(80);
+    const dialog = $("dialog[open]");
+    const entries = dialog.querySelectorAll("[data-kind=" + kind + "]");
+    check(entries.length && entries[0].open, "Missing " + kind);
+    count += entries.length;
+    for (const entry of entries) {
+      if (!entry.open) entry.querySelector("summary").click();
+      check(entry.open && entry.querySelector("small").innerText, "Missing source");
+    }
+    const paper = dialog.querySelector(".paper");
+    paper.scrollTop = paper.scrollHeight;
+    check(paper.scrollWidth <= paper.clientWidth + 1 &&
+      paper.lastElementChild.getBoundingClientRect().bottom <= paper.getBoundingClientRect().bottom + 1, "Clipped evidence");
+    dialog.querySelector("header button").click();
+    await delay(60);
+    check(!dialog.open && document.activeElement === trigger, "Focus lost after contribution");
   }
   for (const name of [".caveats", ".plan"]) {
     const trigger = $(name);
@@ -165,6 +190,23 @@ async function walkthrough() {
   await tab("Reasoning");
   check($(".tabpane.on .evidence")?.innerText === content && !$(".stats"), "Stale reference after return");
 
+  await choose("yggdrasil-arbos-omega-impossible");
+  await build();
+  await tab("Reasoning");
+  $(".pieces .pc:nth-child(4)").click();
+  await delay(100);
+  const bounds = selector => $(selector).getBoundingClientRect();
+  check(bounds(".fit").bottom < bounds(".foot").top && bounds(".foot").bottom < bounds(".slip").bottom &&
+    $(".foot").scrollHeight <= $(".foot").clientHeight, "Parchment warnings overlap");
+  check(bounds(".reasons").bottom <= bounds(".evidence").bottom &&
+    $(".reasons").scrollHeight <= $(".reasons").clientHeight, "Contribution overflow");
+  const last = $(".reasons button:last-child");
+  last.click();
+  await delay(80);
+  check($("dialog[open] details[open] small")?.innerText, "Missing dense contribution");
+  $("dialog[open] header button").click();
+  await delay(80);
+
   await choose("tiamat-impossible");
   check(!$(".ready select"), "Strategy offered for unsupported encounter");
   await build();
@@ -175,6 +217,8 @@ async function walkthrough() {
 
 try {
   await command("Runtime.enable");
+  // The dedicated test WebView may be behind another desktop window.
+  await command("Emulation.setFocusEmulationEnabled", { enabled: true });
   if (process.env.SIERO_TEST_WIDTH) {
     const width = Number(process.env.SIERO_TEST_WIDTH);
     await command("Emulation.setDeviceMetricsOverride", { width, height: width * 9 / 16, deviceScaleFactor: 1, mobile: false });
@@ -184,8 +228,9 @@ try {
   });
   assert(!exceptionDetails, exceptionDetails?.exception?.description ?? exceptionDetails?.text);
   assert.deepEqual(errors, []);
-  console.log("PASS Atum Auto Details, Reasoning / Proven round trip, unsupported raid", result.value);
+  console.log("PASS Atum Auto Details, Reasoning / Proven round trip, Yggdrasil appraisal, unsupported raid", result.value);
 } finally {
+  await command("Emulation.setFocusEmulationEnabled", { enabled: false });
   if (process.env.SIERO_TEST_WIDTH) await command("Emulation.clearDeviceMetricsOverride");
   socket.close();
 }

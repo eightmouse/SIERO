@@ -258,14 +258,14 @@
   button.nm:hover { border-bottom-color: var(--gold); }
   input.nm { background: none; border: 0; border-bottom: 2px solid var(--gold); outline: none; }
 
-  .show { position: absolute; left: 40px; top: 92px; width: 776px; bottom: 48px; display: flex; flex-direction: column; overflow: hidden; }
-  .show > .pnh { position: relative; z-index: 2; }
+  .show { --header: 38px; position: absolute; left: 40px; top: 92px; width: 776px; bottom: 48px; display: flex; flex-direction: column; overflow: hidden; }
+  .show > .pnh { position: relative; z-index: 2; flex: 0 0 var(--header); }
   /* the scene sits below the header bar, blurred and dimmed so it reads as a backdrop */
-  .backdrop { position: absolute; inset: 46px 0 0; overflow: hidden; border-radius: 0 0 20px 20px; }
+  .backdrop { position: absolute; inset: var(--header) 0 0; overflow: hidden; border-radius: 0 0 20px 20px; }
   .backdrop img { width: 100%; height: 100%; object-fit: cover; filter: blur(5px) brightness(.82) saturate(.92); transform: scale(1.1); }
   /* the scene keeps its colours: edges darken softly (an overlay, not a wash) and only the
      strip under the header fades into the panel, so it suits every look */
-  .vignette { position: absolute; inset: 46px 0 0; border-radius: 0 0 20px 20px; pointer-events: none;
+  .vignette { position: absolute; inset: var(--header) 0 0; border-radius: 0 0 20px 20px; pointer-events: none;
     background: linear-gradient(180deg, var(--vig) 0, transparent 60px, transparent calc(100% - 90px), var(--vig) 100%),
       radial-gradient(120% 100% at 50% 45%, transparent 45%, var(--vig) 100%); }
   .show > .pnh { background: var(--panel); border-radius: 20px 20px 0 0; }
@@ -282,9 +282,9 @@
   .comment span { color: var(--gold); font-size: 16px; font-weight: 800; line-height: 1; }
   .comment input { width: 360px; font: inherit; font-size: 12.5px; font-weight: 650; text-align: center; color: var(--ink); background: none; border: 0; outline: none; }
   .comment input::placeholder { color: var(--ink-3); }
-  .bgbtn { margin-left: 10px; padding: 4px 11px; border-radius: 999px; font-size: 10.5px; font-weight: 750; background: var(--card-2); border: 1px solid var(--edge-2); }
+  .bgbtn { min-height: 26px; margin-left: 10px; padding: 4px 11px; border-radius: 999px; font-size: 10.5px; font-weight: 750; background: var(--card-2); border: 1px solid var(--edge-2); }
   .bgbtn:hover { border-color: var(--gold); }
-  .bgpick { position: absolute; right: 16px; top: 48px; z-index: 5; width: 420px; padding: 10px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; background: var(--overlay); box-shadow: 0 20px 50px #0006; }
+  .bgpick { position: absolute; right: 16px; top: calc(var(--header) + 4px); z-index: 5; width: 420px; padding: 10px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; background: var(--overlay); box-shadow: 0 20px 50px #0006; }
   .bgpick button { position: relative; height: 58px; border-radius: 10px; overflow: hidden; border: 2px solid transparent; }
   .bgpick button.on { border-color: var(--gold); }
   .bgpick img { width: 100%; height: 100%; object-fit: cover; display: block; }

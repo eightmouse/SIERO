@@ -3,7 +3,7 @@
    * One tooltip for the whole app. Anything with data-tip="weapon:<id>" (or
    * summon / character) shows what it is and where to get it on hover.
    */
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { itemInfo, type ItemInfo, type ItemKind } from "../api";
   import { ui } from "../state.svelte";
   import ElementMark from "./ElementMark.svelte";
@@ -22,10 +22,28 @@
     const stage = document.querySelector(".stage")!.getBoundingClientRect();
     const r = target.getBoundingClientRect();
     const s = ui.scale || 1;
-    const x = (r.left + r.width / 2 - stage.left) / s;
-    const top = (r.top - stage.top) / s, bottom = (r.bottom - stage.top) / s;
-    const below = top < 300; // near the top: open below the item
-    pos = { x: Math.min(1280 - 150, Math.max(150, x)), y: below ? bottom + 10 : top - 10, below };
+    if (!el) return;
+    const w = el.offsetWidth * s, h = el.offsetHeight * s, gap = 12 * s, edge = 18 * s;
+    const clampX = (x: number) => Math.max(stage.left + edge, Math.min(x, stage.right - edge - w));
+    const clampY = (y: number) => Math.max(stage.top + edge, Math.min(y, stage.bottom - edge - h));
+    const x = clampX(r.left + (r.width - w) / 2);
+    // If the header or summary rules out a vertical placement, stay below portrait faces.
+    const y = clampY(r.top + (r.height - h) * (target.matches(".pcard") ? 0.68 : 0.5));
+    const above = { x, y: r.top - gap - h };
+    const below = { x, y: r.bottom + gap };
+    const choices = [
+      ...(r.top - stage.top < stage.bottom - r.bottom ? [below, above] : [above, below]),
+      { x: r.right + gap, y }, { x: r.left - gap - w, y },
+    ];
+    const avoid = [...(target.closest(".screen")?.querySelectorAll(".tabpane.on :is(.nums, .acts, .verdict), .t-head > *") ?? [])]
+      .map(node => node.getBoundingClientRect());
+    const fits = choices.filter(p => p.x >= stage.left + edge && p.x + w <= stage.right - edge &&
+      p.y >= stage.top + edge && p.y + h <= stage.bottom - edge);
+    const best = fits.find(p => avoid.every(a => p.x + w <= a.left || p.x >= a.right ||
+      p.y + h <= a.top || p.y >= a.bottom)) ?? fits[0] ?? choices[0];
+    const down = best !== above;
+    pos = { x: (clampX(best.x) + w / 2 - stage.left) / s,
+      y: (clampY(best.y) + (down ? 0 : h) - stage.top) / s, below: down };
   }
 
   function hide() {
@@ -46,14 +64,18 @@
         const got = await itemInfo(kind, id);
         if (current !== target || !got) return;
         info = got;
+        await tick();
+        if (current !== target || !target.isConnected) return;
         place(target);
         shown = true;
       }, 380);
     };
+    document.addEventListener("scroll", hide, true);
     document.addEventListener("mouseover", over);
     document.addEventListener("mousedown", hide);
     document.addEventListener("dragstart", hide);
     return () => {
+      document.removeEventListener("scroll", hide, true);
       document.removeEventListener("mouseover", over);
       document.removeEventListener("mousedown", hide);
       document.removeEventListener("dragstart", hide);

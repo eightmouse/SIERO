@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { available, generated, referenceTeam, team } from "../../lib/current.svelte";
-  import { appraisal, preview } from "./appraisal";
+  import { appraisal, brief, preview } from "./appraisal";
   import { raidById } from "../../lib/raids.svelte";
   import { art } from "../../lib/art";
   import { portrait, blade } from "../../lib/fit";
@@ -10,14 +10,18 @@
   import type { DisplaySlot } from "../../lib/api";
 
   let modal = $state<HTMLDialogElement>();
-  let section = $state<"limits" | "plan">("limits");
+  let entry = $state(0);
+  let section = $state<"limits" | "plan" | "effects">("limits");
   let hint = $state<number | null>(null);
-  function openReport(page: typeof section) {
+  async function openReport(page: typeof section, index = 0) {
+    entry = index;
     hint = null;
     section = page;
+    await tick();
     if (!modal) return;
     modal.showModal();
     modal.querySelector(".paper")?.scrollTo(0, 0);
+    if (page === "effects") modal.querySelector<HTMLElement>("details[open] summary")?.focus();
   }
 
   const build = $derived(generated());
@@ -209,16 +213,17 @@
     <div class="panel rb evidence" aria-live="polite">
       <div class="pnh"><b title={selected.name}>{selected.heading}</b></div>
       {#key selected.id}
+        {@const entries = selected.evidence}
         <div class="reasons">
-          {#each selected.evidence as item}
-            {@const [badge, label] = preview(item)}
-            <details data-kind={item.kind}>
-              <summary class="br"><b>{badge}</b><span>{label}</span></summary>
-              {#if item.kind === "skill"}
-                <small>{item.skill} · {item.source}<br />{item.effects.join(", ")}</small>
-              {:else}<small>{item.message}</small>{/if}
-            </details>
+          {#each entries.slice(0, entries.length > 3 ? 2 : 3) as item, i}
+            {@const [badge, label] = brief(item)}
+            <button class="br" aria-haspopup="dialog" onclick={() => openReport("effects", i)}>
+              <b>{badge}</b><span>{label}</span>
+            </button>
           {:else}<p>No individual contribution reported for this slot.</p>{/each}
+          {#if entries.length > 3}
+            <button class="more" aria-haspopup="dialog" onclick={() => openReport("effects", 2)}>+{entries.length - 2} more contributions ›</button>
+          {/if}
         </div>
       {/key}
     </div>
@@ -236,24 +241,36 @@
       <span class="stack"><i class="a">{build.strategy}</i><i class="b">Raid tools</i><i class="c">Team fit</i></span>
       <strong>Weights unavailable ›</strong>
     </button>
-    <dialog bind:this={modal} aria-labelledby="appraisal-heading" closedby="any"
+    <dialog bind:this={modal} aria-labelledby="appraisal-heading" closedby="any" onclose={() => section = "limits"}
       onkeydown={e => e.stopPropagation()}>
-      <header><h2 id="appraisal-heading">{section === "limits" ? "Appraisal limitations" : "How SIERO judged it"}</h2>
+      <header><h2 id="appraisal-heading">{section === "effects" ? selected.heading : section === "limits" ? "Appraisal limitations" : "How SIERO judged it"}</h2>
         <button aria-label="Close" onclick={() => modal?.close()}>×</button></header>
       <div class="paper" role="region" aria-label="Appraisal notes">
-        <b>{raidById(build.raid_id)?.name} · {build.strategy}</b>
-        {#if section === "limits"}
-          <ul class="limits">{#each build.limits as limit}<li>{limit}</li>{/each}</ul>
+        {#if section === "effects"}
+          {#each selected.evidence as item, i}
+            {@const [badge, label] = preview(item)}
+            <details data-kind={item.kind} open={i === entry}>
+              <summary><b>{badge}</b> {label}</summary>
+              {#if item.kind === "skill"}
+                <small>{item.skill} · {item.source}<br />{item.effects.join(", ")}</small>
+              {:else}<small>{item.message}</small>{/if}
+            </details>
+          {/each}
         {:else}
-          <p>These are evaluation criteria. Individual scores and weights are unavailable.</p>
-          <h3>Raid requirements</h3>
-          {#each report.needs as need}<p>{need.message}</p>{/each}
+          <b>{raidById(build.raid_id)?.name} · {build.strategy}</b>
+          {#if section === "limits"}
+            <ul class="limits">{#each build.limits as limit}<li>{limit}</li>{/each}</ul>
+          {:else}
+            <p>These are evaluation criteria. Individual scores and weights are unavailable.</p>
+            <h3>Raid requirements</h3>
+            {#each report.needs as need}<p>{need.message}</p>{/each}
+          {/if}
+          <h3>Strategy & team fit</h3>
+          {#each report.plan as item}<p data-kind={item.kind}>{item.message}</p>{/each}
+          <h3>Evaluation</h3>
+          <p>{build.class} · {build.skills.join(" · ")}</p>
+          <p>{build.evaluated.toLocaleString()} compositions evaluated</p>
         {/if}
-        <h3>Strategy & team fit</h3>
-        {#each report.plan as item}<p data-kind={item.kind}>{item.message}</p>{/each}
-        <h3>Evaluation</h3>
-        <p>{build.class} · {build.skills.join(" · ")}</p>
-        <p>{build.evaluated.toLocaleString()} compositions evaluated</p>
       </div>
     </dialog>
   {:else}
@@ -302,7 +319,7 @@
   .report .whyl, .fit { font-size: 12px; overflow-wrap: anywhere; overflow-y: auto; }
   .report .whyl { max-height: 35px; }
   .fit { margin-top: 4px; max-height: 52px; }
-  .foot { position: absolute; bottom: 30px; width: 215px; max-height: 93px; overflow-y: auto; font-weight: 700; color: #824023; }
+  .foot { position: absolute; bottom: 30px; width: 215px; line-height: 16px; font-weight: 700; color: #824023; }
   .caveats { color: #873525; border-block: 1px dashed #82402370; padding: 3px 0; margin-bottom: 4px; }
   .caveats:hover, .caveats:focus-visible { background: #e0ad4a40; outline-offset: -2px; }
   .rn:has([role=tooltip]:not([hidden])) { z-index: 36; overflow: visible; }
@@ -316,12 +333,17 @@
   .checks .nd.missing i { background: #ab3424; }
   .evidence .pnh { flex: none; }
   .evidence .pnh b, .substitutes .pnh b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .reasons { padding: 6px 16px 10px; overflow-y: auto; overflow-wrap: anywhere; margin-block: auto; }
-  .reasons summary { list-style: none; cursor: pointer; }
-  .reasons summary::after { content: "›"; margin-left: auto; color: var(--accent-text); font-size: 16px; }
-  .reasons details[open] summary::after { transform: rotate(90deg); }
-  .reasons summary b { font-size: 14px; color: var(--accent-text); }
-  .reasons small { display: block; padding: 3px 10px 8px 16px; line-height: 1.5; font-size: 12px; user-select: text; }
+  .reasons { padding: 4px 16px; margin-block: auto; }
+  .reasons .br { width: 100%; text-align: left; min-height: 40px; padding-block: 4px; gap: 9px; }
+  .reasons .br::after { content: "›"; margin-left: auto; color: var(--accent-text); font-size: 16px; }
+  .reasons .br b { font-size: 14px; color: var(--accent-text); }
+  .reasons .br span { line-height: 15px; overflow-wrap: anywhere; display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .more { width: 100%; color: var(--accent-text); font-weight: 750; padding: 9px; border-top: 1px solid var(--edge); }
+  .more:hover, .paper summary:hover { background: var(--hi); }
+  .paper details + details { border-top: 1px dashed var(--edge); }
+  .paper summary { cursor: pointer; padding: 10px 4px; }
+  .paper summary b { color: var(--accent-text); margin-right: 6px; }
+  .paper small { display: block; padding: 0 22px 12px; font-size: 13px; color: var(--ink-2); }
   .substitutes .alts { position: relative; }
   .substitutes .at .in { display: grid; place-items: center; background: repeating-linear-gradient(45deg,#ffffff06 0 2px,transparent 2px 7px),radial-gradient(ellipse at top,#43557a,#152039); }
   .substitutes .in i { display: grid; place-items: center; border: 3px double #f4da987a; color: #f4da98; width: 58px; height: 58px; transform: rotate(45deg); margin-bottom: 18px; font-size: 26px; }

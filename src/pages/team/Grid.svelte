@@ -6,6 +6,7 @@
   import { blade } from "../../lib/fit";
   import { ui, toast } from "../../lib/state.svelte";
   import { MAIN_WEAPON, GRID, GRID_ADDS, SUMMON_GROUPS, weaponArt, summonArt, type Weapon } from "../../lib/sample";
+  import { weaponOrder } from "./weaponOrder";
   import { team, current, generated } from "../../lib/current.svelte";
   const build = $derived(generated());
   import type { DisplaySlot } from "../../lib/api";
@@ -20,7 +21,12 @@
     note: build ? build.class : real.weapons[0].how === "Swapped" ? `for ${real.weapons[0].wiki}` : real.weapons[0].how === "Kept" ? "the wiki's own pick" : "nothing owned fits",
     uncap: 0, maxUncap: 0, sl: 0, element: real.element,
   } : { ...MAIN_WEAPON, img: undefined as string | undefined });
-  const grid: W[] = $derived(real ? real.weapons.slice(1).map((s) => ({ id: idOf(s), name: nameOf(s), tag: tagOf(s), img: `weapon_b_${idOf(s)}.png`, open: s.how === "Open", swap: s.how === "Swapped" })) : GRID);
+  const order = $derived(weaponOrder(real?.weapons.map(idOf) ?? []));
+  const grid: W[] = $derived(real ? order.slice(1).map(slot => {
+    const s = real!.weapons[slot];
+    return { id: idOf(s), name: nameOf(s), tag: tagOf(s), img: `weapon_b_${idOf(s)}.png`,
+      open: s.how === "Open", swap: s.how === "Swapped" };
+  }) : GRID);
   const summons = $derived(real ? [
     { label: "Main & support", size: "big" as const, items: real.summons.slice(0, 2).map((s, i) => ({ id: idOf(s), role: i ? "SUPPORT" : "MAIN", name: nameOf(s).replace(" (friend summon)", ""), note: i ? "a friend's summon" : tagOf(s) === "Yours" ? "yours" : tagOf(s).toLowerCase() })) },
     { label: "Sub summons", size: "" as const, items: real.summons.slice(2, 6).map((s) => ({ id: idOf(s), role: "SUB", name: nameOf(s), note: tagOf(s) === "Yours" ? "yours" : tagOf(s).toLowerCase() })) },
@@ -31,7 +37,10 @@
   let selection = $state(0);
   $effect(() => { build; selection = 0; });
   const items = $derived(build ? [
-    ...build.selections.weapons.map((w, slot) => ({ ...w, slot, kind: "weapon", role: slot ? "Grid " + slot : "Main hand", img: `weapon_b_${w.id}.png` })),
+    ...order.map((slot, position) => {
+      const w = build!.selections.weapons[slot];
+      return { ...w, slot, kind: "weapon", role: position ? "Grid " + position : "Main hand", img: `weapon_b_${w.id}.png` };
+    }),
     ...build.selections.summons.map((s, slot) => ({ ...s, slot, kind: "summon", role: ["Main", "Support", "Sub 1", "Sub 2", "Sub 3", "Sub 4", "Extra 1", "Extra 2"][slot], img: summonArt(s.id) })),
   ] : []);
   const chosen = $derived(items[selection]);
@@ -44,7 +53,7 @@
 
 {#snippet inspect(i: number)}
   {#if build && items[i]}
-    <button class="inspect" aria-label={items[i].role + " · " + items[i].name} aria-pressed={selection === i} onclick={() => selection = i}></button>
+    <button class="inspect" data-slot={items[i].slot} aria-label={items[i].role + " · " + items[i].name} aria-pressed={selection === i} onclick={() => selection = i}></button>
   {/if}
 {/snippet}
 
@@ -96,10 +105,10 @@
           <div class="strip" class:stones={kind === "summon"}>
             {#each items as item, i}
               {#if item.kind === kind}
-                <button aria-pressed={selection === i} aria-label={item.role + " · " + item.name} data-tip={kind + ":" + item.id} onclick={() => selection = i}>
+                <button data-slot={item.slot} aria-pressed={selection === i} aria-label={item.role + " · " + item.name} data-tip={kind + ":" + item.id} onclick={() => selection = i}>
                   <img src={art(item.img)} alt="" onerror={e => e.currentTarget.setAttribute("hidden","")} />
                   <em aria-hidden="true">{item.name.split(" ").map(word => word[0]).join("").slice(0, 3)}</em>
-                  <span>{item.slot === 0 ? "M" : kind === "summon" && item.slot === 1 ? "F" : item.slot}</span>
+                  <span>{item.slot === 0 ? "M" : kind === "summon" && item.slot === 1 ? "F" : kind === "weapon" ? i : item.slot}</span>
                 </button>
               {/if}
             {/each}

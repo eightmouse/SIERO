@@ -143,7 +143,7 @@
 {/if}
 
 <style>
-  .bar { position: absolute; left: 0; right: 0; top: 0; height: 52px; display: flex; align-items: center; padding-left: 14px; z-index: 20; }
+  .bar { position: absolute; left: 0; right: 0; top: 0; height: 52px; display: flex; align-items: center; padding: 10px 0 0 14px; z-index: 20; }
   .home { display: flex; align-items: center; gap: 9px; font-weight: 850; letter-spacing: .26em; font-size: 12.5px; }
   .home img { width: 28px; height: 28px; border-radius: 50%; border: 2px solid #fff; }
   .nav { position: absolute; left: 50%; transform: translateX(-50%); display: flex; padding: 3px; border-radius: 999px; background: var(--card); border: 1px solid var(--edge-2);
@@ -161,11 +161,14 @@
   .search:hover { border-color: var(--gold); color: var(--ink); }
   .search span { font-size: 12px; font-weight: 650; }
   .search kbd { font: inherit; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 6px; background: var(--card-2); color: var(--ink-3); }
-  .wc { display: flex; height: 100%; margin-left: 6px; }
-  .wc button { width: 46px; height: 100%; display: grid; place-items: center; color: var(--ink-2); font-size: 13px; }
-  .wc button:hover { background: var(--card-2); color: var(--ink); }
-  .wc button.x:hover { background: #c42b1c; color: #fff; }
-  .pop { position: absolute; right: 144px; top: 50px; width: 290px; padding: 10px; z-index: 40; background: var(--overlay); opacity: 0; transform: translateY(-6px); pointer-events: none; transition: .3s;
+  .wc { display: flex; margin: 0 6px; }
+  .wc button { width: 40px; height: 38px; position: relative; isolation: isolate; border-radius: 10px; display: grid; place-items: center; color: var(--ink-2); font-size: 13px; }
+  .wc button::before { content: ""; position: absolute; inset: 4px 2px; z-index: -1; border-radius: 9px; transition: background .15s; }
+  .wc button:hover { color: var(--ink); }
+  .wc button:hover::before { background: color-mix(in srgb, var(--ink) 12%, transparent); }
+  .wc button.x:hover { color: #fff; }
+  .wc button.x:hover::before { background: #bd3024; }
+  .pop { position: absolute; right: 140px; top: 54px; width: 290px; padding: 10px; z-index: 40; background: var(--overlay); opacity: 0; transform: translateY(-6px); pointer-events: none; transition: .3s;
     box-shadow: 0 20px 50px #0004, inset 0 1px 0 var(--hi); }
   .pop.on { opacity: 1; transform: none; pointer-events: auto; }
   .ttl { font-size: 11px; font-weight: 850; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); margin: 4px 8px 6px; }
