@@ -1,7 +1,7 @@
 /**
  * Generated results and editable wiki references have separate lifetimes.
  */
-import { buildTeam, inApp, provenTeams, teamNeeds, type Alt, type Generated, type Plan, type ProvenSlot, type ProvenTeam } from "./api";
+import { buildTeam, inApp, provenTeams, teamNeeds, type Alt, type DisplaySlot, type Generated, type Plan, type ProvenSlot, type ProvenTeam } from "./api";
 import { ui, go } from "./state.svelte";
 
 export const builder = $state({
@@ -35,7 +35,7 @@ export async function generate(raid: string) {
 }
 
 export type Kind = "slots" | "weapons" | "summons";
-let revision = 0;
+let revision = 0, referenceRequest = 0;
 
 export const current = $state<{
   raid: string; teams: ProvenTeam[]; pick: number; loading: boolean;
@@ -62,13 +62,14 @@ export function followRaid() {
     choose(0);
     current.loading = true;
     current.error = "";
+    const lookup = ++referenceRequest;
     provenTeams(raid).then((t) => {
-      if (ui.pick !== raid) return;
+      if (lookup !== referenceRequest || ui.pick !== raid) return;
       current.teams = t;
       choose(0);
       current.loading = false;
     }).catch((e) => {
-      if (ui.pick !== raid) return;
+      if (lookup !== referenceRequest || ui.pick !== raid) return;
       current.teams = [];
       current.error = String(e);
       current.loading = false;
@@ -142,18 +143,18 @@ export function generated() {
   return builder.show && builder.result?.raid_id === ui.pick ? builder.result : null;
 }
 
-/** Reuse the slot visuals only. Reference scores and swaps never apply to a build. */
-export function team(): ProvenTeam | undefined {
-  if (!builder.show) return referenceTeam();
+/** Only presentation fields are shared. A generated slot has no wiki original. */
+export function team() {
+  if (!builder.show) {
+    const reference = referenceTeam();
+    return reference && { ...reference, reference };
+  }
   const b = generated();
   if (!b) return undefined;
-  const slot = (item: { id: string; name: string }): ProvenSlot => ({ how: "Kept", ...item });
+  const slot = (item: { id: string; name: string }): DisplaySlot => ({ how: "Generated", ...item });
   return {
-    title: b.strategy, element: b.element, class: b.class, mc_skills: b.skills,
+    reference: null, element: b.element, class: b.class, mc_skills: b.skills,
     slots: b.selections.characters.map(slot), weapons: b.selections.weapons.map(slot),
-    summons: b.selections.summons.map(slot), roles: {}, kit: {}, elements: {},
-    setup: [], covered: [], missing: [], wiki_covered: 0, score: 0, damage: null,
-    comments: "", rotation: "", built_for: null, grid_stats: [],
-    slot_options: [], weapon_options: [], summon_options: [],
+    summons: b.selections.summons.map(slot),
   };
 }

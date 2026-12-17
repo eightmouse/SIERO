@@ -9,8 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, String>;
 
 pub mod desktop;
+mod report;
+pub use report::{Evidence, Stat};
 
-#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Plan { Auto, Charge, Normal }
 
@@ -179,6 +181,8 @@ pub enum Search {
 pub struct Build {
     // Stable identifiers for display. Never recover IDs from the review labels.
     pub selections: Selections,
+    pub details: Vec<Stat>,
+    pub evidence: Vec<Evidence>,
     pub raid_id: String,
     pub class_id: String,
     pub encounter_digest: String,
@@ -1069,7 +1073,8 @@ impl Catalog {
             }
             return Err(reason);
         };
-        let mut reasons = Vec::new();
+        let mut decisions = Vec::new();
+        let mut details = report::setup(gear, raid);
         let mut limits =
             vec!["Tool availability only. No timing, landed debuff, damage threshold or clear is guaranteed.".into()];
         if let Some(w) = &raid.window {
@@ -1081,7 +1086,7 @@ impl Catalog {
                 Focus::ChargeOrSkill if strategy == Strategy::Charge => "CA route enabled".into(),
                 _ => format!("{} listed skill hits across the kit", t.hits),
             };
-            reasons.push(format!("Encounter tools include {tool} ({evidence})."));
+            decisions.push(Evidence::Encounter { message: format!("Encounter tools include {tool} ({evidence}).") });
             limits.push(format!(
                 "Unverified condition: {}. No simultaneous use or threshold is assumed.",
                 w.clause
@@ -1112,24 +1117,24 @@ impl Catalog {
                 .push("Some candidates lack a verified stage or relevant supported skills for these settings.".into());
         }
         if let Some(reduction) = raid.skill_reduction {
-            reasons.push(format!(
+            decisions.push(Evidence::Encounter { message: format!(
                 "Skill damage is reduced by {reduction}% per level while active. Prefer a non-skill damage route."
-            ));
+            ) });
         }
         if let Some(goal) = raid.hits {
-            reasons.push(format!(
+            decisions.push(Evidence::Encounter { message: format!(
                 "Hit check {goal}. Listed multi-hit skills total {} hits across the kit.",
                 t.hits
-            ));
+            ) });
             if t.hits < goal {
                 limits.push("Listed skill hits alone fall short of the hit check.".into());
             }
         }
         if let Some(goal) = raid.debuffs {
-            reasons.push(format!(
+            decisions.push(Evidence::Encounter { message: format!(
                 "Debuff check {goal}. {} distinct recognized debuff families available.",
                 t.debuffs
-            ));
+            ) });
             if t.debuffs < goal {
                 limits.push("Recognized debuff families fall short of this check.".into());
             }
@@ -1142,22 +1147,22 @@ impl Catalog {
             });
         }
         if !ca {
-            reasons.push("Charge attacks disabled. Charge tools receive no credit.".into());
+            decisions.push(Evidence::Strategy { message: "Charge attacks disabled. Charge tools receive no credit.".into() });
         }
         let contributors = t.contributors(raid, strategy);
-        reasons.push(format!(
+        decisions.push(Evidence::Strategy { message: format!(
             "{contributors} of 3 active allies supply a strategy tool, encounter check, debuff or party safety."
-        ));
+        ) });
         if contributors < 3 {
             limits.push("One or more slots have limited verified utility for this approach.".into());
         }
         let route = match strategy {
             Strategy::Charge => {
                 if t.bar > 0 {
-                    reasons.push(format!(
+                    decisions.push(Evidence::Strategy { message: format!(
                         "Party charge source +{}%. Actors with personal charge tools: {}.",
                         t.bar, t.charge_users
-                    ));
+                    ) });
                 }
                 if t.bar == 0 {
                     limits.push("Only personal charge tools were verified. No party charge supplier.".into());
@@ -1169,41 +1174,41 @@ impl Catalog {
                         .filter(|(_, w)| self.supports_ca(w))
                         .map(|(_, w)| w.name.as_str())
                         .collect::<Vec<_>>();
-                    reasons.push(format!("CA damage support from {}.", names.join(", ")));
+                    decisions.push(Evidence::Strategy { message: format!("CA damage support from {}.", names.join(", ")) });
                 }
                 "Charge Attack"
             }
             Strategy::Normal => {
                 if t.echo && t.multi {
-                    reasons.push("Party multiattack buffs give party bonus damage more opportunities to apply.".into());
+                    decisions.push(Evidence::Synergy { message: "Party multiattack buffs give party bonus damage more opportunities to apply.".into() });
                 }
                 if t.triples > 0 && (t.echo || t.triple_echo) {
-                    reasons.push(format!(
+                    decisions.push(Evidence::Synergy { message: format!(
                         "Actors with triple attacks that can benefit from bonus damage: {}.",
                         t.triples
-                    ));
+                    ) });
                 }
                 if !t.echo && !t.triple_echo && t.personal_echo {
-                    reasons.push("A personal bonus damage effect accompanies guaranteed triple attacks.".into());
+                    decisions.push(Evidence::Synergy { message: "A personal bonus damage effect accompanies guaranteed triple attacks.".into() });
                 }
                 if !t.multi && !t.echo && t.triples == 1 {
                     limits.push("Normal damage depends heavily on one triple attacker.".into());
                 }
                 if t.triples >= 2 {
-                    reasons.push(format!("{} actors have a triple attack source.", t.triples));
+                    decisions.push(Evidence::Synergy { message: format!("{} actors have a triple attack source.", t.triples) });
                 }
                 if !t.echo && !t.triple_echo && t.multi {
-                    reasons.push("The party multiattack buff supplements the individual triple attack sources.".into());
+                    decisions.push(Evidence::Synergy { message: "The party multiattack buff supplements the individual triple attack sources.".into() });
                 }
                 "Normal Attack"
             }
             Strategy::Mixed => {
-                reasons.push("The hit and debuff tools give stronger evidence for a mixed plan than the available attack synergies.".into());
+                decisions.push(Evidence::Synergy { message: "The hit and debuff tools give stronger evidence for a mixed plan than the available attack synergies.".into() });
                 limits.push("No strong specialized attack pairing was established.".into());
                 "Mixed"
             }
         };
-        let mut explain = |actor: &str, skills: Vec<&Skill>| {
+        let mut explain = |actor_id: &str, actor: &str, skills: Vec<&Skill>| {
             for s in skills {
                 let mut parts = Vec::new();
                 if dispel_check && s.dispel {
@@ -1242,12 +1247,15 @@ impl Catalog {
                     }
                 }
                 if !parts.is_empty() {
-                    reasons.push(format!("{} · {} [{}] — {}", actor, s.name, s.source, parts.join(", ")));
+                    decisions.push(Evidence::Skill {
+                        actor_id: actor_id.into(), actor: actor.into(), source: s.source.clone(),
+                        skill: s.name.clone(), effects: parts,
+                    });
                 }
             }
         };
         explain(
-            &job.class.name,
+            &job.job.id, &job.class.name,
             job.class
                 .own
                 .iter()
@@ -1255,46 +1263,44 @@ impl Catalog {
                 .collect(),
         );
         for p in front {
-            explain(&p.actor.name, p.actor.skills.iter().collect());
+            explain(p.id, &p.actor.name, p.actor.skills.iter().collect());
         }
         if raid.party_pressure {
-            reasons.push(
-                "Multi-target attacks make protection or recovery a requirement for this general-play profile.".into(),
-            );
+            decisions.push(Evidence::Encounter { message: "Multi-target attacks make protection or recovery a requirement for this general-play profile.".into() });
         }
         if gear.family_count > 0 {
-            reasons.push(format!(
+            decisions.push(Evidence::Encounter { message: format!(
                 "{} weapons carry {} skills. The encounter adds {}% family boost.",
                 gear.family_count,
                 raid.family.as_deref().unwrap_or_default(),
                 raid.boost.unwrap_or_default()
-            ));
+            ) });
         }
         for id in gear.reserve {
             let a = &self.facts.actors[id];
             for s in &a.skills {
-                if ca && s.starting_bar > 0 {
-                    reasons.push(format!(
-                        "{} · {} supplies {}% starting charge from reserve.",
-                        a.name, s.name, s.starting_bar
-                    ));
+                if ca && s.starting_bar > 0 && s.starting_bar == gear.starting_bar {
+                    decisions.push(Evidence::Skill {
+                        actor_id: id.into(), actor: a.name.clone(), source: s.source.clone(), skill: s.name.clone(),
+                        effects: vec![format!("{}% starting charge from reserve", s.starting_bar)],
+                    });
                 }
                 if gear.reserve_boost > 0
                     && s.family_passive == gear.reserve_boost
                     && Some(s.family.as_str()) == engine::omega_family(self.element)
                 {
-                    reasons.push(format!(
-                        "{} · {} adds {}% to {} skills from reserve.",
-                        a.name, s.name, s.family_passive, s.family
-                    ));
+                    decisions.push(Evidence::Skill {
+                        actor_id: id.into(), actor: a.name.clone(), source: s.source.clone(), skill: s.name.clone(),
+                        effects: vec![format!("{}% boost to {} skills from reserve", s.family_passive, s.family)],
+                    });
                 }
             }
         }
         let g = &gear.grid;
-        reasons.push(format!(
+        decisions.push(Evidence::Equipment { message: format!(
             "{} can wield {}. Grid at full HP includes +{:.1}% Omega ATK and +{:.1}% EX ATK.",
             job.class.name, gear.hand_and_subs[0].1.name, g.omega, g.ex
-        ));
+        ) });
         for (i, slot) in ["Main", "Support"].iter().enumerate() {
             let summon = &self.summons[gear.summons[i]];
             for b in summon
@@ -1302,19 +1308,23 @@ impl Catalog {
                 .iter()
                 .filter(|b| engine::applies_to_element(b, self.element))
             {
-                let effect = match b.stat.as_str() {
-                    "aura_boost" => "weapon skill boost",
-                    "atk" => "ATK",
-                    "hp" => "HP",
+                let effect = match (b.stat.as_str(), b.group.as_str()) {
+                    ("aura_boost", "normal" | "omega") => "weapon skill boost",
+                    ("atk", "normal" | "elemental") => "ATK",
+                    ("hp", _) => "HP",
+                    ("damage_cap", _) => "damage cap",
                     _ => continue,
                 };
-                reasons.push(format!(
+                details.push(report::aura(format!("{slot} · {} · {} {effect}", summon.name, b.group),
+                    b, b.condition.clone()));
+                decisions.push(Evidence::Summon { id: gear.summons[i].into(), slot: i, message: format!(
                     "{slot} {} supplies +{:.0}% {} {effect}.",
                     summon.name, b.value, b.group
-                ));
+                ) });
             }
         }
-        for id in &gear.summons[2..] {
+        let mut included = BTreeSet::new();
+        for (i, id) in gear.summons.iter().enumerate().skip(2) {
             let summon = &self.summons[*id];
             for b in summon
                 .sub
@@ -1322,21 +1332,30 @@ impl Catalog {
                 .filter(|b| engine::applies_to_element(b, self.element))
             {
                 if (b.stat == "hp" && b.value == gear.sub_hp) || (b.stat == "damage_cap" && b.value == gear.sub_cap) {
-                    reasons.push(format!(
+                    // A tie still contributes only once.
+                    if !included.insert(&b.stat) { continue; }
+                    details.push(report::aura(
+                        format!("Sub · {} · {}", summon.name, b.stat.replace('_', " ")), b,
+                        Some(match &b.condition {
+                            Some(c) => format!("Strongest matching sub aura · {c}"),
+                            None => "Strongest matching sub aura".into(),
+                        }),
+                    ));
+                    decisions.push(Evidence::Summon { id: gear.summons[i].into(), slot: i, message: format!(
                         "{} provides the strongest recognized sub aura for {} (+{:.0}%).",
                         summon.name,
                         b.stat.replace('_', " "),
                         b.value
-                    ));
+                    ) });
                 }
             }
         }
         if strategy == Strategy::Normal && (g.double_attack > 6.5 || g.triple_attack > 3.) {
-            reasons.push(format!(
+            decisions.push(Evidence::Synergy { message: format!(
                 "Grid multiattack bonuses add {:.1} DA and {:.1} TA percentage points.",
                 g.double_attack - 6.5,
                 g.triple_attack - 3.
-            ));
+            ) });
         }
         limits.push(
             "No summon calls, unparsed clauses, special grid slots or position-dependent interactions evaluated."
@@ -1371,7 +1390,9 @@ impl Catalog {
                 .iter()
                 .map(|id| format!("{} [{}]", self.summons[*id].name, id))
                 .collect(),
-            reasons,
+            reasons: decisions.iter().map(Evidence::review).collect(),
+            evidence: decisions,
+            details,
             limits,
             evaluated,
             priority: rank.to_vec(),
@@ -1396,6 +1417,27 @@ mod tests {
             sub_cap: 0.,
             sub_hp: 0.,
         }
+    }
+
+    #[test]
+    fn setup_reports_evaluated_values_without_inventing_character_totals() {
+        let raid: Encounter = serde_json::from_str(
+            r#"{"digest":"fixture","foe":"fire","party_pressure":true,"hits":20}"#
+        ).unwrap();
+        let mut selected = gear();
+        selected.grid.base_atk = 43102.;
+        selected.grid.hp = 42.5;
+        selected.grid.omega = 105.;
+        let rows = report::setup(&selected, &raid);
+        let row = |label: &str| rows.iter().find(|r| r.label == label).unwrap();
+        assert_eq!(row("Character HP").value, None);
+        assert_eq!(row("Character ATK").value, None);
+        assert_eq!(row("Equipment ATK").value, Some(43102.));
+        assert!(row("Equipment ATK").condition.is_none());
+        assert_eq!(row("Max HP modifier").value, Some(42.5));
+        assert_eq!(row("Omega ATK").value, Some(105.));
+        assert_eq!(row("Stamina").value, Some(0.));
+        assert!(row("Stamina").condition.as_ref().unwrap().contains("Full HP"));
     }
 
     #[test]

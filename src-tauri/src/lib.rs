@@ -19,7 +19,7 @@ fn mechanics(state: &AppState) -> Result<&str, String> {
 }
 
 #[tauri::command]
-async fn encounter_profiles(state: State<'_, AppState>) -> Result<std::collections::BTreeMap<String, String>, String> {
+async fn encounter_profiles(state: State<'_, AppState>) -> Result<std::collections::BTreeMap<String, desktop::Profile>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     desktop::profiles(db.game(), mechanics(&state)?)
 }

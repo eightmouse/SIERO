@@ -8,12 +8,12 @@
   import { MAIN_WEAPON, GRID, GRID_ADDS, SUMMON_GROUPS, weaponArt, summonArt, type Weapon } from "../../lib/sample";
   import { team, current, generated } from "../../lib/current.svelte";
   const build = $derived(generated());
-  import type { ProvenSlot } from "../../lib/api";
+  import type { DisplaySlot } from "../../lib/api";
 
   const real = $derived(team());
-  const tagOf = (s: ProvenSlot) => (build ? "Test" : s.how === "Kept" ? "Yours" : s.how === "Swapped" ? "Swap" : "Open");
-  const idOf = (s: ProvenSlot) => (s.how === "Open" ? "" : s.id);
-  const nameOf = (s: ProvenSlot) => (s.how === "Open" ? s.wiki : s.name);
+  const tagOf = (s: DisplaySlot) => (build ? "Test" : s.how === "Kept" ? "Yours" : s.how === "Swapped" ? "Swap" : "Open");
+  const idOf = (s: DisplaySlot) => (s.how === "Open" ? "" : s.id);
+  const nameOf = (s: DisplaySlot) => (s.how === "Open" ? s.wiki : s.name);
   type W = Weapon & { img?: string; swap?: boolean };
   const main = $derived(real && real.weapons[0] ? {
     id: idOf(real.weapons[0]), name: nameOf(real.weapons[0]), img: `weapon_b_${idOf(real.weapons[0])}.png`,
@@ -27,7 +27,7 @@
     { label: "Extra subs", size: "ex" as const, items: real.summons.slice(6).map((s) => ({ id: idOf(s), role: "EXTRA", name: nameOf(s), note: "" })) },
   ].filter((g) => g.items.length) : SUMMON_GROUPS);
   // for a real team: every piece that differs from the wiki's, and why
-  const changes = $derived(real ? [...real.weapons, ...real.summons].filter((s) => s.how !== "Kept") : []);
+  const changes = $derived(real?.reference ? [...real.weapons, ...real.summons].filter((s) => s.how !== "Kept") : []);
 </script>
 
 <div class="tabpane" class:on={ui.teamTab === 1} class:left={ui.teamTab > 1}>
@@ -101,7 +101,7 @@
           {#each g.items as s}
             <div class="tl sm {g.size}" class:main={s.role === "MAIN"} data-tip="summon:{s.id}"><div class="fc"><div class="in">
               <img src={art(summonArt(s.id))} alt="" /><span class="shd"></span><span class="sheen"></span>
-              <span class="sel"><ElementMark el={(real && s.id && real.elements[s.id]) || real?.element || "fire"} size={g.size === "ex" ? 15 : 17} /></span>
+              <span class="sel"><ElementMark el={(real && s.id && real.reference?.elements[s.id]) || real?.element || "fire"} size={g.size === "ex" ? 15 : 17} /></span>
               <span class="lab"><small>{s.role}</small><b>{s.name}</b><span>{s.note}</span></span>
             </div></div></div>
           {/each}

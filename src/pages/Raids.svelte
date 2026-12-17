@@ -10,9 +10,10 @@
   import { onMount } from "svelte";
   import { art } from "../lib/art";
   import { ui } from "../lib/state.svelte";
-  import { encounterProfiles, inApp } from "../lib/api";
+  import { encounterProfiles, inApp, type Plan, type Profile } from "../lib/api";
   import { builder, generate } from "../lib/current.svelte";
-  let profiles = $state<Record<string, string>>({});
+  let profiles = $state<Record<string, Profile>>({});
+  const planLabel: Record<Plan, string> = { auto: "Auto", charge: "Charge Attack", normal: "Normal Attack · CA off" };
   let message = $state("Reading encounter data…");
   onMount(() => {
     if (inApp) encounterProfiles().then((items) => {
@@ -36,6 +37,10 @@
 
   const grouped = $derived(groups(raids.list));
   const boss = $derived(raidById(ui.pick) ?? raids.list[0]);
+  const profile = $derived(boss && profiles[boss.id]);
+  $effect(() => {
+    if (profile?.plans.length && !profile.plans.includes(builder.plan)) builder.plan = profile.plans[0];
+  });
   const el = $derived(((boss?.element ?? "any") === "any" ? "none" : boss!.element) as El);
   const shown = (e: string | null, ready: string) => filter === "all" || filter === e || (filter === "ready" && ready === "g");
   const elName = (e: El) => (e === "none" ? "Mixed / none" : e[0].toUpperCase() + e.slice(1));
@@ -99,12 +104,10 @@
           <span class="tag">{groupLabel(boss.category)}</span>
         </div>
         {#if inApp}
-          <div class="ready"><b>Wiki test inventory</b><p>{profiles[boss.id] ?? message}</p>
-            {#if profiles[boss.id]}
+          <div class="ready"><b>Wiki test inventory</b><p>{profile?.advice ?? message}</p>
+            {#if profile?.plans.length}
               <label>Strategy <select bind:value={builder.plan} disabled={builder.pending}>
-                <option value="auto">Auto</option>
-                <option value="charge">Charge Attack</option>
-                <option value="normal">Normal Attack · CA off</option>
+                {#each profile.plans as plan}<option value={plan}>{planLabel[plan]}</option>{/each}
               </select></label>
             {/if}
           </div>

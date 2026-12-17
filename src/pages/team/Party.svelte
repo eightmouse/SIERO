@@ -17,31 +17,32 @@
     { code: "MC", name: real.class || "MC", role: real.mc_skills.slice(0, 2).join(" · ") || "Class", img: `class_${(real.class || "").toLowerCase().replace(/ /g, "_")}.png` } as M,
     ...real.slots.map((s, i): M => {
       const id = s.how === "Open" ? "" : s.id;
-      const [job, back] = real.roles[id] ?? [build ? (i < 3 ? "Front line" : "Reserve") : "", false];
+      const [job, back] = real.reference?.roles[id] ?? [build ? (i < 3 ? "Front line" : "Reserve") : "", false];
       const swapped = s.how === "Swapped" ? ` · for ${s.wiki}` : s.how === "Open" ? " · nothing owned fits" : "";
       return { code: i < 3 ? `C${i + 1}` : `S${i - 2}`, name: s.how === "Open" ? s.wiki : s.name, role: (job || "Pick") + (back && i >= 3 ? " · back row" : "") + swapped,
         img: id ? `npc_t_${id}.png` : "", id: id || undefined, sub: i >= 3 } as M;
     }),
   ] : PARTY);
+  const reference = $derived(real?.reference);
   const headline = $derived(build ? {
     title: `${cap(el)} ${build.class} · ${build.strategy}`,
     text: build.skills.join(" · "),
-  } : real ? {
-    title: `${cap(el)} ${real.class}, from a recorded clear`,
-    text: real.built_for
-      ? `Reference from ${real.built_for}. Suitability for this fight is unverified.`
-      : `${real.title ? real.title + ", " : ""}${[...new Set(real.setup.map((t) => SETUP[t]).filter(Boolean))].join(", ") || "a proven setup"}, fitted to your collection.`,
+  } : reference ? {
+    title: `${cap(el)} ${reference.class}, from a recorded clear`,
+    text: reference.built_for
+      ? `Reference from ${reference.built_for}. Suitability for this fight is unverified.`
+      : `${reference.title ? reference.title + ", " : ""}${[...new Set(reference.setup.map((t) => SETUP[t]).filter(Boolean))].join(", ") || "a proven setup"}, fitted to your collection.`,
   } : HEADLINE);
   const numbers = $derived(build ? [
     { v: String(build.selections.characters.length), u: "", t: "Characters", s: "3 active · 2 reserves" },
     { v: String(build.selections.weapons.length), u: "", t: "Weapons", s: "including main hand" },
     { v: String(build.selections.summons.length), u: "", t: "Summons", s: "including friend support" },
     { v: String(build.limits.length), u: "", t: "Limitations", s: "see Reasoning", hot: true },
-  ] : real ? [
-    { v: `${real.slots.filter((s) => s.how === "Kept").length}`, u: `/${real.slots.length}`, t: "Characters yours", s: "as the wiki's team has them" },
-    { v: `${real.weapons.filter((s) => s.how === "Kept").length}`, u: `/${real.weapons.length}`, t: "Weapons yours", s: "the rest swapped to stand-ins" },
-    { v: real.covered.length + real.missing.length ? `${real.covered.length}` : "–", u: real.covered.length + real.missing.length ? `/${real.covered.length + real.missing.length}` : "", t: "Reference traits", s: real.missing.length ? "see Proven teams" : real.covered.length ? "all present" : "coverage unknown", hot: real.missing.length > 0 },
-    { v: real.damage ? big(real.damage) : "–", u: real.damage && real.damage >= 1e6 ? "M" : real.damage && real.damage >= 1e3 ? "K" : "", t: "Damage per turn", s: real.damage ? "rough estimate" : "unverified" },
+  ] : reference ? [
+    { v: `${reference.slots.filter((s) => s.how === "Kept").length}`, u: `/${reference.slots.length}`, t: "Characters yours", s: "as the wiki's team has them" },
+    { v: `${reference.weapons.filter((s) => s.how === "Kept").length}`, u: `/${reference.weapons.length}`, t: "Weapons yours", s: "the rest swapped to stand-ins" },
+    { v: reference.covered.length + reference.missing.length ? `${reference.covered.length}` : "–", u: reference.covered.length + reference.missing.length ? `/${reference.covered.length + reference.missing.length}` : "", t: "Reference traits", s: reference.missing.length ? "see Proven teams" : reference.covered.length ? "all present" : "coverage unknown", hot: reference.missing.length > 0 },
+    { v: reference.damage ? big(reference.damage) : "–", u: reference.damage && reference.damage >= 1e6 ? "M" : reference.damage && reference.damage >= 1e3 ? "K" : "", t: "Damage per turn", s: reference.damage ? "rough estimate" : "unverified" },
   ] : NUMBERS);
 
   const active = $derived(ui.screen === "team" && ui.teamTab === 0);

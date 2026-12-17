@@ -18,6 +18,19 @@ export const inApp = isTauri();
 
 export type Plan = "auto" | "charge" | "normal";
 type Selection = { id: string; name: string };
+export type DisplaySlot = ProvenSlot | (Selection & { how: "Generated" });
+export interface Profile { advice: string; plans: Plan[] }
+export interface SetupStat {
+  group: string;
+  label: string;
+  value: number | null;
+  unit: "" | "%";
+  condition: string | null;
+}
+export type Evidence =
+  | { kind: "encounter" | "strategy" | "synergy" | "equipment"; message: string }
+  | { kind: "skill"; actor_id: string; actor: string; source: string; skill: string; effects: string[] }
+  | { kind: "summon"; id: string; slot: number; message: string };
 export interface Generated {
   raid_id: string;
   element: string;
@@ -25,12 +38,13 @@ export interface Generated {
   class: string;
   skills: string[];
   selections: { characters: Selection[]; weapons: Selection[]; summons: Selection[] };
-  reasons: string[];
+  evidence: Evidence[];
+  details: SetupStat[];
   limits: string[];
   evaluated: number;
 }
 
-export const encounterProfiles = () => invoke<Record<string, string>>("encounter_profiles");
+export const encounterProfiles = () => invoke<Record<string, Profile>>("encounter_profiles");
 export const buildTeam = (raid: string, plan: Plan) => invoke<Generated>("build_team", { raid, plan });
 
 const EMPTY_STATUS: Status = {

@@ -40,16 +40,30 @@ fn profile(id: &str, raid: &Encounter) -> Option<(Element, String)> {
     Some((element, advice))
 }
 
-pub fn profiles(game: &Connection, json: &str) -> Result<BTreeMap<String, String>> {
+#[derive(Serialize)]
+pub struct Profile {
+    advice: String,
+    plans: Vec<Plan>,
+}
+
+fn capabilities(id: &str, raid: &Encounter) -> Option<(Element, Profile)> {
+    let (element, advice) = profile(id, raid)?;
+    Some((element, Profile { advice, plans: vec![Plan::Auto, Plan::Charge, Plan::Normal] }))
+}
+
+pub fn profiles(game: &Connection, json: &str) -> Result<BTreeMap<String, Profile>> {
     Ok(Catalog::read_facts(game, json)?.raids.into_iter().filter_map(|(id, raid)| {
-        profile(&id, &raid).map(|(_, text)| (id, text))
+        capabilities(&id, &raid).map(|(_, info)| (id, info))
     }).collect())
 }
 
 pub fn recommend(game: &Connection, json: &str, raid: &str, plan: Plan) -> Result<Recommendation> {
     let facts = Catalog::read_facts(game, json)?;
-    let (element, _) = facts.raids.get(raid).and_then(|r| profile(raid, r))
+    let (element, info) = facts.raids.get(raid).and_then(|r| capabilities(raid, r))
         .ok_or("This encounter has no supported profile yet. Check Proven teams for recorded setups.")?;
+    if !info.plans.contains(&plan) {
+        return Err("This strategy is unavailable for the selected encounter.".into());
+    }
     let catalog = Catalog::from_facts(game, facts, element)?;
     let owned = sample_collection(game).map_err(|e| e.to_string())?;
     let inventory = sample(&catalog, &owned)?;
@@ -128,7 +142,8 @@ mod tests {
         let mut have = sample_collection(&db).unwrap();
         for id in PILOT {
             assert!(profiles.contains_key(id));
-            for plan in [Plan::Auto, Plan::Charge, Plan::Normal] {
+            assert_eq!(profiles[id].plans.len(), 3);
+            for &plan in &profiles[id].plans {
                 let result = recommend(&db, &json, id, plan).unwrap();
                 let b = &result.build;
                 let s = &b.selections;
@@ -141,7 +156,19 @@ mod tests {
                 if plan != Plan::Auto {
                     assert_eq!(b.strategy, if plan == Plan::Charge { "Charge Attack" } else { "Normal Attack" });
                 }
-                assert_eq!(serde_json::to_value(&result).unwrap()["selections"]["characters"][0]["id"], s.characters[0].id);
+                let wire = serde_json::to_value(&result).unwrap();
+                assert_eq!(wire["selections"]["characters"][0]["id"], s.characters[0].id);
+                let rows = wire["details"].as_array().unwrap();
+                assert!(rows.iter().any(|r| r["label"] == "Character HP" && r["value"].is_null()));
+                assert!(rows.iter().any(|r| r["label"] == "Equipment ATK" && r["value"].as_f64().unwrap() > 0.));
+                assert!(rows.iter().any(|r| r["group"] == "Summon auras"));
+                assert!(rows.iter().any(|r| r["label"] == "Enmity (estimate)" && r["value"] == 0.0 && r["condition"].is_string()));
+                let evidence = wire["evidence"].as_array().unwrap();
+                assert!(evidence.iter().any(|e| e["kind"] == "encounter"));
+                assert!(evidence.iter().any(|e| e["kind"] == "skill" && e["source"].is_string() && e["effects"].is_array()));
+                for e in evidence.iter().filter(|e| e["kind"] == "summon") {
+                    assert_eq!(e["id"], s.summons[e["slot"].as_u64().unwrap() as usize].id);
+                }
             }
         }
         assert!(recommend(&db, &json, "unknown", Plan::Auto).is_err());

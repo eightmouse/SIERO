@@ -3,7 +3,7 @@
   import { ui, go } from "../lib/state.svelte";
   import { BEATS, PARTY, GRID, SUMMON_GROUPS, weaponArt, summonArt, type El } from "../lib/sample";
   import { generated, team } from "../lib/current.svelte";
-  import type { ProvenSlot } from "../lib/api";
+  import type { DisplaySlot } from "../lib/api";
   import { raidById, raids, raidThumb } from "../lib/raids.svelte";
   import { blade, portrait } from "../lib/fit";
 
@@ -23,8 +23,8 @@
   ]);
 
   const real = $derived(team());
-  const sid = (s: ProvenSlot) => (s.how === "Open" ? "" : s.id);
-  const sname = (s: ProvenSlot) => (s.how === "Open" ? s.wiki : s.name);
+  const sid = (s: DisplaySlot) => (s.how === "Open" ? "" : s.id);
+  const sname = (s: DisplaySlot) => (s.how === "Open" ? s.wiki : s.name);
   const PARTY_SHOWN = $derived(real ? real.slots.slice(0, 5).map((s, i) => ({ code: i < 3 ? `C${i + 1}` : `S${i - 2}`, name: sname(s), img: sid(s) ? `npc_t_${sid(s)}.png` : "", sub: i >= 3 })) : PARTY);
   // every grid weapon, extra slots included (raids that allow them)
   const WEAPONS = $derived(real ? real.weapons.slice(1).map((s) => ({ id: sid(s), blob: false })) : GRID.slice(0, 9));

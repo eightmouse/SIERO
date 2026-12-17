@@ -13,7 +13,33 @@ npm run tauri dev
 
 In Raids, use the Builder filter. The green dots mark Atum and the six Omega III encounters. They indicate profile support and say nothing about clear probability. Select a raid, choose Auto, Charge Attack or Normal Attack and press **Build my team**. Normal Attack disables CA. Auto may select a mixed route. A requested route can decline. The browser design preview has no desktop commands.
 
-Check the class, three skills, front line and reserves in Party. Grid & summons shows the ten weapons and eight summons including friend support. Reasoning shows the actual evaluation and its limits. Hover a skill line for its source. Choosing a recorded setup in Proven teams changes the displayed team. Back to build restores the generated result. Try an unsupported raid such as Tiamat Omega and confirm that a decline replaces the previous result.
+Check the class, three skills, front line and reserves in Party. Grid & summons shows the ten weapons and eight summons including friend support. Details opens the evaluated setup without changing tabs. Reasoning explains the selection and its limits. Hover a skill line for its source. Choosing a recorded setup in Proven teams changes the displayed team. Back to build restores the generated result. Try an unsupported raid such as Tiamat Omega and confirm that a decline replaces the previous result.
+
+## Desktop result contract
+
+- `encounter_profiles` maps supported raid IDs to `{ advice, plans }`. The selector uses the returned plan IDs. The command checks the same capabilities. A supported plan can still decline for a given inventory.
+- `build_team` returns the winning setup. `selections` carries IDs and names. The shared slot view marks generated pieces with `how: "Generated"`. Only a reference has wiki matches, swaps, coverage, a reference score or `grid_stats`. Keep the original `raid_id`, `class_id` and `encounter_digest` for provenance.
+- `details[]` carries `group`, `label`, numeric `value` or null, `unit` and nullable `condition`. Null means **not calculated**. Zero is an evaluated value. Percentage values already use percentage points. Equipment ATK includes the weapons, main summon and four stat subs. It excludes character ATK and friend support stats. Max HP is a modifier. The pilot has no absolute character totals.
+- ATK buckets include applicable auras and HP-dependent effects at full HP. Elemental ATK includes advantage. Stamina, enmity and individual aura rows explain contributions already reflected in the setup. Do not add them again. A tied sub aura counts once.
+- `evidence[]` is tagged by `kind`. Encounter, strategy, synergy and equipment entries carry a message. Summons add a stable ID and zero-based slot in the returned summon list. Skill entries carry `actor_id`, `actor`, `source`, `skill` and `effects[]`. Use these fields for grouping and disclosure. The headless `reasons` strings remain for review tools. `limits[]` contains caveats specific to that result. The app must discard the previous setup on decline.
+
+## Standalone smoke check
+
+Use the rebuilt Windows standalone folder with its matching pack. Close the test instance after the check. The following PowerShell sequence enables a loopback WebView2 test endpoint only for that launch. Use an unused port 9487 and Node 24. Run from the repository root.
+
+```powershell
+$previous = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+try {
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=9487'
+    Start-Process -FilePath "$PWD/standalone/SIERO.exe" -WindowStyle Hidden
+} finally {
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $previous
+}
+# Once the WebView has loaded
+node scripts/check-desktop.mjs
+```
+
+The check uses the running desktop controls for Atum with Auto, the Details popover, generated evidence, a recorded team and the return to the generated result. It then selects unsupported Tiamat Omega and checks that no previous setup remains.
 
 Run the local pack test explicitly after the regular workspace checks. It exercises all seven raids and three strategies against the test account and checks slot ownership, serialized selections and declines.
 

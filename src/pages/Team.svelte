@@ -7,18 +7,25 @@
   import Reasoning from "./team/Reasoning.svelte";
   import Proven from "./team/Proven.svelte";
   import { raidById, raidThumb } from "../lib/raids.svelte";
-  import { builder, generated, team } from "../lib/current.svelte";
+  import { builder, generated, referenceTeam } from "../lib/current.svelte";
   const build = $derived(generated());
+  const reference = $derived(!builder.show || ui.teamTab === 3 ? referenceTeam() : undefined);
+  const details = $derived(ui.teamTab === 3 ? undefined : build?.details);
+  const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 
   const TABS = ["Party", "Grid & summons", "Reasoning", "Proven teams"];
   // The design preview uses the original Tiamat team.
   const boss = BOSSES.find((b) => b.key === "tiamat")!;
   let statsOpen = $state(false);
-  // Details: the real team's grid numbers when there is one, else the sample's
-  const stats = $derived(team()?.grid_stats.map(([group, label, value, fill]) => ({ group, label, value, fill, from: "" })) ?? BUILD_STATS);
-  const groups = $derived([...new Set(stats.map((s) => s.group))]);
+  // Only the design preview can use sample numbers.
+  const stats = $derived(reference?.grid_stats.map(([group, label, value, fill]) => ({ group, label, value, fill, from: "" })) ?? (builder.show ? [] : BUILD_STATS));
+  const groups = $derived([...new Set((details ?? stats).map((s) => s.group))]);
+  $effect(() => {
+    ui.pick; ui.screen; ui.teamTab; builder.show; builder.result; reference;
+    statsOpen = false;
+  });
   const picked = $derived(raidById(ui.pick));
-  const real = $derived((!!team() || builder.show) && picked);
+  const real = $derived((!!reference || builder.show) && picked);
 </script>
 
 <section class="screen" class:on={ui.screen === "team"}>
@@ -30,11 +37,13 @@
       <span class="tmini"><img src={art(bossThumb(boss.key))} alt="" /></span>
       <div class="who"><b>{boss.name}</b><span>Lv {boss.lv} · Wind <button onclick={() => go("raids")}>Change raid</button></span></div>
     {/if}
-    {#if builder.show}
-      <button class="statsbtn" onclick={() => ui.teamTab = build ? 2 : 0}>Wiki test inventory · {ui.teamTab === 3 ? "Back to build" : build?.strategy ?? "Build"}</button>
-    {:else}
-      {#if builder.result || builder.decline}<button class="btn" onclick={() => { builder.show = true; ui.teamTab = 0; }}>Back to build</button>{/if}
-      <button class="statsbtn" class:on={statsOpen} onclick={(e) => { e.stopPropagation(); statsOpen = !statsOpen; }}>
+    {#if (builder.result || builder.decline) && (!builder.show || ui.teamTab === 3)}
+      <button class="btn" onclick={() => { builder.show = true; ui.teamTab = 0; }}>Back to build</button>
+    {:else if builder.show}
+      <span class="inventory">Wiki test inventory</span>
+    {/if}
+    {#if details || reference || !builder.show}
+      <button class="statsbtn" aria-expanded={statsOpen} class:on={statsOpen} onclick={(e) => { e.stopPropagation(); statsOpen = !statsOpen; }}>
         Details</button>
     {/if}
     <nav class="seg">
@@ -42,12 +51,24 @@
       {#each TABS as label, i}<button class:on={ui.teamTab === i} onclick={() => (ui.teamTab = i)}>{label}</button>{/each}
     </nav>
   </div>
-  {#if statsOpen && !builder.show}
+  {#if statsOpen && (details || reference || !builder.show)}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="stats card" onclick={(e) => e.stopPropagation()}>
       <div class="sh"><svg viewBox="0 0 14 14" aria-hidden="true"><rect x="1" y="8" width="3" height="5" rx="1" /><rect x="5.5" y="5" width="3" height="8" rx="1" /><rect x="10" y="1.5" width="3" height="11.5" rx="1" /></svg>
-        <b>Details</b><span>{real ? "Known effects at pack levels · keys excluded" : "what the grid and summons add up to"}</span></div>
+        <b>Details</b><span>{details ? "Generated · wiki test inventory" : real ? "Known effects at pack levels · keys excluded" : "what the grid and summons add up to"}</span></div>
       <div class="sbody">
+        {#if details}
+          {#each groups as group}
+            <div class="sg"><span class="sgl">{group}</span>
+              {#each details.filter(row => row.group === group) as row}
+                <div class="st"><span class="lb">{row.label}</span>
+                  <b>{row.value === null ? "not calculated" : format.format(row.value) + row.unit}</b>
+                  {#if row.condition}<small>Conditional · {row.condition}</small>{/if}
+                </div>
+              {/each}
+            </div>
+          {/each}
+        {:else}
         {#if !stats.length}Grid details are unavailable for this configuration.{/if}
         {#each groups as g}
           <div class="sg"><span class="sgl">{g}</span>
@@ -58,6 +79,7 @@
             {/each}
           </div>
         {/each}
+        {/if}
       </div>
     </div>
   {/if}
@@ -73,7 +95,7 @@
   {:else}
     <Party />
     <Grid />
-    <Reasoning />
+    {#key build}<Reasoning />{/key}
   {/if}
   <Proven />
 </section>
@@ -99,7 +121,10 @@
     background: linear-gradient(180deg, #2a3d68, #16223f); box-shadow: inset 0 -1px 0 var(--gold), inset 0 -3px 0 #16223f, inset 0 -4px 0 #e0ad4a55; }
   .sh svg { width: 14px; height: 14px; fill: var(--gold-2); }
   .sh b { font-size: 14px; font-weight: 850; letter-spacing: .01em; } .sh span { margin-left: auto; font-size: 10px; font-weight: 650; color: #f8ecd0a6; }
-  .sbody { padding: 6px 16px 10px; }
+  .inventory { font-weight: 700; color: var(--ink-2); }
+  .sbody { padding: 6px 16px 10px; max-height: 480px; overflow-y: auto; overflow-wrap: anywhere; }
+  .seg { margin-left: auto; }
+  .statsbtn + .seg { margin-left: 0; }
   .sg { padding: 6px 0; } .sg + .sg { border-top: 1px dashed color-mix(in srgb, var(--gold) 45%, transparent); }
   .sgl { display: inline-block; font-size: 9px; font-weight: 850; letter-spacing: .16em; text-transform: uppercase; color: #fff; margin: 2px 0 4px; padding: 1px 7px 1px 6px;
     background: linear-gradient(90deg, var(--gold-ink), var(--gold)); clip-path: polygon(0 0, 100% 0, calc(100% - 5px) 100%, 0 100%); }

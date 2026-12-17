@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { available, generated, team } from "../../lib/current.svelte";
+  import { available, generated, referenceTeam } from "../../lib/current.svelte";
   import { raidById } from "../../lib/raids.svelte";
   const build = $derived(generated());
   import { tick } from "svelte";
@@ -9,7 +9,7 @@
   import { NEEDS, SLIP, WHY, ALT_ART, PARTY, weaponArt, summonArt } from "../../lib/sample";
   import type { ProvenSlot } from "../../lib/api";
 
-  const active = $derived(ui.screen === "team" && ui.teamTab === 2);
+  const active = $derived(!build && ui.screen === "team" && ui.teamTab === 2);
 
   // First visit after a build: SIERO stamps its approval on the slip.
   let stamp = $state<"idle" | "waiting" | "down">("idle");
@@ -62,7 +62,7 @@
   /** Share of the team's damage an alternative keeps, from its change ("−9%" keeps 91%). */
   const keeps = (delta: string) => Math.max(0, 100 - (parseFloat(delta.replace("−", "")) || 0));
   // The design is fed by the picked raid's real team when there is one, else the sample.
-  const real = $derived(team());
+  const real = $derived(build ? undefined : referenceTeam());
   const clean = (l: string[] | undefined) => (l ?? []).filter((x) => !/[{}|]/.test(x));
   const sidOf = (x: ProvenSlot) => (x.how === "Open" ? "" : x.id);
   const nmOf = (x: ProvenSlot) => (x.how === "Open" ? x.wiki : x.name);
@@ -124,8 +124,12 @@
     <div class="panel evidence">
       <div class="pnh"><b>Why this team works</b><span>{build.evaluated.toLocaleString()} compositions evaluated</span></div>
       <div class="pnb">
-        {#each build.reasons as reason}
-          <p title={reason}>{reason.replace(/ \[[^\]]+\] — /, " — ")}</p>
+        {#each build.evidence as item}
+          {#if item.kind === "skill"}
+            <p data-kind={item.kind} title={item.source}><strong>{item.actor} · {item.skill}</strong> — {item.effects.join(", ")}</p>
+          {:else}
+            <p data-kind={item.kind}>{item.message}</p>
+          {/if}
         {/each}
       </div>
     </div>
@@ -214,10 +218,10 @@
 </div>
 
 <style>
-  .slip.report { overflow-y: auto; font-size: 13px; line-height: 1.5; }
+  .slip.report { overflow-wrap: anywhere; overflow-y: auto; font-size: 13px; line-height: 1.5; }
   .report p { margin: 8px 0; }
   .evidence { left: 460px; right: 40px; top: 8px; height: 540px; display: flex; flex-direction: column; }
-  .evidence .pnb { overflow-y: auto; padding: 6px 20px; }
+  .evidence .pnb { min-height: 0; overflow-wrap: anywhere; overflow-y: auto; padding: 6px 20px; }
   .evidence p { padding: 10px 0; border-bottom: 1px solid var(--edge-2); font-size: 14px; line-height: 1.5; }
   .slip { position: absolute; left: 50px; top: 8px; width: 370px; height: 540px; padding: 26px 26px; transform: rotate(-.6deg); border-radius: 6px;
     background: radial-gradient(120% 80% at 50% 0%, #fffaf0, #f6ecd6); font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; line-height: 1.65; color: #2a2320;
