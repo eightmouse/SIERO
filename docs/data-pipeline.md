@@ -46,6 +46,22 @@ cargo test --locked --release -p siero-core desktop_sample_builds -- --ignored
 
 The build checks SQLite integrity and foreign keys before replacing the output. Compare the candidate report against the previous pack and retain unresolved source evidence. Review schema and composition facts versions, catalog additions and removals, conflicting candidates, missing descriptions, and artwork gaps. The Rust desktop regression exercises the existing reviewed composition profiles using the development inventory; it is separate from coverage reporting.
 
+## Primary artwork
+
+```powershell
+python -B -m pipeline.siero_pipeline.artwork --pack pipeline/out/game.sqlite --art design/art --report pipeline/out/artwork
+```
+
+This writes the current coverage, an ordered missing-file inventory and a hash manifest. The missing inventory uses SIERO's current primary asset names and prioritizes SSR weapons, SSR summons, other weapons, other characters and summons, then remaining assets. Existing art with unknown provenance remains identified as such.
+
+Check that the permitted source provides the actual primary art used by SIERO. The catalog's wiki image filename is a source hint. The present `weapon_b_` and `summon_b_` assets are 640×554 and 640×628 PNGs respectively, and the `npc_t_` and `class_` assets are tall portraits. The rendered weapon catalog's `Weapon_m_` thumbnails are a different asset family. Do not silently substitute them for primary artwork.
+
+Acquisition requires a JSON list of eligible assets with `filename`, `source_url`, and `permission` (an evidence reference). A verified `sha256` can be included if one is available. `local_file` optionally imports an already supplied asset. The `filename` must appear in the missing inventory. Pass the JSON file with `--acquire` after obtaining source and acquisition permission.
+
+The downloader checks the source robots policy, observes request spacing, stops on HTTP failures or redirects for review, verifies the image format and optional expected digest, and records the actual digest and source evidence after each completed file. Repeat the same manifest to resume. Keep art, manifests and downloaded data in the ignored directories. Artwork reuse and distribution require the applicable Cygames rights; see [data licence](data-license.md).
+
+The December 2026 acquisition remains blocked pending an eligible artwork source and access permission. The existing local library is available for offline development.
+
 ## Follow-up mechanic contracts
 
 Before changing the shared data structures, coordinate the following with the Team Build Engineer:
