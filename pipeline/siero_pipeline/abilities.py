@@ -144,7 +144,8 @@ def requirements(db) -> int:
                 continue
             pool = [ab for ab, _ in mine]
             els = [e for _, e in mine if e]
-            base = baseline(raid, kind, max(set(els), key=els.count) if els else None)
+            # Tied reference elements previously depended on Python's hash seed.
+            base = baseline(raid, kind, max(sorted(set(els)), key=els.count) if els else None)
             for a in sorted({a for ab in pool for a in ab}):
                 share = sum(a in ab for ab in pool) / len(pool)
                 lift = share / max(base.get(a, 0.0), 0.05)

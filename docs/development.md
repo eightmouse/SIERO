@@ -25,7 +25,7 @@ npm run tauri dev
 python -m pipeline.siero_pipeline.build_pack
 ```
 
-Writes `pipeline/out/game.sqlite`. Wiki responses are cached in `pipeline/.cache/`; pass `--refresh` to fetch again. Debug builds of the app copy a newer pack from `pipeline/out/` into the app's data folder on start.
+Writes `pipeline/out/game.sqlite` and a local `game.coverage.json` report. The build reads the cached wiki snapshots in `pipeline/.cache/` offline by default. See [data acquisition and validation](data-pipeline.md) for snapshot refresh permissions, reconciliation, and artwork procedures. Debug builds of the app copy a newer pack from `pipeline/out/` into the app's data folder on start.
 
 ## Checks
 

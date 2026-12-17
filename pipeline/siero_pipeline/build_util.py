@@ -4,6 +4,31 @@ from __future__ import annotations
 
 import re
 
+
+def insert_record(db, table: str, values: tuple, *, replace: bool = False) -> None:
+    """Keep the existing conflict policy, but preserve divergent candidates for review."""
+    columns = db.execute(f"PRAGMA table_info({table})").fetchall()
+    keys = [(index, col[1]) for index, col in enumerate(columns) if col[5]]
+    if not keys:
+        raise ValueError(f"No primary key for {table}")
+    where = " AND ".join(f"{name} = ?" for _, name in keys)
+    previous = db.execute(f"SELECT * FROM {table} WHERE {where}",
+                          tuple(values[index] for index, _ in keys)).fetchone()
+    if previous is not None:
+        if tuple(previous) == values:
+            return
+        diagnostics = getattr(db, "conflicts", None)
+        if diagnostics is not None:
+            diagnostics.append({"table": table, "key": {name: values[index] for index, name in keys},
+                                "previous": list(previous), "candidate": list(values),
+                                "resolution": "last" if replace else "first"})
+        if not replace:
+            return
+    placeholders = ",".join("?" for _ in values)
+    command = "INSERT OR REPLACE" if previous is not None else "INSERT"
+    db.execute(f"{command} INTO {table} VALUES ({placeholders})", values)
+
+
 ELEMENTS = {"fire", "water", "earth", "wind", "light", "dark"}
 
 

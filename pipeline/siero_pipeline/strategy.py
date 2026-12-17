@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import re
 
-from .build_util import clean
+from .build_util import clean, insert_record
 from .references import _blocks, _named, _top_fields
 
 ROLE_LINE = re.compile(r"Role\s*:\s*([^\n*<]+)", re.I)
@@ -93,9 +93,7 @@ def write(db, wiki) -> int:
         st = parse_strategy(texts[f"{p}/Strategy"]) if f"{p}/Strategy" in texts else {}
         if not rat and not st:
             continue
-        db.execute(
-            "INSERT OR IGNORE INTO character_strategy (character_id, roles, reasons, ratings, overview, how_to_play, priorities, synergy, stub)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        insert_record(db, "character_strategy",
             (cid, json.dumps(rat.get("roles", [])), "\n".join(rat.get("reasons", [])), json.dumps(rat.get("ratings", {})),
              st.get("overview", ""), st.get("how_to_play", ""), st.get("priorities", ""), json.dumps(st.get("synergy", {})),
              int(bool(st.get("stub")))),

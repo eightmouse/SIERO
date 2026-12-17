@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import re
 
+from .build_util import insert_record
+
 _LINK = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]")
 
 
@@ -38,6 +40,6 @@ def write(db, wiki) -> int:
         for r in wiki.cargo(table, ["id", "obtain_text"]):
             s = summarize(r.get("obtain_text") or "")
             if r.get("id") and s and "_" not in r["id"]:
-                db.execute("INSERT OR REPLACE INTO sources VALUES (?,?,?)", (kind, r["id"], s))
+                insert_record(db, "sources", (kind, r["id"], s), replace=True)
                 n += 1
     return n

@@ -196,7 +196,9 @@ def main():
     raids = sqlite3.connect(":memory:")
     raids.executescript(SCHEMA.read_text(encoding="utf-8"))
     raw = {}
-    content.raids(raids, Wiki(CACHE_DIR, offline=True), raw)
+    wiki = Wiki(CACHE_DIR, offline=True)
+    content.raids(raids, wiki, raw)
+    content.additional_raids(raids, wiki, raw)
     db = sqlite3.connect(args.pack.resolve().as_uri() + "?mode=ro", uri=True)
     data = compile_facts(db, raw)
     args.out.write_text(json.dumps(data, sort_keys=True, ensure_ascii=False), encoding="utf-8")

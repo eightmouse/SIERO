@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from .build_util import clean, integer, text, element
+from .build_util import clean, integer, text, element, insert_record
 
 CHARACTER_FIELDS = ["id", "name", "title", "rarity", "element", "type", "race", "weapon", "max_evo",
                     "max_atk", "flb_atk", "t5_atk", "max_hp", "flb_hp", "t5_hp", "base_da", "base_ta", "release_date"]
@@ -22,8 +22,7 @@ def characters(db, wiki) -> dict[str, int]:
             continue
         atk = next((integer(c.get(k)) for k in ("t5_atk", "flb_atk", "max_atk") if integer(c.get(k))), None)
         hp = next((integer(c.get(k)) for k in ("t5_hp", "flb_hp", "max_hp") if integer(c.get(k))), None)
-        db.execute(
-            "INSERT OR IGNORE INTO characters VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        insert_record(db, "characters",
             (cid, name, text(c.get("title")), (text(c.get("rarity")) or "R").upper(), element(c.get("element")),
              (text(c.get("type")) or "").lower() or None, text(c.get("race")), text(c.get("weapon")),
              integer(c.get("max_evo")) or 4, f"Npc_t_{cid}_01.png", atk, hp,
@@ -43,8 +42,7 @@ def characters(db, wiki) -> dict[str, int]:
             cid = text(r.get("character_id"))
             if cid not in known or not text(r.get("name")):
                 continue
-            db.execute(
-                "INSERT OR IGNORE INTO character_skills VALUES (?,?,?,?,?,?,?,?,?,?)",
+            insert_record(db, "character_skills",
                 (cid, kind, integer(r.get("ix")) or 0, text(r.get("type")) or "", text(r.get("name")),
                  clean(r.get("description")), text(r.get("cooldown")), text(r.get("duration")),
                  text(r.get("icon")), clean(r.get("obtain"))),
@@ -59,7 +57,7 @@ def classes(db, wiki) -> int:
         if not text(c.get("id")) or not text(c.get("name")):
             continue
         weps = ", ".join(w for w in (text(c.get("wep1")), text(c.get("wep2"))) if w)
-        db.execute("INSERT OR IGNORE INTO classes VALUES (?,?,?,?,?,?,?)",
+        insert_record(db, "classes",
                    (text(c["id"]), text(c["name"]), text(c.get("family")), text(c.get("row")),
                     text(c.get("style")), weps or None, clean(c.get("description"))))
     n = 0
@@ -181,9 +179,35 @@ def raid_info(body: str) -> dict:
     }
 
 
+def _insert_raid(db, cat, title, tmpl, body, enemies, rid, order, raw_out):
+    name = clean(_field(body, "name")) or title.replace(" (Raid)", "")
+    # Some raids use quest titles; players know them by the boss.
+    base = title.replace(" (Raid)", "").strip()
+    if title.endswith("(Raid)") and base.lower() not in name.lower():
+        name = base + (" (Hard)" if "hard" in (tmpl or "").lower() else "")
+    boss = max(enemies, key=lambda e: e["hp"] or 0)
+    tweet = _field(body, "tweetdeck") or ""
+    lvl_m = re.search(r"Lvl?\s*(\d+)", tweet)
+    level = boss["level"] or (int(lvl_m.group(1)) if lvl_m else None)
+    els = {e["element"] for e in enemies if e["element"] != "any"}
+    el = boss["element"] if boss["element"] != "any" else (els.pop() if len(els) == 1 else "any")
+    image = text((_field(body, "image") or "").replace(" ", "_")) if _field(body, "image") else None
+    db.execute("INSERT INTO raids VALUES (?,?,?,?,?,?,?,?,?)",
+               (rid, name, cat, order, level, el, boss["hp"], image, title))
+    if raw_out is not None:
+        raw_out[rid] = [e["raw"] for e in enemies]
+    info = raid_info(body)
+    db.execute("INSERT INTO raid_info VALUES (?,?,?,?,?,?,?,?)",
+               (rid, info["host"], info["join"], info["unlock"], info["players"], info["blue_pct"], info["blue_honors"], boss.get("def")))
+    for i, e in enumerate(enemies):
+        db.execute("INSERT INTO raid_enemies VALUES (?,?,?,?,?,?,?,?,?)",
+                   (rid, i, e["name"], e["level"], e["element"], e["hp"], e["charge"], e["specials"], e["notes"]))
+
+
 def raids(db, wiki, raw_out: dict | None = None) -> int:
     page = wiki.wikitext(["Raids"])["Raids"]
     groups = _sections(page)
+    diagnostics = getattr(wiki, "encounter_inventory", None)
     pages = sorted({l.split("#")[0].replace("_", " ") for _, links in groups for l in links})
     texts = wiki.wikitext(pages)
 
@@ -194,45 +218,95 @@ def raids(db, wiki, raw_out: dict | None = None) -> int:
             title = title.replace("_", " ")
             src = texts.get(title)
             if src is None:
+                if diagnostics is not None:
+                    diagnostics.append({"category": cat, "link": link, "status": "missing_page"})
                 continue
             tmpl = _pick_template(src, anchor)
-            chosen.append((cat, title, tmpl))
+            chosen.append((cat, title, tmpl, link))
 
-    tmpl_texts = wiki.wikitext(sorted({t for _, _, t in chosen if t}))
+    tmpl_texts = wiki.wikitext(sorted({t for _, _, t, _ in chosen if t}))
     order = 0
     seen = set()
-    for cat, title, tmpl in chosen:
+    for cat, title, tmpl, link in chosen:
         body = tmpl_texts.get(tmpl) if tmpl else texts.get(title)
         if not body or "BattleEnemy" not in body:
+            if diagnostics is not None:
+                diagnostics.append({"category": cat, "link": link, "template": tmpl, "status": "missing_battle_data"})
             continue
         enemies = _enemies(body)
         if not enemies:
+            if diagnostics is not None:
+                diagnostics.append({"category": cat, "link": link, "template": tmpl, "status": "unparsed_enemies"})
             continue
-        name = clean(_field(body, "name")) or title.replace(" (Raid)", "")
-        # Some raids are titled after their quest ("Long Live the King"); players know them by the boss.
-        base = title.replace(" (Raid)", "").strip()
-        if title.endswith("(Raid)") and base.lower() not in name.lower():
-            name = base + (" (Hard)" if "hard" in (tmpl or "").lower() else "")
         rid = re.sub(r"[^a-z0-9]+", "-", (tmpl or title).split(":", 1)[-1].lower()).strip("-")
         if rid in seen:
+            if diagnostics is not None:
+                diagnostics.append({"category": cat, "link": link, "template": tmpl, "id": rid, "status": "duplicate_id"})
             continue
+        if diagnostics is not None:
+            diagnostics.append({"category": cat, "link": link, "template": tmpl, "id": rid, "status": "normalized"})
         seen.add(rid)
-        boss = max(enemies, key=lambda e: e["hp"] or 0)
-        tweet = _field(body, "tweetdeck") or ""
-        lvl_m = re.search(r"Lvl?\s*(\d+)", tweet)
-        level = boss["level"] or (int(lvl_m.group(1)) if lvl_m else None)
-        els = {e["element"] for e in enemies if e["element"] != "any"}
-        el = boss["element"] if boss["element"] != "any" else (els.pop() if len(els) == 1 else "any")
-        image = text((_field(body, "image") or "").replace(" ", "_")) if _field(body, "image") else None
-        db.execute("INSERT INTO raids VALUES (?,?,?,?,?,?,?,?,?)",
-                   (rid, name, cat, order, level, el, boss["hp"], image, title))
-        if raw_out is not None:
-            raw_out[rid] = [e["raw"] for e in enemies]
-        info = raid_info(body)
-        db.execute("INSERT INTO raid_info VALUES (?,?,?,?,?,?,?,?)",
-                   (rid, info["host"], info["join"], info["unlock"], info["players"], info["blue_pct"], info["blue_honors"], boss.get("def")))
-        for i, e in enumerate(enemies):
-            db.execute("INSERT INTO raid_enemies VALUES (?,?,?,?,?,?,?,?,?)",
-                       (rid, i, e["name"], e["level"], e["element"], e["hp"], e["charge"], e["specials"], e["notes"]))
+        _insert_raid(db, cat, title, tmpl, body, enemies, rid, order, raw_out)
         order += 1
     return order
+
+
+def additional_raids(db, wiki, raw_out: dict | None = None) -> int:
+    """Include standard and story raids with unambiguous source templates."""
+    index = wiki.wikitext(["Raids"])["Raids"]
+    if not all(heading in index for heading in ("==Standard Raids==", "==Impossible Raids==", "===Story Raids===")):
+        raise ValueError("The raid inventory headings changed; review the source before rebuilding")
+    standard = index.split("==Standard Raids==", 1)[1].split("==Impossible Raids==", 1)[0]
+    story = index.split("===Story Raids===", 1)[1].split("===", 1)[0]
+    sections = re.split(r"^={3,4}\s*(.+?)\s*={3,4}\s*$", standard, flags=re.M)
+    groups = [("Story", story)]
+    for i in range(1, len(sections) - 1, 2):
+        category = sections[i].replace(" Raids", "")
+        groups.append(("Standard " + category, sections[i + 1]))
+    links = [(category, link.strip()) for category, section in groups
+             for link in re.findall(r"link=([^|\]]+)", section)]
+    titles = sorted({link.split("#")[0].replace("_", " ") for _, link in links})
+    if wiki.offline:
+        pages, ambiguous = wiki.cached_wikitext(titles)
+    else:
+        pages, ambiguous = wiki.wikitext(titles), []
+    candidates = []
+    diagnostics = wiki.encounter_inventory
+    for category, link in links:
+        title, _, anchor = link.partition("#")
+        title = title.replace("_", " ")
+        if title not in pages:
+            diagnostics.append({"category": category, "link": link,
+                                "status": "ambiguous_page" if title in ambiguous else "missing_page"})
+            continue
+        templates = re.findall(r"\{\{(Raids:[^}|]+)\}\}", pages[title])
+        tier = {"Story": "Impossible", "Standard Omega": "Extreme", "Standard Tier 2 Summon": "Extreme",
+                "Standard Primarch": "Extreme", "Standard Nightmare": "Nightmare", "Standard Ultimate": "Normal"}.get(category)
+        matches = [template for template in templates if template.endswith(" " + (anchor or tier or ""))]
+        if len(matches) != 1:
+            diagnostics.append({"category": category, "link": link, "status": "ambiguous_template", "templates": templates})
+            continue
+        candidates.append((category, link, title, matches[0]))
+    templates = sorted({template for _, _, _, template in candidates})
+    if wiki.offline:
+        bodies, ambiguous = wiki.cached_wikitext(templates)
+    else:
+        bodies, ambiguous = wiki.wikitext(templates), []
+    order = db.execute("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM raids").fetchone()[0]
+    count = 0
+    for category, link, title, template in candidates:
+        body = bodies.get(template)
+        enemies = _enemies(body) if body else []
+        if not enemies:
+            diagnostics.append({"category": category, "link": link, "template": template,
+                                "status": "ambiguous_template" if template in ambiguous else "missing_battle_data"})
+            continue
+        rid = re.sub(r"[^a-z0-9]+", "-", template.split(":", 1)[-1].lower()).strip("-")
+        if db.execute("SELECT 1 FROM raids WHERE id=?", (rid,)).fetchone():
+            diagnostics.append({"category": category, "link": link, "template": template, "id": rid, "status": "duplicate_id"})
+            continue
+        _insert_raid(db, category, title, template, body, enemies, rid, order, raw_out)
+        diagnostics.append({"category": category, "link": link, "template": template, "id": rid, "status": "normalized"})
+        count += 1
+        order += 1
+    return count

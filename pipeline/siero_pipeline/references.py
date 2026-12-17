@@ -209,7 +209,8 @@ def write(db, wiki) -> int:
         for t in parse_grid_page(src):
             # the team's element is the most common element among its weapons
             els = [e for w in t["weapons"] for _, e in weapon_ids.get(w["name"].lower(), []) if e in {"fire", "water", "earth", "wind", "light", "dark"}]
-            team_el = max(set(els), key=els.count) if els else None
+            # Use a deterministic tie break when the reference grid has mixed elements.
+            team_el = max(sorted(set(els)), key=els.count) if els else None
 
             def weapon_id(name: str) -> str | None:
                 opts = weapon_ids.get(name.lower()) or weapon_ids.get(f"{name} ({team_el})".lower() if team_el else "", [])

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 
-from .build_util import clean
+from .build_util import insert_record, clean
 from .skills import SkillIndex, SkillRow, parse_level_table, parse_template
 
 # Stat labels used in the wiki's skill tables -> (stat, fixed group or None).
@@ -213,9 +213,9 @@ def weapon_options(db, wiki) -> int:
         wid, key = (r.get("weapon_id") or "").strip(), (r.get("type") or "").strip()
         if wid not in known or not key or key == "base" or not (r.get("name") or "").strip():
             continue
-        db.execute("INSERT OR REPLACE INTO weapon_skill_options VALUES (?,?,?,?,?,?,?,?)",
+        insert_record(db, "weapon_skill_options",
                    (wid, int(r.get("ix") or 0), key, int(r.get("upgrade") or 0), int(r.get("lvl") or 0),
-                    r["name"].strip(), (r.get("icon") or "").strip().replace(" ", "_"), clean(r.get("text"))))
+                    r["name"].strip(), (r.get("icon") or "").strip().replace(" ", "_"), clean(r.get("text"))), replace=True)
         n += 1
     return n
 

@@ -58,7 +58,9 @@ def main():
     raw = {}
     mem = sqlite3.connect(":memory:")
     mem.executescript(SCHEMA.read_text(encoding="utf-8"))
-    content.raids(mem, Wiki(CACHE_DIR, offline=True), raw)
+    wiki = Wiki(CACHE_DIR, offline=True)
+    content.raids(mem, wiki, raw)
+    content.additional_raids(mem, wiki, raw)
     mem.close()
     src = sqlite3.connect(pack.as_uri() + "?mode=ro", uri=True)
     snapshot = compile_facts(src, raw)

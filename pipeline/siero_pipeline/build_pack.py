@@ -2,7 +2,7 @@
 
 Usage, from the repository root:
     python -m pipeline.siero_pipeline.build_pack            # full build
-    python -m pipeline.siero_pipeline.build_pack --refresh  # ignore the cache
+    python -m pipeline.siero_pipeline.build_pack --cache path/to/snapshot
 
 The schema comes from crates/siero-core/schema/game.sql, the same file the app
 uses, so the pack and the app can never disagree on table layout.
@@ -13,13 +13,14 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
-import re
 import sqlite3
+import time
 from pathlib import Path
 
 from .wiki import Wiki
-from .build_util import ELEMENTS, clean, element, integer, last, text  # noqa: F401 (re-exported for tests)
+from .build_util import ELEMENTS, clean, element, integer, last, text, insert_record  # noqa: F401 (re-exported for tests)
 from . import abilities, roles, strategy, character_effects, class_effects, content, effects, raid_threats, references, sources
+from . import coverage
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "crates" / "siero-core" / "schema" / "game.sql"
@@ -43,20 +44,22 @@ SUMMON_FIELDS = [
 ]
 
 
-def build(out: Path, wiki: Wiki) -> dict[str, int]:
+def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permission: str | None = None) -> dict[str, int]:
+    started = time.monotonic()
+    if out.name.lower() == "user.sqlite":
+        raise ValueError("Game pack output must not be a player database")
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")
     tmp.unlink(missing_ok=True)
 
-    db = sqlite3.connect(tmp)
+    db = sqlite3.connect(tmp, factory=coverage.AuditedConnection)
     db.executescript(SCHEMA.read_text(encoding="utf-8"))
 
     weapons = wiki.cargo("weapons", WEAPON_FIELDS)
     for w in weapons:
         if not text(w.get("id")) or not text(w.get("name")) or "_" in w["id"]:
             continue  # "_note" rows are wiki stand-ins, not real weapons
-        db.execute(
-            "INSERT OR IGNORE INTO weapons VALUES (?,?,?,?,?,?,?,?,?,?)",
+        insert_record(db, "weapons",
             (
                 w["id"].strip(), w["name"].strip(), text(w.get("series")),
                 (text(w.get("rarity")) or "N").upper(), element(w.get("element")),
@@ -69,8 +72,7 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
                 name = text(w.get(f"s{slot}{suffix}_name"))
                 if not name:
                     continue
-                db.execute(
-                    "INSERT OR IGNORE INTO weapon_skills VALUES (?,?,?,?,?,?)",
+                insert_record(db, "weapon_skills",
                     (
                         w["id"].strip(), slot, integer(w.get(f"s{slot}{suffix}_lvl")) or 0, name,
                         text(w.get(f"s{slot}{suffix}_icon")), clean(w.get(f"s{slot}{suffix}_desc")),
@@ -81,8 +83,7 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
     for s in summons:
         if not text(s.get("id")) or not text(s.get("name")):
             continue
-        db.execute(
-            "INSERT OR IGNORE INTO summons VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        insert_record(db, "summons",
             (
                 s["id"].strip(), s["name"].strip(), text(s.get("series")),
                 (text(s.get("rarity")) or "N").upper(), element(s.get("element")),
@@ -106,9 +107,12 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
     class_counts = class_effects.write(db, wiki)
     raid_raw: dict = {}
     raid_count = content.raids(db, wiki, raid_raw)
-    raid_threats.write(db, raid_raw)
     sources.write(db, wiki)
     reference_count = references.write(db, wiki)
+    # Keep the existing community reference scope while recovering additional
+    # encounter catalog rows from cached source templates.
+    content.additional_raids(db, wiki, raid_raw)
+    raid_threats.write(db, raid_raw)
     strategy.write(db, wiki)
     roles.write(db)
     abilities.build(db)
@@ -142,18 +146,33 @@ def build(out: Path, wiki: Wiki) -> dict[str, int]:
     counts["class skills read"] = f"{class_counts['skills']} skills, {class_counts['effects']} effects ({class_counts['classes']} classes)"
     counts["character effects modelled"] = f"{char_effects['modelled']}/{char_effects['effects']} ({char_effects['characters']} characters)"
     db.execute("VACUUM")
+    coverage.validate(db)
+    report = {"built_at": now.isoformat(timespec="seconds"), "catalogs": coverage.reconcile(db, wiki),
+              "source_scope": "cached acquisition snapshots; live source completeness unverified" if wiki.offline else "API acquisition snapshots",
+              "network_permission": network_permission,
+              "conflicts": db.conflicts, "extraction": coverage.extraction(db),
+              "artwork": coverage.primary_art(db, art_dir) if art_dir is not None else None,
+              "integrity": "ok", "source_manifest": wiki.manifest}
     db.close()
     tmp.replace(out)
+    report["build_seconds"] = round(time.monotonic() - started, 3)
+    report["pack_bytes"] = out.stat().st_size
+    coverage.write_json(out.with_suffix(".coverage.json"), report)
     return counts
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, default=OUT_DIR / "game.sqlite")
-    parser.add_argument("--refresh", action="store_true", help="ignore cached wiki responses")
+    parser.add_argument("--cache", type=Path, default=CACHE_DIR)
+    parser.add_argument("--art", type=Path, default=ROOT / "design" / "art")
+    parser.add_argument("--refresh", action="store_true", help="ignore cached wiki responses (requires source permission)")
+    parser.add_argument("--network-permission", help="documented permission from the wiki operators for API acquisition")
     args = parser.parse_args()
-
-    counts = build(args.out, Wiki(CACHE_DIR, use_cache=not args.refresh))
+    if args.refresh and not args.network_permission:
+        parser.error("The wiki disallows automated API requests; refresh requires documented operator permission")
+    counts = build(args.out, Wiki(args.cache, use_cache=not args.refresh, offline=not bool(args.network_permission)),
+                   art_dir=args.art, network_permission=args.network_permission)
     print(f"Wrote {args.out}")
     for table, n in counts.items():
         print(f"  {table:<20} {n:>10}")
