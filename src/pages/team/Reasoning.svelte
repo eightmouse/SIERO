@@ -1,6 +1,6 @@
 <script lang="ts">
   import { available, generated, referenceTeam } from "../../lib/current.svelte";
-  import { raidById } from "../../lib/raids.svelte";
+  import Appraisal from "./Appraisal.svelte";
   const build = $derived(generated());
   import { tick } from "svelte";
   import { art } from "../../lib/art";
@@ -25,8 +25,8 @@
   let person = $state("zeta");
 
   let root: HTMLDivElement;
-  const pieces: Record<string, HTMLElement> = {};
-  const lines: Record<string, HTMLElement> = {};
+  const pieces = $state<Record<string, HTMLElement>>({});
+  const lines = $state<Record<string, HTMLElement>>({});
   let thread = $state("");
 
 
@@ -111,28 +111,7 @@
 
 <div class="tabpane" class:on={ui.teamTab === 2} bind:this={root}>
   {#if build}
-    <div class="slip report">
-      <h3>TEAM APPRAISAL</h3>
-      <div class="s2">{raidById(build.raid_id)?.name} · Wiki test inventory</div>
-      <div class="hr"></div>
-      <strong>{build.strategy} · {build.class}</strong>
-      <p>{build.skills.join(" · ")}</p>
-      <div class="hr"></div>
-      <strong>Limitations</strong>
-      {#each build.limits as limit}<p>{limit}</p>{/each}
-    </div>
-    <div class="panel evidence">
-      <div class="pnh"><b>Why this team works</b><span>{build.evaluated.toLocaleString()} compositions evaluated</span></div>
-      <div class="pnb">
-        {#each build.evidence as item}
-          {#if item.kind === "skill"}
-            <p data-kind={item.kind} title={item.source}><strong>{item.actor} · {item.skill}</strong> — {item.effects.join(", ")}</p>
-          {:else}
-            <p data-kind={item.kind}>{item.message}</p>
-          {/if}
-        {/each}
-      </div>
-    </div>
+    <Appraisal {build} />
   {:else}
   <div class="slip" class:thump={stamp === "down"}>
     <h3>TEAM APPRAISAL</h3><div class="s2">by Siero · No. 0147 · {raidName}</div>
@@ -218,11 +197,6 @@
 </div>
 
 <style>
-  .slip.report { overflow-wrap: anywhere; overflow-y: auto; font-size: 13px; line-height: 1.5; }
-  .report p { margin: 8px 0; }
-  .evidence { left: 460px; right: 40px; top: 8px; height: 540px; display: flex; flex-direction: column; }
-  .evidence .pnb { min-height: 0; overflow-wrap: anywhere; overflow-y: auto; padding: 6px 20px; }
-  .evidence p { padding: 10px 0; border-bottom: 1px solid var(--edge-2); font-size: 14px; line-height: 1.5; }
   .slip { position: absolute; left: 50px; top: 8px; width: 370px; height: 540px; padding: 26px 26px; transform: rotate(-.6deg); border-radius: 6px;
     background: radial-gradient(120% 80% at 50% 0%, #fffaf0, #f6ecd6); font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; line-height: 1.65; color: #2a2320;
     box-shadow: inset 0 0 0 8px #fbf3e2, inset 0 0 0 9px #d6b874, inset 0 0 0 11px #fbf3e2, inset 0 0 0 12px #e6d3a6, 0 2px 4px #0002, 0 24px 50px #0004; }

@@ -35,6 +35,7 @@ export interface Generated {
   raid_id: string;
   element: string;
   strategy: string;
+  class_id: string;
   class: string;
   skills: string[];
   selections: { characters: Selection[]; weapons: Selection[]; summons: Selection[] };

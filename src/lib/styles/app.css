@@ -71,6 +71,8 @@ img.face { position: absolute; max-width: none; }
 img.wf { position: absolute; left: 50%; top: 50%; max-width: none; filter: drop-shadow(0 4px 6px #0005); }
 
 /* ---------- screens ---------- */
+/* Opacity transitions keep inactive screens mounted. Skip their controls on Tab. */
+.screen:not(.on), .tabpane:not(.on) { interactivity: inert; }
 .screen { position: absolute; left: 0; right: 0; top: 52px; bottom: 0; opacity: 0; transform: translateY(14px) scale(.985); filter: blur(6px); pointer-events: none;
   transition: opacity .45s ease, transform .6s var(--ease), filter .45s ease; }
 .screen.on { opacity: 1; transform: none; filter: none; pointer-events: auto; transition-delay: .12s; }

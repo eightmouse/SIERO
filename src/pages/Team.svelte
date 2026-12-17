@@ -28,20 +28,22 @@
   const real = $derived((!!reference || builder.show) && picked);
 </script>
 
-<section class="screen" class:on={ui.screen === "team"}>
+<section class="screen" class:result={builder.show} class:on={ui.screen === "team"}>
   <div class="t-head">
-    {#if real && picked}
-      <span class="tmini"><img src={art(raidThumb(picked))} alt="" /></span>
-      <div class="who"><b>{picked.name}</b><span>{picked.level ? `Lv ${picked.level} · ` : ""}{!picked.element || picked.element === "any" ? "Any element" : picked.element[0].toUpperCase() + picked.element.slice(1)} <button onclick={() => go("raids")}>Change raid</button></span></div>
-    {:else}
-      <span class="tmini"><img src={art(bossThumb(boss.key))} alt="" /></span>
-      <div class="who"><b>{boss.name}</b><span>Lv {boss.lv} · Wind <button onclick={() => go("raids")}>Change raid</button></span></div>
-    {/if}
-    {#if (builder.result || builder.decline) && (!builder.show || ui.teamTab === 3)}
-      <button class="btn" onclick={() => { builder.show = true; ui.teamTab = 0; }}>Back to build</button>
-    {:else if builder.show}
-      <span class="inventory">Wiki test inventory</span>
-    {/if}
+    <div class="encounter">
+      {#if real && picked}
+        <span class="tmini"><img src={art(raidThumb(picked))} alt="" /></span>
+        <div class="who"><b>{picked.name}</b><span>{picked.level ? `Lv ${picked.level} · ` : ""}{!picked.element || picked.element === "any" ? "Any element" : picked.element[0].toUpperCase() + picked.element.slice(1)} <button onclick={() => go("raids")}>Change raid</button></span></div>
+      {:else}
+        <span class="tmini"><img src={art(bossThumb(boss.key))} alt="" /></span>
+        <div class="who"><b>{boss.name}</b><span>Lv {boss.lv} · Wind <button onclick={() => go("raids")}>Change raid</button></span></div>
+      {/if}
+      {#if (builder.result || builder.decline) && (!builder.show || ui.teamTab === 3)}
+        <button class="btn" onclick={() => { builder.show = true; ui.teamTab = 0; }}>Back to build</button>
+      {:else if builder.show}
+        <span class="inventory">Wiki test inventory</span>
+      {/if}
+    </div>
     {#if details || reference || !builder.show}
       <button class="statsbtn" aria-expanded={statsOpen} class:on={statsOpen} onclick={(e) => { e.stopPropagation(); statsOpen = !statsOpen; }}>
         Details</button>
@@ -103,6 +105,7 @@
 <svelte:window onclick={() => (statsOpen = false)} onkeydown={(e) => { if (e.key === "Escape") statsOpen = false; }} />
 
 <style>
+  .result.on { transition-delay: 0s; transition-duration: .28s, .4s, .28s; }
   .decline { display: grid; place-items: center; }
   .decline .panel { position: relative; max-width: 550px; padding: 32px; text-align: center; }
   .decline p { margin: 14px 0 24px; line-height: 1.6; }
@@ -122,6 +125,8 @@
   .sh svg { width: 14px; height: 14px; fill: var(--gold-2); }
   .sh b { font-size: 14px; font-weight: 850; letter-spacing: .01em; } .sh span { margin-left: auto; font-size: 10px; font-weight: 650; color: #f8ecd0a6; }
   .inventory { font-weight: 700; color: var(--ink-2); }
+  .encounter { display: flex; align-items: center; gap: 12px; }
+  :global([data-style^="glass"]) .encounter { background: var(--panel); padding: 5px 16px 5px 6px; border-radius: 14px; margin: -5px -6px; }
   .sbody { padding: 6px 16px 10px; max-height: 480px; overflow-y: auto; overflow-wrap: anywhere; }
   .seg { margin-left: auto; }
   .statsbtn + .seg { margin-left: 0; }

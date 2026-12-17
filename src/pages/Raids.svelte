@@ -130,7 +130,7 @@
             {#if boss.join_cost}<div><span>Join</span><b>{boss.join_cost}{boss.players ? ` · up to ${boss.players}` : ""}</b></div>{/if}
           </div>
         {/if}
-        <button class="btn dark big" disabled={builder.pending} onclick={() => generate(boss.id)}>{builder.pending ? "Building…" : "Build my team →"}</button>
+        <button class="btn dark big" aria-busy={builder.pending} disabled={builder.pending} onclick={() => generate(boss.id)}>{builder.showActivity ? "Building…" : "Build my team →"}</button>
       </div>
     </aside>
   {/if}
@@ -179,6 +179,7 @@
   .ready { padding: 9px 12px; border-radius: 14px; background: var(--card-2); border: 1px solid var(--edge-2); }
   .ready b { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 800; } .ready p { color: var(--ink-2); line-height: 1.45; margin-top: 4px; }
   .dline { display: flex; justify-content: space-between; padding: 6px 2px; border-bottom: 1px solid var(--edge-2); font-weight: 600; color: var(--ink-2); } .dline b { color: var(--ink); }
+  .dbody .btn:active, .dbody .btn:disabled { transform: scale(.98); box-shadow: inset 0 2px 6px #0003; cursor: progress; }
   .dbody .btn { margin-top: auto; flex: none; justify-content: center; }
   .dbody > .meta, .dbody > .blue { flex: none; }
   .blue { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 8px 10px; border-radius: 12px;

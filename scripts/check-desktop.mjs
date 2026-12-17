@@ -2,11 +2,13 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 
-const pages = await (await fetch("http://127.0.0.1:9487/json/list")).json();
-const matches = pages.filter(p => p.type === "page" && p.url === "http://tauri.localhost/");
-assert.equal(matches.length, 1, "Expected one local SIERO standalone window");
+const port = Number(process.env.SIERO_TEST_PORT ?? 9487);
+const app = process.env.SIERO_DEV_PORT ? `http://localhost:${Number(process.env.SIERO_DEV_PORT)}/` : "http://tauri.localhost/";
+const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+const matches = pages.filter(p => p.type === "page" && p.url === app);
+assert.equal(matches.length, 1, "Expected one local SIERO window");
 const url = new URL(matches[0].webSocketDebuggerUrl);
-assert.equal(url.host, "127.0.0.1:9487");
+assert.equal(url.host, `127.0.0.1:${port}`);
 const socket = new WebSocket(url);
 await once(socket, "open");
 let id = 0;
@@ -83,6 +85,20 @@ async function walkthrough() {
   }
   const content = evidence.innerText;
   const count = evidence.querySelectorAll("[data-kind]").length;
+  const picks = [...evidence.querySelectorAll("details:not(.equipment)")];
+  check(picks.length >= 4 && !evidence.querySelector("details[open]"), "Expected collapsed class and front line");
+  const body = evidence.querySelector(".body");
+  for (const section of [body, evidence.querySelector(".overview"), $(".report ul")]) {
+    check(section.scrollWidth <= section.clientWidth && section.scrollHeight <= section.clientHeight + 1, "Atum summary overflows");
+  }
+  for (const pick of picks) {
+    pick.querySelector("summary").click();
+    check(pick.open && pick.querySelector('[data-kind="skill"] small')?.innerText, "Missing source");
+  }
+  evidence.querySelector(".equipment summary").click();
+  body.scrollTop = body.scrollHeight;
+  check(body.scrollTop > 0 && body.scrollWidth <= body.clientWidth, "Expanded evidence unreachable");
+  check(evidence.querySelector(".equipment").getBoundingClientRect().bottom <= body.getBoundingClientRect().bottom + 1, "Clipped equipment");
   await tab("Proven teams");
   (await until(".tabpane.on .list .opt")).click();
   await delay(150);
@@ -99,11 +115,15 @@ async function walkthrough() {
   await build();
   check($(".decline.on")?.innerText.includes("No supported recommendation"), "Expected a decline");
   check(!$(".statsbtn, .stats, .evidence, .report, .lineup"), "Stale build after decline");
-  return { equipmentATK: atk, rows: rows.length, evidence: count };
+  return { viewport: [innerWidth, innerHeight], equipmentATK: atk, rows: rows.length, evidence: count };
 }
 
 try {
   await command("Runtime.enable");
+  if (process.env.SIERO_TEST_WIDTH) {
+    const width = Number(process.env.SIERO_TEST_WIDTH);
+    await command("Emulation.setDeviceMetricsOverride", { width, height: width * 9 / 16, deviceScaleFactor: 1, mobile: false });
+  }
   const { result, exceptionDetails } = await command("Runtime.evaluate", {
     expression: "(" + walkthrough.toString() + ")()", awaitPromise: true, returnByValue: true,
   });
@@ -111,5 +131,6 @@ try {
   assert.deepEqual(errors, []);
   console.log("PASS Atum Auto Details, Reasoning / Proven round trip, unsupported raid", result.value);
 } finally {
+  if (process.env.SIERO_TEST_WIDTH) await command("Emulation.clearDeviceMetricsOverride");
   socket.close();
 }

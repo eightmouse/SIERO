@@ -2,12 +2,12 @@
   import { art } from "../lib/art";
   import { ui, go } from "../lib/state.svelte";
   import { BEATS, PARTY, GRID, SUMMON_GROUPS, weaponArt, summonArt, type El } from "../lib/sample";
-  import { generated, team } from "../lib/current.svelte";
-  import type { DisplaySlot } from "../lib/api";
+  import { team } from "../lib/current.svelte";
+  import { inApp, type DisplaySlot } from "../lib/api";
   import { raidById, raids, raidThumb } from "../lib/raids.svelte";
   import { blade, portrait } from "../lib/fit";
 
-  // The desktop reveals the finished build. Only the browser preview plays fakeRun.
+  // Only the browser preview plays fakeRun.
 
   const boss = $derived(raidById(ui.pick) ?? raids.list[0]);
   const el = $derived(((boss?.element ?? "any") === "any" ? "none" : boss!.element) as El);
@@ -61,7 +61,7 @@
   // set speed and never backwards, so it moves steadily instead of in jumps.
   let shownProgress = $state(0);
   $effect(() => {
-    if (ui.screen !== "think") return;
+    if (inApp || ui.screen !== "think") return;
     let raf = 0, last = performance.now();
     const step = (now: number) => {
       const dt = Math.min(.05, (now - last) / 1000);
@@ -101,19 +101,8 @@
   }
 
   $effect(() => {
-    if (ui.screen !== "think") return;
+    if (inApp || ui.screen !== "think") return;
     reset();
-    if (generated()) {
-      // The command has finished. Reveal its actual slots without synthetic counters.
-      wpnLocked = WPN_TOTAL;
-      sumLocked = SUMMONS.length;
-      charLocked = 6;
-      stage = STAGES.length;
-      shownProgress = 1;
-      const flare = setTimeout(() => launching = true, 600);
-      const done = setTimeout(() => { ui.teamTab = 0; go("team"); }, 1200);
-      return () => { clearTimeout(flare); clearTimeout(done); };
-    }
     const stop = fakeRun();
     const flick = setInterval(() => {
       tick += 1;
@@ -132,6 +121,17 @@
 </script>
 
 <section class="screen think" class:on={ui.screen === "think"} class:launching>
+  {#if inApp}
+    <div class="working panel" role="status">
+      <div class="boss">{#if boss?.image}<img src={art(raidThumb(boss))} alt="" />{/if}</div>
+      <div>
+        <span class="eye">Building your team for</span>
+        <h2>{name}</h2>
+        <p>Comparing characters, weapons and summons…</p>
+        <div class="pulse"></div>
+      </div>
+    </div>
+  {:else}
   <!-- the exit: the finished team glows, then the screen eases forward and dissolves into Team -->
   <div class="bloom" aria-hidden="true"></div>
   <div class="left">
@@ -144,11 +144,11 @@
       {#each STAGES as s, i}
         <li class:done={i < stage} class:now={i === stage}>
           <i>{#if i < stage}✓{:else}{i + 1}{/if}</i>
-          <div><b>{generated() && i === 0 ? "Reading wiki test inventory" : s.t}</b>{#if !generated()}{#if i === stage}<small>{fmt(count)} {s.unit}</small>{:else if i < stage}<small>{fmt(s.max)} {s.unit}</small>{/if}{/if}</div>
+          <div><b>{s.t}</b>{#if i === stage}<small>{fmt(count)} {s.unit}</small>{:else if i < stage}<small>{fmt(s.max)} {s.unit}</small>{/if}</div>
         </li>
       {/each}
     </ol>
-    <p class="note">{generated() ? fmt(generated()!.evaluated) + " compositions evaluated" : "Comparing available equipment and characters."}</p>
+    <p class="note">Comparing available equipment and characters.</p>
   </div>
 
   <div class="loadout panel">
@@ -203,11 +203,21 @@
       </div>
     </div>
   </div>
+  {/if}
 </section>
 
 <style>
   /* the screen already starts under the title bar: equal room above and below */
   .think { display: grid; grid-template-columns: 340px 1fr; gap: 36px; padding: 22px 56px; align-items: stretch; }
+
+  .working { display: flex; align-items: center; gap: 30px; padding: 32px; inset: 0; margin: auto; width: 720px; height: fit-content; background: var(--overlay); }
+  .working .boss { flex: none; margin: 0; }
+  .working h2 { font-size: 30px; margin: 4px 0 10px; }
+  .working p { font-size: 15px; }
+  .pulse { height: 5px; background: var(--edge-2); overflow: hidden; border-radius: 6px; margin-top: 20px; }
+  .pulse::before { content: ""; display: block; width: 42%; height: 100%; background: var(--meter); border-radius: inherit; animation: sweep 1.1s ease-in-out alternate infinite; }
+  @keyframes sweep { to { transform: translateX(138%); } }
+  @media (prefers-reduced-motion: reduce) { .pulse::before, .working .boss::before { animation: none; } }
 
   /* left: the fight and the stages */
   .left { display: flex; flex-direction: column; min-height: 0; align-self: stretch; justify-content: center; }

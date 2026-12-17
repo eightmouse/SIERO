@@ -100,6 +100,7 @@
 
 <style>
   .verdict { position: absolute; left: 40px; top: 6px; }
+  :global([data-style^="glass"]) .verdict { background: var(--panel); padding: 8px 18px; border-radius: 16px; max-width: 860px; }
   .verdict h2 { font-size: 28px; font-weight: 850; letter-spacing: -.03em; }
   .verdict p { color: var(--ink-2); font-size: 13px; margin-top: 3px; font-weight: 550; }
   .verdict button { margin-left: 8px; font-weight: 750; color: var(--ink); border-bottom: 2px solid var(--gold); }

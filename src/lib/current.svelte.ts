@@ -5,12 +5,13 @@ import { buildTeam, inApp, provenTeams, teamNeeds, type Alt, type DisplaySlot, t
 import { ui, go } from "./state.svelte";
 
 export const builder = $state({
-  result: null as Generated | null, decline: "", pending: false, show: false,
+  result: null as Generated | null, decline: "", pending: false, showActivity: false, show: false,
   plan: "auto" as Plan,
 });
 let requestId = 0;
 
 export async function generate(raid: string) {
+  if (builder.pending) return;
   ui.pick = raid;
   if (!inApp) return go("think");
   const request = ++requestId;
@@ -19,18 +20,32 @@ export async function generate(raid: string) {
   builder.result = null;
   builder.decline = "";
   builder.show = true;
+  ui.teamTab = 0;
+  // Delay only the indicators. A response can open Party at any time.
+  const activity = setTimeout(() => {
+    if (request === requestId) builder.showActivity = true;
+  }, 200);
+  const thinking = setTimeout(() => {
+    if (request === requestId && ui.screen === "raids") go("think");
+  }, 850);
   try {
     const result = await buildTeam(raid, plan);
     if (request !== requestId || raid !== ui.pick || plan !== builder.plan) return;
     if (result.raid_id !== raid) throw new Error("Encounter changed. Build again.");
     builder.result = result;
-    if (ui.screen === "raids") go("think");
   } catch (e) {
     if (request !== requestId || raid !== ui.pick || plan !== builder.plan) return;
     builder.decline = String(e);
-    if (ui.screen === "raids") { ui.teamTab = 0; go("team"); }
   } finally {
-    if (request === requestId) builder.pending = false;
+    clearTimeout(activity);
+    clearTimeout(thinking);
+    if (request === requestId) {
+      builder.pending = builder.showActivity = false;
+      if (raid === ui.pick && plan === builder.plan && (ui.screen === "raids" || ui.screen === "think")) {
+        ui.teamTab = 0;
+        go("team");
+      }
+    }
   }
 }
 
@@ -55,7 +70,7 @@ export function followRaid() {
     current.raid = raid;
     if (inApp && ui.screen === "think") go("raids");
     requestId++;
-    builder.show = builder.pending = false;
+    builder.show = builder.pending = builder.showActivity = false;
     builder.result = null;
     builder.decline = "";
     current.teams = [];
