@@ -183,7 +183,7 @@
     select, select::picker(select) { appearance: base-select; }
     select::picker-icon { content: ""; width: 7px; height: 7px; margin: 2px 2px 0 auto; border: solid var(--accent-text); border-width: 0 2px 2px 0; transform: rotate(45deg); }
     select:open::picker-icon { transform: translateY(3px) rotate(225deg); }
-    select::picker(select) { margin-block: 4px; padding: 5px; border: 1px solid var(--gold); border-radius: 12px;
+    select::picker(select) { position-area: block-end span-inline-end; position-try-order: normal; position-try-fallbacks: flip-block; margin-block: 4px; padding: 5px; border: 1px solid var(--gold); border-radius: 12px;
       background: var(--overlay); color: var(--ink); box-shadow: inset 0 0 0 2px var(--edge-2), 0 10px 24px #060e253d; }
     option { display: flex; gap: 8px; padding: 9px 10px; border-radius: 7px; cursor: pointer; font-weight: 700; }
     option::checkmark { content: "◆"; color: var(--gold-2); text-shadow: 0 1px 2px #0008; }

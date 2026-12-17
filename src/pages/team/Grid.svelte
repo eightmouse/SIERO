@@ -28,7 +28,25 @@
   ].filter((g) => g.items.length) : SUMMON_GROUPS);
   // for a real team: every piece that differs from the wiki's, and why
   const changes = $derived(real?.reference ? [...real.weapons, ...real.summons].filter((s) => s.how !== "Kept") : []);
+  let selection = $state(0);
+  $effect(() => { build; selection = 0; });
+  const items = $derived(build ? [
+    ...build.selections.weapons.map((w, slot) => ({ ...w, slot, kind: "weapon", role: slot ? "Grid " + slot : "Main hand", img: `weapon_b_${w.id}.png` })),
+    ...build.selections.summons.map((s, slot) => ({ ...s, slot, kind: "summon", role: ["Main", "Support", "Sub 1", "Sub 2", "Sub 3", "Sub 4", "Extra 1", "Extra 2"][slot], img: summonArt(s.id) })),
+  ] : []);
+  const chosen = $derived(items[selection]);
+  const contributions = $derived(build?.evidence.flatMap(e => {
+    if (chosen?.kind === "weapon" && e.kind === "equipment") return [e.message];
+    if (chosen?.kind === "summon" && e.kind === "summon" && e.slot === chosen.slot && e.id === chosen.id) return [e.message];
+    return [];
+  }) ?? []);
 </script>
+
+{#snippet inspect(i: number)}
+  {#if build && items[i]}
+    <button class="inspect" aria-label={items[i].role + " · " + items[i].name} aria-pressed={selection === i} onclick={() => selection = i}></button>
+  {/if}
+{/snippet}
 
 <div class="tabpane" class:on={ui.teamTab === 1} class:left={ui.teamTab > 1}>
   {#if !real && !current.loading && current.raid && current.raid !== "tiamat-impossible"}
@@ -37,7 +55,8 @@
   <div class="panel gp" class:extra={ADDITIONAL} class:wide={grid.length > 9}>
     <div class="pnh"><b>Weapon grid</b><span>{build ? build.strategy : real ? "from a recorded clear" : "Omega · katana"}</span></div>
     <div class="gbody">
-      <div class="tl wt main" data-tip={main.id ? `weapon:${main.id}` : undefined}><div class="fc"><div class="in">
+      <div class="tl wt main" class:chosen={build && selection === 0} data-tip={main.id ? `weapon:${main.id}` : undefined}><div class="fc"><div class="in">
+        {@render inspect(0)}
         {#if main.id && main.img}<img class="wflat main" src={art(main.img)} alt="" />{:else if main.id}<img class="wf" src={art(weaponArt(main.id))} alt="" use:blade={{ angle: 64, inset: 22 }} />{/if}
         <span class="tg">MAIN</span><b class="nm">{main.name}<small>{main.note}</small></b>
         {#if main.maxUncap}<span class="stars">{#each Array(main.maxUncap) as _, k}<i class:on={k < main.uncap}>★</i>{/each}</span>{/if}
@@ -45,9 +64,10 @@
         {#if main.sl}<span class="sl">SL {main.sl}</span>{/if}
       </div></div></div>
       <div class="ggrid">
-        {#each grid as w}
+        {#each grid as w, i}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-          <div class="tl wt" data-tip={w.id ? `weapon:${w.id}` : undefined} class:om={w.omega} class:open={w.open} onclick={() => !real && w.open && toast("Added Heat of the Sun to slot 9")}><div class="fc"><div class="in">
+          <div class="tl wt" class:chosen={build && selection === i+1} data-tip={w.id ? `weapon:${w.id}` : undefined} class:om={w.omega} class:open={w.open} onclick={() => !real && w.open && toast("Added Heat of the Sun to slot 9")}><div class="fc"><div class="in">
+            {@render inspect(i + 1)}
             {#if w.id && w.img}<img class="wflat" src={art(w.img)} alt="" />{:else if w.id}<img class="wf" src={art(weaponArt(w.id))} alt="" use:blade={{ blob: w.blob, inset: 14 }} />{/if}
             <span class="tg" class:add={w.open && !real} class:swap={w.swap}>{w.tag}</span>
             {#if !w.open && w.maxUncap}<span class="stars">{#each Array(w.maxUncap) as _, k}<i class:on={k < (w.uncap ?? 0)}>★</i>{/each}</span>
@@ -69,11 +89,32 @@
 
   <div class="panel ap">
     {#if build}
-      <div class="pnh"><b>Selected equipment</b><span>Wiki test inventory</span></div>
-      <div class="pnb chg">
-        {#each [...build.selections.weapons, ...build.selections.summons] as item, i}
-          <div class="cg"><p>{i === 0 ? "Main hand" : i < 10 ? "Grid " + i : i === 10 ? "Main" : i === 11 ? "Support" : i < 16 ? "Sub" : "Extra"} · <b>{item.name}</b></p></div>
+      <div class="pnh"><b>Selected equipment</b><span>Choose a slot</span></div>
+      <div class="rack">
+        {#each ["weapon", "summon"] as kind}
+          <div class="eye">{kind === "weapon" ? "Weapons" : "Summons"}</div>
+          <div class="strip" class:stones={kind === "summon"}>
+            {#each items as item, i}
+              {#if item.kind === kind}
+                <button aria-pressed={selection === i} aria-label={item.role + " · " + item.name} data-tip={kind + ":" + item.id} onclick={() => selection = i}>
+                  <img src={art(item.img)} alt="" onerror={e => e.currentTarget.setAttribute("hidden","")} />
+                  <em aria-hidden="true">{item.name.split(" ").map(word => word[0]).join("").slice(0, 3)}</em>
+                  <span>{item.slot === 0 ? "M" : kind === "summon" && item.slot === 1 ? "F" : item.slot}</span>
+                </button>
+              {/if}
+            {/each}
+          </div>
         {/each}
+        {#key chosen}
+          {#if chosen}
+            <div class="item" aria-live="polite">
+              <strong>{chosen.role} · {chosen.name}</strong>
+              <b>{chosen.kind === "weapon" ? "Grid effects" : "Summon effects"}</b>
+              {#each contributions as message}<p>{message}</p>
+              {:else}<p>No separate contribution reported.</p>{/each}
+            </div>
+          {/if}
+        {/key}
       </div>
     {:else if real}
       <div class="pnh"><b>What changed from the wiki's grid</b><span>{changes.length ? `${changes.length} piece${changes.length === 1 ? "" : "s"}` : "nothing"}</span></div>
@@ -96,10 +137,12 @@
   <div class="panel spn">
     <div class="pnh"><b>Summons</b><span>{real ? "main, a friend's support, subs" : "140% Omega aura"}</span></div>
     <div class="srow">
-      {#each summons as g}
+      {#each summons as g, group}
         <div class="grp"><span class="eye">{g.label}</span><div>
-          {#each g.items as s}
-            <div class="tl sm {g.size}" class:main={s.role === "MAIN"} data-tip="summon:{s.id}"><div class="fc"><div class="in">
+          {#each g.items as s, i}
+            {@const index = grid.length + 1 + [0, 2, 6][group] + i}
+            <div class="tl sm {g.size}" class:chosen={build && selection === index} class:main={s.role === "MAIN"} data-tip="summon:{s.id}"><div class="fc"><div class="in">
+              {@render inspect(index)}
               <img src={art(summonArt(s.id))} alt="" /><span class="shd"></span><span class="sheen"></span>
               <span class="sel"><ElementMark el={(real && s.id && real.reference?.elements[s.id]) || real?.element || "fire"} size={g.size === "ex" ? 15 : 17} /></span>
               <span class="lab"><small>{s.role}</small><b>{s.name}</b><span>{s.note}</span></span>
@@ -112,6 +155,24 @@
 </div>
 
 <style>
+  .rack { display: flex; flex-direction: column; min-height: 0; padding: 10px 18px 14px; gap: 7px; }
+  .strip { display: grid; grid-template-columns: repeat(10, minmax(0,1fr)); gap: 4px; }
+  .strip.stones { grid-template-columns: repeat(8, minmax(0,1fr)); margin-bottom: 4px; }
+  .strip button { position: relative; height: 46px; border-radius: 6px; border: 1px solid var(--edge-2); overflow: hidden; background: var(--tile); }
+  .strip img { width: 100%; height: 100%; object-fit: contain; }
+  .stones img { object-fit: cover; object-position: center 20%; }
+  .strip em { display: none; }
+  .strip :global(img[hidden] + em) { display: block; padding-bottom: 10px; font-size: 11px; font-weight: 900; }
+  .strip span { position: absolute; bottom: 0; left: 0; min-width: 14px; font-size: 10px; font-weight: 800; border-radius: 0 5px 0 0; color: white; background: #142240e8; }
+  .strip button:hover, .strip button[aria-pressed="true"] { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold); }
+  .strip button[aria-pressed="true"] span { background: var(--gold-2); color: #382919; }
+  .inspect { position: absolute; inset: 0; z-index: 4; width: 100%; }
+  .tl.chosen > .fc, .tl:focus-within > .fc { background: var(--gold); }
+  .tl.chosen, .tl:focus-within { filter: drop-shadow(0 0 6px #e0ad4a99); }
+  .item { padding: 10px 12px; background: var(--card-2); border-radius: 12px; overflow-y: auto; overflow-wrap: anywhere; line-height: 1.4; font-size: 13px; }
+  .item strong { display: block; font-size: 15px; }
+  .item b { display: block; margin-top: 5px; font-size: 11px; color: var(--accent-text); text-transform: uppercase; }
+
   .gp { left: 40px; top: 0; width: 764px; height: 344px; }
   .gbody { display: flex; gap: 14px; padding: 14px 18px; }
   .gp.extra .gbody { padding: 12px 18px 10px; }

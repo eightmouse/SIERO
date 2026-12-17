@@ -67,48 +67,79 @@ async function walkthrough() {
   plan.dispatchEvent(new Event("change", { bubbles: true }));
   await build();
   check($(".tabpane.on .lineup") && $(".inventory"), "Expected generated Party");
-  await press(".t-head button", "Details");
+  await press(".statsbtn", "i");
   check($(".tabpane.on .lineup"), "Details changed tabs");
   const rows = [...document.querySelectorAll(".stats .st")];
   const value = label => rows.find(r => r.querySelector(".lb").textContent === label)?.querySelector("b").textContent;
   check(value("Character HP") === "not calculated" && value("Character ATK") === "not calculated", "Missing totals");
-  check(value("Enmity (estimate)") === "0%", "Lost evaluated zero");
+  check(value("Enmity (estimate)") === "0%" && value("Bonus damage (upper bound)") === "0%", "Lost evaluated zero");
   check(value("Equipment ATK") && value("Max HP modifier") && $(".stats").textContent.includes("Summon auras"), "Incomplete setup");
-  check(rows.some(r => r.querySelector("small")?.textContent.includes("Conditional · Full HP")), "Missing condition");
+  check($(".stats .condition")?.innerText.includes("Conditional · Full HP"), "Missing condition");
+  check(rows.length === 24 && !$(".stats details[open]"), "Expected compact setup");
+  for (const summary of document.querySelectorAll(".stats details summary")) {
+    summary.click();
+    check(summary.parentElement.open && summary.parentElement.querySelector(".st"), "Hidden evaluation");
+  }
   const atk = value("Equipment ATK");
+
+  $(".statsbtn").click();
+  $(".pcard").click();
+  await delay(550);
+  check($(".tabpane.on .evidence .pnh b")?.innerText === $(".pcard .cap b").innerText, "Party selection changed");
+  await tab("Grid & summons");
+  const slots = document.querySelectorAll(".rack .strip button");
+  check(slots.length === 18 && document.querySelectorAll(".inspect").length === 18, "Missing slots");
+  for (const index of [10, 11]) {
+    slots[index].click();
+    await delay(50);
+    check($(".rack strong").innerText === slots[index].getAttribute("aria-label"), "Wrong summon slot");
+  }
+  $(".inspect").click();
+  await delay(50);
+  check(slots[0].getAttribute("aria-pressed") === "true", "Main hand disconnected");
 
   await tab("Reasoning");
   const evidence = $(".tabpane.on .evidence");
-  check(!$(".stats") && evidence && $(".tabpane.on .report h4")?.textContent.includes("Limitations"), "Missing appraisal");
-  for (const kind of ["encounter", "strategy", "skill", "equipment", "summon"]) {
-    check(evidence.querySelector('[data-kind="' + kind + '"]'), "Missing " + kind);
-  }
+  check(!$(".stats") && evidence && $(".limits li") && $(".checks [data-kind=encounter]"), "Missing appraisal");
+  $(".pieces .pc:nth-child(2)").click();
+  await delay(60);
   const content = evidence.innerText;
-  const count = evidence.querySelectorAll("[data-kind]").length;
-  const picks = [...evidence.querySelectorAll("details:not(.equipment)")];
-  check(picks.length >= 4 && !evidence.querySelector("details[open]"), "Expected collapsed class and front line");
-  const body = evidence.querySelector(".body");
-  for (const section of [body, evidence.querySelector(".overview"), $(".report ul")]) {
-    check(section.scrollWidth <= section.clientWidth && section.scrollHeight <= section.clientHeight + 1, "Atum summary overflows");
+  let count = document.querySelectorAll(".checks [data-kind]").length;
+  const pieces = [...document.querySelectorAll(".pieces .pc")];
+  check(pieces.length === 6, "Expected class, front line, grid and summons");
+  for (const [i, piece] of pieces.entries()) {
+    piece.click();
+    await delay(100);
+    const kind = i < 4 ? "skill" : i === 4 ? "equipment" : "summon";
+    check(piece.matches(".lit") && $(".ln.on") && $(".thread path").getAttribute("d"), "Lost connection");
+    check(evidence.querySelector(".pnh b").innerText === piece.title, "Wrong contribution");
+    const reasons = $(".reasons");
+    const entries = reasons.querySelectorAll("[data-kind=" + kind + "]");
+    check(entries.length && !reasons.querySelector("details[open]"), "Missing or expanded " + kind);
+    count += entries.length;
+    for (const summary of reasons.querySelectorAll("summary")) {
+      summary.click();
+      check(summary.parentElement.open && summary.parentElement.querySelector("small").innerText, "Missing source");
+    }
+    reasons.scrollTop = reasons.scrollHeight;
+    check(reasons.scrollWidth <= reasons.clientWidth + 1 &&
+      reasons.lastElementChild.getBoundingClientRect().bottom <= reasons.getBoundingClientRect().bottom + 1, "Clipped evidence");
   }
-  for (const pick of picks) {
-    const summary = pick.querySelector("summary");
-    check(summary.querySelector(".caption")?.innerText && summary.scrollWidth <= summary.clientWidth + 1, "Clipped contribution");
-    summary.click();
-    check(pick.open && pick.querySelector('[data-kind="skill"] small')?.innerText, "Missing source");
-    const sources = pick.querySelector(".sources");
-    check(sources.clientWidth > summary.clientWidth && sources.scrollWidth <= sources.clientWidth + 1, "Skill evidence must span the pair");
+  for (const name of [".limits", ".plan"]) {
+    $(name + " button").click();
+    await delay(80);
+    check($(name + ".expanded"), "Disclosure failed");
   }
-  evidence.querySelector(".equipment summary").click();
-  body.scrollTop = body.scrollHeight;
-  check(body.scrollTop > 0 && body.scrollWidth <= body.clientWidth, "Expanded evidence unreachable");
-  check(evidence.querySelector(".equipment").getBoundingClientRect().bottom <= body.getBoundingClientRect().bottom + 1, "Clipped equipment");
+  check($(".plan [data-kind=strategy]"), "Missing strategy");
+  count += document.querySelectorAll(".plan [data-kind]").length;
+  $(".plan button").click();
+  pieces[1].click();
   await tab("Proven teams");
   (await until(".tabpane.on .list .opt")).click();
   await delay(150);
   await tab("Reasoning");
   check(!$(".evidence") && $(".tabpane.on .slip"), "Generated reasoning leaked into reference");
-  await press(".t-head button", "Details");
+  await press(".statsbtn", "i");
   check(!$(".stats").innerText.includes("Equipment ATK") && !$(".stats").innerText.includes("Generated"), "Generated setup leaked");
   await press(".t-head button", "Back to build");
   await tab("Reasoning");

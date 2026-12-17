@@ -14,12 +14,12 @@
   const real = $derived(team());
   const el = $derived(real?.element || "fire");
   const party: M[] = $derived(real ? [
-    { code: "MC", name: real.class || "MC", role: real.mc_skills.slice(0, 2).join(" · ") || "Class", img: `class_${(real.class || "").toLowerCase().replace(/ /g, "_")}.png` } as M,
+    { code: "MC", line: build ? "mc" : undefined, name: real.class || "MC", role: real.mc_skills.slice(0, 2).join(" · ") || "Class", img: `class_${(real.class || "").toLowerCase().replace(/ /g, "_")}.png` } as M,
     ...real.slots.map((s, i): M => {
       const id = s.how === "Open" ? "" : s.id;
       const [job, back] = real.reference?.roles[id] ?? [build ? (i < 3 ? "Front line" : "Reserve") : "", false];
       const swapped = s.how === "Swapped" ? ` · for ${s.wiki}` : s.how === "Open" ? " · nothing owned fits" : "";
-      return { code: i < 3 ? `C${i + 1}` : `S${i - 2}`, name: s.how === "Open" ? s.wiki : s.name, role: (job || "Pick") + (back && i >= 3 ? " · back row" : "") + swapped,
+      return { line: build ? (i < 3 ? `c${i}` : `s${i}`) : undefined, code: i < 3 ? `C${i + 1}` : `S${i - 2}`, name: s.how === "Open" ? s.wiki : s.name, role: (job || "Pick") + (back && i >= 3 ? " · back row" : "") + swapped,
         img: id ? `npc_t_${id}.png` : "", id: id || undefined, sub: i >= 3 } as M;
     }),
   ] : PARTY);
@@ -50,6 +50,7 @@
   // Replay the lineup's entrance each time the party comes into view.
   $effect(() => {
     if (!active) { shown = false; return; }
+    if (build) { shown = true; return; }
     const t = setTimeout(() => (shown = true), 80);
     return () => clearTimeout(t);
   });
@@ -59,7 +60,7 @@
 
 {#snippet slot(m: M, i: number)}
   <!-- The frame is slanted; the text sits above it untransformed, so it stays sharp. -->
-  <button class="pcard" data-tip={m.id ? `character:${m.id}` : undefined} class:s={m.sub} class:in={shown} style:transition-delay="{i * 70}ms" onclick={() => why(m.line)}>
+  <button class="pcard" class:reveal={!!build && active} style:--order={i} data-tip={m.id ? `character:${m.id}` : undefined} class:s={m.sub} class:in={shown} style:transition-delay="{i * 70}ms" onclick={() => why(m.line)}>
     <span class="frame">
       <span class="ph">{#if m.img}<img class="face" src={art(m.img)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = "hidden")} use:portrait={{ zoom: m.sub ? .86 : .8, key: m.img }} />{/if}</span>
       <span class="sh"></span><span class="edge"></span><span class="trim"></span><span class="sweep"></span>
@@ -109,6 +110,17 @@
   /* --k: how far the slant shifts the top/bottom edges (height/2 × tan 10°) */
   .pcard { --k: 33px; position: relative; display: block; width: 172px; height: 372px; flex: none; text-align: left;
     opacity: 0; translate: 0 30px; transition: translate .7s var(--ease), opacity .5s; }
+  .pcard.reveal { transition: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    .pcard.reveal { animation: deal .52s var(--ease) calc(var(--order) * 55ms) backwards; }
+    .pcard.reveal .sweep { animation: polish .7s ease-out calc(110ms + var(--order) * 55ms); }
+  }
+  @keyframes deal {
+    from { opacity: .14; translate: 38px 28px; scale: .96; }
+    72% { opacity: 1; translate: -2px -3px; }
+    to { translate: 0 0; scale: 1; }
+  }
+  @keyframes polish { from { transform: translateX(-120%); } to { transform: translateX(120%); } }
   .pcard.s { --k: 26px; width: 128px; height: 300px; }
   .pcard.in { opacity: 1; translate: 0 0; }
   /* the frame: a smooth gold ring that follows the look (a white border on a slanted shape

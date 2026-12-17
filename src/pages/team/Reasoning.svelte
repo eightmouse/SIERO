@@ -1,15 +1,17 @@
 <script lang="ts">
-  import { available, generated, referenceTeam } from "../../lib/current.svelte";
-  import Appraisal from "./Appraisal.svelte";
+  import { available, generated, referenceTeam, team } from "../../lib/current.svelte";
+  import { appraisal } from "./appraisal";
+  import { raidById } from "../../lib/raids.svelte";
+  let expanded = $state<"limits" | "plan" | null>(null);
   const build = $derived(generated());
   import { tick } from "svelte";
   import { art } from "../../lib/art";
   import { portrait, blade } from "../../lib/fit";
   import { ui } from "../../lib/state.svelte";
   import { NEEDS, SLIP, WHY, ALT_ART, PARTY, weaponArt, summonArt } from "../../lib/sample";
-  import type { ProvenSlot } from "../../lib/api";
+  import type { DisplaySlot } from "../../lib/api";
 
-  const active = $derived(!build && ui.screen === "team" && ui.teamTab === 2);
+  const active = $derived(ui.screen === "team" && ui.teamTab === 2);
 
   // First visit after a build: SIERO stamps its approval on the slip.
   let stamp = $state<"idle" | "waiting" | "down">("idle");
@@ -31,10 +33,11 @@
 
 
   function pick(id: string) {
+    expanded = null;
     ui.whyLine = id;
-    if (W[id]) person = id;
+    if (!build && W[id]) person = id;
   }
-  $effect(() => { if (W[ui.whyLine]) person = ui.whyLine; });
+  $effect(() => { if (!build && W[ui.whyLine]) person = ui.whyLine; });
 
   // Draw the thread from the slip line to its piece. It follows them every frame for a
   // moment after a change, so it keeps up while the pieces and the tab are still moving.
@@ -48,6 +51,8 @@
   }
   $effect(() => {
     const id = ui.whyLine, t = target, on = active;
+    ui.scale;
+    if (!active) expanded = null;
     if (!on || !t) { thread = ""; return; }
     let frame = 0;
     const until = performance.now() + 800;
@@ -62,17 +67,20 @@
   /** Share of the team's damage an alternative keeps, from its change ("−9%" keeps 91%). */
   const keeps = (delta: string) => Math.max(0, 100 - (parseFloat(delta.replace("−", "")) || 0));
   // The design is fed by the picked raid's real team when there is one, else the sample.
+  const report = $derived(build && appraisal(build));
+  const selected = $derived(report?.rows.find(r => r.id === ui.whyLine) ?? report?.rows[1]);
+  const loadout = $derived(team());
   const real = $derived(build ? undefined : referenceTeam());
   const clean = (l: string[] | undefined) => (l ?? []).filter((x) => !/[{}|]/.test(x));
-  const sidOf = (x: ProvenSlot) => (x.how === "Open" ? "" : x.id);
-  const nmOf = (x: ProvenSlot) => (x.how === "Open" ? x.wiki : x.name);
+  const sidOf = (x: DisplaySlot) => (x.how === "Open" ? "" : x.id);
+  const nmOf = (x: DisplaySlot) => (x.how === "Open" ? x.wiki : x.name);
   const NEED: Record<string, string> = { cleanse: "Cleanse", veil: "Veil", debuff_res: "Debuff resistance", dispel_guard: "Dispel protection", dispel: "Dispel",
     heal: "Healing", regen: "Regen", shield: "Shield", damage_cut: "DMG cut", dodge: "Dodge", cover: "Cover", def_buff: "DEF up", delay: "Delay",
     def_down: "DEF down", atk_down: "ATK down", multiattack_down: "DA/TA down", debuff_res_down: "Debuff res. down", supplemental: "Supplemental",
     charge_bar: "Charge bar", charge_gain: "Charge gain", echo_buff: "Echo", cap_buff: "DMG cap up", ca_buff: "C.A. up", multiattack_buff: "DA/TA up" };
   const needName = (a: string) => NEED[a.split("/")[0]] ?? a.split("/")[0].replace(/_/g, " ");
-  const KEYS = $derived(real ? ["mc", ...real.slots.slice(0, 3).map((_, i) => `c${i}`)] : ["mc", "zeta", "shiva", "michael"]);
-  const S = $derived(real ? [
+  const KEYS = $derived(loadout ? ["mc", ...loadout.slots.slice(0, 3).map((_, i) => `c${i}`)] : ["mc", "zeta", "shiva", "michael"]);
+  const S = $derived(report ? report.rows : real ? [
     { id: "mc", k: `CLASS ${real.class}`, v: real.mc_skills[0] ?? "", target: "mc" },
     ...real.slots.map((x, i) => ({ id: i < 3 ? `c${i}` : `s${i}`, k: nmOf(x).toUpperCase(), v: ((real.roles[sidOf(x)] ?? [""])[0] || "pick") + (i >= 3 ? " · back" : ""), target: i < 3 ? `c${i}` : "", na: x.how === "Open" })),
     { id: "grid", k: `GRID ${nmOf(real.weapons[0])}`, v: real.grid_stats.length ? "fixed effects only" : "unverified", target: "grid" },
@@ -95,70 +103,118 @@
   ]) : WHY);
   const N = $derived(real ? [...real.covered.map((a) => ({ t: needName(a), s: "covered", warn: false })), ...real.missing.map((a) => ({ t: needName(a), s: "not covered yet", warn: true }))] : NEEDS);
   const mem = (key: string): { name: string; img: string; code: string } => {
-    if (!real) return member(key);
-    if (key === "mc") return { name: real.class, img: `class_${real.class.toLowerCase().replace(/ /g, "_")}.png`, code: "MC" };
-    const i = +key.slice(1), x = real.slots[i];
+    if (!loadout) return member(key);
+    if (key === "mc") return { name: loadout.class, img: `class_${loadout.class.toLowerCase().replace(/ /g, "_")}.png`, code: "MC" };
+    const i = +key.slice(1), x = loadout.slots[i];
     return { name: nmOf(x), img: sidOf(x) ? `npc_t_${sidOf(x)}.png` : "", code: `C${i + 1}` };
   };
   const altArt = (key: string) => (real ? { name: real.slot_options.flat().find((o) => o.id === key)?.name ?? key, img: `npc_t_${key}.png` } : ALT_ART[key]);
   const raidName = $derived(real?.built_for ?? (real ? (real.title || real.class) : "Tiamat Omega"));
-  $effect(() => { if (real) { person = "c0"; ui.whyLine = "c0"; } });
+  $effect(() => { if (real || build) { person = "c0"; ui.whyLine = "c0"; } });
   const why = $derived(W[ui.whyLine]);
   const detail = $derived(W[person] ?? Object.values(W)[0]);
   const target = $derived(S.find((l) => l.id === ui.whyLine)?.target);
 
 </script>
 
+<svelte:window onkeydown={e => { if (e.key === "Escape") expanded = null; }} />
+
 <div class="tabpane" class:on={ui.teamTab === 2} bind:this={root}>
-  {#if build}
-    <Appraisal {build} />
-  {:else}
-  <div class="slip" class:thump={stamp === "down"}>
-    <h3>TEAM APPRAISAL</h3><div class="s2">by Siero · No. 0147 · {raidName}</div>
+  <div class="slip" class:report={!!build} class:thump={stamp === "down"}>
+    <h3>TEAM APPRAISAL</h3><div class="s2">by Siero · {build ? raidById(build.raid_id)?.name : "No. 0147 · " + raidName}</div>
     <div class="hr"></div>
+    {#if build}<div class="tot"><span>STRATEGY</span><span>{build.strategy}</span></div>{/if}
     {#each S as l}
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="ln" class:on={ui.whyLine === l.id} class:na={l.na} bind:this={lines[l.id]} onmouseenter={() => pick(l.id)}>
+      <!-- A sliding tab can enter a stationary pointer after a Party click. -->
+      <button class="ln" aria-pressed={ui.whyLine === l.id} onclick={() => pick(l.id)} title={l.k + " · " + l.v} class:on={ui.whyLine === l.id} class:na={l.na} bind:this={lines[l.id]} onmousemove={() => { if (ui.whyLine !== l.id) pick(l.id); }}>
         <span class="k">{l.k}</span><span class="d"></span><span class="v">{l.v}</span>
-      </div>
-      {#if ui.whyLine === l.id}
+      </button>
+      {#if build && ui.whyLine === l.id && selected}
+        {@const first = selected.evidence[0]}
+        <div class="whyl">{first?.kind === "skill" ? first.skill + " · " + first.effects.join(", ") : first?.message ?? "No individual contribution reported."}</div>
+      {:else if ui.whyLine === l.id}
         <div class="whyl">{why ? why.why : "Hover a character line to see what they bring and what happens if you swap them."}</div>
       {/if}
     {/each}
     <div class="hr"></div>
-    {#if real}<div class="tot"><span>RAID NEEDS</span><span>{real.covered.length + real.missing.length ? `${real.covered.length}/${real.covered.length + real.missing.length} covered` : "Unverified"}</span></div>
+    {#if build && report}
+      <div class="tot"><span>TEAM FIT</span><span>{build.element.toUpperCase()}</span></div>
+      <div class="fit">{report.plan.find(e => e.kind === "synergy")?.message ?? report.plan[0]?.message ?? "No synergy reported."}</div>
+      <div class="foot">Available tools only.<br />Timing and clear unverified.</div>
+    {:else if real}<div class="tot"><span>RAID NEEDS</span><span>{real.covered.length + real.missing.length ? `${real.covered.length}/${real.covered.length + real.missing.length} covered` : "Unverified"}</span></div>
     <div class="tot small"><span>damage per turn (rough)</span><span>{real.damage ? (real.damage / 1e6).toFixed(1) + "M" : "–"}</span></div>{:else}<div class="tot"><span>MVP CHANCE</span><span>high</span></div>
     <div class="tot small"><span>vs. your last team</span><span>+18% damage</span></div>{/if}
-    <div class="stamp" class:hidden={stamp === "waiting"} class:down={stamp === "down"}><div><small>APPRAISED</small>FULL<br />AUTO<small>OK</small></div></div>
+    <div class="stamp" class:hidden={stamp === "waiting"} class:down={stamp === "down"}><div><small>APPRAISED</small>{#if build}SIERO<small>◆</small>{:else}FULL<br />AUTO<small>OK</small>{/if}</div></div>
   </div>
 
-  <div class="panel rn"><div class="pnh"><b>What this raid needs</b><span>{real ? "" : "Tiamat Omega"}</span></div>
+  <div class="panel rn"><div class="pnh"><b>What this raid needs</b><span>{build ? "Available tools" : real ? "" : "Tiamat Omega"}</span></div>
+    {#if report}
+      <div class="checks">
+        {#each report.needs as need}<div data-kind="encounter">{need.message}</div>
+        {:else}No encounter checks reported.{/each}
+      </div>
+    {:else}
     <div class="needs">
       {#each N as n}<div class="nd" class:warn={n.warn}><i>{n.warn ? "!" : "✓"}</i><div><b>{n.t}</b><span>{n.s}</span></div></div>{/each}
     </div>
+    {/if}
   </div>
 
-  <div class="panel rp"><div class="pnh"><b>The pieces</b><span>hover a line on the slip</span></div>
+  <div class="panel rp"><div class="pnh"><b>The pieces</b><span>select a piece or a line</span></div>
     <div class="pieces">
       {#each KEYS as key}
         {@const m = mem(key)}
-        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="tl pc" class:lit={active && target === key} bind:this={pieces[key]} onclick={() => pick(key)} title="Why {m.name}?"><div class="fc"><div class="in">
-          {#if m.img}<img class="face" src={art(m.img)} alt="" use:portrait={{ zoom: 1.15, lift: .09, key: m.img }} />{/if}<span>{m.name}<small class="gist">{gist(key)}</small></span>
+
+        <button class="tl pc" class:lit={active && target === key} bind:this={pieces[key]} onclick={() => pick(key)} aria-pressed={target === key} title={m.name}><div class="fc"><div class="in">
+          {#if m.img}<img onerror={e => e.currentTarget.setAttribute("hidden","")} class="face" src={art(m.img)} alt="" use:portrait={{ zoom: 1.15, lift: .09, key: m.img }} />{/if}<span>{m.name}<small class="gist">{gist(key)}</small></span>
           <em class="pcode">{m.code.replace(" · LEAD", "")}</em>
-        </div></div>{#if m.code.includes("LEAD")}<i class="crown" title="Leads the team"></i>{/if}</div>
+        </div></div>{#if m.code.includes("LEAD")}<i class="crown" title="Leads the team"></i>{/if}</button>
       {/each}
-      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <div class="tl pc wide wpn" class:lit={active && target === "grid"} bind:this={pieces.grid} onclick={() => pick("grid")} title="Why this grid?"><div class="fc"><div class="in">
-        {#if real}<img class="wflat" src={art(`weapon_b_${sidOf(real.weapons[0])}.png`)} alt="" />{:else}<img class="wf" src={art(weaponArt("1040902700"))} alt="" use:blade={{ inset: 12 }} />{/if}<span>Grid<small class="gist">{gist("grid")}</small></span>
-      </div></div></div>
-      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <div class="tl pc wide" class:lit={active && target === "sum"} bind:this={pieces.sum} onclick={() => pick("sum")} title="Why these summons?"><div class="fc"><div class="in">
-        <img class="cov" src={art(summonArt(real ? sidOf(real.summons[0]) : "2040034000"))} alt="" /><span>Summons<small class="gist">{gist("sum")}</small></span>
-      </div></div></div>
+
+      <button class="tl pc wide wpn" class:lit={active && target === "grid"} bind:this={pieces.grid} onclick={() => pick("grid")} aria-pressed={target === "grid"} title="Grid"><div class="fc"><div class="in">
+        {#if loadout}<img onerror={e => e.currentTarget.setAttribute("hidden","")} class="wflat" src={art(`weapon_b_${sidOf(loadout.weapons[0])}.png`)} alt="" />{:else}<img onerror={e => e.currentTarget.setAttribute("hidden","")} class="wf" src={art(weaponArt("1040902700"))} alt="" use:blade={{ inset: 12 }} />{/if}<span>Grid<small class="gist">{gist("grid")}</small></span>
+      </div></div></button>
+
+      <button class="tl pc wide" class:lit={active && target === "sum"} bind:this={pieces.sum} onclick={() => pick("sum")} aria-pressed={target === "sum"} title="Summons"><div class="fc"><div class="in">
+        <img onerror={e => e.currentTarget.setAttribute("hidden","")} class="cov" src={art(summonArt(loadout ? sidOf(loadout.summons[0]) : "2040034000"))} alt="" /><span>Summons<small class="gist">{gist("sum")}</small></span>
+      </div></div></button>
     </div>
   </div>
 
+  {#if build && report && selected}
+    <div class="panel rb evidence" aria-live="polite">
+      <div class="pnh"><b title={selected.name}>{selected.name}</b><span>Contribution</span></div>
+      {#key selected.id}
+        <div class="reasons">
+          {#each selected.evidence as item}
+            {#if item.kind === "skill"}
+              <details data-kind="skill"><summary><b>{item.skill}</b><span>{item.effects.join(", ")}</span></summary>
+                <small>Source · {item.source}</small>
+              </details>
+            {:else}
+              <p data-kind={item.kind}>{item.message}</p>
+            {/if}
+          {:else}<p>No individual contribution reported for this slot.</p>{/each}
+        </div>
+      {/key}
+    </div>
+    <div class="panel ra limits" class:expanded={expanded === "limits"}>
+      <div class="pnh"><b>Limitations</b><button aria-expanded={expanded === "limits"} onclick={() => expanded = expanded === "limits" ? null : "limits"}>{expanded === "limits" ? "Collapse" : "Read all · " + build.limits.length}</button></div>
+      <ul>{#each build.limits as limit}<li>{limit}</li>{/each}</ul>
+    </div>
+    <div class="panel rj plan" class:expanded={expanded === "plan"}>
+      <button aria-expanded={expanded === "plan"} onclick={() => expanded = expanded === "plan" ? null : "plan"}>
+        <b>How SIERO judged it</b><span>{build.evaluated.toLocaleString()} compositions evaluated</span>
+        <strong>{expanded === "plan" ? "Collapse" : "View evidence"}</strong>
+      </button>
+      {#if expanded === "plan"}
+        <div>
+          {#each report.plan as item}<p data-kind={item.kind}>{item.message}</p>{/each}
+          <p>{build.class} · {build.skills.join(" · ")}</p>
+        </div>
+      {/if}
+    </div>
+  {:else}
   <div class="panel rb"><div class="pnh"><b>What {detail.name} brings</b><span>for this raid</span></div>
     <div class="pnb">
       {#each detail.brings as [v, t]}<div class="br"><b class:t={v.length > 4 && !v.endsWith("%")} class:pct={v.endsWith("%")}>{#if v.endsWith("%")}{v.slice(0, -1)}<small>%</small>{:else}{v}{/if}</b><span>{t}</span></div>{/each}
@@ -192,11 +248,47 @@
     <span class="always">✓ Only what you own</span>
   </div>
 
-  <svg class="thread"><path d={thread} /></svg>
   {/if}
+  <svg class="thread" aria-hidden="true"><path d={thread} /></svg>
 </div>
 
 <style>
+  .ln { width: calc(100% + 10px); text-align: left; }
+  .ln:focus-visible, .pc:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .report .ln { font-size: 12px; }
+  .report .k, .report .v { overflow: hidden; text-overflow: ellipsis; max-width: 56%; }
+  .report .whyl, .fit { font-size: 12px; overflow-wrap: anywhere; max-height: 53px; overflow-y: auto; }
+  .fit { margin-top: 6px; max-height: 78px; }
+  .foot { position: absolute; bottom: 40px; color: #824023; font-weight: 700; }
+  .checks { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; height: 56px; padding: 5px 16px; overflow-y: auto; font-size: 12px; line-height: 1.25; }
+  .checks div { border-left: 2px solid var(--gold); padding-left: 8px; }
+  .limits, .evidence { display: flex; flex-direction: column; }
+  .limits .pnh, .evidence .pnh { flex: none; height: 40px; }
+  .evidence .pnh b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .reasons, .limits ul, .plan div { overflow-y: auto; overflow-wrap: anywhere; line-height: 1.4; font-size: 13px; }
+  .reasons { padding: 3px 16px; margin-bottom: 10px; }
+  .reasons p, summary { padding: 4px 0; border-bottom: 1px solid var(--edge-2); }
+  summary { cursor: pointer; color: var(--accent-text); }
+  summary span { display: block; color: var(--ink); margin-left: 15px; }
+  .reasons small { user-select: text; }
+  .limits ul { padding: 0 15px 0 32px; margin: 6px 0 12px; }
+  .limits li { margin-bottom: 4px; }
+  .limits ul { font-size: 12px; line-height: 1.3; }
+  .limits li::marker { color: var(--accent-text); }
+  .plan { flex-direction: column; justify-content: center; gap: 0; }
+  .plan button { width: 100%; display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+  .plan span { font-weight: 700; padding: 6px 22px; background: var(--tile); clip-path: polygon(8px 0,100% 0,calc(100% - 8px) 100%,0 100%); }
+  .plan strong, .limits button { margin-left: auto; font-size: 12px; font-weight: 800; border-bottom: 2px solid var(--gold); }
+  .plan strong { margin-left: 0; }
+  .limits.expanded, .plan.expanded { top: auto; bottom: 96px; height: auto; max-height: 420px; z-index: 35; background: var(--overlay); border-color: var(--gold); }
+  .limits.expanded { bottom: 168px; left: 470px; }
+  .plan.expanded { padding-block: 14px; }
+  .plan div { width: 100%; margin-top: 10px; }
+  .plan button:hover strong, .limits button:hover { color: var(--accent-text); }
+  .plan p { margin-bottom: 5px; }
+  .plan b { color: var(--accent-text); }
+  @media (prefers-reduced-motion: reduce) { .thread path { animation: none; } }
+
   .slip { position: absolute; left: 50px; top: 8px; width: 370px; height: 540px; padding: 26px 26px; transform: rotate(-.6deg); border-radius: 6px;
     background: radial-gradient(120% 80% at 50% 0%, #fffaf0, #f6ecd6); font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; line-height: 1.65; color: #2a2320;
     box-shadow: inset 0 0 0 8px #fbf3e2, inset 0 0 0 9px #d6b874, inset 0 0 0 11px #fbf3e2, inset 0 0 0 12px #e6d3a6, 0 2px 4px #0002, 0 24px 50px #0004; }
@@ -244,7 +336,8 @@
   .pc > .fc { background: linear-gradient(160deg, var(--gold-2), var(--gold) 55%, #9a6a1c); }
   .pc:hover > .fc, .pc.lit > .fc { background: linear-gradient(160deg, #fff, #ffe9a8 40%, var(--gold-2)); }
   .gist { display: block; margin-top: 1px; font-size: 9px; font-weight: 800; letter-spacing: .02em; color: #ffd98a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pc.wpn .gist { color: var(--gold-ink); }
+  .pc .in > span { text-align: left; }
+  .pc.wpn .gist { color: var(--accent-text); }
   .pcode { position: absolute; left: calc(var(--k) + 6px); top: 6px; z-index: 1; font-style: normal; font-size: 8.5px; font-weight: 850; letter-spacing: .1em; padding: 1px 5px; border-radius: 4px;
     color: #fff; background: #0a1422a6; box-shadow: 0 0 0 1px var(--gold-2); }
   .crown { position: absolute; left: 50%; top: -6px; width: 13px; height: 13px; margin-left: -6.5px; transform: rotate(45deg); border-radius: 3px; z-index: 3;

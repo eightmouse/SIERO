@@ -147,7 +147,9 @@
             <i class="sgem" aria-hidden="true"></i>
           </div>
         {:else}
-          <button class="stile empty" onclick={() => (picking = "summons")}><span class="sfr">+</span></button>
+          <button class="stile empty" aria-label="Add favourite summon" onclick={() => (picking = "summons")}>
+            <span class="sfr"><span>+</span><span class="sglint"></span></span><i class="sgem" aria-hidden="true"></i>
+          </button>
         {/if}
       {/each}
     </div>
@@ -251,12 +253,12 @@
   .just button { color: var(--ink); font-weight: 650; text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; }
 
   /* profile */
-  .hello { position: absolute; left: 44px; top: 22px; font-size: 30px; font-weight: 850; letter-spacing: -.03em; display: flex; align-items: baseline; gap: .3em; }
-  .nm { font: inherit; color: var(--ink); border-bottom: 2px dashed transparent; transition: border-color .2s; padding: 0; }
+  .hello { position: absolute; left: 44px; top: 18px; font-size: 34px; font-weight: 900; color: var(--ink); text-shadow: var(--heading-depth), 0 0 16px var(--overlay); letter-spacing: -.03em; display: flex; align-items: baseline; gap: .3em; }
+  .nm { font: inherit; color: var(--ink); text-shadow: inherit; border-bottom: 2px dashed transparent; transition: border-color .2s; padding: 0; }
   button.nm:hover { border-bottom-color: var(--gold); }
   input.nm { background: none; border: 0; border-bottom: 2px solid var(--gold); outline: none; }
 
-  .show { position: absolute; left: 40px; top: 84px; width: 776px; bottom: 28px; display: flex; flex-direction: column; overflow: hidden; }
+  .show { position: absolute; left: 40px; top: 92px; width: 776px; bottom: 48px; display: flex; flex-direction: column; overflow: hidden; }
   .show > .pnh { position: relative; z-index: 2; }
   /* the scene sits below the header bar, blurred and dimmed so it reads as a backdrop */
   .backdrop { position: absolute; inset: 46px 0 0; overflow: hidden; border-radius: 0 0 20px 20px; }
@@ -292,12 +294,12 @@
   .bgpick span { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 5px; font-size: 9.5px; font-weight: 750; color: #fff; background: linear-gradient(transparent, #000a); text-align: left; }
 
   .cards { position: relative; flex: 1; display: flex; justify-content: center; align-items: center; gap: 16px; padding: 4px 40px 0; }
-  .fc { --fh: 246px; isolation: isolate; position: relative; width: 120px; text-align: center; cursor: grab; transition: transform .3s var(--ease); }
+  .fc { --fh: 226px; isolation: isolate; position: relative; width: 120px; text-align: center; cursor: grab; transition: transform .3s var(--ease); }
   .fc:hover, .fc.over { transform: translateY(-5px); }
-  .fc.mc { --fh: 270px; cursor: default; width: 134px; }
-  .fc .fr { position: relative; display: block; height: 246px; overflow: hidden; transform: skewX(-8deg); border-radius: 8px; background: var(--tile);
+  .fc.mc { --fh: 248px; cursor: default; width: 134px; }
+  .fc .fr { position: relative; display: block; height: var(--fh); overflow: hidden; transform: skewX(-8deg); border-radius: 8px; background: var(--tile);
     border: 1.5px solid var(--gold); box-shadow: inset 0 0 0 1px #fff8, 0 10px 22px var(--shadow); }
-  .fc.mc .fr { height: 270px; border-width: 2px; }
+  .fc.mc .fr { border-width: 2px; }
   .fc .un { position: absolute; inset: 0 -20px; transform: skewX(8deg); }
   .fc .un img { position: absolute; max-width: none; }
   /* other pose on hover: cross-fade with a slight push-in, and a light sweep */
@@ -339,7 +341,7 @@
     background: linear-gradient(90deg, var(--gold-ink), var(--gold)); clip-path: polygon(0 0, 100% 0, calc(100% - 7px) 100%, 0 100%); text-shadow: 0 1px 0 #0004; }
   .slab span::before { content: ""; width: 5px; height: 5px; transform: rotate(45deg); background: #fff; }
   /* each summon: a leaning gold frame like the character cards, a gem on top, the name inside */
-  .stile { position: relative; height: 84px; cursor: grab; transition: transform .3s var(--ease); }
+  .stile { position: relative; height: 76px; cursor: grab; transition: transform .3s var(--ease); }
   .stile:hover, .stile.over { transform: translateY(-4px); }
   .sfr { position: absolute; inset: 0; display: block; overflow: hidden; transform: skewX(-8deg); border-radius: 7px; background: var(--tile);
     border: 1.5px solid var(--gold); box-shadow: inset 0 0 0 1px #fff8, 0 8px 16px var(--shadow); }
@@ -354,10 +356,14 @@
   .sgem { position: absolute; top: -5px; left: 50%; width: 10px; height: 10px; margin-left: -5px; transform: rotate(45deg); border-radius: 2px; z-index: 1;
     background: radial-gradient(circle at 35% 30%, #fff, var(--gold-2) 45%, var(--gold) 85%); border: 1.5px solid #fff; box-shadow: 0 0 8px #ffd98a, 0 2px 4px #0004; }
   .stile.empty { cursor: pointer; }
-  .stile.empty .sfr { display: grid; place-items: center; border: 1.5px dashed var(--edge); background: transparent; box-shadow: none; font-size: 22px; color: var(--ink-3); }
+  .stile.empty .sfr { display: grid; place-items: center; border-color: #e0ad4a9c; background: linear-gradient(155deg,#41517499,#09132cc9); box-shadow: inset 0 0 0 3px #0f1b3380; }
+  .stile.empty .sfr > span:first-child { transform: skewX(8deg); color: #ffe7af; font-size: 24px; }
+  .stile.empty .sgem { background: #39425c; }
+  .stile:focus-visible { outline: 2px solid var(--gold-2); outline-offset: 4px; }
+  .stile.empty:is(:hover,:focus-visible) .sfr { box-shadow: inset 0 0 0 1px #fff8, 0 0 14px #e0ad4a88; }
   .stile.empty:hover .sfr { border-color: var(--gold); }
 
-  .side { position: absolute; right: 40px; top: 84px; width: 410px; bottom: 28px; display: flex; flex-direction: column; gap: 14px; }
+  .side { position: absolute; right: 40px; top: 92px; width: 410px; bottom: 48px; display: flex; flex-direction: column; gap: 14px; }
   .side .panel { position: relative; }
   .coll { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .tot { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 12px 16px 6px; }

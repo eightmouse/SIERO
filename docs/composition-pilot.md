@@ -13,9 +13,9 @@ npm run tauri dev
 
 In Raids, use the Builder filter. The green dots mark Atum and the six Omega III encounters. They indicate profile support and say nothing about clear probability. Select a raid, choose Auto, Charge Attack or Normal Attack and press **Build my team**. Normal Attack disables CA. Auto may select a mixed route. A requested route can decline. The browser design preview has no desktop commands.
 
-Ready builds open Party immediately. Longer requests show activity on the button and then an indeterminate indicator with the raid artwork. Check the class, three skills, front line and reserves in Party. Grid & summons shows the ten weapons and eight summons including friend support. Details opens the evaluated setup without changing tabs.
+Ready builds open Party immediately. Longer requests show activity on the button and then an indeterminate indicator with the raid artwork. Check the class, three skills, front line and reserves in Party. Grid & summons shows the ten weapons and eight summons including friend support. Select a slot or thumbnail to inspect it. The information button opens Details without changing tabs. Setup and ATK modifiers appear first. Expand the remaining groups for the full evaluation. Shared conditions apply to the entire group.
 
-Reasoning shows encounter checks, strategy, synergy and limitations. Expand a character with a click, Enter or Space for individual skills and sources. Expand Grid, summons & evaluation for equipment decisions, additional strategy and synergy evidence and the evaluation count. Choosing a recorded setup in Proven teams changes the displayed team. Back to build restores the generated result. Try an unsupported raid such as Tiamat Omega and confirm that a decline replaces the previous result.
+Reasoning shows encounter checks, strategy, synergy and limitations. Select an appraisal line or artwork with a click, Enter or Space to inspect that piece. Expand skills for sources, Read all for limitations and View evidence for strategy and synergy. Choosing a recorded setup in Proven teams changes the displayed team. Back to build restores the generated result. Try an unsupported raid such as Tiamat Omega and confirm that a decline replaces the previous result.
 
 ## Desktop result contract
 
@@ -27,7 +27,9 @@ Reasoning shows encounter checks, strategy, synergy and limitations. Expand a ch
 
 ### Evidence boundaries
 
-The first reported skill per actor illustrates an available capability. A causal explanation of why a pick won would require an explicit engine rationale keyed by actor ID. Prioritizing or collapsing caveats safely would require typed limitations with severity and applicability. Until then, all limitations stay in the appraisal. Optional display improvements include short skill labels, readable source names and structured encounter targets, units and observed values for compact comparisons.
+The first reported skill per actor illustrates an available capability. A causal explanation of why a pick won would require an explicit engine rationale keyed by actor ID. Prioritizing or collapsing caveats safely would require typed limitations with severity and applicability. Until then, the scrollable Limitations panel retains the full engine order. Optional display improvements include short skill labels, readable source names and structured encounter targets, units and observed values for compact comparisons.
+
+Weapon evidence applies to the grid. Individual attribution needs a weapon ID and slot like the existing summon evidence. Generated scores, verdicts and alternative picks require engine evaluations and explicit comparisons. Game-style character HP and ATK totals and damage forecasts need character-level calculations with applicable battle conditions. Equipment ATK and HP modifiers cannot substitute for those totals.
 
 ## Standalone smoke check
 

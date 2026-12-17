@@ -45,8 +45,8 @@
       {/if}
     </div>
     {#if details || reference || !builder.show}
-      <button class="statsbtn" aria-expanded={statsOpen} class:on={statsOpen} onclick={(e) => { e.stopPropagation(); statsOpen = !statsOpen; }}>
-        Details</button>
+      <button class="statsbtn" aria-label="Details" title="Details" aria-expanded={statsOpen} class:on={statsOpen} onclick={(e) => { e.stopPropagation(); statsOpen = !statsOpen; }}>
+        <span aria-hidden="true">i</span></button>
     {/if}
     <nav class="seg">
       <span class="pill" style:transform="translateX({112 * ui.teamTab}px)"></span>
@@ -61,14 +61,22 @@
       <div class="sbody">
         {#if details}
           {#each groups as group}
-            <div class="sg"><span class="sgl">{group}</span>
-              {#each details.filter(row => row.group === group) as row}
+            {@const rows = details.filter(row => row.group === group).sort((a,b) => Number(a.value === null) - Number(b.value === null))}
+            {@const shared = rows.every(row => row.condition === rows[0].condition) && rows[0].condition}
+            {#snippet values()}
+              {#each rows as row}
                 <div class="st"><span class="lb">{row.label}</span>
-                  <b>{row.value === null ? "not calculated" : format.format(row.value) + row.unit}</b>
-                  {#if row.condition}<small>Conditional · {row.condition}</small>{/if}
+                  <b class:unavailable={row.value === null}>{row.value === null ? "not calculated" : format.format(row.value === 0 ? 0 : row.value) + row.unit}</b>
+                  {#if row.condition && !shared}<small>Conditional · {row.condition}</small>{/if}
                 </div>
               {/each}
-            </div>
+              {#if shared}<small class="condition">Conditional · {shared}</small>{/if}
+            {/snippet}
+            {#if group === "Setup" || group === "ATK modifiers"}
+              <div class="sg"><span class="sgl">{group}</span>{@render values()}</div>
+            {:else}
+              <details class="sg"><summary>{group}</summary>{@render values()}</details>
+            {/if}
           {/each}
         {:else}
         {#if !stats.length}Grid details are unavailable for this configuration.{/if}
@@ -106,19 +114,22 @@
 
 <style>
   .result.on { transition-delay: 0s; transition-duration: .28s, .4s, .28s; }
+  @media (prefers-reduced-motion: reduce) {
+    .result, .result.on, .result :global(.tabpane) { transition: none; }
+  }
   .decline { display: grid; place-items: center; }
   .decline .panel { position: relative; max-width: 550px; padding: 32px; text-align: center; }
   .decline p { margin: 14px 0 24px; line-height: 1.6; }
   /* Details has its own look: a navy, gold-trimmed button and a character-sheet window */
-  .statsbtn { margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 7px 18px; border-radius: 10px; letter-spacing: .03em; font-weight: 800; font-size: 12px; color: #f8ecd0;
+  .statsbtn { margin-left: auto; display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; font: bold italic 22px Georgia, serif; color: #f8ecd0;
     background: linear-gradient(180deg, #2a3d68, #16223f); border: 1px solid var(--gold); text-shadow: 0 1px 0 #0008;
     box-shadow: inset 0 1px 0 #ffffff2e, inset 0 0 0 2px #16223f, inset 0 0 0 3px #e0ad4a55, 0 4px 12px var(--shadow); transition: transform .2s, box-shadow .25s; }
   .statsbtn:hover { transform: translateY(-1px); box-shadow: inset 0 1px 0 #ffffff2e, inset 0 0 0 2px #16223f, inset 0 0 0 3px #e0ad4a99, 0 0 14px #e0ad4a66, 0 4px 12px var(--shadow); }
   .statsbtn.on { transform: translateY(1px); background: linear-gradient(180deg, #16223f, #22335a); }
-  .stats { position: absolute; right: 396px; top: 62px; z-index: 40; width: 396px; padding: 0; overflow: visible; background: var(--overlay); border-radius: 14px;
+  .stats { position: absolute; right: 478px; top: 62px; z-index: 40; width: 396px; padding: 0; overflow: visible; background: var(--overlay); border-radius: 14px;
     box-shadow: 0 24px 60px #0005, inset 0 1px 0 var(--hi); border: 1px solid var(--gold); animation: pop .28s var(--ease); transform-origin: 85% 0; }
   /* a pointer up to the button */
-  .stats::before { content: ""; position: absolute; top: -7px; right: 60px; width: 12px; height: 12px; transform: rotate(45deg); background: #2a3d68; border: 1px solid var(--gold); border-right: 0; border-bottom: 0; }
+  .stats::before { content: ""; position: absolute; top: -7px; right: 38px; width: 12px; height: 12px; transform: rotate(45deg); background: #2a3d68; border: 1px solid var(--gold); border-right: 0; border-bottom: 0; }
   @keyframes pop { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
   .sh { position: relative; display: flex; align-items: center; gap: 9px; padding: 11px 16px; border-radius: 13px 13px 0 0; color: #f8ecd0;
     background: linear-gradient(180deg, #2a3d68, #16223f); box-shadow: inset 0 -1px 0 var(--gold), inset 0 -3px 0 #16223f, inset 0 -4px 0 #e0ad4a55; }
@@ -135,6 +146,10 @@
     background: linear-gradient(90deg, var(--gold-2), var(--gold)); clip-path: polygon(0 0, 100% 0, calc(100% - 5px) 100%, 0 100%); }
   .st { display: grid; grid-template-columns: 1fr auto; column-gap: 10px; padding: 4px 0; }
   .st .lb { font-weight: 750; } .st b { font-size: 14px; font-weight: 850; font-variant-numeric: tabular-nums; color: var(--accent-text); }
+  .st b.unavailable { color: var(--ink-2); font-size: 12px; font-weight: 600; }
+  .condition { display: block; padding: 5px 0; color: var(--ink-2); font-size: 12px; }
+  .sg summary { cursor: pointer; font-size: 13px; font-weight: 800; padding: 4px; color: var(--accent-text); }
+  .sg summary:hover { background: var(--card-2); }
   .st small { grid-column: 1 / -1; font-size: 12px; color: var(--ink-2); font-weight: 600; }
   /* 20 ticks; the lit part is a gold fill seen through the gaps */
   .ticks { grid-column: 1 / -1; position: relative; height: 7px; margin-top: 5px; background: var(--card-2); box-shadow: inset 0 0 0 1px var(--edge-2);
