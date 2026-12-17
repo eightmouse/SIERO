@@ -1,16 +1,26 @@
 <script lang="ts">
-  import { available, generated, referenceTeam, team } from "../../lib/current.svelte";
-  import { appraisal } from "./appraisal";
-  import { raidById } from "../../lib/raids.svelte";
-  let expanded = $state<"limits" | "plan" | null>(null);
-  const build = $derived(generated());
   import { tick } from "svelte";
+  import { available, generated, referenceTeam, team } from "../../lib/current.svelte";
+  import { appraisal, preview } from "./appraisal";
+  import { raidById } from "../../lib/raids.svelte";
   import { art } from "../../lib/art";
   import { portrait, blade } from "../../lib/fit";
   import { ui } from "../../lib/state.svelte";
   import { NEEDS, SLIP, WHY, ALT_ART, PARTY, weaponArt, summonArt } from "../../lib/sample";
   import type { DisplaySlot } from "../../lib/api";
 
+  let modal = $state<HTMLDialogElement>();
+  let section = $state<"limits" | "plan">("limits");
+  let hint = $state<number | null>(null);
+  function openReport(page: typeof section) {
+    hint = null;
+    section = page;
+    if (!modal) return;
+    modal.showModal();
+    modal.querySelector(".paper")?.scrollTo(0, 0);
+  }
+
+  const build = $derived(generated());
   const active = $derived(ui.screen === "team" && ui.teamTab === 2);
 
   // First visit after a build: SIERO stamps its approval on the slip.
@@ -33,7 +43,6 @@
 
 
   function pick(id: string) {
-    expanded = null;
     ui.whyLine = id;
     if (!build && W[id]) person = id;
   }
@@ -52,7 +61,7 @@
   $effect(() => {
     const id = ui.whyLine, t = target, on = active;
     ui.scale;
-    if (!active) expanded = null;
+    if (!active) { hint = null; modal?.close(); }
     if (!on || !t) { thread = ""; return; }
     let frame = 0;
     const until = performance.now() + 800;
@@ -117,7 +126,7 @@
 
 </script>
 
-<svelte:window onkeydown={e => { if (e.key === "Escape") expanded = null; }} />
+<svelte:window onkeydown={e => { if (e.key === "Escape") hint = null; }} />
 
 <div class="tabpane" class:on={ui.teamTab === 2} bind:this={root}>
   <div class="slip" class:report={!!build} class:thump={stamp === "down"}>
@@ -131,7 +140,7 @@
       </button>
       {#if build && ui.whyLine === l.id && selected}
         {@const first = selected.evidence[0]}
-        <div class="whyl">{first?.kind === "skill" ? first.skill + " · " + first.effects.join(", ") : first?.message ?? "No individual contribution reported."}</div>
+        <div class="whyl">{first?.kind === "skill" ? first.skill + " · " + selected.v : first ? preview(first).join(" · ") : "No individual contribution reported."}</div>
       {:else if ui.whyLine === l.id}
         <div class="whyl">{why ? why.why : "Hover a character line to see what they bring and what happens if you swap them."}</div>
       {/if}
@@ -140,19 +149,34 @@
     {#if build && report}
       <div class="tot"><span>TEAM FIT</span><span>{build.element.toUpperCase()}</span></div>
       <div class="fit">{report.plan.find(e => e.kind === "synergy")?.message ?? report.plan[0]?.message ?? "No synergy reported."}</div>
-      <div class="foot">Available tools only.<br />Timing and clear unverified.</div>
+      <div class="foot">
+        <button class="caveats" aria-haspopup="dialog" onclick={() => openReport("limits")}>◆ Appraisal limitations · {build.limits.length} ›</button>
+        <div>Timing and clear unverified.</div>
+        {#each report.warnings as warning}<div>{warning}</div>{/each}
+      </div>
     {:else if real}<div class="tot"><span>RAID NEEDS</span><span>{real.covered.length + real.missing.length ? `${real.covered.length}/${real.covered.length + real.missing.length} covered` : "Unverified"}</span></div>
     <div class="tot small"><span>damage per turn (rough)</span><span>{real.damage ? (real.damage / 1e6).toFixed(1) + "M" : "–"}</span></div>{:else}<div class="tot"><span>MVP CHANCE</span><span>high</span></div>
     <div class="tot small"><span>vs. your last team</span><span>+18% damage</span></div>{/if}
     <div class="stamp" class:hidden={stamp === "waiting"} class:down={stamp === "down"}><div><small>APPRAISED</small>{#if build}SIERO<small>◆</small>{:else}FULL<br />AUTO<small>OK</small>{/if}</div></div>
   </div>
 
-  <div class="panel rn"><div class="pnh"><b>What this raid needs</b><span>{build ? "Available tools" : real ? "" : "Tiamat Omega"}</span></div>
+  <div class="panel rn"><div class="pnh"><b>What this raid needs</b><span>{build ? "Coverage unverified" : real ? "" : "Tiamat Omega"}</span></div>
     {#if report}
-      <div class="checks">
-        {#each report.needs as need}<div data-kind="encounter">{need.message}</div>
+      <div class="needs checks">
+        {#each report.needs as need, i}
+          {@const missing = need.status === "Tools fall short" || need.status === "C.A. disabled"}
+          <button class="nd" class:warn={need.status === "Unverified"} class:missing data-kind="encounter"
+            aria-describedby={"need-" + i} aria-haspopup="dialog"
+            onmouseenter={() => hint = i} onmouseleave={() => hint = null}
+            onfocus={() => hint = i} onblur={() => hint = null} onclick={() => openReport("plan")}>
+            <i aria-hidden="true">{missing ? "!" : need.status === "Unverified" ? "?" : "◆"}</i>
+            <span><b>{need.label}</b>{need.status}</span>
+          </button>
         {:else}No encounter checks reported.{/each}
       </div>
+      {#each report.needs as need, i}
+        <div role="tooltip" id={"need-" + i} hidden={hint !== i}>{need.message}</div>
+      {/each}
     {:else}
     <div class="needs">
       {#each N as n}<div class="nd" class:warn={n.warn}><i>{n.warn ? "!" : "✓"}</i><div><b>{n.t}</b><span>{n.s}</span></div></div>{/each}
@@ -183,37 +207,55 @@
 
   {#if build && report && selected}
     <div class="panel rb evidence" aria-live="polite">
-      <div class="pnh"><b title={selected.name}>{selected.name}</b><span>Contribution</span></div>
+      <div class="pnh"><b title={selected.name}>{selected.heading}</b></div>
       {#key selected.id}
         <div class="reasons">
           {#each selected.evidence as item}
-            {#if item.kind === "skill"}
-              <details data-kind="skill"><summary><b>{item.skill}</b><span>{item.effects.join(", ")}</span></summary>
-                <small>Source · {item.source}</small>
-              </details>
-            {:else}
-              <p data-kind={item.kind}>{item.message}</p>
-            {/if}
+            {@const [badge, label] = preview(item)}
+            <details data-kind={item.kind}>
+              <summary class="br"><b>{badge}</b><span>{label}</span></summary>
+              {#if item.kind === "skill"}
+                <small>{item.skill} · {item.source}<br />{item.effects.join(", ")}</small>
+              {:else}<small>{item.message}</small>{/if}
+            </details>
           {:else}<p>No individual contribution reported for this slot.</p>{/each}
         </div>
       {/key}
     </div>
-    <div class="panel ra limits" class:expanded={expanded === "limits"}>
-      <div class="pnh"><b>Limitations</b><button aria-expanded={expanded === "limits"} onclick={() => expanded = expanded === "limits" ? null : "limits"}>{expanded === "limits" ? "Collapse" : "Read all · " + build.limits.length}</button></div>
-      <ul>{#each build.limits as limit}<li>{limit}</li>{/each}</ul>
+    <div class="panel ra substitutes">
+      <div class="pnh"><b>{selected.alternatives}</b></div>
+      <div class="alts">
+        {#each [1,2,3] as card}
+          <div class="tl at" aria-hidden="true"><div class="fc"><div class="in"><i>✦</i></div></div></div>
+        {/each}
+        <span>Alternatives not evaluated</span>
+      </div>
     </div>
-    <div class="panel rj plan" class:expanded={expanded === "plan"}>
-      <button aria-expanded={expanded === "plan"} onclick={() => expanded = expanded === "plan" ? null : "plan"}>
-        <b>How SIERO judged it</b><span>{build.evaluated.toLocaleString()} compositions evaluated</span>
-        <strong>{expanded === "plan" ? "Collapse" : "View evidence"}</strong>
-      </button>
-      {#if expanded === "plan"}
-        <div>
-          {#each report.plan as item}<p data-kind={item.kind}>{item.message}</p>{/each}
-          <p>{build.class} · {build.skills.join(" · ")}</p>
-        </div>
-      {/if}
-    </div>
+    <button class="panel rj plan" aria-haspopup="dialog" onclick={() => openReport("plan")}>
+      <b>How SIERO judged it</b>
+      <span class="stack"><i class="a">{build.strategy}</i><i class="b">Raid tools</i><i class="c">Team fit</i></span>
+      <strong>Weights unavailable ›</strong>
+    </button>
+    <dialog bind:this={modal} aria-labelledby="appraisal-heading" closedby="any"
+      onkeydown={e => e.stopPropagation()}>
+      <header><h2 id="appraisal-heading">{section === "limits" ? "Appraisal limitations" : "How SIERO judged it"}</h2>
+        <button aria-label="Close" onclick={() => modal?.close()}>×</button></header>
+      <div class="paper" role="region" aria-label="Appraisal notes">
+        <b>{raidById(build.raid_id)?.name} · {build.strategy}</b>
+        {#if section === "limits"}
+          <ul class="limits">{#each build.limits as limit}<li>{limit}</li>{/each}</ul>
+        {:else}
+          <p>These are evaluation criteria. Individual scores and weights are unavailable.</p>
+          <h3>Raid requirements</h3>
+          {#each report.needs as need}<p>{need.message}</p>{/each}
+        {/if}
+        <h3>Strategy & team fit</h3>
+        {#each report.plan as item}<p data-kind={item.kind}>{item.message}</p>{/each}
+        <h3>Evaluation</h3>
+        <p>{build.class} · {build.skills.join(" · ")}</p>
+        <p>{build.evaluated.toLocaleString()} compositions evaluated</p>
+      </div>
+    </dialog>
   {:else}
   <div class="panel rb"><div class="pnh"><b>What {detail.name} brings</b><span>for this raid</span></div>
     <div class="pnb">
@@ -257,36 +299,51 @@
   .ln:focus-visible, .pc:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .report .ln { font-size: 12px; }
   .report .k, .report .v { overflow: hidden; text-overflow: ellipsis; max-width: 56%; }
-  .report .whyl, .fit { font-size: 12px; overflow-wrap: anywhere; max-height: 53px; overflow-y: auto; }
-  .fit { margin-top: 6px; max-height: 78px; }
-  .foot { position: absolute; bottom: 40px; color: #824023; font-weight: 700; }
-  .checks { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; height: 56px; padding: 5px 16px; overflow-y: auto; font-size: 12px; line-height: 1.25; }
-  .checks div { border-left: 2px solid var(--gold); padding-left: 8px; }
-  .limits, .evidence { display: flex; flex-direction: column; }
-  .limits .pnh, .evidence .pnh { flex: none; height: 40px; }
-  .evidence .pnh b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .reasons, .limits ul, .plan div { overflow-y: auto; overflow-wrap: anywhere; line-height: 1.4; font-size: 13px; }
-  .reasons { padding: 3px 16px; margin-bottom: 10px; }
-  .reasons p, summary { padding: 4px 0; border-bottom: 1px solid var(--edge-2); }
-  summary { cursor: pointer; color: var(--accent-text); }
-  summary span { display: block; color: var(--ink); margin-left: 15px; }
-  .reasons small { user-select: text; }
-  .limits ul { padding: 0 15px 0 32px; margin: 6px 0 12px; }
-  .limits li { margin-bottom: 4px; }
-  .limits ul { font-size: 12px; line-height: 1.3; }
+  .report .whyl, .fit { font-size: 12px; overflow-wrap: anywhere; overflow-y: auto; }
+  .report .whyl { max-height: 35px; }
+  .fit { margin-top: 4px; max-height: 52px; }
+  .foot { position: absolute; bottom: 30px; width: 215px; max-height: 93px; overflow-y: auto; font-weight: 700; color: #824023; }
+  .caveats { color: #873525; border-block: 1px dashed #82402370; padding: 3px 0; margin-bottom: 4px; }
+  .caveats:hover, .caveats:focus-visible { background: #e0ad4a40; outline-offset: -2px; }
+  .rn:has([role=tooltip]:not([hidden])) { z-index: 36; overflow: visible; }
+  [role=tooltip] { position: absolute; top: 100%; left: 18px; right: 18px; padding: 12px 16px; background: var(--overlay); border: 1px solid var(--gold); border-radius: 12px; box-shadow: 0 6px 14px var(--shadow); font-size: 13px; pointer-events: none; }
+  .needs.checks { height: 57px; overflow-y: auto; padding-block: 6px; grid-auto-rows: 45px; }
+  .checks .nd { align-items: center; text-align: left; padding: 3px; border-radius: 6px; }
+  .checks .nd:hover, .checks .nd:focus-visible { background: var(--hi); }
+  .checks .nd b { color: var(--ink); }
+  .checks .nd i { background: #24598d; }
+  .checks .nd.warn i { background: #895219; }
+  .checks .nd.missing i { background: #ab3424; }
+  .evidence .pnh { flex: none; }
+  .evidence .pnh b, .substitutes .pnh b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .reasons { padding: 6px 16px 10px; overflow-y: auto; overflow-wrap: anywhere; margin-block: auto; }
+  .reasons summary { list-style: none; cursor: pointer; }
+  .reasons summary::after { content: "›"; margin-left: auto; color: var(--accent-text); font-size: 16px; }
+  .reasons details[open] summary::after { transform: rotate(90deg); }
+  .reasons summary b { font-size: 14px; color: var(--accent-text); }
+  .reasons small { display: block; padding: 3px 10px 8px 16px; line-height: 1.5; font-size: 12px; user-select: text; }
+  .substitutes .alts { position: relative; }
+  .substitutes .at .in { display: grid; place-items: center; background: repeating-linear-gradient(45deg,#ffffff06 0 2px,transparent 2px 7px),radial-gradient(ellipse at top,#43557a,#152039); }
+  .substitutes .in i { display: grid; place-items: center; border: 3px double #f4da987a; color: #f4da98; width: 58px; height: 58px; transform: rotate(45deg); margin-bottom: 18px; font-size: 26px; }
+  .alts > span { position: absolute; bottom: 24px; left: 45px; right: 45px; padding: 5px; background: #101d37ed; color: #fce6b8; text-align: center; font-weight: 700; border-block: 1px solid #e0ad4a99; }
+  .plan .stack { gap: 3px; }
+  .plan .stack i { flex: 1; justify-content: center; padding: 0; }
+  .plan .stack .a { background: linear-gradient(#226baa,#103b76); }
+  .plan .stack .b { background: linear-gradient(#25806e,#115849); }
+  .plan .stack .c { background: linear-gradient(#686e88,#343954); }
+  .plan strong { color: var(--accent-text); }
+  .plan:hover { border-color: var(--gold); }
+  dialog { margin: auto; width: min(590px,90vw); color: var(--ink); background: var(--overlay); border-radius: 18px; border: 1px solid var(--gold); box-shadow: 0 24px 70px #0007; }
+  dialog::backdrop { background: #06112b88; backdrop-filter: blur(7px); }
+  dialog header { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; color: #ffedc8; background: linear-gradient(#2c4063,#12203c); border-bottom: 2px solid var(--gold); }
+  dialog h2 { font-size: 18px; }
+  dialog header button { font-size: 22px; width: 32px; border-radius: 50%; }
+  dialog header button:hover { background: #ffffff20; }
+  .paper { max-height: min(62vh,460px); overflow: auto; padding: 20px 26px; font-size: 14px; line-height: 1.5; user-select: text; overflow-wrap: anywhere; outline-offset: -4px; }
+  .paper h3 { margin: 16px 0 6px; border-top: 1px dashed var(--edge); padding-top: 10px; font-size: 14px; color: var(--accent-text); }
+  .paper p, .paper li { margin-top: 7px; }
+  .limits { padding-left: 18px; }
   .limits li::marker { color: var(--accent-text); }
-  .plan { flex-direction: column; justify-content: center; gap: 0; }
-  .plan button { width: 100%; display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
-  .plan span { font-weight: 700; padding: 6px 22px; background: var(--tile); clip-path: polygon(8px 0,100% 0,calc(100% - 8px) 100%,0 100%); }
-  .plan strong, .limits button { margin-left: auto; font-size: 12px; font-weight: 800; border-bottom: 2px solid var(--gold); }
-  .plan strong { margin-left: 0; }
-  .limits.expanded, .plan.expanded { top: auto; bottom: 96px; height: auto; max-height: 420px; z-index: 35; background: var(--overlay); border-color: var(--gold); }
-  .limits.expanded { bottom: 168px; left: 470px; }
-  .plan.expanded { padding-block: 14px; }
-  .plan div { width: 100%; margin-top: 10px; }
-  .plan button:hover strong, .limits button:hover { color: var(--accent-text); }
-  .plan p { margin-bottom: 5px; }
-  .plan b { color: var(--accent-text); }
   @media (prefers-reduced-motion: reduce) { .thread path { animation: none; } }
 
   .slip { position: absolute; left: 50px; top: 8px; width: 370px; height: 540px; padding: 26px 26px; transform: rotate(-.6deg); border-radius: 6px;

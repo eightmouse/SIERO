@@ -85,7 +85,7 @@ async function walkthrough() {
   $(".statsbtn").click();
   $(".pcard").click();
   await delay(550);
-  check($(".tabpane.on .evidence .pnh b")?.innerText === $(".pcard .cap b").innerText, "Party selection changed");
+  check($(".tabpane.on .evidence .pnh b")?.title === $(".pcard .cap b").innerText, "Party selection changed");
   await tab("Grid & summons");
   const slots = document.querySelectorAll(".rack .strip button");
   check(slots.length === 18 && document.querySelectorAll(".inspect").length === 18, "Missing slots");
@@ -100,11 +100,22 @@ async function walkthrough() {
 
   await tab("Reasoning");
   const evidence = $(".tabpane.on .evidence");
-  check(!$(".stats") && evidence && $(".limits li") && $(".checks [data-kind=encounter]"), "Missing appraisal");
+  check(!$(".stats") && evidence && $(".caveats") && !$(".panel.limits") && !$("dialog[open]") && $(".checks [data-kind=encounter]"), "Missing appraisal");
   $(".pieces .pc:nth-child(2)").click();
   await delay(60);
   const content = evidence.innerText;
-  let count = document.querySelectorAll(".checks [data-kind]").length;
+  check(content.includes("What Yuel brings") && content.includes("Multiattack") && !content.includes("Starlit Sky"), "Expected effects first");
+  check($(".substitutes").innerText.includes("Others you could use for Yuel") &&
+    !$(".substitutes img") && !$(".plan").innerText.includes("%"), "Unevaluated claims");
+  check($(".checks").innerText.includes("20 hits") && $(".checks").innerText.includes("Unverified") &&
+    $(".foot").innerText.includes("Cassius"), "Missing warnings");
+  const need = $(".checks button");
+  need.focus();
+  await delay(50);
+  check(!$("#need-0").hidden && $("#need-0").innerText.includes("Hit check"), "Missing focus evidence");
+  need.blur();
+  const caveats = [...document.querySelectorAll(".limits li")].map(li => li.textContent);
+  let count = [...document.querySelectorAll(".rn [role=tooltip]")].filter(t => !caveats.includes(t.textContent)).length;
   const pieces = [...document.querySelectorAll(".pieces .pc")];
   check(pieces.length === 6, "Expected class, front line, grid and summons");
   for (const [i, piece] of pieces.entries()) {
@@ -112,7 +123,7 @@ async function walkthrough() {
     await delay(100);
     const kind = i < 4 ? "skill" : i === 4 ? "equipment" : "summon";
     check(piece.matches(".lit") && $(".ln.on") && $(".thread path").getAttribute("d"), "Lost connection");
-    check(evidence.querySelector(".pnh b").innerText === piece.title, "Wrong contribution");
+    check(evidence.querySelector(".pnh b").title === piece.title, "Wrong contribution");
     const reasons = $(".reasons");
     const entries = reasons.querySelectorAll("[data-kind=" + kind + "]");
     check(entries.length && !reasons.querySelector("details[open]"), "Missing or expanded " + kind);
@@ -125,14 +136,23 @@ async function walkthrough() {
     check(reasons.scrollWidth <= reasons.clientWidth + 1 &&
       reasons.lastElementChild.getBoundingClientRect().bottom <= reasons.getBoundingClientRect().bottom + 1, "Clipped evidence");
   }
-  for (const name of [".limits", ".plan"]) {
-    $(name + " button").click();
+  for (const name of [".caveats", ".plan"]) {
+    const trigger = $(name);
+    trigger.focus();
+    trigger.click();
     await delay(80);
-    check($(name + ".expanded"), "Disclosure failed");
+    const dialog = $("dialog[open]");
+    check(dialog?.contains(document.activeElement), "Missing modal focus");
+    if (name === ".caveats") {
+      check(dialog.querySelectorAll(".limits li").length === 6 && dialog.innerText.includes("Cassius"), "Missing caveats");
+    } else {
+      check(dialog.querySelector("[data-kind=strategy]") && dialog.innerText.includes("compositions evaluated"), "Missing strategy");
+      count += dialog.querySelectorAll("[data-kind]").length;
+    }
+    dialog.querySelector("header button").click();
+    await delay(60);
+    check(!dialog.open && document.activeElement === trigger, "Focus lost after dismissal");
   }
-  check($(".plan [data-kind=strategy]"), "Missing strategy");
-  count += document.querySelectorAll(".plan [data-kind]").length;
-  $(".plan button").click();
   pieces[1].click();
   await tab("Proven teams");
   (await until(".tabpane.on .list .opt")).click();
