@@ -171,10 +171,28 @@
   @keyframes fade { from { opacity: 0; } }
   .dart::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 50%, var(--panel)); }
   .dbody { padding: 4px 18px 18px; flex: 1; display: flex; flex-direction: column; overflow-y: auto; }
-  .ready label { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; font-weight: 700; }
-  select { border: 1px solid var(--edge-2); border-radius: 8px; padding: 4px; background: var(--panel); color: var(--ink); font: inherit; }
+  .ready label { display: grid; gap: 5px; margin-top: 10px; font-weight: 800; color: var(--ink-2); }
+  select { width: 100%; padding: 8px 12px; border: 1px solid var(--gold); border-radius: 10px;
+    background: var(--tile); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer;
+    box-shadow: inset 0 1px var(--hi), inset 0 0 0 3px var(--edge-2), 0 3px 8px var(--shadow); }
+  select:disabled { opacity: .7; cursor: progress; }
+  select:enabled:hover, select:open { box-shadow: inset 0 1px var(--hi), 0 0 0 2px #e0ad4a66; }
+  select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  /* Keep the browser's selection, keyboard and light-dismiss behavior. */
+  @supports (appearance: base-select) {
+    select, select::picker(select) { appearance: base-select; }
+    select::picker-icon { content: ""; width: 7px; height: 7px; margin: 2px 2px 0 auto; border: solid var(--accent-text); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+    select:open::picker-icon { transform: translateY(3px) rotate(225deg); }
+    select::picker(select) { margin-block: 4px; padding: 5px; border: 1px solid var(--gold); border-radius: 12px;
+      background: var(--overlay); color: var(--ink); box-shadow: inset 0 0 0 2px var(--edge-2), 0 10px 24px #060e253d; }
+    option { display: flex; gap: 8px; padding: 9px 10px; border-radius: 7px; cursor: pointer; font-weight: 700; }
+    option::checkmark { content: "◆"; color: var(--gold-2); text-shadow: 0 1px 2px #0008; }
+    option:checked { color: #fff; background: linear-gradient(#304874, #16223f); box-shadow: inset 0 0 0 1px var(--gold); }
+    option:not(:checked):hover { background: color-mix(in srgb, var(--gold) 20%, transparent); }
+    option:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  }
   .dossier:has(select) .dart { height: 92px; }
-  .dbody h3 { font-size: 22px; font-weight: 850; letter-spacing: -.02em; }
+  .dbody h3 { font-size: 22px; font-weight: 850; letter-spacing: -.02em; text-shadow: var(--heading-depth); }
   .dmeta { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 14px; }
   .ready { padding: 9px 12px; border-radius: 14px; background: var(--card-2); border: 1px solid var(--edge-2); }
   .ready b { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 800; } .ready p { color: var(--ink-2); line-height: 1.45; margin-top: 4px; }

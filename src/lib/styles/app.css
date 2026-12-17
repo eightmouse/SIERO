@@ -13,12 +13,24 @@
   --meter: linear-gradient(90deg, #6fd2ff, #2f8ee0);
   --ease: cubic-bezier(.2, .85, .2, 1);
 }
-:root[data-style="glass"] { --overlay: #fffffff2; --tile: linear-gradient(160deg, #ffffffe6, #f3f6fbcc); --panel: #ffffffbf; --hi: #ffffff; --win: linear-gradient(160deg, #ffffff3d, #f4f8ff26 55%, #ffffff33);
-  --ink: #1d2848; --ink-2: #1d2848c2; --ink-3: #1d28488c; --card: #ffffffad; --card-2: #ffffff80; --edge: #ffffffe6; --edge-2: #1d284814; --shadow: #1d28481f;
+:root[data-style="glass"] { --overlay: #f9fbff; --tile: linear-gradient(160deg, #ffffffe6, #f3f6fbcc); --panel: #ffffffbf; --hi: #ffffff; --win: linear-gradient(160deg, #f7fbffdc, #e1edffad 55%, #ffffffce);
+  --ink: #1d2848; --card: #ffffffad; --card-2: #ffffff80; --edge: #ffffffe6; --edge-2: #1d284814; --shadow: #1d28481f;
   --btn: linear-gradient(180deg, #6ccfff 0%, #3aa2ee 48%, #2a7fd4 100%); --btn-edge: #1f62ad; }
-:root[data-style="glass-dark"] { --btn: linear-gradient(180deg, #4fb4f2 0%, #2b86d6 50%, #1c5fae 100%); --btn-edge: #133f78; --meter: linear-gradient(90deg, #58b8f5, #2470c4); --overlay: #142240f7; --tile: linear-gradient(160deg, #263a64, #15233f); --panel: #142240dc; --hi: #f6d27e26; --win: #0b1428b3; --ink: #f5eedc; --ink-2: #f5eedcb8; --ink-3: #f5eedc75; --card: #1c2d52b3; --card-2: #ffffff0d; --edge: #e0ad4a4d; --edge-2: #f5eedc17; --shadow: #0008; }
-:root[data-style="solid"] { --overlay: #fffdf8; --tile: linear-gradient(160deg, #ffffff, #f3ecdf); --panel: #fffdf8; --hi: #ffffff; --win: #e9eef6; --ink: #1b2747; --ink-2: #1b2747b8; --ink-3: #1b274778; --card: #fffdf8; --card-2: #f4f1ea; --edge: #d9d2c2; --edge-2: #ebe5d8; --shadow: #1b274717; }
-:root[data-style="solid-dark"] { --btn: linear-gradient(180deg, #4fb4f2 0%, #2b86d6 50%, #1c5fae 100%); --btn-edge: #133f78; --meter: linear-gradient(90deg, #58b8f5, #2470c4); --overlay: #16233f; --tile: linear-gradient(160deg, #24375f, #16233f); --panel: #16233f; --hi: #f6d27e1f; --win: #0d1629; --ink: #f5eedc; --ink-2: #f5eedcb8; --ink-3: #f5eedc75; --card: #1b2b4c; --card-2: #121e37; --edge: #e0ad4a40; --edge-2: #f5eedc14; --shadow: #0007; }
+:root[data-style="glass-dark"] { --btn: linear-gradient(180deg, #4fb4f2 0%, #2b86d6 50%, #1c5fae 100%); --btn-edge: #133f78; --meter: linear-gradient(90deg, #58b8f5, #2470c4); --overlay: #142240; --tile: linear-gradient(160deg, #263a64, #15233f); --panel: #142240dc; --hi: #f6d27e26; --win: #0b1428b3; --ink: #f5eedc; --card: #1c2d52b3; --card-2: #ffffff0d; --edge: #e0ad4a4d; --edge-2: #f5eedc17; --shadow: #0008; }
+:root[data-style="solid"] { --overlay: #fffdf8; --tile: linear-gradient(160deg, #ffffff, #f3ecdf); --panel: #fffdf8; --hi: #ffffff; --win: #e9eef6; --ink: #1b2747; --card: #fffdf8; --card-2: #f4f1ea; --edge: #d9d2c2; --edge-2: #ebe5d8; --shadow: #1b274717; }
+:root[data-style="solid-dark"] { --btn: linear-gradient(180deg, #4fb4f2 0%, #2b86d6 50%, #1c5fae 100%); --btn-edge: #133f78; --meter: linear-gradient(90deg, #58b8f5, #2470c4); --overlay: #16233f; --tile: linear-gradient(160deg, #24375f, #16233f); --panel: #16233f; --hi: #f6d27e1f; --win: #0d1629; --ink: #f5eedc; --card: #1b2b4c; --card-2: #121e37; --edge: #e0ad4a40; --edge-2: #f5eedc14; --shadow: #0007; }
+/* Text on the window needs a stable contrast floor even over acrylic. */
+:root {
+  --ink-2: #354361; --ink-3: #52607a; --accent-text: #80530c;
+  --heading-depth: 0 1px 0 #fff, 0 2px 3px #1b27472b, 0 5px 12px #1b27471c;
+  --focus: #195fa4;
+}
+:root[data-style$="dark"] {
+  color-scheme: dark;
+  --ink-2: #d7dfee; --ink-3: #b6c4df; --accent-text: var(--gold-2);
+  --heading-depth: 0 2px 0 #050e22, 0 3px 6px #0009, 0 0 14px #f6d27e29;
+  --focus: #ffda84;
+}
 /* Palettes from the game: "sky" (the menus' sky-blue buttons, the default) and "battle"
    (the battle screen's orange-red Attack button). Gold trim is shared. */
 :root[data-palette="battle"] { --btn: linear-gradient(180deg, #ffb35c 0%, #f2702e 48%, #d4471c 100%); --btn-edge: #a8361a; --btn-glow: #d4471c40;
@@ -45,7 +57,7 @@ img { -webkit-user-drag: none; }
 .pnh { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 18px; border-bottom: 1px solid var(--edge-2); }
 .pnh { border-bottom-color: transparent; background: linear-gradient(90deg, var(--gold) 0 3px, transparent 3px) left 18px bottom 0 / calc(100% - 36px) 1px no-repeat, linear-gradient(90deg, #e0ad4a99, #e0ad4a22 70%, transparent) left 18px bottom 0 / calc(100% - 36px) 1px no-repeat; }
 .pnh::before { content: ""; width: 9px; height: 9px; transform: rotate(45deg); border-radius: 2px; background: linear-gradient(135deg, var(--gold-2), var(--gold)); box-shadow: 0 0 0 2px #e0ad4a33; }
-.pnh b { font-size: 14px; font-weight: 850; letter-spacing: -.01em; }
+.pnh b { font-size: 15px; font-weight: 850; letter-spacing: -.01em; text-shadow: var(--heading-depth); }
 .pnh span { margin-left: auto; font-size: 10px; letter-spacing: .14em; font-weight: 800; color: var(--ink-3); text-transform: uppercase; }
 .pnb { padding: 14px 18px; }
 .eye { font-size: 10px; letter-spacing: .16em; font-weight: 800; color: var(--ink-2); text-transform: uppercase; }
@@ -102,7 +114,7 @@ svg.thread path { fill: none; stroke: var(--gold); stroke-width: 2; stroke-dasha
 .gbar > i::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 42%; background: #ffffff70; }
 
 /* ---------- page titles: a soft lift and a gold flourish (diamond + tapering line) ---------- */
-.ptitle { position: relative; padding-bottom: 11px; margin-bottom: 4px; text-shadow: 0 1px 0 var(--hi), 0 8px 22px var(--shadow); }
+.ptitle { position: relative; padding-bottom: 11px; margin-bottom: 4px; text-shadow: var(--heading-depth); }
 .ptitle::before { content: ""; position: absolute; left: 1px; bottom: 0; width: 7px; height: 7px; transform: rotate(45deg); border-radius: 1px;
   background: linear-gradient(135deg, var(--gold-2), var(--gold)); box-shadow: 0 0 6px #e0ad4a99; }
 .ptitle::after { content: ""; position: absolute; left: 13px; bottom: 3px; width: 120px; height: 1.5px; border-radius: 2px;

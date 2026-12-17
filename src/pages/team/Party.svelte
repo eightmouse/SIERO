@@ -167,7 +167,7 @@
   .nums::before { content: ""; position: absolute; left: 24px; right: 24px; top: -1px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--gold), transparent); }
   .num { display: flex; align-items: center; gap: 10px; padding: 0 24px; white-space: nowrap; }
   .num + .num { border-left: 1px solid var(--edge-2); }
-  .num > b { font-size: 30px; font-weight: 850; letter-spacing: -.04em; line-height: 1; } .num > b small { font-size: 16px; } .num > b.hot { color: var(--warn); }
+  .num > b { font-size: 30px; font-weight: 850; letter-spacing: -.04em; line-height: 1; } .num > b small { font-size: 16px; } .num > b.hot { color: var(--accent-text); }
   .num div b { display: block; font-size: 12px; font-weight: 800; } .num div span { color: var(--ink-2); font-size: 10.5px; font-weight: 550; }
   .nosample { position: absolute; left: 50%; top: -2px; transform: translateX(-50%); z-index: 6; padding: 4px 12px; border-radius: 999px; font-size: 10.5px; font-weight: 750;
     color: var(--ink-2); background: var(--card); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 55%, var(--edge)), 0 4px 12px var(--shadow); white-space: nowrap; }

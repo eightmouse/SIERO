@@ -79,7 +79,7 @@ async function walkthrough() {
 
   await tab("Reasoning");
   const evidence = $(".tabpane.on .evidence");
-  check(!$(".stats") && evidence && $(".tabpane.on .report")?.innerText.includes("Limitations"), "Missing appraisal");
+  check(!$(".stats") && evidence && $(".tabpane.on .report h4")?.textContent.includes("Limitations"), "Missing appraisal");
   for (const kind of ["encounter", "strategy", "skill", "equipment", "summon"]) {
     check(evidence.querySelector('[data-kind="' + kind + '"]'), "Missing " + kind);
   }
@@ -92,8 +92,12 @@ async function walkthrough() {
     check(section.scrollWidth <= section.clientWidth && section.scrollHeight <= section.clientHeight + 1, "Atum summary overflows");
   }
   for (const pick of picks) {
-    pick.querySelector("summary").click();
+    const summary = pick.querySelector("summary");
+    check(summary.querySelector(".caption")?.innerText && summary.scrollWidth <= summary.clientWidth + 1, "Clipped contribution");
+    summary.click();
     check(pick.open && pick.querySelector('[data-kind="skill"] small')?.innerText, "Missing source");
+    const sources = pick.querySelector(".sources");
+    check(sources.clientWidth > summary.clientWidth && sources.scrollWidth <= sources.clientWidth + 1, "Skill evidence must span the pair");
   }
   evidence.querySelector(".equipment summary").click();
   body.scrollTop = body.scrollHeight;
