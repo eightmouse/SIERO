@@ -9,24 +9,29 @@ export const builder = $state({
   plan: "auto" as Plan,
 });
 let requestId = 0;
+let pendingScreen: "raids" | "think" = "raids";
 
 export async function generate(raid: string) {
-  if (builder.pending) return;
+  if (builder.pending || ui.reveal) return;
   ui.pick = raid;
   if (!inApp) return go("think");
   const request = ++requestId;
   const plan = builder.plan;
+  pendingScreen = "raids";
   builder.pending = true;
   builder.result = null;
   builder.decline = "";
   builder.show = true;
   ui.teamTab = 0;
-  // Delay only the indicators. A response can open Party at any time.
+  // Stop calculation feedback as soon as the engine responds.
   const activity = setTimeout(() => {
     if (request === requestId) builder.showActivity = true;
   }, 200);
   const thinking = setTimeout(() => {
-    if (request === requestId && ui.screen === "raids") go("think");
+    if (request === requestId && ui.screen === "raids") {
+      pendingScreen = "think";
+      go("think");
+    }
   }, 850);
   try {
     const result = await buildTeam(raid, plan);
@@ -41,9 +46,12 @@ export async function generate(raid: string) {
     clearTimeout(thinking);
     if (request === requestId) {
       builder.pending = builder.showActivity = false;
-      if (raid === ui.pick && plan === builder.plan && (ui.screen === "raids" || ui.screen === "think")) {
+      if (raid === ui.pick && plan === builder.plan && ui.screen === pendingScreen) {
         ui.teamTab = 0;
-        go("team");
+        if (builder.result?.element && !ui.searchOpen && !document.hidden &&
+          !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          ui.reveal = builder.result.element;
+        } else go("team");
       }
     }
   }
@@ -65,9 +73,20 @@ export const current = $state<{
 /** Loads the picked raid's teams when the raid changes. */
 export function followRaid() {
   $effect(() => {
+    if (builder.pending && ui.screen !== pendingScreen) {
+      requestId++;
+      builder.show = builder.pending = builder.showActivity = false;
+    }
+  });
+  $effect(() => {
+    if (ui.reveal && ui.searchOpen) go("team");
+    else if (ui.teamTab !== 0) ui.reveal = null;
+  });
+  $effect(() => {
     const raid = ui.pick;
     if (raid === current.raid) return;
     current.raid = raid;
+    ui.reveal = null;
     if (inApp && ui.screen === "think") go("raids");
     requestId++;
     builder.show = builder.pending = builder.showActivity = false;

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import ElementReveal from "./lib/components/ElementReveal.svelte";
   import TitleBar from "./lib/components/TitleBar.svelte";
   import Search from "./lib/components/Search.svelte";
   import Tooltip from "./lib/components/Tooltip.svelte";
@@ -46,13 +47,14 @@
 <svelte:window onresize={fit} onkeydown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); ui.searchOpen = !ui.searchOpen; } }} />
 
 <div class="winbg"></div>
-<div class="stage" class:boot={booting} style:transform="translate(-50%, -50%) scale({ui.scale})">
+<div class="stage" class:revealing={!!ui.reveal && ui.screen === "team"} class:boot={booting} style:transform="translate(-50%, -50%) scale({ui.scale})">
   <TitleBar {status} />
   <Home {fresh} {status} />
   <Raids />
   <Thinking />
   <Team />
   <Collection />
+  {#if ui.reveal}<ElementReveal element={ui.reveal} />{/if}
   <Search />
   <Tooltip />
   <div class="toast" class:show={ui.toast}>{ui.toast}</div>

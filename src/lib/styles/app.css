@@ -87,6 +87,8 @@ img.wf { position: absolute; left: 50%; top: 50%; max-width: none; filter: drop-
 .screen:not(.on), .tabpane:not(.on) { interactivity: inert; }
 .screen { position: absolute; left: 0; right: 0; top: 52px; bottom: 0; opacity: 0; transform: translateY(14px) scale(.985); filter: blur(6px); pointer-events: none;
   transition: opacity .45s ease, transform .6s var(--ease), filter .45s ease; }
+/* The elemental wipe replaces the screen crossfade. Keep the card entrances. */
+.stage.revealing .screen { transition: none; }
 .screen.on { opacity: 1; transform: none; filter: none; pointer-events: auto; transition-delay: .12s; }
 .siero { position: absolute; left: 30px; bottom: 6px; display: flex; align-items: flex-end; gap: 8px; pointer-events: none; }
 .siero img { width: 90px; filter: drop-shadow(0 8px 10px #0004); }

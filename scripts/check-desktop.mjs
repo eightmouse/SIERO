@@ -54,10 +54,27 @@ async function walkthrough() {
     (await until('.bs[data-id="' + raid + '"]')).click();
     await delay(150);
   };
-  const build = async () => {
-    $(".dbody .btn").click();
-    await until(".screen.on .t-head");
-    await delay(600);
+  const build = async (element) => {
+    const motion = !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reveals = [];
+    const observer = new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node.matches?.("canvas[data-element]")) reveals.push(node.dataset.element);
+      }
+    });
+    observer.observe($(".stage"), { childList: true });
+    try {
+      const button = $(".dbody .btn");
+      button.click();
+      button.click();
+      await until(".screen.on .t-head");
+      await delay(600);
+      const expected = motion && element ? [element] : [];
+      check(reveals.join() === expected.join(), "Unexpected build reveals: " + reveals.join());
+      check(!$(".stage.revealing, canvas[data-element]"), "Build transition did not clear");
+    } finally {
+      observer.disconnect();
+    }
   };
 
   await until('.bs[data-id="atum-impossible"]');
@@ -65,7 +82,7 @@ async function walkthrough() {
   const plan = await until(".ready select");
   plan.value = "auto";
   plan.dispatchEvent(new Event("change", { bubbles: true }));
-  await build();
+  await build("water");
   check($(".tabpane.on .lineup") && $(".inventory"), "Expected generated Party");
   await press(".statsbtn", "i");
   check($(".tabpane.on .lineup"), "Details changed tabs");
@@ -191,7 +208,7 @@ async function walkthrough() {
   check($(".tabpane.on .evidence")?.innerText === content && !$(".stats"), "Stale reference after return");
 
   await choose("yggdrasil-arbos-omega-impossible");
-  await build();
+  await build("wind");
   await tab("Reasoning");
   $(".pieces .pc:nth-child(4)").click();
   await delay(100);

@@ -34,6 +34,7 @@ export const ui = $state({
   /** Boss picked on the Raids screen (its file key). */
   pick: "tiamat-impossible",
   teamTab: 0,
+  reveal: null as string | null,
   /** Line selected on the reasoning slip. */
   whyLine: "zeta",
   /** Current stage scale, for converting screen pixels to stage pixels. */
@@ -47,6 +48,7 @@ export const ui = $state({
 });
 
 export function go(screen: Screen) {
+  ui.reveal = null;
   ui.screen = screen;
 }
 

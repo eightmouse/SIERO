@@ -106,7 +106,7 @@
         {#if inApp}
           <div class="ready"><b>Wiki test inventory</b><p>{profile?.advice ?? message}</p>
             {#if profile?.plans.length}
-              <label>Strategy <select bind:value={builder.plan} disabled={builder.pending}>
+              <label>Strategy <select bind:value={builder.plan} disabled={builder.pending || !!ui.reveal}>
                 {#each profile.plans as plan}<option value={plan}>{planLabel[plan]}</option>{/each}
               </select></label>
             {/if}
@@ -130,7 +130,7 @@
             {#if boss.join_cost}<div><span>Join</span><b>{boss.join_cost}{boss.players ? ` · up to ${boss.players}` : ""}</b></div>{/if}
           </div>
         {/if}
-        <button class="btn dark big" aria-busy={builder.pending} disabled={builder.pending} onclick={() => generate(boss.id)}>{builder.showActivity ? "Building…" : "Build my team →"}</button>
+        <button class="btn dark big" aria-busy={builder.pending} disabled={builder.pending || !!ui.reveal} onclick={() => generate(boss.id)}>{builder.showActivity ? "Building…" : "Build my team →"}</button>
       </div>
     </aside>
   {/if}
