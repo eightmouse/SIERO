@@ -7,7 +7,7 @@ The offline `d2.4-review-v1` producer follows contracts A, B, E, F and G in [P4.
 Use the primary pack SHA-256 `f640e22c1f27bcd5615b0e94ffffbe148922bd4da8b576cceb17cd621c88f9e6`, frozen D1/D2.1/D2.2/D2.3 directories and original cache. The three targeted public source responses are retained with URL/digest manifests in `pipeline/out/d24-public`. Copy those ignored snapshots and the earlier evidence directories through the established local artifact workflow.
 
 ```powershell
-$pack = 'C:/Users/lucam/Desktop/Apps/Siero/pipeline/out/game.sqlite'
+$pack = 'pipeline/out/game.sqlite' # Point to the pinned copy if the working pack has changed.
 python -B -m pipeline.siero_pipeline.d24 --pack $pack --d1 pipeline/out/d1 --d21 pipeline/out/d21-final --d22 pipeline/out/d22-validated --d23 pipeline/out/d23-checkpoint --cache pipeline/.cache --public pipeline/out/d24-public --out pipeline/out/d24-checkpoint
 python -B -m unittest discover -s pipeline/tests -t .
 ```

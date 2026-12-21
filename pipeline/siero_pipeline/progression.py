@@ -104,9 +104,11 @@ def stone(entry, uncap, observation, element):
     return dict(stage=uncap, atk=observation["atk"], elemental=int(match[1]))
 
 
-def resolve(db, evidence, request, bundles=None):
-    v2 = request.get("version") == 2
-    require(request.get("version") == 1 or (v2 and bundles), "Expected confirmed inventory v1 or v2")
+def resolve(db, evidence, request, bundles=None, mechanics=None):
+    v3 = request.get("version") == 3
+    v2 = request.get("version") in (2, 3)
+    require(request.get("version") == 1 or (v2 and bundles), "Expected confirmed inventory v1, v2 or v3")
+    require(not v3 or mechanics, "Missing D2.4 evidence")
     require(request.get("element") in ("water", "fire", "earth", "wind", "light", "dark"),
             "Unknown element")
     inv = copy.deepcopy(request["inventory"])
@@ -116,6 +118,8 @@ def resolve(db, evidence, request, bundles=None):
     ids = evidence["identities"]
     abilities = evidence["ability_candidates"]
     limits = ["Only confirmed base abilities evaluated. Enhancements and unresolved unlocks excluded."]
+    if v3:
+        limits = ["Only bound base tools and reviewed enhancements evaluated. Other payloads excluded."]
     candidates = defaultdict(list)
     for row in abilities["character_skills"]:
         i, kind, ix, _ = row["legacy_key"]
@@ -136,6 +140,8 @@ def resolve(db, evidence, request, bundles=None):
         level = state.get("level")
         require(type(level) is int and 1 <= level <= (40, 50, 60, 80, 100, 100)[uncap],
                 f"{i}: missing or unsupported character level")
+        if v3 and level > 80:
+            require(uncap == 5, f"{i}: unconfirmed level above the four-star limit")
         kept = []
         for skill in actor["skills"]:
             matches = candidates[skill["source"]]
@@ -148,6 +154,9 @@ def resolve(db, evidence, request, bundles=None):
     keys = slots(evidence)
     jobs = []
     for job in inv["jobs"]:
+        if v3 and request.get("slot_states", {}).get(job["id"], "ordinary") != "ordinary":
+            limits.append(f"{job['id']}: replacement or mode override unresolved")
+            continue
         cls = facts["classes"][job["id"]]
         confirmed = request["unlocked"].get(job["id"], [])
         sources = cls["own"] + [cls["options"][name] for name in job["skills"]]
@@ -158,6 +167,9 @@ def resolve(db, evidence, request, bundles=None):
             limits.append(f"{job['id']}: class package lacks confirmed unlocks")
     require(jobs, "No confirmed class package")
     inv["jobs"] = jobs
+    if v3:
+        from .interactions import compile_tools
+        compile_tools(mechanics, facts, inv, request, limits)
     competing = {r["legacy_key"][0] for r in abilities["weapon_skills"] if len(r["candidates"]) != 1}
     copies, stones = {}, {}
     configured, profiles, borrowed = {}, {}, None
@@ -204,13 +216,13 @@ def resolve(db, evidence, request, bundles=None):
                        stones=stones, limits=limits, configured=configured, profiles=profiles, borrowed=borrowed)
 
 
-def build(binary, pack, directory, request, bundles=None):
+def build(binary, pack, directory, request, bundles=None, mechanics=None):
     """Bind evidence before compiling any request. Legacy Inventory stays a separate input."""
     d21.verify(pack, d21.PACK_SHA)
     evidence = json.loads(d21.verify(directory / "evidence.json", EVIDENCE))
     db = sqlite3.connect(pack.resolve().as_uri() + "?mode=ro", uri=True)
     try:
-        facts, compiled = resolve(db, evidence, request, bundles)
+        facts, compiled = resolve(db, evidence, request, bundles, mechanics)
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         return {"Err": f"Unresolved inventory: {exc}"}
     finally:

@@ -117,8 +117,8 @@ def scenario(db, el, control, bundles, evidence):
     return r
 
 
-def prepared(args, db, evidence, bundles, request, runs=0):
-    facts, compiled = p.resolve(db, evidence, request, bundles)
+def prepared(args, db, evidence, bundles, request, runs=0, mechanics=None):
+    facts, compiled = p.resolve(db, evidence, request, bundles, mechanics)
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "facts.json"
         path.write_text(json.dumps(facts), encoding="utf-8")

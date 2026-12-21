@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, String>;
 
 pub mod desktop;
+mod interactions;
 mod progression;
 pub use progression::Confirmed;
 mod report;
@@ -40,6 +41,8 @@ pub struct Selections {
 #[derive(Default, Debug, Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Skill {
+    grant: Option<interactions::Grant>,
+    observations: Vec<interactions::Observation>,
     source: String,
     name: String,
     hits: u16,
@@ -135,6 +138,8 @@ impl Encounter {
 }
 #[derive(Deserialize)]
 struct Facts {
+    #[serde(default)]
+    interactions: bool,
     version: u32,
     built_at: String,
     actors: BTreeMap<String, Actor>,
@@ -1014,7 +1019,9 @@ impl Catalog {
             .filter_map(|(id, &stage)| {
                 let actor = self.actor(id, stage)?;
                 let tools = Tools::read(actor.skills.iter(), raid.foe);
-                (tools.relevant(ca) || (dispel_check && tools.dispels > 0)).then_some(Pick { id, actor, tools })
+                let directed = self.facts.interactions && actor.skills.iter().any(|s| s.grant.is_some());
+                (tools.relevant(ca) || directed || (dispel_check && tools.dispels > 0))
+                    .then_some(Pick { id, actor, tools })
             })
             .collect();
         if pool.len() < 3 {
@@ -1024,6 +1031,14 @@ impl Catalog {
         if shortened {
             // Keep complementary tools. A single sorted top-N discards scarce enablers.
             let mut ids = BTreeSet::new();
+            if self.facts.interactions {
+                for p in &pool {
+                    for grant in p.actor.skills.iter().filter_map(|s| s.grant.as_ref()) {
+                        ids.insert(p.id);
+                        ids.insert(grant.target.as_str());
+                    }
+                }
+            }
             for key in 0..8 {
                 let mut ranked = pool.clone();
                 let value = |p: &Pick| {
@@ -1078,11 +1093,18 @@ impl Catalog {
             for i in 0..pool.len() {
                 for j in i + 1..pool.len() {
                     for &third in &pool[j + 1..] {
-                        let front = [pool[i], pool[j], third];
+                        let mut front = [pool[i], pool[j], third];
+                        if self.facts.interactions && !interactions::bind(&mut front) {
+                            continue;
+                        }
                         if !distinct(front.iter().map(|p| p.actor.name.as_str())) {
                             continue;
                         }
                         let summary = Summary::new(front, job.mc);
+                        let paired = |strategy| self.facts.interactions
+                            && interactions::pair(&front, job.mc, strategy).is_some();
+                        let charge_pair = ca && paired(Strategy::Charge);
+                        let normal_pair = paired(Strategy::Normal);
                         for gear in &job.gear {
                             if front
                                 .iter()
@@ -1094,6 +1116,14 @@ impl Catalog {
                             let Some((strategy, mut rank)) = summary.evaluate_for(raid, gear, ca, plan) else {
                                 continue;
                             };
+                            if self.facts.interactions {
+                                let pair = match strategy {
+                                    Strategy::Charge => charge_pair,
+                                    Strategy::Normal => normal_pair,
+                                    Strategy::Mixed => false,
+                                };
+                                rank[3] = rank[3] * 2 + i64::from(pair);
+                            }
                             if gear.dominion.is_some() || gear.advantage > 0. {
                                 self.adjust(&mut rank, gear, job.class, &front);
                             }
@@ -1138,6 +1168,20 @@ impl Catalog {
         };
         let mut decisions = Vec::new();
         let mut details = report::setup(gear, raid);
+        if self.facts.interactions {
+            interactions::encounter(raid, t, &mut details);
+            if let Some((i, j)) = interactions::pair(&front, job.mc, strategy) {
+                let names = [&job.class.name, &front[0].actor.name, &front[1].actor.name, &front[2].actor.name];
+                let roles = if strategy == Strategy::Charge {
+                    "charge support and CA tools"
+                } else {
+                    "bonus damage and multiattack tools"
+                };
+                decisions.push(Evidence::Synergy { message: format!(
+                    "{} and {} complement each other through {roles}. Overlap is unverified.", names[i], names[j]
+                ) });
+            }
+        }
         self.explain_configured(gear, job.class, &front, &mut details, &mut decisions);
         let mut limits =
             vec!["Tool availability only. No timing, landed debuff, damage threshold or clear is guaranteed.".into()];
@@ -1309,6 +1353,15 @@ impl Catalog {
                     if active {
                         parts.push(label.into());
                     }
+                }
+                if let Some(grant) = &s.grant {
+                    if let Some(target) = front.iter().find(|p| p.id == grant.target) {
+                        parts.push(format!("{} targeting {}", grant.condition, target.actor.name));
+                    }
+                }
+                for item in &s.observations {
+                    details.push(item.stat(actor, &s.name));
+                    parts.push(format!("{} {} {} ({})", item.label, item.value, item.unit, item.condition));
                 }
                 if !parts.is_empty() {
                     decisions.push(Evidence::Skill {
