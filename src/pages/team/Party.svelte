@@ -152,7 +152,8 @@
   .sweep { position: absolute; inset: 0; background: linear-gradient(105deg, transparent 35%, #ffffff55 48%, transparent 60%); transform: translateX(-120%); }
   .pcard:hover .sweep { transform: translateX(120%); transition: transform .9s ease; }
   /* element gem and slot code, placed along the slanted top edge */
-  .gem { position: absolute; top: -9px; left: calc(50% + var(--k) * .02); width: 18px; height: 18px; margin-left: -9px; transform: rotate(45deg); border-radius: 4px; z-index: 2;
+  /* the frame is skewed about its centre, so its top edge's midpoint sits --k to the right */
+  .gem { position: absolute; top: -9px; left: calc(50% + var(--k)); width: 18px; height: 18px; margin-left: -9px; transform: rotate(45deg); border-radius: 4px; z-index: 2;
     background: radial-gradient(circle at 35% 30%, #fff, var(--elc, var(--fire)) 60%, color-mix(in srgb, var(--elc, var(--fire)) 70%, #000)); border: 2px solid var(--gold-2);
     box-shadow: 0 0 12px color-mix(in srgb, var(--elc, var(--fire)) 80%, transparent), 0 2px 4px #0005; }
   .code { position: absolute; top: 14px; left: calc(var(--k) + 12px); z-index: 2; font-size: 10px; font-weight: 850; letter-spacing: .12em; color: #fff;

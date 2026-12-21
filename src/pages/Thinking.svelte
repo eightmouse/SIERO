@@ -302,7 +302,8 @@
   .pc { position: relative; }
   .code { position: absolute; left: 8px; top: 6px; z-index: 2; font-style: normal; font-size: 8.5px; font-weight: 850; letter-spacing: .08em; padding: 1px 5px; border-radius: 4px;
     color: #fff; background: #0a1422a6; box-shadow: 0 0 0 1px var(--gold-2); }
-  .pc .gem { position: absolute; top: -5px; left: 50%; width: 10px; height: 10px; margin-left: -5px; transform: rotate(45deg); border-radius: 2px; z-index: 2;
+  /* centred on the slanted top edge: 158px / 2 × tan 8° right of the box centre */
+  .pc .gem { position: absolute; top: -5px; left: calc(50% + 11px); width: 10px; height: 10px; margin-left: -5px; transform: rotate(45deg); border-radius: 2px; z-index: 2;
     background: radial-gradient(circle at 35% 30%, #ffe2d2, var(--fire) 60%, #b8432a); border: 1.5px solid var(--gold-2); box-shadow: 0 0 8px #ff6a3d99; }
   .mtag, .role { position: absolute; z-index: 2; font-style: normal; font-size: 8px; font-weight: 850; letter-spacing: .08em; text-transform: uppercase; padding: 1px 4px; border-radius: 4px;
     max-width: calc(100% - 8px); overflow: hidden; white-space: nowrap; line-height: 1.3; }

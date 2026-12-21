@@ -9,7 +9,7 @@
   import { weaponOrder } from "./weaponOrder";
   import { team, current, generated } from "../../lib/current.svelte";
   const build = $derived(generated());
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { itemInfo, type DisplaySlot } from "../../lib/api";
 
   const real = $derived(team());
@@ -36,7 +36,32 @@
   // for a real team: every piece that differs from the wiki's, and why
   const changes = $derived(real?.reference ? [...real.weapons, ...real.summons].filter((s) => s.how !== "Kept") : []);
   let selection = $state(0);
-  $effect(() => { build; selection = 0; });
+  $effect(() => { build; selection = 0; pop = null; });
+  // The contextual explanation for one Selected equipment entry (the cards keep their
+  // acquisition tooltips). Placed below its entry, or above when there is no room.
+  let root: HTMLDivElement;
+  let popEl = $state<HTMLDivElement>();
+  let pop = $state<number | null>(null);
+  let popAt = $state({ x: 0, y: 0, above: false });
+  let opener: HTMLElement | null = null;
+  $effect(() => { if (ui.teamTab !== 1 || ui.screen !== "team") pop = null; });
+  async function openFor(index: number, button: HTMLElement) {
+    selection = index;
+    if (pop === index) { pop = null; return; }
+    pop = index;
+    opener = button;
+    const s = ui.scale || 1, r = button.getBoundingClientRect(), p = root.getBoundingClientRect();
+    const x = Math.min(Math.max((r.left - p.left) / s, 40), 1280 - 40 - 330);
+    popAt = { x, y: (r.bottom - p.top) / s + 6, above: false };
+    await tick();
+    const h = popEl?.offsetHeight ?? 0;
+    if (popAt.y + h > p.height / s - 8) popAt = { x, y: (r.top - p.top) / s - 6, above: true };
+  }
+  function closePop(refocus = false) {
+    if (pop === null) return;
+    pop = null;
+    if (refocus) opener?.focus();
+  }
   const items = $derived(build ? [
     ...order.map((slot, position) => {
       const w = build!.selections.weapons[slot];
@@ -105,11 +130,11 @@
 
 {#snippet inspect(i: number)}
   {#if build && items[i]}
-    <button class="inspect" data-slot={items[i].slot} aria-label={items[i].role + " · " + items[i].name} aria-pressed={selection === i} onclick={() => selection = i}></button>
+    <button class="inspect" data-slot={items[i].slot} aria-label={items[i].role + " · " + items[i].name} aria-pressed={selection === i} onclick={() => { selection = i; pop = null; }}></button>
   {/if}
 {/snippet}
 
-<div class="tabpane" class:on={ui.teamTab === 1} class:left={ui.teamTab > 1}>
+<div class="tabpane" class:on={ui.teamTab === 1} class:left={ui.teamTab > 1} bind:this={root}>
   {#if !real && !current.loading && current.raid && current.raid !== "tiamat-impossible"}
     <p class="nosample">{#if current.error}<b>Couldn't build this raid's team:</b> {current.error}. Showing the sample.{:else}<b>No recorded clears for this raid yet.</b> Showing the sample team; building from damage maths comes next.{/if}</p>
   {/if}
@@ -152,13 +177,16 @@
   <div class="panel ap">
     {#if build}
       <div class="pnh"><b>Selected equipment</b><span>{items.filter((x) => x.kind === "weapon").length} weapons · {summonGroups.length} summons</span></div>
-      <!-- Seven or more distinct weapons: denser rows, so the explanation keeps its room. -->
+      <!-- Seven or more distinct weapons: denser rows, so both lists still fit. Select an entry
+           for what it contributes; the cards' hover tooltips say where to get each piece. -->
       <div class="rack" class:dense={weaponGroups.length > 6}>
         <div class="eye"><span>Weapons</span><i>{weaponGroups.length} distinct</i></div>
         <div class="wlist">
           {#each weaponGroups as g}
-            <button aria-pressed={sameGroup(chosen, g.item)} data-tip={"weapon:" + g.item.id} title={positions(g.members)} onclick={() => selection = g.index}>
-              {#if elementOf(g.item.id)}<ElementMark el={elementOf(g.item.id)} size={13} />{:else}<i class="noel"></i>{/if}
+            <button aria-pressed={sameGroup(chosen, g.item)} aria-expanded={pop === g.index} aria-controls="equip-pop" aria-haspopup="dialog"
+              aria-label="{g.item.name}{g.members.length > 1 ? `, ${g.members.length} copies` : ""}, {positions(g.members)}"
+              onclick={(e) => { e.stopPropagation(); openFor(g.index, e.currentTarget); }}>
+              {#if elementOf(g.item.id)}<ElementMark el={elementOf(g.item.id)} size={15} />{:else}<i class="noel"></i>{/if}
               <b>{g.item.name}</b>{#if g.members.length > 1}<em>×{g.members.length}</em>{/if}
               {#if g.members.some((m) => m.role === "Main hand")}<small title="Main hand">M</small>{/if}
             </button>
@@ -167,28 +195,14 @@
         <div class="eye sep"><span>Summons</span><i>main, friend, subs</i></div>
         <div class="slist">
           {#each summonGroups as g}
-            <button aria-pressed={sameGroup(chosen, g.item)} data-tip={"summon:" + g.item.id} title={g.item.role + " · " + g.item.name} onclick={() => selection = g.index}>
+            <button aria-pressed={sameGroup(chosen, g.item)} aria-expanded={pop === g.index} aria-controls="equip-pop" aria-haspopup="dialog"
+              aria-label="{g.item.role === 'Support' ? 'Friend support' : g.item.role}, {g.item.name}" title={g.item.role + " · " + g.item.name}
+              onclick={(e) => { e.stopPropagation(); openFor(g.index, e.currentTarget); }}>
               <small class:lead={g.item.slot < 2}>{g.item.slot === 0 ? "M" : g.item.slot === 1 ? "F" : g.item.role.replace("Sub ", "S").replace("Extra ", "E")}</small><b>{g.item.name}</b>
             </button>
           {/each}
         </div>
-        {#key chosen}
-          {#if chosen}
-            <div class="item" aria-live="polite">
-              <strong>{chosen.name}{chosenGroup.length > 1 ? ` ×${chosenGroup.length}` : ""}<span>{chosen.kind === "weapon" ? positions(chosenGroup) : chosen.role}</span></strong>
-              {#each explanation.shared as message}<p>{message}</p>{/each}
-              {#each explanation.copies as copy}
-                <p class="copy"><b>{copy.label}</b> {copy.text}{#if copy.values.length}<span> · {copy.values.join(" · ")}</span>{/if}</p>
-              {/each}
-              {#if chosen.kind === "weapon" && explanation.copies.length && explanation.copies.length < chosenGroup.length}
-                <p class="quiet">The other {chosenGroup.length - explanation.copies.length === 1 ? "copy has" : "copies have"} no configured skills reported.</p>
-              {/if}
-              {#if !explanation.shared.length && !explanation.copies.length}
-                <p class="quiet">{chosen.kind === "weapon" ? "No weapon-specific evidence reported. Grid-wide totals are in Details." : "No separate contribution reported."}</p>
-              {/if}
-            </div>
-          {/if}
-        {/key}
+        <p class="hint">Select an entry to see what it contributes to this team.</p>
       </div>
     {:else if real}
       <div class="pnh"><b>What changed from the wiki's grid</b><span>{changes.length ? `${changes.length} piece${changes.length === 1 ? "" : "s"}` : "nothing"}</span></div>
@@ -226,43 +240,74 @@
       {/each}
     </div>
   </div>
+  {#if build && pop !== null && chosen}
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div id="equip-pop" class="epop" class:above={popAt.above} role="dialog" tabindex="-1" aria-label="{chosen.name}: contribution" bind:this={popEl}
+      style:left="{popAt.x}px" style:top="{popAt.y}px" onclick={(e) => e.stopPropagation()}>
+      <strong>{chosen.name}{chosenGroup.length > 1 ? ` ×${chosenGroup.length}` : ""}<span>{chosen.kind === "weapon" ? positions(chosenGroup) : chosen.role === "Support" ? "Friend support" : chosen.role}</span></strong>
+      <b class="lbl">Evaluated in this build</b>
+      {#each explanation.shared as message}<p>{message}</p>{/each}
+      {#each explanation.copies as copy}
+        <p class="copy"><b>{copy.label}</b> {copy.text}{#if copy.values.length}<span>{" · " + copy.values.join(" · ")}</span>{/if}</p>
+      {/each}
+      {#if chosen.kind === "weapon" && explanation.copies.length && explanation.copies.length < chosenGroup.length}
+        <p class="quiet">The other {chosenGroup.length - explanation.copies.length === 1 ? "copy has" : "copies have"} no configured skills reported.</p>
+      {/if}
+      {#if !explanation.shared.length && !explanation.copies.length}
+        <p class="quiet">{chosen.kind === "weapon" ? "No contribution of its own reported. Grid-wide totals are in Details." : "No separate contribution reported."}</p>
+      {/if}
+      <p class="why">Chosen as part of the whole-team search. The engine reports no separate reason for this piece.</p>
+    </div>
+  {/if}
 </div>
 
+
+<svelte:window onclick={() => closePop()} onkeydown={(e) => { if (e.key === "Escape") closePop(true); }} />
 <style>
-  .rack { display: flex; flex-direction: column; min-height: 0; flex: 1; padding: 6px 18px 12px; gap: 3px; }
-  .rack > .eye { display: flex; align-items: baseline; gap: 8px; font-size: 9.5px; }
+  .rack { display: flex; flex-direction: column; min-height: 0; flex: 1; padding: 10px 18px 12px; gap: 6px; }
+  .rack > .eye { display: flex; align-items: baseline; gap: 8px; font-size: 10px; }
   .rack > .eye i { margin-left: auto; font-style: normal; font-weight: 700; letter-spacing: .06em; color: var(--ink-3); }
-  .rack > .eye.sep { margin-top: 4px; padding-top: 5px; border-top: 1px dashed color-mix(in srgb, var(--gold) 40%, transparent); }
-  .wlist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 24px; gap: 4px 6px; }
-  .slist { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 22px; gap: 4px 5px; }
-  .wlist button, .slist button { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 8px; border-radius: 7px; text-align: left; font-size: 12px;
+  .rack > .eye.sep { margin-top: 6px; padding-top: 10px; border-top: 1px dashed color-mix(in srgb, var(--gold) 40%, transparent); }
+  .wlist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 30px; gap: 6px 8px; }
+  .slist { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 28px; gap: 6px 6px; }
+  .wlist button, .slist button { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 0 9px; border-radius: 8px; text-align: left; font-size: 13px;
     border: 1px solid var(--edge-2); background: var(--card-2); transition: border-color .2s, box-shadow .2s, background .2s; }
   .wlist b, .slist b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 750; }
   .wlist em { flex: none; font-style: normal; font-weight: 850; color: var(--accent-text); font-variant-numeric: tabular-nums; }
-  .wlist small { flex: none; margin-left: auto; min-width: 16px; padding: 1px 3px; border-radius: 4px; text-align: center; font-size: 8.5px; font-weight: 850;
+  .wlist small { flex: none; margin-left: auto; min-width: 17px; padding: 1px 4px; border-radius: 4px; text-align: center; font-size: 9px; font-weight: 850;
     color: #382919; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
-  .noel { flex: none; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--edge-2); }
-  .dense { gap: 3px; }
-  .dense > .eye.sep { margin-top: 3px; padding-top: 5px; }
-  .dense .wlist { grid-auto-rows: 21px; gap: 3px 6px; }
-  .dense .slist { grid-auto-rows: 20px; gap: 3px 5px; }
-  .dense .wlist button { font-size: 11.5px; }
-  .slist button { gap: 6px; padding: 0 7px 0 4px; font-size: 11.5px; }
-  .slist small { flex: none; min-width: 18px; padding: 1px 3px; border-radius: 4px; text-align: center; font-size: 8.5px; font-weight: 850; letter-spacing: .02em;
+  .noel { flex: none; width: 15px; height: 15px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--edge-2); }
+  .slist button { gap: 7px; padding: 0 8px 0 5px; font-size: 12px; }
+  .slist small { flex: none; min-width: 19px; padding: 2px 3px; border-radius: 4px; text-align: center; font-size: 9px; font-weight: 850; letter-spacing: .02em;
     color: var(--ink-2); background: color-mix(in srgb, var(--ink) 9%, transparent); }
   .slist small.lead { color: #382919; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
+  .hint { margin-top: auto; font-size: 10.5px; font-weight: 600; color: var(--ink-3); }
+  .dense { gap: 4px; padding-top: 8px; }
+  .dense > .eye.sep { margin-top: 3px; padding-top: 6px; }
+  .dense .wlist { grid-auto-rows: 25px; gap: 4px 8px; }
+  .dense .slist { grid-auto-rows: 24px; gap: 4px 6px; }
+  .dense .wlist button { font-size: 12px; }
+  .dense .hint { display: none; }
   .wlist button:hover, .slist button:hover, .wlist button[aria-pressed="true"], .slist button[aria-pressed="true"] { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold); }
   .wlist button[aria-pressed="true"], .slist button[aria-pressed="true"] { background: color-mix(in srgb, var(--gold) 16%, var(--card-2)); }
+  .wlist button:focus-visible, .slist button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+  /* the contribution popover: the Details window's navy header line, on the overlay surface */
+  .epop { position: absolute; z-index: 45; width: 330px; padding: 10px 13px 11px; border-radius: 12px; background: var(--overlay); border: 1px solid var(--gold);
+    box-shadow: 0 18px 44px #0006, inset 0 3px 0 #2a3d68; line-height: 1.42; font-size: 12px; overflow-wrap: anywhere; animation: epop .18s var(--ease); }
+  .epop.above { transform: translateY(-100%); animation-name: epopup; }
+  @keyframes epop { from { opacity: 0; transform: translateY(-4px); } }
+  @keyframes epopup { from { opacity: 0; transform: translateY(calc(-100% + 4px)); } }
+  .epop strong { display: flex; align-items: baseline; gap: 8px; font-size: 13.5px; font-weight: 850; }
+  .epop strong span { margin-left: auto; flex: none; font-size: 10px; font-weight: 750; color: var(--ink-3); }
+  .epop .lbl { display: block; margin: 6px 0 3px; font-size: 9.5px; font-weight: 850; letter-spacing: .12em; text-transform: uppercase; color: var(--accent-text); }
+  .epop p + p { margin-top: 3px; }
+  .epop .copy b { color: var(--accent-text); font-weight: 850; }
+  .epop .copy span { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .epop .quiet { color: var(--ink-2); }
+  .epop .why { margin-top: 7px; padding-top: 6px; border-top: 1px dashed color-mix(in srgb, var(--gold) 40%, transparent); font-size: 10.5px; color: var(--ink-3); }
   .inspect { position: absolute; inset: 0; z-index: 4; width: 100%; }
   .tl.chosen > .fc, .tl:focus-within > .fc { background: var(--gold); }
   .tl.chosen, .tl:focus-within { filter: drop-shadow(0 0 6px #e0ad4a99); }
-  .item { flex: 1; min-height: 50px; margin-top: 5px; padding: 6px 12px; background: var(--card-2); border-radius: 12px; overflow-y: auto; overflow-wrap: anywhere; line-height: 1.4; font-size: 12px; box-shadow: inset 3px 0 0 var(--gold); }
-  .item strong { display: flex; align-items: baseline; gap: 8px; font-size: 13.5px; font-weight: 850; margin-bottom: 4px; }
-  .item strong span { margin-left: auto; flex: none; font-size: 10px; font-weight: 750; color: var(--ink-3); }
-  .item p + p { margin-top: 3px; }
-  .item .copy b { color: var(--accent-text); font-weight: 850; }
-  .item .copy span { color: var(--ink-2); font-variant-numeric: tabular-nums; }
-  .item .quiet { color: var(--ink-2); }
 
   .gp { left: 40px; top: 0; width: 764px; height: 344px; }
   .gbody { display: flex; gap: 14px; padding: 14px 18px; }

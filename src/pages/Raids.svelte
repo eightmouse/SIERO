@@ -7,7 +7,7 @@
     return parts.length <= 2 ? { text: parts.join(", "), more: 0 } : { text: parts.slice(0, 2).join(", "), more: parts.length - 2 };
   }
   const ANY = "linear-gradient(180deg, var(--fire), var(--water), var(--earth), var(--wind), var(--light), var(--dark))";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { art } from "../lib/art";
   import { ui } from "../lib/state.svelte";
   import { inApp } from "../lib/api";
@@ -31,10 +31,46 @@
 
   const grouped = $derived(groups(raids.list));
   // How far the art header has folded (0 tall, 1 strip), from the details' scroll.
-  const FOLD = 56;
+  const ART = 144, FOLD = 56;
   let scroller = $state<HTMLDivElement>();
   let collapse = $state(0);
-  $effect(() => { ui.pick; if (scroller) scroller.scrollTop = 0; collapse = 0; });
+  // A slim thumb drawn over the panel edge, below the art, instead of the native scrollbar,
+  // which would narrow the art and leave a gap down the right side.
+  let bar = $state({ show: false, top: 0, h: 0 });
+  function measure() {
+    const el = scroller;
+    if (!el) return;
+    collapse = Math.min(1, el.scrollTop / FOLD);
+    const max = el.scrollHeight - el.clientHeight;
+    if (max < 2) { bar = { show: false, top: 0, h: 0 }; return; }
+    const top = ART - FOLD * collapse + 6, track = el.clientHeight - top - 6;
+    const h = Math.max(24, track * el.clientHeight / el.scrollHeight);
+    bar = { show: true, top: top + (track - h) * el.scrollTop / max, h };
+  }
+  // Each raid opens at the top. Only the raid and the element are dependencies: measure()
+  // reads the fold state, which must not re-run this (it would reset every scroll).
+  $effect(() => {
+    ui.pick;
+    if (!scroller) return;
+    scroller.scrollTop = 0;
+    untrack(measure);
+    const watch = new ResizeObserver(measure);
+    watch.observe(scroller);
+    if (scroller.lastElementChild) watch.observe(scroller.lastElementChild);
+    return () => watch.disconnect();
+  });
+  function drag(e: PointerEvent) {
+    const el = scroller, thumb = e.currentTarget as HTMLElement;
+    if (!el) return;
+    const y0 = e.clientY, s0 = el.scrollTop, max = el.scrollHeight - el.clientHeight;
+    const track = el.clientHeight - (ART - FOLD * collapse + 12) - bar.h;
+    thumb.setPointerCapture(e.pointerId);
+    const move = (m: PointerEvent) => { el.scrollTop = s0 + (m.clientY - y0) / ui.scale * max / Math.max(1, track); };
+    const up = () => { thumb.removeEventListener("pointermove", move); thumb.removeEventListener("pointerup", up); };
+    thumb.addEventListener("pointermove", move);
+    thumb.addEventListener("pointerup", up);
+    e.preventDefault();
+  }
   const boss = $derived(raidById(ui.pick) ?? raids.list[0]);
   const profile = $derived(boss && profiles[boss.id]);
   $effect(() => {
@@ -92,7 +128,6 @@
     <aside class="dossier panel" style:--c={collapse}>
       <!-- The art header starts tall and folds to a strip as the details scroll; the build
            button stays pinned below the scrolling details. -->
-      <div class="dscroll" bind:this={scroller} onscroll={(e) => (collapse = Math.min(1, e.currentTarget.scrollTop / FOLD))}>
       <div class="dart">
         {#key boss.id}
           {#if BOSS_ART[boss.id]}<img class="wide" src={art(BOSS_ART[boss.id])} alt="" />
@@ -101,10 +136,13 @@
             <img class="card" src={art(raidThumb(boss))} alt="" />
           {/if}
         {/key}
-        {#if boss.unlock}
-          <button class="unl" aria-label="How to unlock">?<span class="pop" role="tooltip"><b>How to unlock</b>{boss.unlock}</span></button>
-        {/if}
       </div>
+      {#if boss.unlock}
+        <button class="unl" aria-label="How to unlock">?<span class="pop" role="tooltip"><b>How to unlock</b>{boss.unlock}</span></button>
+      {/if}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div class="dscroll" bind:this={scroller} onscroll={measure} tabindex="0" aria-label="Raid details">
+      <div class="dspace" aria-hidden="true"></div>
       <div class="dbody">
         <h3>{boss.name.replace(/ \((Impossible|Hard)\)$/, "")}</h3>
         <div class="dmeta">
@@ -144,6 +182,10 @@
         </div>
       </div>
       </div>
+      {#if bar.show}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="sbar" style:top="{bar.top}px" style:height="{bar.h}px" onpointerdown={drag}></div>
+      {/if}
       <div class="dfoot">
         <button class="btn dark big" aria-busy={builder.pending} disabled={builder.pending || !!ui.reveal} onclick={() => generate(boss.id)}>{builder.showActivity ? "Building…" : "Build my team →"}</button>
       </div>
@@ -180,17 +222,29 @@
   .legend span { display: flex; align-items: center; gap: 6px; }
   .dossier { right: 40px; top: 92px; width: 296px; bottom: 24px; border-radius: 24px; overflow: hidden; display: flex; flex-direction: column; }
   /* Art header: 144px tall at rest (the card's whole subject at panel width), folding by
-     FOLD px to a 88px strip as the details scroll. Sticky, so nothing below reflows. */
-  .dscroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: #e0ad4a80 transparent; }
-  .dart { position: sticky; top: -56px; z-index: 2; height: 144px; overflow: hidden; background: var(--panel); }
-  .dart img { position: absolute; animation: fade .35s ease; will-change: transform; }
+     FOLD px to an 88px strip as the details scroll. It lies over the top of the scroll area,
+     which begins with an equal spacer, so the details meet its lower edge while it folds.
+     The art fades to transparent and the details fade out beneath it: no stacked panel
+     colour, so no seam along its edge. */
+  .dossier { --h: calc(144px - 56px * var(--c)); }
+  .dart { position: absolute; left: 0; right: 0; top: 0; z-index: 2; height: var(--h); overflow: hidden; pointer-events: none;
+    -webkit-mask: linear-gradient(180deg, #000 calc(100% - 44px), transparent); mask: linear-gradient(180deg, #000 calc(100% - 44px), transparent); }
+  .dart img { position: absolute; animation: fade .35s ease; transform: translateY(calc(var(--c) * -56px)); }
   /* source x 3–177 fills the width; y 2–86 (above the ribbon) fills the height. Folded, the
      strip shows the art's middle band, where the subjects' faces sit. */
   .dart img.card { width: calc(100% * 180 / 174); left: calc(-100% * 3 / 174); top: -3px; }
   /* 600 x 300 key art: keep the boss and its rider, leave out the logo and title text */
   .dart img.wide { width: 444px; left: 0; top: -20px; }
   @keyframes fade { from { opacity: 0; } }
-  .dart::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 74%, color-mix(in srgb, var(--panel) 70%, transparent) 92%, var(--panel)); }
+  .dscroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; outline: none;
+    -webkit-mask: linear-gradient(180deg, transparent calc(var(--h) - 18px), #000 calc(var(--h) + 2px)); mask: linear-gradient(180deg, transparent calc(var(--h) - 18px), #000 calc(var(--h) + 2px)); }
+  .dscroll::-webkit-scrollbar { display: none; }
+  .dscroll:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); border-radius: 24px 24px 0 0; }
+  .dspace { height: 144px; }
+  .sbar { position: absolute; right: 4px; z-index: 3; width: 4px; border-radius: 4px; cursor: grab; touch-action: none;
+    background: color-mix(in srgb, var(--gold) 55%, transparent); transition: width .15s, background .15s; }
+  .sbar:hover, .sbar:active { width: 6px; right: 3px; background: var(--gold); }
+  .sbar:active { cursor: grabbing; }
   .dbody { padding: 4px 18px 12px; display: flex; flex-direction: column; }
   .dfoot { flex: none; padding: 10px 18px 18px; box-shadow: 0 -1px 0 var(--edge-2); }
   .dfoot .btn { width: 100%; justify-content: center; }
@@ -243,7 +297,7 @@
   .more .pop i { display: block; font-style: normal; }
   .more:hover .pop, .more:focus .pop { opacity: 1; transform: none; }
   /* how to unlock: a "?" on the raid art, the condition on hover */
-  .unl { position: absolute; right: 10px; top: calc(10px + 56px * var(--c)); z-index: 3; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; cursor: help;
+  .unl { position: absolute; right: 10px; top: 10px; z-index: 3; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; cursor: help;
     font-weight: 900; font-size: 13px; color: #fff; background: radial-gradient(circle at 35% 30%, #2a3a5c, #0d1628); box-shadow: 0 0 0 1.5px var(--gold-2), 0 2px 6px #0006; }
   .unl .pop { position: absolute; right: 0; top: 30px; width: 230px; padding: 9px 11px; border-radius: 12px; font-size: 11px; font-weight: 600; line-height: 1.4; text-align: left;
     color: var(--ink); background: var(--overlay); box-shadow: 0 12px 30px #0005, 0 0 0 1px color-mix(in srgb, var(--gold) 50%, var(--edge)); opacity: 0; transform: translateY(-4px); pointer-events: none; transition: opacity .15s, transform .15s; }
