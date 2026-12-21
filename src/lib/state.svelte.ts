@@ -35,6 +35,8 @@ export const ui = $state({
   pick: "tiamat-impossible",
   teamTab: 0,
   reveal: null as string | null,
+  /** The elemental transition fully covers the window: the result behind it may now show. */
+  covered: false,
   /** Line selected on the reasoning slip. */
   whyLine: "zeta",
   /** Current stage scale, for converting screen pixels to stage pixels. */

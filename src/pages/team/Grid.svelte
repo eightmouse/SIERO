@@ -9,7 +9,8 @@
   import { weaponOrder } from "./weaponOrder";
   import { team, current, generated } from "../../lib/current.svelte";
   const build = $derived(generated());
-  import type { DisplaySlot } from "../../lib/api";
+  import { untrack } from "svelte";
+  import { itemInfo, type DisplaySlot } from "../../lib/api";
 
   const real = $derived(team());
   const tagOf = (s: DisplaySlot) => (build ? "Test" : s.how === "Kept" ? "Yours" : s.how === "Swapped" ? "Swap" : "Open");
@@ -44,11 +45,62 @@
     ...build.selections.summons.map((s, slot) => ({ ...s, slot, kind: "summon", role: ["Main", "Support", "Sub 1", "Sub 2", "Sub 3", "Sub 4", "Extra 1", "Extra 2"][slot], img: summonArt(s.id) })),
   ] : []);
   const chosen = $derived(items[selection]);
-  const contributions = $derived(build?.evidence.flatMap(e => {
-    if (chosen?.kind === "weapon" && e.kind === "equipment") return [e.message];
-    if (chosen?.kind === "summon" && e.kind === "summon" && e.slot === chosen.slot && e.id === chosen.id) return [e.message];
-    return [];
-  }) ?? []);
+
+  // Each weapon's own element, never the party's: the proven team's map, else the item record.
+  const looked = $state<Record<string, string | null>>({});
+  $effect(() => {
+    const ids = [main.id, ...grid.map((w) => w.id)].filter((id): id is string => !!id);
+    const known = real?.reference?.elements ?? {};
+    untrack(() => {
+      for (const id of ids) {
+        if (id in looked || known[id]) continue;
+        looked[id] = null;
+        itemInfo("weapon", id).then((info) => { looked[id] = info?.element ?? null; });
+      }
+    });
+  });
+  const elementOf = (id?: string) => (id ? real?.reference?.elements[id] ?? looked[id] ?? "" : "");
+
+  // Selected equipment: repeated weapons grouped by identity, summons by slot.
+  type Item = (typeof items)[number];
+  const sameGroup = (a: Item | undefined, b: Item | undefined) =>
+    !!a && !!b && a.kind === b.kind && (a.kind === "weapon" ? a.id === b.id : a.slot === b.slot);
+  const groupsOf = (kind: string) => items.flatMap((item, i) =>
+    item.kind === kind && items.findIndex((other) => sameGroup(other, item)) === i
+      ? [{ index: i, item, members: items.filter((other) => sameGroup(other, item)) }] : []);
+  const weaponGroups = $derived(groupsOf("weapon"));
+  const summonGroups = $derived(groupsOf("summon"));
+  const chosenGroup = $derived(items.filter((item) => sameGroup(item, chosen)));
+  const isChosen = (i: number) => !!build && sameGroup(items[i], chosen);
+  const positions = (members: Item[]) => {
+    const grid = members.filter((m) => m.role !== "Main hand").map((m) => +m.role.replace("Grid ", ""));
+    const runs = grid.length > 1 && grid.every((n, k) => !k || n === grid[k - 1] + 1) ? [`Grid ${grid[0]}–${grid[grid.length - 1]}`] : grid.map((n) => `Grid ${n}`);
+    return [...(members.some((m) => m.role === "Main hand") ? ["Main hand"] : []), ...runs].join(", ");
+  };
+
+  /** Only the engine's own evidence for the chosen piece: its main-hand check, each configured
+   *  copy's skills (with the values Details reports for that copy), or its summon aura. */
+  const explanation = $derived.by(() => {
+    if (!build || !chosen) return { shared: [] as string[], copies: [] as { label: string; text: string; values: string[] }[] };
+    if (chosen.kind === "summon") {
+      return { shared: build.evidence.flatMap((e) => e.kind === "summon" && e.slot === chosen.slot && e.id === chosen.id ? [e.message] : []), copies: [] };
+    }
+    const messages = build.evidence.flatMap((e) => (e.kind === "equipment" ? [e.message] : []));
+    const shared = chosenGroup.some((m) => m.role === "Main hand")
+      ? messages.filter((m) => m.includes(` can wield ${chosen.name}.`)) : [];
+    const configured = chosenGroup.flatMap((copy) => {
+      if (copy.copy_uid == null) return [];
+      const prefix = `${copy.name} #${copy.copy_uid} SL`;
+      const message = messages.find((m) => m.startsWith(prefix));
+      if (!message) return [];
+      const label = message.slice(0, message.indexOf(": "));
+      const values = build!.details.filter((row) => row.label.startsWith(label + " · ") && row.value !== null)
+        .map((row) => `${row.label.slice(label.length + 3)} ${format.format(row.value!)}${row.unit === "%" ? "%" : row.unit ? " " + row.unit : ""}`);
+      return [{ label: label.slice(copy.name.length + 1).replace(/ SL(\d+)$/, " · SL $1"), text: message.slice(label.length + 2), values }];
+    });
+    return { shared, copies: configured };
+  });
+  const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 </script>
 
 {#snippet inspect(i: number)}
@@ -64,21 +116,22 @@
   <div class="panel gp" class:extra={ADDITIONAL} class:wide={grid.length > 9}>
     <div class="pnh"><b>Weapon grid</b><span>{build ? build.strategy : real ? "from a recorded clear" : "Omega · katana"}</span></div>
     <div class="gbody">
-      <div class="tl wt main" class:chosen={build && selection === 0} data-tip={main.id ? `weapon:${main.id}` : undefined}><div class="fc"><div class="in">
+      <div class="tl wt main" class:chosen={isChosen(0)} class:marked={!!(real ? elementOf(main.id) : main.element)} data-tip={main.id ? `weapon:${main.id}` : undefined}><div class="fc"><div class="in">
         {@render inspect(0)}
         {#if main.id && main.img}<img class="wflat main" src={art(main.img)} alt="" />{:else if main.id}<img class="wf" src={art(weaponArt(main.id))} alt="" use:blade={{ angle: 64, inset: 22 }} />{/if}
         <span class="tg">MAIN</span><b class="nm">{main.name}<small>{main.note}</small></b>
         {#if main.maxUncap}<span class="stars">{#each Array(main.maxUncap) as _, k}<i class:on={k < main.uncap}>★</i>{/each}</span>{/if}
-        <span class="el"><ElementMark el={main.element} size={18} /></span>
+        <span class="el"><ElementMark el={real ? elementOf(main.id) : main.element} size={18} /></span>
         {#if main.sl}<span class="sl">SL {main.sl}</span>{/if}
       </div></div></div>
       <div class="ggrid">
         {#each grid as w, i}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-          <div class="tl wt" class:chosen={build && selection === i+1} data-tip={w.id ? `weapon:${w.id}` : undefined} class:om={w.omega} class:open={w.open} onclick={() => !real && w.open && toast("Added Heat of the Sun to slot 9")}><div class="fc"><div class="in">
+          <div class="tl wt" class:chosen={isChosen(i + 1)} class:marked={!!elementOf(w.id)} data-tip={w.id ? `weapon:${w.id}` : undefined} class:om={w.omega} class:open={w.open} onclick={() => !real && w.open && toast("Added Heat of the Sun to slot 9")}><div class="fc"><div class="in">
             {@render inspect(i + 1)}
             {#if w.id && w.img}<img class="wflat" src={art(w.img)} alt="" />{:else if w.id}<img class="wf" src={art(weaponArt(w.id))} alt="" use:blade={{ blob: w.blob, inset: 14 }} />{/if}
             <span class="tg" class:add={w.open && !real} class:swap={w.swap}>{w.tag}</span>
+            {#if !w.open && elementOf(w.id)}<span class="el"><ElementMark el={elementOf(w.id)} size={15} /></span>{/if}
             {#if !w.open && w.maxUncap}<span class="stars">{#each Array(w.maxUncap) as _, k}<i class:on={k < (w.uncap ?? 0)}>★</i>{/each}</span>
               <span class="sl">SL {w.sl}</span>{/if}
             <b class="nm">{w.name}{#if w.open}<em> +6%</em>{/if}</b>
@@ -98,29 +151,40 @@
 
   <div class="panel ap">
     {#if build}
-      <div class="pnh"><b>Selected equipment</b><span>Choose a slot</span></div>
+      <div class="pnh"><b>Selected equipment</b><span>{items.filter((x) => x.kind === "weapon").length} weapons · {summonGroups.length} summons</span></div>
       <div class="rack">
-        {#each ["weapon", "summon"] as kind}
-          <div class="eye">{kind === "weapon" ? "Weapons" : "Summons"}</div>
-          <div class="strip" class:stones={kind === "summon"}>
-            {#each items as item, i}
-              {#if item.kind === kind}
-                <button data-slot={item.slot} aria-pressed={selection === i} aria-label={item.role + " · " + item.name} data-tip={kind + ":" + item.id} onclick={() => selection = i}>
-                  <img src={art(item.img)} alt="" onerror={e => e.currentTarget.setAttribute("hidden","")} />
-                  <em aria-hidden="true">{item.name.split(" ").map(word => word[0]).join("").slice(0, 3)}</em>
-                  <span>{item.slot === 0 ? "M" : kind === "summon" && item.slot === 1 ? "F" : kind === "weapon" ? i : item.slot}</span>
-                </button>
-              {/if}
-            {/each}
-          </div>
-        {/each}
+        <div class="eye">Weapons</div>
+        <div class="wlist">
+          {#each weaponGroups as g}
+            <button aria-pressed={sameGroup(chosen, g.item)} data-tip={"weapon:" + g.item.id} title={positions(g.members)} onclick={() => selection = g.index}>
+              {#if elementOf(g.item.id)}<ElementMark el={elementOf(g.item.id)} size={13} />{:else}<i class="noel"></i>{/if}
+              <b>{g.item.name}</b>{#if g.members.length > 1}<em>×{g.members.length}</em>{/if}
+              {#if g.members.some((m) => m.role === "Main hand")}<small>Main</small>{/if}
+            </button>
+          {/each}
+        </div>
+        <div class="eye">Summons</div>
+        <div class="slist">
+          {#each summonGroups as g}
+            <button aria-pressed={sameGroup(chosen, g.item)} data-tip={"summon:" + g.item.id} title={g.item.role + " · " + g.item.name} onclick={() => selection = g.index}>
+              <small>{g.item.role === "Support" ? "Friend" : g.item.role.replace("Extra ", "Ex ")}</small><b>{g.item.name}</b>
+            </button>
+          {/each}
+        </div>
         {#key chosen}
           {#if chosen}
             <div class="item" aria-live="polite">
-              <strong>{chosen.role} · {chosen.name}{chosen.copy_uid != null ? " #" + chosen.copy_uid : ""}</strong>
-              <b>{chosen.kind === "weapon" ? "Grid effects" : "Summon effects"}</b>
-              {#each contributions as message}<p>{message}</p>
-              {:else}<p>No separate contribution reported.</p>{/each}
+              <strong>{chosen.name}{chosenGroup.length > 1 ? ` ×${chosenGroup.length}` : ""}<span>{chosen.kind === "weapon" ? positions(chosenGroup) : chosen.role}</span></strong>
+              {#each explanation.shared as message}<p>{message}</p>{/each}
+              {#each explanation.copies as copy}
+                <p class="copy"><b>{copy.label}</b> {copy.text}{#if copy.values.length}<span>{copy.values.join(" · ")}</span>{/if}</p>
+              {/each}
+              {#if chosen.kind === "weapon" && explanation.copies.length && explanation.copies.length < chosenGroup.length}
+                <p class="quiet">The other {chosenGroup.length - explanation.copies.length === 1 ? "copy has" : "copies have"} no configured skills reported.</p>
+              {/if}
+              {#if !explanation.shared.length && !explanation.copies.length}
+                <p class="quiet">{chosen.kind === "weapon" ? "No weapon-specific evidence reported. Grid-wide totals are in Details." : "No separate contribution reported."}</p>
+              {/if}
             </div>
           {/if}
         {/key}
@@ -150,7 +214,7 @@
         <div class="grp"><span class="eye">{g.label}</span><div>
           {#each g.items as s, i}
             {@const index = grid.length + 1 + [0, 2, 6][group] + i}
-            <div class="tl sm {g.size}" class:chosen={build && selection === index} class:main={s.role === "MAIN"} data-tip="summon:{s.id}"><div class="fc"><div class="in">
+            <div class="tl sm {g.size}" class:chosen={isChosen(index)} class:main={s.role === "MAIN"} data-tip="summon:{s.id}"><div class="fc"><div class="in">
               {@render inspect(index)}
               <img src={art(summonArt(s.id))} alt="" /><span class="shd"></span><span class="sheen"></span>
               <span class="sel"><ElementMark el={(real && s.id && real.reference?.elements[s.id]) || real?.element || "fire"} size={g.size === "ex" ? 15 : 17} /></span>
@@ -164,23 +228,30 @@
 </div>
 
 <style>
-  .rack { display: flex; flex-direction: column; min-height: 0; padding: 10px 18px 14px; gap: 7px; }
-  .strip { display: grid; grid-template-columns: repeat(10, minmax(0,1fr)); gap: 4px; }
-  .strip.stones { grid-template-columns: repeat(8, minmax(0,1fr)); margin-bottom: 4px; }
-  .strip button { position: relative; height: 46px; border-radius: 6px; border: 1px solid var(--edge-2); overflow: hidden; background: var(--tile); }
-  .strip img { width: 100%; height: 100%; object-fit: contain; }
-  .stones img { object-fit: cover; object-position: center 20%; }
-  .strip em { display: none; }
-  .strip :global(img[hidden] + em) { display: block; padding-bottom: 10px; font-size: 11px; font-weight: 900; }
-  .strip span { position: absolute; bottom: 0; left: 0; min-width: 14px; font-size: 10px; font-weight: 800; border-radius: 0 5px 0 0; color: white; background: #142240e8; }
-  .strip button:hover, .strip button[aria-pressed="true"] { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold); }
-  .strip button[aria-pressed="true"] span { background: var(--gold-2); color: #382919; }
+  .rack { display: flex; flex-direction: column; min-height: 0; flex: 1; padding: 6px 18px 12px; gap: 4px; }
+  .wlist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 6px; }
+  .slist { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px 4px; margin-bottom: 3px; }
+  .wlist button, .slist button { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 2px 7px; border-radius: 7px; text-align: left; font-size: 11.5px;
+    border: 1px solid var(--edge-2); background: var(--card-2); transition: border-color .2s, box-shadow .2s; }
+  .wlist b, .slist b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 750; }
+  .wlist em { flex: none; font-style: normal; font-weight: 850; color: var(--accent-text); font-variant-numeric: tabular-nums; }
+  .wlist small { flex: none; margin-left: auto; font-size: 9px; font-weight: 850; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+  .noel { flex: none; width: 13px; height: 13px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--edge-2); }
+  .slist button { gap: 4px; padding: 2px 6px; font-size: 10.5px; }
+  .slist small { flex: none; font-size: 8px; font-weight: 850; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
+  .slist b { flex: 1; }
+  .wlist button:hover, .slist button:hover, .wlist button[aria-pressed="true"], .slist button[aria-pressed="true"] { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold); }
+  .wlist button[aria-pressed="true"], .slist button[aria-pressed="true"] { background: color-mix(in srgb, var(--gold) 16%, var(--card-2)); }
   .inspect { position: absolute; inset: 0; z-index: 4; width: 100%; }
   .tl.chosen > .fc, .tl:focus-within > .fc { background: var(--gold); }
   .tl.chosen, .tl:focus-within { filter: drop-shadow(0 0 6px #e0ad4a99); }
-  .item { padding: 10px 12px; background: var(--card-2); border-radius: 12px; overflow-y: auto; overflow-wrap: anywhere; line-height: 1.4; font-size: 13px; }
-  .item strong { display: block; font-size: 15px; }
-  .item b { display: block; margin-top: 5px; font-size: 11px; color: var(--accent-text); text-transform: uppercase; }
+  .item { flex: 1; min-height: 0; padding: 6px 10px; background: var(--card-2); border-radius: 12px; overflow-y: auto; overflow-wrap: anywhere; line-height: 1.35; font-size: 12px; }
+  .item strong { display: flex; align-items: baseline; gap: 8px; font-size: 13.5px; font-weight: 850; margin-bottom: 3px; }
+  .item strong span { margin-left: auto; flex: none; font-size: 10px; font-weight: 750; color: var(--ink-3); }
+  .item p + p { margin-top: 3px; }
+  .item .copy b { color: var(--accent-text); font-weight: 850; }
+  .item .copy span { display: block; font-size: 11px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .item .quiet { color: var(--ink-2); }
 
   .gp { left: 40px; top: 0; width: 764px; height: 344px; }
   .gbody { display: flex; gap: 14px; padding: 14px 18px; }
@@ -227,7 +298,11 @@
   .sl { position: absolute; right: 22px; bottom: 8px; z-index: 1; font-size: 9px; font-weight: 850; letter-spacing: .04em; padding: 1px 5px; border-radius: 4px;
     color: var(--ink-2); background: color-mix(in srgb, var(--panel) 80%, transparent); box-shadow: 0 0 0 1px var(--edge-2); }
   .wt.main .stars { left: 30px; top: 12px; font-size: 12px; }
-  .wt.main .el { position: absolute; left: 30px; top: 30px; z-index: 1; }
+  /* the element sits on the chip's line, inside the slanted top edge */
+  .wt .el { position: absolute; z-index: 1; left: calc(var(--k) + 6px); top: 7px; display: flex; }
+  .wt.main .el { left: calc(var(--k) + 8px); top: 9px; }
+  .wt.marked .stars { left: calc(var(--k) + 26px); }
+  .wt.main.marked .stars { left: calc(var(--k) + 32px); }
   .wt.main .sl { right: 28px; bottom: auto; top: 36px; }
   .wt.main { --k: 22px; width: 148px; height: 272px; flex: none; }
   .wt.main .nm { font-size: 14px; bottom: 12px; right: 24px; }

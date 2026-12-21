@@ -1,4 +1,8 @@
-/** Stateless, in stage coordinates. No timers, textures or per-frame state survive a reveal. */
+/**
+ * Stateless, in stage coordinates centred on the 1280 x 720 stage. No timers, textures or
+ * per-frame state survive a reveal. The contours reach past every stage edge, so the
+ * painted field covers the whole window, title bar included, at the switch point.
+ */
 export const duration = 840;
 export const switchAt = 0.4;
 
@@ -324,11 +328,21 @@ function seal(c: Ctx, el: Element, t: number) {
   c.restore();
 }
 
-export function paintReveal(c: Ctx, el: Element, t: number) {
+/** The design space: the painted field always covers this whole area around the centre. */
+export const STAGE = { w: 1280, h: 720 };
+
+/**
+ * Paints one frame on a canvas of `width` x `height` device pixels. The stage-sized design
+ * is scaled to cover the canvas (never letterboxed), centred.
+ */
+export function paintReveal(c: Ctx, el: Element, t: number, width = STAGE.w, height = STAGE.h) {
   const [ink, shade, hue, rim] = palettes[el];
-  c.clearRect(0, 0, 1280, 668);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, width, height);
   c.save();
-  c.translate(640, 334);
+  const cover = Math.max(width / STAGE.w, height / STAGE.h);
+  c.translate(width / 2, height / 2);
+  c.scale(cover, cover);
   c.globalAlpha = ease(t, 0, .09) * (1 - ease(t, .77, 1));
   const path = mask(el, t, 0);
   c.fillStyle = hue + "59";
@@ -342,7 +356,7 @@ export function paintReveal(c: Ctx, el: Element, t: number) {
   base.addColorStop(.52, shade);
   base.addColorStop(1, ink);
   c.fillStyle = base;
-  c.fillRect(-640, -334, 1280, 668);
+  c.fillRect(-STAGE.w / 2, -STAGE.h / 2, STAGE.w, STAGE.h);
   glow(c, (t - .42) * 980, 0, 620, hue + "9c");
   c.save();
   fields[el](c, t);

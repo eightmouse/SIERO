@@ -10,19 +10,13 @@
   import { onMount } from "svelte";
   import { art } from "../lib/art";
   import { ui } from "../lib/state.svelte";
-  import { encounterProfiles, inApp, type Plan, type Profile } from "../lib/api";
+  import { inApp } from "../lib/api";
   import { builder, generate } from "../lib/current.svelte";
-  let profiles = $state<Record<string, Profile>>({});
-  const planLabel: Record<Plan, string> = { auto: "Auto", charge: "Charge Attack", normal: "Normal Attack · CA off" };
-  let message = $state("Reading encounter data…");
-  onMount(() => {
-    if (inApp) encounterProfiles().then((items) => {
-      profiles = items;
-      message = "Encounter analysis unavailable. See Proven teams for recorded setups.";
-    }).catch(e => message = String(e));
-  });
+  onMount(loadProfiles);
+  const profiles = $derived(encounters.profiles);
+  const message = $derived(encounters.message);
   import { BOSS_ART, BEATS, READY_TEXT, type El } from "../lib/sample";
-  import { raids, loadRaids, raidById, groups, groupLabel, readiness, raidThumb } from "../lib/raids.svelte";
+  import { raids, loadRaids, raidById, groups, groupLabel, readiness, raidThumb, encounters, loadProfiles, PLAN_LABEL as planLabel } from "../lib/raids.svelte";
 
   const FILTERS: [string, string][] = [["all", "All"], ["fire", "Fire"], ["water", "Water"], ["earth", "Earth"], ["wind", "Wind"], ["light", "Light"], ["dark", "Dark"], ["ready", inApp ? "Builder" : "Ready for me"]];
   let filter = $state("all");
@@ -87,10 +81,19 @@
 
   {#if boss}
     {@const ready = readiness(boss)}
+    {@const honors = boss.blue_honors}
+    {@const share = boss.blue_pct}
+    {@const host = shortCost(boss.host_cost)}
     <aside class="dossier panel">
       <div class="dart">
         {#key boss.id}
-          {#if BOSS_ART[boss.id]}<img class="wide" src={art(BOSS_ART[boss.id])} alt="" />{:else if boss.image}<img class="thumb" src={art(raidThumb(boss))} alt="" />{/if}
+          {#if BOSS_ART[boss.id]}<img class="wide" src={art(BOSS_ART[boss.id])} alt="" />
+          {:else if boss.image}
+            <!-- The raid art is a small 180 x 126 banner card. Show its whole subject near native
+                 size, cropped above the card's difficulty ribbon, over a blurred copy of itself. -->
+            <img class="backdrop" src={art(raidThumb(boss))} alt="" />
+            <span class="subject"><img src={art(raidThumb(boss))} alt="" /></span>
+          {/if}
         {/key}
         {#if boss.unlock}
           <button class="unl" aria-label="How to unlock">?<span class="pop" role="tooltip"><b>How to unlock</b>{boss.unlock}</span></button>
@@ -116,20 +119,23 @@
         {/if}
         <div class="dline"><span>Boss HP</span><b>{hp(boss.hp)}</b></div>
         <div class="dline"><span>Element advantage</span><b>{BEATS[el]}</b></div>
-        {#if boss?.blue_honors}
-          <div class="blue" title="Blue chests drop by chance; at this share of the total damage they become close to guaranteed (gbf.wiki).">
-            <span class="bi"></span>
-            <div><b>{boss.blue_honors.toLocaleString("en-US")} honors</b><small>for a near-sure blue chest · {boss.blue_pct} of the fight</small></div>
-          </div>
-        {/if}
-        {#if boss?.host_cost || boss?.join_cost}
-          {@const host = shortCost(boss.host_cost)}
-          <div class="meta">
-            {#if boss.host_cost}<div class="hrow"><span>Host</span><b>{host.text}</b>
-              {#if host.more}<button class="more">+ {host.more} more<span class="pop" role="tooltip"><b>To host</b>{#each boss.host_cost.split(/,\s*/) as part}<i>{part}</i>{/each}</span></button>{/if}</div>{/if}
-            {#if boss.join_cost}<div><span>Join</span><b>{boss.join_cost}{boss.players ? ` · up to ${boss.players}` : ""}</b></div>{/if}
-          </div>
-        {/if}
+        <!-- Chest, hosting and joining details. A value missing from the data pack reads
+             "not recorded": never zero, never "none required". -->
+        <div class="blue" class:unrec={!honors && !share} title={honors || share ? "Blue chests drop by chance. At this share of the total damage they become close to guaranteed." : "This raid's blue chest contribution is not recorded in the data pack."}>
+          <span class="bi"></span>
+          {#if honors}
+            <div><b>{honors.toLocaleString("en-US")} honors</b><small>for a near-sure blue chest{share ? ` · ${share} of the fight` : ""}</small></div>
+          {:else if share}
+            <div><b>{share} of the fight</b><small>for a near-sure blue chest · honor figure not recorded</small></div>
+          {:else}
+            <div><b>Blue chest honors</b><small>not recorded for this raid</small></div>
+          {/if}
+        </div>
+        <div class="meta">
+          <div class="hrow"><span>Host</span>{#if boss.host_cost}<b>{host.text}</b>{:else}<b class="unrec">not recorded</b>{/if}
+            {#if host.more && boss.host_cost}<button class="more">+ {host.more} more<span class="pop" role="tooltip"><b>To host</b>{#each boss.host_cost.split(/,\s*/) as part}<i>{part}</i>{/each}</span></button>{/if}</div>
+          <div><span>Join</span>{#if boss.join_cost}<b>{boss.join_cost}{boss.players ? ` · up to ${boss.players}` : ""}</b>{:else}<b class="unrec">not recorded{boss.players ? ` · up to ${boss.players} players` : ""}</b>{/if}</div>
+        </div>
         <button class="btn dark big" aria-busy={builder.pending} disabled={builder.pending || !!ui.reveal} onclick={() => generate(boss.id)}>{builder.showActivity ? "Building…" : "Build my team →"}</button>
       </div>
     </aside>
@@ -166,8 +172,15 @@
   .dossier { right: 40px; top: 92px; width: 296px; bottom: 24px; border-radius: 24px; overflow: hidden; display: flex; flex-direction: column; }
   .dart { position: relative; height: 140px; flex: none; overflow: hidden; }
   .dart img { position: absolute; animation: fade .35s ease; }
-  .dart img.wide { width: 520px; left: -20px; top: -30px; }
-  .dart img.thumb { width: 360px; left: -20px; top: -10px; }
+  /* 600 x 300 key art: keep the boss and its rider, leave out the logo and title text */
+  .dart img.wide { width: 444px; left: 0; top: -15px; }
+  .dart img.backdrop { inset: -24px; width: calc(100% + 48px); height: calc(100% + 48px); object-fit: cover; object-position: center 30%;
+    filter: blur(16px) saturate(1.25); opacity: .9; }
+  /* the art's subject area (source x 3–177, y 2–86 of 180 x 126) at the strip's full height */
+  .subject { position: absolute; z-index: 1; top: 0; height: 100%; left: 50%; transform: translateX(-50%); aspect-ratio: 174 / 84; overflow: hidden;
+    -webkit-mask: linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent), linear-gradient(180deg, #000 72%, transparent); -webkit-mask-composite: source-in;
+    mask: linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent), linear-gradient(180deg, #000 72%, transparent); mask-composite: intersect; }
+  .subject img { width: calc(100% * 180 / 174); left: calc(-100% * 3 / 174); top: calc(-100% * 2 / 84); }
   @keyframes fade { from { opacity: 0; } }
   .dart::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 50%, var(--panel)); }
   .dbody { padding: 4px 18px 18px; flex: 1; display: flex; flex-direction: column; overflow-y: auto; }
@@ -206,6 +219,10 @@
     background: linear-gradient(180deg, #8cc8ff, #2f7fe0 55%, #1d58b0); box-shadow: inset 0 0 0 1.5px var(--gold-2), 0 2px 4px #1d58b055; }
   .blue .bi::after { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 2px; background: var(--gold-2); }
   .blue b { display: block; font-weight: 850; font-variant-numeric: tabular-nums; } .blue small { font-size: 10.5px; font-weight: 600; color: var(--ink-2); }
+  .blue.unrec { background: var(--card-2); box-shadow: inset 0 0 0 1px var(--edge-2); }
+  .blue.unrec .bi { filter: grayscale(1); opacity: .45; }
+  .blue.unrec b { color: var(--ink-2); font-weight: 750; }
+  .meta b.unrec { color: var(--ink-3); font-style: italic; font-weight: 600; }
   .meta { margin: 10px 0 14px; display: grid; gap: 5px; font-size: 11px; }
   .meta div { display: grid; grid-template-columns: 40px 1fr; gap: 8px; }
   .meta span { color: var(--ink-3); font-weight: 700; } .meta b { font-weight: 650; color: var(--ink-2); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

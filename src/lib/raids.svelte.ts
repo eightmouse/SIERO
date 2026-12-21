@@ -1,4 +1,4 @@
-import { getRaids, type Raid } from "./api";
+import { encounterProfiles, getRaids, inApp, type Plan, type Profile, type Raid } from "./api";
 
 export type Ready = "g" | "a" | "x";
 
@@ -9,6 +9,22 @@ export async function loadRaids() {
   raids.list = await getRaids().catch(() => []);
   raids.loaded = true;
 }
+
+/** The builder's supported encounters (desktop app only), shared by Raids and Team. */
+export const encounters = $state({ profiles: {} as Record<string, Profile>, loaded: false, message: "Reading encounter data…" });
+
+export async function loadProfiles() {
+  if (!inApp || encounters.loaded) return;
+  try {
+    encounters.profiles = await encounterProfiles();
+    encounters.message = "Encounter analysis unavailable. See Proven teams for recorded setups.";
+  } catch (e) {
+    encounters.message = String(e);
+  }
+  encounters.loaded = true;
+}
+
+export const PLAN_LABEL: Record<Plan, string> = { auto: "Auto", charge: "Charge Attack", normal: "Normal Attack · CA off" };
 
 export const raidById = (id: string) => raids.list.find((r) => r.id === id);
 

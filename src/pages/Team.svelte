@@ -1,13 +1,14 @@
 <script lang="ts">
   import { art } from "../lib/art";
+  import { inApp } from "../lib/api";
   import { ui, go } from "../lib/state.svelte";
   import { BOSSES, bossThumb, BUILD_STATS } from "../lib/sample";
   import Party from "./team/Party.svelte";
   import Grid from "./team/Grid.svelte";
   import Reasoning from "./team/Reasoning.svelte";
   import Proven from "./team/Proven.svelte";
-  import { raidById, raidThumb } from "../lib/raids.svelte";
-  import { builder, generated, referenceTeam } from "../lib/current.svelte";
+  import { raidById, raidThumb, encounters, PLAN_LABEL } from "../lib/raids.svelte";
+  import { builder, generate, generated, isCurrent, referenceTeam, current } from "../lib/current.svelte";
   const build = $derived(generated());
   const reference = $derived(!builder.show || ui.teamTab === 3 ? referenceTeam() : undefined);
   const details = $derived(ui.teamTab === 3 ? undefined : build?.details);
@@ -26,6 +27,10 @@
   });
   const picked = $derived(raidById(ui.pick));
   const real = $derived((!!reference || builder.show) && picked);
+  // The builder has no answer for this raid and strategy yet: a decline, a build in flight or nothing.
+  const declined = $derived(isCurrent() && !!builder.decline);
+  const supported = $derived(!!picked && !!encounters.profiles[picked.id]);
+  const buildHere = () => picked && generate(picked.id);
 </script>
 
 <section class="screen" class:result={builder.show} class:on={ui.screen === "team"}>
@@ -38,8 +43,8 @@
         <span class="tmini"><img src={art(bossThumb(boss.key))} alt="" /></span>
         <div class="who"><b>{boss.name}</b><span>Lv {boss.lv} · Wind <button onclick={() => go("raids")}>Change raid</button></span></div>
       {/if}
-      {#if (builder.result || builder.decline) && (!builder.show || ui.teamTab === 3)}
-        <button class="btn" onclick={() => { builder.show = true; ui.teamTab = 0; }}>Back to build</button>
+      {#if (builder.result || builder.decline || inApp) && (!builder.show || ui.teamTab === 3)}
+        <button class="btn" onclick={() => { builder.show = true; ui.teamTab = 0; }}>{builder.result && isCurrent() ? "Back to build" : "Back to builder"}</button>
       {:else if builder.show}
         <span class="inventory">{build?.inventory_label ?? (build ? "Wiki test inventory" : "Test inventory")}</span>
       {/if}
@@ -96,10 +101,26 @@
   {#if builder.show && !build}
     <div class="tabpane decline" class:on={ui.teamTab !== 3}>
       <div class="panel">
-        <h2>{builder.pending ? "Building…" : "No supported recommendation"}</h2>
-        <p>{builder.decline}</p>
-        <button class="btn dark" onclick={() => go("raids")}>Review raid and strategy</button>
-        <button class="btn" onclick={() => ui.teamTab = 3}>Proven teams</button>
+        {#if builder.pending || ui.reveal}
+          <h2>Building…</h2>
+          <p>Evaluating {picked?.name ?? "this raid"} · {PLAN_LABEL[builder.plan]}.</p>
+        {:else if declined}
+          <h2>No supported recommendation</h2>
+          <p>{builder.decline}</p>
+          <button class="btn dark" onclick={() => go("raids")}>Review raid and strategy</button>
+          <button class="btn" onclick={() => ui.teamTab = 3}>Proven teams</button>
+        {:else if !encounters.loaded || supported}
+          <h2>No team built yet</h2>
+          <p>Nothing has been generated for <b>{picked?.name ?? "this raid"}</b>{supported ? ` with the ${PLAN_LABEL[builder.plan]} strategy` : ""}. Build to evaluate your inventory for this encounter.</p>
+          <button class="btn dark" disabled={!supported} onclick={buildHere}>Build my team →</button>
+          <button class="btn" onclick={() => go("raids")}>Change raid or strategy</button>
+          {#if current.teams.length}<button class="btn" onclick={() => ui.teamTab = 3}>Proven teams</button>{/if}
+        {:else}
+          <h2>Builder not available for this raid</h2>
+          <p>The builder doesn't support <b>{picked?.name ?? "this encounter"}</b> yet, so no team is generated for it.{current.teams.length ? " Recorded setups are under Proven teams." : ""}</p>
+          <button class="btn dark" onclick={() => go("raids")}>Choose another raid</button>
+          {#if current.teams.length}<button class="btn" onclick={() => ui.teamTab = 3}>Proven teams</button>{/if}
+        {/if}
       </div>
     </div>
   {:else}
@@ -120,6 +141,8 @@
   .decline { display: grid; place-items: center; }
   .decline .panel { position: relative; max-width: 550px; padding: 32px; text-align: center; }
   .decline p { margin: 14px 0 24px; line-height: 1.6; }
+  .decline .btn + .btn { margin-left: 8px; }
+  .decline .btn:disabled { opacity: .55; cursor: not-allowed; transform: none; }
   /* Details has its own look: a navy, gold-trimmed button and a character-sheet window */
   .statsbtn { margin-left: auto; display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; font: bold italic 22px Georgia, serif; color: #f8ecd0;
     background: linear-gradient(180deg, #2a3d68, #16223f); border: 1px solid var(--gold); text-shadow: 0 1px 0 #0008;

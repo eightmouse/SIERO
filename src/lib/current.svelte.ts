@@ -1,15 +1,34 @@
 /**
  * Generated results and editable wiki references have separate lifetimes.
+ *
+ * A generated result belongs to exactly one encounter and strategy. It is shown only while
+ * that pair is selected; any other selection shows the unbuilt state until the player builds.
+ * Successful results stay in a session cache (the inventory is fixed for the process), so
+ * returning to a pair that was already built shows that same result again.
  */
+import { untrack } from "svelte";
 import { buildTeam, inApp, provenTeams, teamNeeds, type Alt, type DisplaySlot, type Generated, type Plan, type ProvenSlot, type ProvenTeam } from "./api";
 import { ui, go } from "./state.svelte";
 
+/** Identity of a generated result: the encounter and the strategy it was built for. */
+const keyOf = (raid: string, plan: Plan) => `${raid}\u0000${plan}`;
+const built = new Map<string, Generated>();
+
 export const builder = $state({
-  result: null as Generated | null, decline: "", pending: false, showActivity: false, show: false,
+  result: null as Generated | null, decline: "", pending: false, showActivity: false,
+  /** In the app, Party, Grid and Reasoning present the builder (its result, or the unbuilt
+   *  state); false while the player looks at a proven team they chose. The browser preview
+   *  keeps its sample design. */
+  show: inApp,
   plan: "auto" as Plan,
+  /** The encounter and strategy the result, decline or pending build belongs to. */
+  for: "",
 });
 let requestId = 0;
-let pendingScreen: "raids" | "think" = "raids";
+let pendingScreen: "raids" | "think" | "team" = "raids";
+
+/** True when the builder's result or decline belongs to the current raid and strategy. */
+export const isCurrent = () => builder.for === keyOf(ui.pick, builder.plan);
 
 export async function generate(raid: string) {
   if (builder.pending || ui.reveal) return;
@@ -17,10 +36,13 @@ export async function generate(raid: string) {
   if (!inApp) return go("think");
   const request = ++requestId;
   const plan = builder.plan;
-  pendingScreen = "raids";
+  const key = keyOf(raid, plan);
+  // Built from Team's unbuilt state: the transition plays in place.
+  pendingScreen = ui.screen === "team" ? "team" : "raids";
   builder.pending = true;
   builder.result = null;
   builder.decline = "";
+  builder.for = key;
   builder.show = true;
   ui.teamTab = 0;
   // Stop calculation feedback as soon as the engine responds.
@@ -37,9 +59,11 @@ export async function generate(raid: string) {
     const result = await buildTeam(raid, plan);
     if (request !== requestId || raid !== ui.pick || plan !== builder.plan) return;
     if (result.raid_id !== raid) throw new Error("Encounter changed. Build again.");
+    built.set(key, result);
     builder.result = result;
   } catch (e) {
     if (request !== requestId || raid !== ui.pick || plan !== builder.plan) return;
+    built.delete(key);
     builder.decline = String(e);
   } finally {
     clearTimeout(activity);
@@ -55,6 +79,23 @@ export async function generate(raid: string) {
       }
     }
   }
+}
+
+/** Stops a build in flight (its answer is ignored when it arrives). */
+function cancel() {
+  requestId++;
+  builder.pending = builder.showActivity = false;
+}
+
+/** Shows the session's result for this raid and strategy, or the unbuilt state. */
+function select(raid: string, plan: Plan) {
+  const key = keyOf(raid, plan);
+  if (builder.for === key) return;
+  if (builder.pending) cancel();
+  const kept = built.get(key) ?? null;
+  builder.result = kept;
+  builder.decline = "";
+  builder.for = kept ? key : "";
 }
 
 export type Kind = "slots" | "weapons" | "summons";
@@ -74,9 +115,16 @@ export const current = $state<{
 export function followRaid() {
   $effect(() => {
     if (builder.pending && ui.screen !== pendingScreen) {
-      requestId++;
-      builder.show = builder.pending = builder.showActivity = false;
+      cancel();
+      builder.for = "";
+      untrack(() => select(ui.pick, builder.plan));
+      if (!inApp) builder.show = false;
     }
+  });
+  // A strategy change keeps the raid's proven teams but never its other strategy's result.
+  $effect(() => {
+    const raid = ui.pick, plan = builder.plan;
+    untrack(() => select(raid, plan));
   });
   $effect(() => {
     if (ui.reveal && ui.searchOpen) go("team");
@@ -88,10 +136,8 @@ export function followRaid() {
     current.raid = raid;
     ui.reveal = null;
     if (inApp && ui.screen === "think") go("raids");
-    requestId++;
-    builder.show = builder.pending = builder.showActivity = false;
-    builder.result = null;
-    builder.decline = "";
+    untrack(() => select(raid, builder.plan));
+    builder.show = inApp;
     current.teams = [];
     choose(0);
     current.loading = true;
@@ -173,8 +219,11 @@ export async function swapIn(kind: Kind, i: number, alt: Alt | null) {
   if (revision === request) current.needs = result;
 }
 
+/** The generated result for the current raid and strategy, when the builder is showing. */
 export function generated() {
-  return builder.show && builder.result?.raid_id === ui.pick ? builder.result : null;
+  // A new result appears only once the elemental transition covers the window.
+  if (ui.reveal && !ui.covered) return null;
+  return builder.show && builder.result?.raid_id === ui.pick && isCurrent() ? builder.result : null;
 }
 
 /** Only presentation fields are shared. A generated slot has no wiki original. */

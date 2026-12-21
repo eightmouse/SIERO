@@ -54,8 +54,9 @@
   <Thinking />
   <Team />
   <Collection />
-  {#if ui.reveal}<ElementReveal element={ui.reveal} />{/if}
   <Search />
   <Tooltip />
   <div class="toast" class:show={ui.toast}>{ui.toast}</div>
 </div>
+<!-- The elemental transition sits above the whole window, not only the stage's content. -->
+{#if ui.reveal}<ElementReveal element={ui.reveal} />{/if}
