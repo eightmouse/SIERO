@@ -17,8 +17,9 @@ from pathlib import Path
 
 from .artwork import plan
 
-PERMISSION = ("gbf.wiki robots.txt (checked 2026-12-21) allows /images/ paths at a 5 s crawl delay; "
-              "private development use only; artwork (c) Cygames, redistribution not authorized")
+PERMISSION = ("ACCESS: gbf.wiki robots.txt (checked 2026-12-21) allows /images/ paths at a 5 s crawl delay. "
+              "RIGHTS: not established; Cygames owns the artwork. Local development evaluation only, "
+              "no redistribution until rights are cleared")
 FAMILY = {"weapons": "Weapon_b_{id}.png", "summons": "Summon_b_{id}.png"}
 
 
