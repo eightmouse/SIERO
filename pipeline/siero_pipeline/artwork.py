@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import sqlite3
+import urllib.error
 import zlib
 from pathlib import Path
 
@@ -105,7 +106,10 @@ def recover_pending(directory: Path, previous: dict) -> None:
             temporary.replace(destination)
 
 
-def acquire(entries: list[dict], pending: list[dict], directory: Path, manifest: Path, records: dict) -> None:
+def acquire(entries: list[dict], pending: list[dict], directory: Path, manifest: Path, records: dict,
+            unavailable: dict | None = None) -> None:
+    """Fetch entries. With `unavailable`, an HTTP 404 or an invalid image is recorded there and skipped;
+    any other failure (403, 429, 5xx, redirects, robots) still stops the run for review."""
     wanted = {entry["filename"]: entry for entry in pending if entry["filename"]}
     if len({entry["filename"] for entry in entries}) != len(entries):
         raise ValueError("Duplicate artwork destinations in acquisition manifest")
@@ -128,12 +132,21 @@ def acquire(entries: list[dict], pending: list[dict], directory: Path, manifest:
         elif "local_file" in entry:
             data = Path(entry["local_file"]).read_bytes()
         else:
-            data = source.fetch(entry["source_url"])
+            try:
+                data = source.fetch(entry["source_url"])
+            except urllib.error.HTTPError as error:
+                if unavailable is None or error.code != 404:
+                    raise
+                unavailable[filename] = {"source_url": entry["source_url"], "status": 404}
+                continue
         metadata = image_metadata(data)
         kind = metadata["format"]
         expected = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp"}.get(Path(filename).suffix.lower())
         sha = metadata["sha256"]
         if not kind or kind != expected or entry.get("sha256", sha) != sha:
+            if unavailable is not None and "local_file" not in entry:
+                unavailable[filename] = {"source_url": entry["source_url"], "status": "invalid-image", "bytes": len(data)}
+                continue
             raise ValueError(f"Invalid image format or digest mismatch: {filename}")
         temporary.write_bytes(data)
         records[filename] = {**metadata,
@@ -150,6 +163,8 @@ def main() -> None:
     parser.add_argument("--art", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--acquire", type=Path, help="JSON list of assets with documented source permission")
+    parser.add_argument("--tolerate-missing", action="store_true",
+                        help="Record 404 and non-image responses in artwork-unavailable.json and continue")
     args = parser.parse_args()
     args.art.mkdir(parents=True, exist_ok=True)
     args.report.mkdir(parents=True, exist_ok=True)
@@ -161,7 +176,15 @@ def main() -> None:
     with sqlite3.connect(args.pack.resolve().as_uri() + "?mode=ro", uri=True) as db:
         pending = plan(db, args.art)
         if args.acquire:
-            acquire(json.loads(args.acquire.read_text(encoding="utf-8")), pending, args.art, manifest, records)
+            gone_path = args.report / "artwork-unavailable.json"
+            gone = json.loads(gone_path.read_text(encoding="utf-8")) if gone_path.exists() else {}
+            entries = [entry for entry in json.loads(args.acquire.read_text(encoding="utf-8"))
+                       if entry["filename"] not in gone]
+            try:
+                acquire(entries, pending, args.art, manifest, records, gone if args.tolerate_missing else None)
+            finally:
+                if args.tolerate_missing:
+                    write_json(gone_path, gone)
         write_json(args.report / "artwork-missing.json", plan(db, args.art))
         write_json(args.report / "artwork-coverage.json", primary_art(db, args.art))
 
