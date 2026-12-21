@@ -8,6 +8,8 @@ The Data Engineer owns source acquisition, provenance, normalization and extract
 
 ## Reproduce the baseline
 
+The [D1 coverage checkpoint](d1-coverage.md) adds offline source and progression inventories, six-element equipment diagnostics, classified extraction gaps and source-backed review fixtures for subsequent coordinated implementation.
+
 Use the validated offline pack at `pipeline/out/game.sqlite`, the matching snapshot directory `pipeline/.cache/`, and the local reports beside the pack. These files are ignored by Git. In another checkout or development environment, obtain the matching local snapshot and pack from the data engineering checkout; a source checkout alone does not include them. Keep the original pack and player database separate from candidate output. Rebuild the reports from the same cache if needed:
 
 ```powershell
