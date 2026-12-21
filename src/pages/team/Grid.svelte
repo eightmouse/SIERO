@@ -152,22 +152,23 @@
   <div class="panel ap">
     {#if build}
       <div class="pnh"><b>Selected equipment</b><span>{items.filter((x) => x.kind === "weapon").length} weapons · {summonGroups.length} summons</span></div>
-      <div class="rack">
-        <div class="eye">Weapons</div>
+      <!-- Seven or more distinct weapons: denser rows, so the explanation keeps its room. -->
+      <div class="rack" class:dense={weaponGroups.length > 6}>
+        <div class="eye"><span>Weapons</span><i>{weaponGroups.length} distinct</i></div>
         <div class="wlist">
           {#each weaponGroups as g}
             <button aria-pressed={sameGroup(chosen, g.item)} data-tip={"weapon:" + g.item.id} title={positions(g.members)} onclick={() => selection = g.index}>
               {#if elementOf(g.item.id)}<ElementMark el={elementOf(g.item.id)} size={13} />{:else}<i class="noel"></i>{/if}
               <b>{g.item.name}</b>{#if g.members.length > 1}<em>×{g.members.length}</em>{/if}
-              {#if g.members.some((m) => m.role === "Main hand")}<small>Main</small>{/if}
+              {#if g.members.some((m) => m.role === "Main hand")}<small title="Main hand">M</small>{/if}
             </button>
           {/each}
         </div>
-        <div class="eye">Summons</div>
+        <div class="eye sep"><span>Summons</span><i>main, friend, subs</i></div>
         <div class="slist">
           {#each summonGroups as g}
             <button aria-pressed={sameGroup(chosen, g.item)} data-tip={"summon:" + g.item.id} title={g.item.role + " · " + g.item.name} onclick={() => selection = g.index}>
-              <small>{g.item.role === "Support" ? "Friend" : g.item.role.replace("Extra ", "Ex ")}</small><b>{g.item.name}</b>
+              <small class:lead={g.item.slot < 2}>{g.item.slot === 0 ? "M" : g.item.slot === 1 ? "F" : g.item.role.replace("Sub ", "S").replace("Extra ", "E")}</small><b>{g.item.name}</b>
             </button>
           {/each}
         </div>
@@ -177,7 +178,7 @@
               <strong>{chosen.name}{chosenGroup.length > 1 ? ` ×${chosenGroup.length}` : ""}<span>{chosen.kind === "weapon" ? positions(chosenGroup) : chosen.role}</span></strong>
               {#each explanation.shared as message}<p>{message}</p>{/each}
               {#each explanation.copies as copy}
-                <p class="copy"><b>{copy.label}</b> {copy.text}{#if copy.values.length}<span>{copy.values.join(" · ")}</span>{/if}</p>
+                <p class="copy"><b>{copy.label}</b> {copy.text}{#if copy.values.length}<span> · {copy.values.join(" · ")}</span>{/if}</p>
               {/each}
               {#if chosen.kind === "weapon" && explanation.copies.length && explanation.copies.length < chosenGroup.length}
                 <p class="quiet">The other {chosenGroup.length - explanation.copies.length === 1 ? "copy has" : "copies have"} no configured skills reported.</p>
@@ -228,29 +229,39 @@
 </div>
 
 <style>
-  .rack { display: flex; flex-direction: column; min-height: 0; flex: 1; padding: 6px 18px 12px; gap: 4px; }
-  .wlist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 6px; }
-  .slist { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px 4px; margin-bottom: 3px; }
-  .wlist button, .slist button { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 2px 7px; border-radius: 7px; text-align: left; font-size: 11.5px;
-    border: 1px solid var(--edge-2); background: var(--card-2); transition: border-color .2s, box-shadow .2s; }
+  .rack { display: flex; flex-direction: column; min-height: 0; flex: 1; padding: 6px 18px 12px; gap: 3px; }
+  .rack > .eye { display: flex; align-items: baseline; gap: 8px; font-size: 9.5px; }
+  .rack > .eye i { margin-left: auto; font-style: normal; font-weight: 700; letter-spacing: .06em; color: var(--ink-3); }
+  .rack > .eye.sep { margin-top: 4px; padding-top: 5px; border-top: 1px dashed color-mix(in srgb, var(--gold) 40%, transparent); }
+  .wlist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 24px; gap: 4px 6px; }
+  .slist { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 22px; gap: 4px 5px; }
+  .wlist button, .slist button { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 8px; border-radius: 7px; text-align: left; font-size: 12px;
+    border: 1px solid var(--edge-2); background: var(--card-2); transition: border-color .2s, box-shadow .2s, background .2s; }
   .wlist b, .slist b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 750; }
   .wlist em { flex: none; font-style: normal; font-weight: 850; color: var(--accent-text); font-variant-numeric: tabular-nums; }
-  .wlist small { flex: none; margin-left: auto; font-size: 9px; font-weight: 850; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
-  .noel { flex: none; width: 13px; height: 13px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--edge-2); }
-  .slist button { gap: 4px; padding: 2px 6px; font-size: 10.5px; }
-  .slist small { flex: none; font-size: 8px; font-weight: 850; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
-  .slist b { flex: 1; }
+  .wlist small { flex: none; margin-left: auto; min-width: 16px; padding: 1px 3px; border-radius: 4px; text-align: center; font-size: 8.5px; font-weight: 850;
+    color: #382919; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
+  .noel { flex: none; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--edge-2); }
+  .dense { gap: 3px; }
+  .dense > .eye.sep { margin-top: 3px; padding-top: 5px; }
+  .dense .wlist { grid-auto-rows: 21px; gap: 3px 6px; }
+  .dense .slist { grid-auto-rows: 20px; gap: 3px 5px; }
+  .dense .wlist button { font-size: 11.5px; }
+  .slist button { gap: 6px; padding: 0 7px 0 4px; font-size: 11.5px; }
+  .slist small { flex: none; min-width: 18px; padding: 1px 3px; border-radius: 4px; text-align: center; font-size: 8.5px; font-weight: 850; letter-spacing: .02em;
+    color: var(--ink-2); background: color-mix(in srgb, var(--ink) 9%, transparent); }
+  .slist small.lead { color: #382919; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
   .wlist button:hover, .slist button:hover, .wlist button[aria-pressed="true"], .slist button[aria-pressed="true"] { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold); }
   .wlist button[aria-pressed="true"], .slist button[aria-pressed="true"] { background: color-mix(in srgb, var(--gold) 16%, var(--card-2)); }
   .inspect { position: absolute; inset: 0; z-index: 4; width: 100%; }
   .tl.chosen > .fc, .tl:focus-within > .fc { background: var(--gold); }
   .tl.chosen, .tl:focus-within { filter: drop-shadow(0 0 6px #e0ad4a99); }
-  .item { flex: 1; min-height: 0; padding: 6px 10px; background: var(--card-2); border-radius: 12px; overflow-y: auto; overflow-wrap: anywhere; line-height: 1.35; font-size: 12px; }
-  .item strong { display: flex; align-items: baseline; gap: 8px; font-size: 13.5px; font-weight: 850; margin-bottom: 3px; }
+  .item { flex: 1; min-height: 50px; margin-top: 5px; padding: 6px 12px; background: var(--card-2); border-radius: 12px; overflow-y: auto; overflow-wrap: anywhere; line-height: 1.4; font-size: 12px; box-shadow: inset 3px 0 0 var(--gold); }
+  .item strong { display: flex; align-items: baseline; gap: 8px; font-size: 13.5px; font-weight: 850; margin-bottom: 4px; }
   .item strong span { margin-left: auto; flex: none; font-size: 10px; font-weight: 750; color: var(--ink-3); }
   .item p + p { margin-top: 3px; }
   .item .copy b { color: var(--accent-text); font-weight: 850; }
-  .item .copy span { display: block; font-size: 11px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .item .copy span { color: var(--ink-2); font-variant-numeric: tabular-nums; }
   .item .quiet { color: var(--ink-2); }
 
   .gp { left: 40px; top: 0; width: 764px; height: 344px; }

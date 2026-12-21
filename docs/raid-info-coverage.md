@@ -4,7 +4,14 @@ Handoff from UI/UX to Data Engineering, December 2026. Audited against `main` at
 
 ## What the interface shows
 
-The Raids encounter panel reads `raid_info.host_cost`, `join_cost`, `players`, `blue_pct` and `blue_honors` through the `raids` command unchanged. Every raid now shows a Host, Join and blue chest row. A missing value reads "not recorded", never zero or "none required". The pack cannot yet say that a requirement does not apply or is confirmed absent, so the interface never claims either.
+The Raids encounter panel reads `raid_info.host_cost`, `join_cost`, `players`, `blue_pct` and `blue_honors` through the `raids` command unchanged. Every raid now shows a Host, Join and blue chest row. A missing value reads "not recorded", never zero or "none required". Honor figures and contribution shares are marked approximate (≈), since they are thresholds for a near-sure chest rather than requirements. The pack cannot yet say that a requirement does not apply or is confirmed absent, so the interface never claims either.
+
+Status, 22 December 2026: these requirements went to Data Engineering, which produced a candidate pack on `engineering/data-completeness` (see its `docs/raid-info-validation.md`). Only `raid_info` values change. Host and Join are filled for all 78 raids; 47 raids still have no chest figure because the source publishes none. The interface needed no change to show it. The pack is not promoted: the primary `pipeline/out/game.sqlite` and the pinned P4 candidate keep the older values.
+
+Open items from that work:
+- `loot_blue_contribution_rec` is a "recommended" figure, lower than the near-sure minimum in some raids. It is kept in the sidecar, not in `blue_honors`. Showing it needs a separate field, for example `blue_honors_rec`, labelled "recommended".
+- The six Ennead raids (Rank 121+ and 18 players in the cache, Rank 120+ and 30 on the rendered page) and Leviathan Malice's player count conflict between sources. The pack keeps its values until resolved.
+- Data Engineering proposes a per-field state so "unpublished at source" can differ from "not recorded". Agree on it with the Team Building Engineer before changing the schema.
 
 One gap was a rendering defect and is fixed in the interface: a raid with a contribution share but no honor figure (`proto-bahamut-impossible` 50%, `diaspora-impossible` 20%) showed no chest information at all, and a raid with honors but no share (the six Omega II raids) printed an empty share.
 

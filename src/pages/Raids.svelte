@@ -30,6 +30,11 @@
   });
 
   const grouped = $derived(groups(raids.list));
+  // How far the art header has folded (0 tall, 1 strip), from the details' scroll.
+  const FOLD = 56;
+  let scroller = $state<HTMLDivElement>();
+  let collapse = $state(0);
+  $effect(() => { ui.pick; if (scroller) scroller.scrollTop = 0; collapse = 0; });
   const boss = $derived(raidById(ui.pick) ?? raids.list[0]);
   const profile = $derived(boss && profiles[boss.id]);
   $effect(() => {
@@ -84,15 +89,16 @@
     {@const honors = boss.blue_honors}
     {@const share = boss.blue_pct}
     {@const host = shortCost(boss.host_cost)}
-    <aside class="dossier panel">
+    <aside class="dossier panel" style:--c={collapse}>
+      <!-- The art header starts tall and folds to a strip as the details scroll; the build
+           button stays pinned below the scrolling details. -->
+      <div class="dscroll" bind:this={scroller} onscroll={(e) => (collapse = Math.min(1, e.currentTarget.scrollTop / FOLD))}>
       <div class="dart">
         {#key boss.id}
           {#if BOSS_ART[boss.id]}<img class="wide" src={art(BOSS_ART[boss.id])} alt="" />
           {:else if boss.image}
-            <!-- The raid art is a small 180 x 126 banner card. Show its whole subject near native
-                 size, cropped above the card's difficulty ribbon, over a blurred copy of itself. -->
-            <img class="backdrop" src={art(raidThumb(boss))} alt="" />
-            <span class="subject"><img src={art(raidThumb(boss))} alt="" /></span>
+            <!-- The raid art is a 180 x 126 banner card: full width, cropped above its difficulty ribbon. -->
+            <img class="card" src={art(raidThumb(boss))} alt="" />
           {/if}
         {/key}
         {#if boss.unlock}
@@ -124,9 +130,9 @@
         <div class="blue" class:unrec={!honors && !share} title={honors || share ? "Blue chests drop by chance. At this share of the total damage they become close to guaranteed." : "This raid's blue chest contribution is not recorded in the data pack."}>
           <span class="bi"></span>
           {#if honors}
-            <div><b>{honors.toLocaleString("en-US")} honors</b><small>for a near-sure blue chest{share ? ` · ${share} of the fight` : ""}</small></div>
+            <div><b>≈ {honors.toLocaleString("en-US")} honors</b><small>approximate, for a near-sure blue chest{share ? ` · ${share} of the fight` : ""}</small></div>
           {:else if share}
-            <div><b>{share} of the fight</b><small>for a near-sure blue chest · honor figure not recorded</small></div>
+            <div><b>≈ {share} of the fight</b><small>approximate, for a near-sure blue chest · honor figure not recorded</small></div>
           {:else}
             <div><b>Blue chest honors</b><small>not recorded for this raid</small></div>
           {/if}
@@ -136,6 +142,9 @@
             {#if host.more && boss.host_cost}<button class="more">+ {host.more} more<span class="pop" role="tooltip"><b>To host</b>{#each boss.host_cost.split(/,\s*/) as part}<i>{part}</i>{/each}</span></button>{/if}</div>
           <div><span>Join</span>{#if boss.join_cost}<b>{boss.join_cost}{boss.players ? ` · up to ${boss.players}` : ""}</b>{:else}<b class="unrec">not recorded{boss.players ? ` · up to ${boss.players} players` : ""}</b>{/if}</div>
         </div>
+      </div>
+      </div>
+      <div class="dfoot">
         <button class="btn dark big" aria-busy={builder.pending} disabled={builder.pending || !!ui.reveal} onclick={() => generate(boss.id)}>{builder.showActivity ? "Building…" : "Build my team →"}</button>
       </div>
     </aside>
@@ -170,20 +179,22 @@
   .legend { display: flex; gap: 16px; padding: 10px 20px 12px 124px; border-top: 1px solid var(--edge-2); color: var(--ink-2); font-weight: 600; }
   .legend span { display: flex; align-items: center; gap: 6px; }
   .dossier { right: 40px; top: 92px; width: 296px; bottom: 24px; border-radius: 24px; overflow: hidden; display: flex; flex-direction: column; }
-  .dart { position: relative; height: 140px; flex: none; overflow: hidden; }
-  .dart img { position: absolute; animation: fade .35s ease; }
+  /* Art header: 144px tall at rest (the card's whole subject at panel width), folding by
+     FOLD px to a 88px strip as the details scroll. Sticky, so nothing below reflows. */
+  .dscroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: #e0ad4a80 transparent; }
+  .dart { position: sticky; top: -56px; z-index: 2; height: 144px; overflow: hidden; background: var(--panel); }
+  .dart img { position: absolute; animation: fade .35s ease; will-change: transform; }
+  /* source x 3–177 fills the width; y 2–86 (above the ribbon) fills the height. Folded, the
+     strip shows the art's middle band, where the subjects' faces sit. */
+  .dart img.card { width: calc(100% * 180 / 174); left: calc(-100% * 3 / 174); top: -3px; }
   /* 600 x 300 key art: keep the boss and its rider, leave out the logo and title text */
-  .dart img.wide { width: 444px; left: 0; top: -15px; }
-  .dart img.backdrop { inset: -24px; width: calc(100% + 48px); height: calc(100% + 48px); object-fit: cover; object-position: center 30%;
-    filter: blur(16px) saturate(1.25); opacity: .9; }
-  /* the art's subject area (source x 3–177, y 2–86 of 180 x 126) at the strip's full height */
-  .subject { position: absolute; z-index: 1; top: 0; height: 100%; left: 50%; transform: translateX(-50%); aspect-ratio: 174 / 84; overflow: hidden;
-    -webkit-mask: linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent), linear-gradient(180deg, #000 72%, transparent); -webkit-mask-composite: source-in;
-    mask: linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent), linear-gradient(180deg, #000 72%, transparent); mask-composite: intersect; }
-  .subject img { width: calc(100% * 180 / 174); left: calc(-100% * 3 / 174); top: calc(-100% * 2 / 84); }
+  .dart img.wide { width: 444px; left: 0; top: -20px; }
   @keyframes fade { from { opacity: 0; } }
-  .dart::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 50%, var(--panel)); }
-  .dbody { padding: 4px 18px 18px; flex: 1; display: flex; flex-direction: column; overflow-y: auto; }
+  .dart::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 74%, color-mix(in srgb, var(--panel) 70%, transparent) 92%, var(--panel)); }
+  .dbody { padding: 4px 18px 12px; display: flex; flex-direction: column; }
+  .dfoot { flex: none; padding: 10px 18px 18px; box-shadow: 0 -1px 0 var(--edge-2); }
+  .dfoot .btn { width: 100%; justify-content: center; }
+  .dfoot .btn:active, .dfoot .btn:disabled { transform: scale(.98); box-shadow: inset 0 2px 6px #0003; cursor: progress; }
   .ready label { display: grid; gap: 5px; margin-top: 10px; font-weight: 800; color: var(--ink-2); }
   select { width: 100%; padding: 8px 12px; border: 1px solid var(--gold); border-radius: 10px;
     background: var(--tile); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer;
@@ -204,14 +215,11 @@
     option:not(:checked):hover { background: color-mix(in srgb, var(--gold) 20%, transparent); }
     option:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   }
-  .dossier:has(select) .dart { height: 92px; }
   .dbody h3 { font-size: 22px; font-weight: 850; letter-spacing: -.02em; text-shadow: var(--heading-depth); }
   .dmeta { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 14px; }
   .ready { padding: 9px 12px; border-radius: 14px; background: var(--card-2); border: 1px solid var(--edge-2); }
   .ready b { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 800; } .ready p { color: var(--ink-2); line-height: 1.45; margin-top: 4px; }
   .dline { display: flex; justify-content: space-between; padding: 6px 2px; border-bottom: 1px solid var(--edge-2); font-weight: 600; color: var(--ink-2); } .dline b { color: var(--ink); }
-  .dbody .btn:active, .dbody .btn:disabled { transform: scale(.98); box-shadow: inset 0 2px 6px #0003; cursor: progress; }
-  .dbody .btn { margin-top: auto; flex: none; justify-content: center; }
   .dbody > .meta, .dbody > .blue { flex: none; }
   .blue { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 8px 10px; border-radius: 12px;
     background: color-mix(in srgb, #3d8bff 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, #3d8bff 40%, transparent); }
@@ -235,7 +243,7 @@
   .more .pop i { display: block; font-style: normal; }
   .more:hover .pop, .more:focus .pop { opacity: 1; transform: none; }
   /* how to unlock: a "?" on the raid art, the condition on hover */
-  .unl { position: absolute; right: 10px; top: 10px; z-index: 3; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; cursor: help;
+  .unl { position: absolute; right: 10px; top: calc(10px + 56px * var(--c)); z-index: 3; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; cursor: help;
     font-weight: 900; font-size: 13px; color: #fff; background: radial-gradient(circle at 35% 30%, #2a3a5c, #0d1628); box-shadow: 0 0 0 1.5px var(--gold-2), 0 2px 6px #0006; }
   .unl .pop { position: absolute; right: 0; top: 30px; width: 230px; padding: 9px 11px; border-radius: 12px; font-size: 11px; font-weight: 600; line-height: 1.4; text-align: left;
     color: var(--ink); background: var(--overlay); box-shadow: 0 12px 30px #0005, 0 0 0 1px color-mix(in srgb, var(--gold) 50%, var(--edge)); opacity: 0; transform: translateY(-4px); pointer-events: none; transition: opacity .15s, transform .15s; }
