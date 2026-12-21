@@ -117,7 +117,7 @@
         {#key chosen}
           {#if chosen}
             <div class="item" aria-live="polite">
-              <strong>{chosen.role} · {chosen.name}</strong>
+              <strong>{chosen.role} · {chosen.name}{chosen.copy_uid != null ? " #" + chosen.copy_uid : ""}</strong>
               <b>{chosen.kind === "weapon" ? "Grid effects" : "Summon effects"}</b>
               {#each contributions as message}<p>{message}</p>
               {:else}<p>No separate contribution reported.</p>{/each}

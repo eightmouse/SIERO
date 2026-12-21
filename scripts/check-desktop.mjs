@@ -1,6 +1,9 @@
 // Run against the dedicated local SIERO WebView2 instance described in docs/composition-pilot.md.
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
+
+const expected = process.argv[2] ? JSON.parse(readFileSync(process.argv[2], "utf8")) : null;
 
 const port = Number(process.env.SIERO_TEST_PORT ?? 9487);
 const app = process.env.SIERO_DEV_PORT ? `http://localhost:${Number(process.env.SIERO_DEV_PORT)}/` : "http://tauri.localhost/";
@@ -20,7 +23,7 @@ socket.addEventListener("message", e => {
 
 async function command(method, params = {}) {
   socket.send(JSON.stringify({ id: ++id, method, params }));
-  const signal = AbortSignal.timeout(30000);
+  const signal = AbortSignal.timeout(expected ? 240000 : 30000);
   for (;;) {
     const [event] = await once(socket, "message", { signal });
     const reply = JSON.parse(event.data);
@@ -31,7 +34,7 @@ async function command(method, params = {}) {
 }
 
 // Keep all UI assertions inside the actual rendered application.
-async function walkthrough() {
+async function walkthrough(matrix) {
   const $ = selector => document.querySelector(selector);
   const check = (ok, message) => { if (!ok) throw Error(message); };
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -78,6 +81,72 @@ async function walkthrough() {
   };
 
   await until('.bs[data-id="atum-impossible"]');
+  if (matrix) {
+    const keys = Object.keys(matrix);
+    check(keys.length === 21, "Incomplete qualification matrix");
+    for (const key of keys) {
+      const team = matrix[key].Ok;
+      const [raid, strategy] = key.split("/");
+      await choose(raid);
+      check($(".ready b")?.textContent === "P4 test inventory", "Expected P4 qualification mode");
+      const select = await until(".ready select");
+      select.value = strategy;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      await delay(60);
+      await build(team.element);
+      check($(".inventory")?.textContent === "P4 test inventory", key + " inventory");
+      check($(".verdict .ptitle")?.textContent.includes(team.class + " · " + team.strategy), key + " strategy");
+      check($(".verdict p")?.textContent.includes(team.skills.join(" · ")), key + " class skills");
+      const ids = [...document.querySelectorAll(".pcard[data-tip]")].map(b => b.dataset.tip.split(":")[1]);
+      check(ids.join() === team.selections.characters.map(c => c.id).join(), key + " party " + ids);
+      if (strategy !== "auto") continue;
+      await press(".statsbtn", "i");
+      const stats = [...document.querySelectorAll(".stats .st")];
+      check(stats.length === team.details.length, key + " detail count");
+      for (const row of team.details) {
+        const value = row.value === null ? "not calculated" :
+          new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(row.value) +
+          (row.unit && row.unit !== "%" ? " " : "") + row.unit;
+        check(stats.some(s => s.querySelector(".lb")?.textContent === row.label &&
+          s.querySelector("b")?.textContent === value), key + " stat " + row.label);
+      }
+      $(".statsbtn").click();
+      await tab("Grid & summons");
+      const slots = [...document.querySelectorAll(".rack .strip button")];
+      check(slots.length === 18, key + " slots");
+      for (const b of slots) {
+        const [kind, id] = b.dataset.tip.split(":");
+        const item = team.selections[kind === "weapon" ? "weapons" : "summons"][Number(b.dataset.slot)];
+        check(item.id === id, key + " wrong equipment");
+        if (item.copy_uid) {
+          b.click();
+          await delay(25);
+          check($(".rack strong").textContent.endsWith("#" + item.copy_uid), key + " copy UID");
+        }
+      }
+      await tab("Reasoning");
+      check($(".tabpane.on .evidence") && $(".checks") && $(".caveats"), key + " reasoning");
+      $(".caveats").click();
+      await delay(100);
+      const limits = [...document.querySelectorAll("dialog[open] .limits li")].map(li => li.textContent);
+      check(limits.includes(team.limits[0]) && limits.length === team.limits.length + 1, key + " caveats");
+      $("dialog[open] header button").click();
+      if (raid === "atum-impossible") {
+        await tab("Proven teams");
+        (await until(".tabpane.on .list .opt")).click();
+        await delay(180);
+        await tab("Reasoning");
+        check(!$(".evidence") && $(".tabpane.on .slip"), "Generated evidence leaked");
+        await press(".t-head button", "Back to build");
+        check($(".inventory")?.textContent === "P4 test inventory" && $(".lineup"), "Return failed");
+      }
+    }
+    await choose("tiamat-impossible");
+    check(!$(".ready select"), "Unsupported plan");
+    await build();
+    check($(".decline.on") && !$(".statsbtn, .stats, .evidence, .lineup"), "Stale result");
+    return { qualified: keys.length };
+  }
   await choose("atum-impossible");
   const plan = await until(".ready select");
   plan.value = "auto";
@@ -241,11 +310,11 @@ try {
     await command("Emulation.setDeviceMetricsOverride", { width, height: width * 9 / 16, deviceScaleFactor: 1, mobile: false });
   }
   const { result, exceptionDetails } = await command("Runtime.evaluate", {
-    expression: "(" + walkthrough.toString() + ")()", awaitPromise: true, returnByValue: true,
+    expression: "(" + walkthrough.toString() + ")(" + JSON.stringify(expected) + ")", awaitPromise: true, returnByValue: true,
   });
   assert(!exceptionDetails, exceptionDetails?.exception?.description ?? exceptionDetails?.text);
   assert.deepEqual(errors, []);
-  console.log("PASS Atum Auto Details, Reasoning / Proven round trip, Yggdrasil appraisal, unsupported raid", result.value);
+  console.log(expected ? "PASS P4 desktop qualification" : "PASS Atum Auto Details, Reasoning / Proven round trip, Yggdrasil appraisal, unsupported raid", result.value);
 } finally {
   await command("Emulation.setFocusEmulationEnabled", { enabled: false });
   if (process.env.SIERO_TEST_WIDTH) await command("Emulation.clearDeviceMetricsOverride");

@@ -1,0 +1,7 @@
+{
+  "identifier": "app.siero.qualification",
+  "build": {
+    "beforeBuildCommand": "npm run build -- --outDir pipeline/out/p44-frontend",
+    "frontendDist": "../pipeline/out/p44-frontend"
+  }
+}

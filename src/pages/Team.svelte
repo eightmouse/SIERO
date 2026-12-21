@@ -41,7 +41,7 @@
       {#if (builder.result || builder.decline) && (!builder.show || ui.teamTab === 3)}
         <button class="btn" onclick={() => { builder.show = true; ui.teamTab = 0; }}>Back to build</button>
       {:else if builder.show}
-        <span class="inventory">Wiki test inventory</span>
+        <span class="inventory">{build?.inventory_label ?? (build ? "Wiki test inventory" : "Test inventory")}</span>
       {/if}
     </div>
     {#if details || reference || !builder.show}
@@ -57,7 +57,7 @@
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="stats card" onclick={(e) => e.stopPropagation()}>
       <div class="sh"><svg viewBox="0 0 14 14" aria-hidden="true"><rect x="1" y="8" width="3" height="5" rx="1" /><rect x="5.5" y="5" width="3" height="8" rx="1" /><rect x="10" y="1.5" width="3" height="11.5" rx="1" /></svg>
-        <b>Details</b><span>{details ? "Generated · wiki test inventory" : real ? "Known effects at pack levels · keys excluded" : "what the grid and summons add up to"}</span></div>
+        <b>Details</b><span>{details ? "Generated · " + (build?.inventory_label ?? "wiki test inventory") : real ? "Known effects at pack levels · keys excluded" : "what the grid and summons add up to"}</span></div>
       <div class="sbody">
         {#if details}
           {#each groups as group}
@@ -66,7 +66,7 @@
             {#snippet values()}
               {#each rows as row}
                 <div class="st"><span class="lb">{row.label}</span>
-                  <b class:unavailable={row.value === null}>{row.value === null ? "not calculated" : format.format(row.value === 0 ? 0 : row.value) + row.unit}</b>
+                  <b class:unavailable={row.value === null}>{row.value === null ? "not calculated" : format.format(row.value === 0 ? 0 : row.value) + (row.unit && row.unit !== "%" ? " " : "") + row.unit}</b>
                   {#if row.condition && !shared}<small>Conditional · {row.condition}</small>{/if}
                 </div>
               {/each}

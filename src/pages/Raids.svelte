@@ -104,7 +104,7 @@
           <span class="tag">{groupLabel(boss.category)}</span>
         </div>
         {#if inApp}
-          <div class="ready"><b>Wiki test inventory</b><p>{profile?.advice ?? message}</p>
+          <div class="ready"><b>{profile?.inventory_label ?? "Wiki test inventory"}</b><p>{profile?.advice ?? message}</p>
             {#if profile?.plans.length}
               <label>Strategy <select bind:value={builder.plan} disabled={builder.pending || !!ui.reveal}>
                 {#each profile.plans as plan}<option value={plan}>{planLabel[plan]}</option>{/each}

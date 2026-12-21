@@ -23,11 +23,13 @@ pub enum Plan { Auto, Charge, Normal }
 pub struct Selection {
     pub id: String,
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copy_uid: Option<u32>,
 }
 
 impl Selection {
     fn new(id: &str, name: &str) -> Self {
-        Self { id: id.into(), name: name.into() }
+        Self { id: id.into(), name: name.into(), copy_uid: None }
     }
 }
 
@@ -1483,7 +1485,10 @@ impl Catalog {
             selections: Selections {
                 characters: front.iter().map(|p| p.id).chain(gear.reserve.iter().copied())
                     .map(|id| Selection::new(id, &self.facts.actors[id].name)).collect(),
-                weapons: gear.hand_and_subs.iter().map(|(copy, w)| Selection::new(&copy.id, &w.name)).collect(),
+                weapons: gear.hand_and_subs.iter().map(|(copy, w)| Selection {
+                    copy_uid: self.facts.interactions.then_some(copy.uid),
+                    ..Selection::new(&copy.id, &w.name)
+                }).collect(),
                 summons: gear.summons.iter().enumerate().map(|(i,id)| Selection::new(id, &self.slot(id, i).name)).collect(),
             },
             raid_id: raid_id.into(),

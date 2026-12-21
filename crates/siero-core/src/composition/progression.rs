@@ -5,8 +5,8 @@ use super::*;
 #[serde(deny_unknown_fields)]
 pub struct Confirmed {
     inventory: Inventory,
-    raid: String,
-    ca: bool,
+    pub(super) raid: String,
+    pub(super) ca: bool,
     copies: BTreeMap<u32, Attack>,
     stones: BTreeMap<String, Stone>,
     limits: Vec<String>,
@@ -37,7 +37,16 @@ impl Catalog {
         self.prepare_confirmed(db, request)?()
     }
 
-    pub fn prepare_confirmed(mut self, db: &Connection, request: Confirmed) -> Result<impl Fn() -> Result<Build>> {
+    pub fn prepare_confirmed(self, db: &Connection, request: Confirmed) -> Result<impl Fn() -> Result<Build>> {
+        self.prepare_for(db, request, Plan::Auto, Search::Bounded)
+    }
+
+    pub fn prepare_for(mut self, db: &Connection, request: Confirmed, plan: Plan, search: Search)
+        -> Result<impl Fn() -> Result<Build>>
+    {
+        if (plan == Plan::Normal && request.ca) || (plan == Plan::Charge && !request.ca) {
+            return Err("Strategy conflicts with confirmed CA state".into());
+        }
         let inv = &request.inventory;
         if let Some(profile) = request.borrowed {
             self.borrowed = Some(self.profile(&inv.support, profile)?);
@@ -86,7 +95,7 @@ impl Catalog {
             stone.stage = state.stage;
         }
         Ok(move || {
-            let mut result = self.build(&request.inventory, &request.raid, request.ca, Search::Bounded)?;
+            let mut result = self.build_for(&request.inventory, &request.raid, request.ca, search, plan)?;
             result.limits.extend(request.limits.iter().cloned());
             Ok(result)
         })

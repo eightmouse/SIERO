@@ -8,6 +8,7 @@ use tauri::http::{Request, Response, StatusCode};
 use tauri::{Manager, State, UriSchemeContext, WebviewWindow};
 
 struct AppState {
+    preview: Option<Vec<serde_json::Value>>,
     db: Mutex<Database>,
     mechanics: Option<String>,
     /// Which OS material sits behind the window: "mica", "acrylic", "vibrancy" or "none".
@@ -21,13 +22,22 @@ fn mechanics(state: &AppState) -> Result<&str, String> {
 #[tauri::command]
 async fn encounter_profiles(state: State<'_, AppState>) -> Result<std::collections::BTreeMap<String, desktop::Profile>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    desktop::profiles(db.game(), mechanics(&state)?)
+    let mut profiles = desktop::profiles(db.game(), mechanics(&state)?)?;
+    if state.preview.is_some() {
+        for profile in profiles.values_mut() {
+            profile.inventory_label = Some(desktop::TEST_LABEL);
+        }
+    }
+    Ok(profiles)
 }
 
 #[tauri::command]
 async fn build_team(state: State<'_, AppState>, raid: String, plan: Plan) -> Result<desktop::Recommendation, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    desktop::recommend(db.game(), mechanics(&state)?, &raid, plan)
+    match &state.preview {
+        Some(bundle) => desktop::preview(db.game(), bundle, &raid, plan),
+        None => desktop::recommend(db.game(), mechanics(&state)?, &raid, plan),
+    }
 }
 
 #[tauri::command]
@@ -290,25 +300,79 @@ fn serve_art<R: tauri::Runtime>(
         .expect("valid response")
 }
 
+fn verified(path: &Path, digest: &str) -> std::io::Result<Vec<u8>> {
+    use sha2::{Digest, Sha256};
+    let bytes = std::fs::read(path)?;
+    let actual: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
+    if actual != digest {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "P4 qualification digest mismatch"));
+    }
+    Ok(bytes)
+}
+
+fn qualification(dir: &Path) -> Result<(Database, Vec<serde_json::Value>), Box<dyn std::error::Error>> {
+    let pack = dir.join("game.sqlite");
+    verified(&pack, "f640e22c1f27bcd5615b0e94ffffbe148922bd4da8b576cceb17cd621c88f9e6")?;
+    let profiles = verified(&dir.join("profiles.json"), "dbc408f95bc559b793fe3a5ab020a4b33ff53f6f89c0cfeb2df29d0ee420a217")?;
+    Ok((Database::preview(&pack)?, serde_json::from_slice(&profiles)?))
+}
+
+fn installed(data_dir: &Path) -> Result<Database, Box<dyn std::error::Error>> {
+    #[cfg(debug_assertions)]
+    install_pack_from(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../pipeline/out")
+        .join(siero_core::db::GAME_FILE), data_dir)?;
+    if let Some(dir) = exe_dir() {
+        install_pack_from(&dir.join(siero_core::db::GAME_FILE), data_dir)?;
+    }
+    Ok(Database::open(data_dir)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_wrong_preview_digest() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert_eq!(verified(&path, "wrong").unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    #[ignore = "requires the pinned offline candidate in SIERO_QUALIFICATION_DIR"]
+    fn qualification_profiles() {
+        let dir = PathBuf::from(std::env::var_os("SIERO_QUALIFICATION_DIR").unwrap());
+        let (db, bundle) = qualification(&dir).unwrap();
+        assert!(db.game().is_readonly("main").unwrap());
+        assert!(db.user().path().unwrap_or_default().is_empty());
+        let facts: String = db.game().query_row("SELECT value FROM meta WHERE key='composition'", [],
+            |row| row.get(0)).unwrap();
+        let profiles = desktop::profiles(db.game(), &facts).unwrap();
+        assert_eq!(profiles.len(), 7);
+        assert_eq!(bundle.len(), 14);
+        for raid in profiles.keys() {
+            for plan in [Plan::Auto, Plan::Charge, Plan::Normal] {
+                let result = desktop::preview(db.game(), &bundle, raid, plan).unwrap();
+                assert_eq!(&result.build.raid_id, raid);
+                assert!(result.build.selections.weapons.iter().all(|w| w.copy_uid.is_some()));
+            }
+        }
+        assert!(desktop::preview(db.game(), &bundle, "tiamat-impossible", Plan::Auto).is_err());
+        assert!(desktop::preview(db.game(), &[], "atum-impossible", Plan::Auto).is_err());
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .register_uri_scheme_protocol("art", serve_art)
         .setup(|app| {
-            let data_dir = app.path().app_data_dir()?;
-            // Development: always run on the freshly built local pack.
-            #[cfg(debug_assertions)]
-            install_pack_from(
-                &Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../pipeline/out")
-                    .join(siero_core::db::GAME_FILE),
-                &data_dir,
-            )?;
-            // Portable builds: a pack next to the executable is picked up too.
-            if let Some(dir) = exe_dir() {
-                install_pack_from(&dir.join(siero_core::db::GAME_FILE), &data_dir)?;
-            }
-            let db = Database::open(&data_dir)?;
+            let (db, preview) = match std::env::var_os("SIERO_QUALIFICATION_DIR") {
+                Some(dir) => {
+                    let (db, profiles) = qualification(Path::new(&dir))?;
+                    (db, Some(profiles))
+                }
+                None => (installed(&app.path().app_data_dir()?)?, None),
+            };
 
             let window = app
                 .get_webview_window("main")
@@ -324,6 +388,7 @@ pub fn run() {
             let mechanics = mechanics.or_else(|| std::fs::read_to_string(
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("../pipeline/out/composition.json")).ok());
             app.manage(AppState {
+                preview,
                 mechanics,
                 db: Mutex::new(db),
                 material,

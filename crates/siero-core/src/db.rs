@@ -103,6 +103,12 @@ impl Database {
         Self::init(Connection::open_in_memory()?, Connection::open_in_memory()?)
     }
 
+    /// Qualification never installs a pack or opens the player's database.
+    pub fn preview(pack: &Path) -> Result<Self> {
+        let game = Connection::open_with_flags(pack, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Self::init(game, Connection::open_in_memory()?)
+    }
+
     fn init(game: Connection, user: Connection) -> Result<Self> {
         user.pragma_update(None, "journal_mode", "WAL")?;
         user.pragma_update(None, "foreign_keys", "ON")?;

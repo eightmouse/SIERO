@@ -44,8 +44,11 @@ SUMMON_FIELDS = [
 ]
 
 
-def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permission: str | None = None) -> dict[str, int]:
+def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permission: str | None = None,
+          snapshot_time: dt.datetime | None = None) -> dict[str, int]:
     started = time.monotonic()
+    if snapshot_time is not None and (not wiki.offline or snapshot_time.utcoffset() != dt.timedelta(0)):
+        raise ValueError("Snapshot replay requires offline inputs and a UTC build time")
     if out.name.lower() == "user.sqlite":
         raise ValueError("Game pack output must not be a player database")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -119,7 +122,7 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
     abilities.requirements(db)
     abilities.swaps(db)
 
-    now = dt.datetime.now(dt.timezone.utc)
+    now = snapshot_time or dt.datetime.now(dt.timezone.utc)
     db.executemany(
         "INSERT INTO meta VALUES (?, ?)",
         [

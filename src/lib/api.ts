@@ -17,14 +17,14 @@ export type Material = "mica" | "acrylic" | "vibrancy" | "none";
 export const inApp = isTauri();
 
 export type Plan = "auto" | "charge" | "normal";
-type Selection = { id: string; name: string };
+type Selection = { id: string; name: string; copy_uid?: number };
 export type DisplaySlot = ProvenSlot | (Selection & { how: "Generated" });
-export interface Profile { advice: string; plans: Plan[] }
+export interface Profile { advice: string; plans: Plan[]; inventory_label?: string }
 export interface SetupStat {
   group: string;
   label: string;
   value: number | null;
-  unit: "" | "%";
+  unit: "" | "%" | "hits" | "damage" | "activations" | "use" | "buff" | "skills" | "families" | "removals" | "applications";
   condition: string | null;
 }
 export type Evidence =
@@ -32,6 +32,7 @@ export type Evidence =
   | { kind: "skill"; actor_id: string; actor: string; source: string; skill: string; effects: string[] }
   | { kind: "summon"; id: string; slot: number; message: string };
 export interface Generated {
+  inventory_label?: string;
   raid_id: string;
   element: string;
   strategy: string;

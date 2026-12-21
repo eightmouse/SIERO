@@ -17,6 +17,8 @@ const PILOT: [&str; 7] = [
 #[derive(Serialize)]
 pub struct Recommendation {
     pub element: Element,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inventory_label: Option<&'static str>,
     #[serde(flatten)]
     pub build: Build,
 }
@@ -42,13 +44,15 @@ fn profile(id: &str, raid: &Encounter) -> Option<(Element, String)> {
 
 #[derive(Serialize)]
 pub struct Profile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inventory_label: Option<&'static str>,
     advice: String,
     plans: Vec<Plan>,
 }
 
 fn capabilities(id: &str, raid: &Encounter) -> Option<(Element, Profile)> {
     let (element, advice) = profile(id, raid)?;
-    Some((element, Profile { advice, plans: vec![Plan::Auto, Plan::Charge, Plan::Normal] }))
+    Some((element, Profile { inventory_label: None, advice, plans: vec![Plan::Auto, Plan::Charge, Plan::Normal] }))
 }
 
 pub fn profiles(game: &Connection, json: &str) -> Result<BTreeMap<String, Profile>> {
@@ -69,7 +73,27 @@ pub fn recommend(game: &Connection, json: &str, raid: &str, plan: Plan) -> Resul
     let inventory = sample(&catalog, &owned)?;
     let mut build = catalog.build_for(&inventory, raid, plan != Plan::Normal, Search::Bounded, plan)?;
     build.limits.push("Wiki test inventory at pack levels. Two class packages, shortlisted reserves, fixed stat summons and a borrowed support aura.".into());
-    Ok(Recommendation { element, build })
+    Ok(Recommendation { element, build, inventory_label: None })
+}
+
+pub const TEST_LABEL: &str = "P4 test inventory";
+
+/// Only the pinned, desktop-supplied bundle is accepted here. The webview sends a raid and plan.
+pub fn preview(game: &Connection, bundle: &[serde_json::Value], raid: &str, plan: Plan) -> Result<Recommendation> {
+    let entry = bundle.iter().find(|entry| {
+        entry["request"]["raid"] == raid && entry["request"]["ca"] == (plan != Plan::Normal)
+    }).ok_or("No supported P4 test inventory for this encounter and strategy.")?;
+    let facts = Catalog::read_facts(game, &entry["facts"].to_string())?;
+    let (element, info) = facts.raids.get(raid).and_then(|r| capabilities(raid, r))
+        .ok_or("Unsupported encounter")?;
+    if !facts.interactions || !info.plans.contains(&plan) {
+        return Err("Missing confirmed interactions or unsupported plan.".into());
+    }
+    let request: Confirmed = serde_json::from_value(entry["request"].clone()).map_err(|e| e.to_string())?;
+    let catalog = Catalog::from_facts(game, facts, element)?;
+    let mut build = catalog.prepare_for(game, request, plan, Search::Bounded)?()?;
+    build.limits.insert(0, "P4 test inventory with fixture progression, locked weapons and borrowed support. Proven teams use the separate wiki sample.".into());
+    Ok(Recommendation { element, build, inventory_label: Some(TEST_LABEL) })
 }
 
 fn sample(c: &Catalog, have: &Collection) -> Result<Inventory> {

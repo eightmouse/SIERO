@@ -221,7 +221,11 @@ fn main() {
         let answer = serde_json::from_reader(std::io::stdin().lock())
             .map_err(|e| format!("Invalid resolved inventory: {e}"))
             .and_then(|request| {
-                let build = c.prepare_confirmed(&db, request)?;
+                let search = if args.iter().any(|s| s == "--exact") { Search::Exhaustive } else { Search::Bounded };
+                let plan = args.windows(2).find(|a| a[0] == "--plan")
+                    .map(|pair| serde_json::from_value(pair[1].clone().into()).expect("known plan"))
+                    .unwrap_or(siero_core::composition::Plan::Auto);
+                let build = c.prepare_for(&db, request, plan, search)?;
                 let first = build()?;
                 if let Some(pair) = args.windows(2).find(|a| a[0] == "--runs") {
                     let runs = pair[1].parse::<usize>().unwrap();
