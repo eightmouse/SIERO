@@ -35,6 +35,46 @@ class RaidInfoTests(unittest.TestCase):
         self.assertEqual(validate.compare("host", "100 AP, 3\u00d7 Odious Unique Item", "100 AP, 3\u00d7 Doomfire Missile"), "rendered_refines")
         self.assertEqual(validate.compare("honors_min", None, None), "unavailable")
 
+    def _contract(self, raids, with_page=("a",)):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as root:
+            for rid in with_page:
+                (Path(root) / f"{rid}.html").write_text("x")
+            titles = {rid: f"Raids:{rid}" for rid in raids}
+            rows = validate.contract_rows(raids, Path(root), {}, titles)
+        return {(r["raid_id"], r["field"]): r for r in rows["raid_info_field"]}, rows["raid_info_observation"]
+
+    @staticmethod
+    def _entry(**fields):
+        base = {n: {"value": None, "state": "unavailable"} for n in ("host", "join", "players", "blue_pct", "honors_min")}
+        for name, (value, state) in fields.items():
+            base[name] = {"value": value, "state": state, **({"alternate": "alt"} if state == "conflict" else {})}
+        rec = fields.pop("honors_rec", None)
+        return {"fields": base, "honors_rec": rec[0] if rec else None, "honors_rec_source": "rendered" if rec else None}
+
+    def test_contract_rows_keep_min_and_rec_independent(self):
+        raids = {"a": self._entry(honors_min=(300, "agreed")), "b": self._entry(honors_min=(300, "agreed")),
+                 "c": self._entry(), "d": self._entry(blue_pct=("8%", "rendered_fill"))}
+        raids["a"]["honors_rec"], raids["a"]["honors_rec_source"] = 250, "rendered"   # rec < min
+        raids["c"]["honors_rec"], raids["c"]["honors_rec_source"] = 456000, "rendered"  # rec only
+        fields, _ = self._contract(raids, with_page=("a", "b", "c", "d"))
+        self.assertEqual(fields[("a", "blue_honors")]["availability"], "present")
+        self.assertEqual(fields[("a", "blue_honors_rec")]["availability"], "present")
+        self.assertEqual(fields[("b", "blue_honors_rec")]["availability"], "unpublished")   # min only
+        self.assertEqual(fields[("c", "blue_honors")]["availability"], "unpublished")        # rec only
+        self.assertEqual(fields[("c", "blue_honors_rec")]["agreement"], "single_source")
+        self.assertEqual(fields[("d", "blue_pct")]["availability"], "present")                # share only
+        self.assertEqual(fields[("d", "blue_honors")]["availability"], "unpublished")
+
+    def test_contract_conflict_keeps_both_observations_and_not_acquired_is_distinct(self):
+        raids = {"a": self._entry(join=("Rank 121+", "conflict")), "z": self._entry()}
+        fields, observations = self._contract(raids, with_page=("a",))
+        self.assertEqual(fields[("a", "join_cost")]["agreement"], "conflict")
+        self.assertEqual([o["value"] for o in observations if o["field"] == "join_cost"], ["Rank 121+", "alt"])
+        self.assertEqual(fields[("a", "players")]["availability"], "unpublished")
+        self.assertEqual(fields[("z", "players")]["availability"], "not_acquired")
+
 
 if __name__ == "__main__":
     unittest.main()

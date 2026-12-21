@@ -13,6 +13,8 @@ guaranteed-by-HP minimum stored in `blue_honors`. The candidate pack changes `ra
 from __future__ import annotations
 
 import argparse
+import datetime
+import hashlib
 import json
 import re
 import shutil
@@ -67,6 +69,57 @@ def merge(db, pages: dict, audit: dict) -> dict:
         out[rid] = entry
     return out
 
+COLUMN = {"host": "host_cost", "join": "join_cost", "players": "players", "blue_pct": "blue_pct",
+          "honors_min": "blue_honors", "honors_rec": "blue_honors_rec"}
+AGREEMENT = {"agreed": "agreed", "rendered_fill": "single_source", "pack_only": "single_source",
+             "rendered_refines": "refined", "conflict": "conflict"}
+
+
+def contract_rows(merged: dict, snapshots: Path, audit: dict, titles: dict) -> dict:
+    """Shape the merge result as the agreed additive contract: raid_info_field and raid_info_observation rows.
+
+    Every raid's rendered page was fetched and parsed, so a field with no value anywhere is `unpublished`
+    (scoped to that page snapshot), never `not_applicable`. `not_acquired` applies only when no page snapshot exists.
+    """
+    fields, observations = [], []
+    for rid, entry in merged.items():
+        page = snapshots / f"{rid}.html"
+        have_page = page.is_file()
+        digest = hashlib.sha256(page.read_bytes()).hexdigest() if have_page else None
+        observed = (datetime.datetime.fromtimestamp(page.stat().st_mtime, datetime.timezone.utc).isoformat(timespec="seconds")
+                    if have_page else None)
+        locator = "https://gbf.wiki/" + titles.get(rid, "").replace(" ", "_") if rid in titles else None
+        cached = (audit.get(rid) or {}).get("values") or {}
+        rows = dict(entry["fields"])
+        rec = entry["honors_rec"]
+        rows["honors_rec"] = {"value": rec, "state": "unavailable" if rec is None else
+                              ("rendered_fill" if entry["honors_rec_source"] == "rendered" else "pack_only")}
+        for name, field in rows.items():
+            has = field["value"] is not None
+            state = field["state"]
+            if has:
+                availability, agreement = "present", AGREEMENT[state]
+            else:
+                availability, agreement = ("unpublished" if have_page else "not_acquired"), None
+            derived = name == "blue_pct" and not has and entry.get("blue_pct_derived") is not None
+            fields.append({"raid_id": rid, "field": COLUMN[name], "availability": availability, "agreement": agreement,
+                           "derived": derived, "source_kind": "rendered_page" if state in ("rendered_fill", "rendered_refines") else
+                           ("pack_snapshot" if has else ("rendered_page" if have_page else None)),
+                           "source_locator": locator if state in ("rendered_fill", "rendered_refines") or not has else f"pack:raid_info/{rid}",
+                           "snapshot_digest": digest if state in ("rendered_fill", "rendered_refines") or not has else None})
+            if state in ("conflict", "rendered_refines"):
+                observations.append({"raid_id": rid, "field": COLUMN[name], "value": field["value"],
+                                     "source_kind": "pack_snapshot", "source_locator": f"pack:raid_info/{rid}",
+                                     "snapshot_digest": None, "observed_at": None})
+                observations.append({"raid_id": rid, "field": COLUMN[name], "value": field["alternate"],
+                                     "source_kind": "rendered_page", "source_locator": locator,
+                                     "snapshot_digest": digest, "observed_at": observed})
+        if entry.get("blue_pct_derived"):
+            observations.append({"raid_id": rid, "field": "blue_pct", "value": entry["blue_pct_derived"], "derived": True,
+                                 "source_kind": "template_formula", "source_locator": f"cache:{titles.get(rid)}",
+                                 "snapshot_digest": None, "observed_at": None})
+    return {"raid_info_field": fields, "raid_info_observation": observations}
+
 
 def apply(db, merged: dict) -> int:
     changed = 0
@@ -86,6 +139,7 @@ def main() -> None:
     parser.add_argument("--pages", type=Path, required=True)
     parser.add_argument("--audit", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--snapshots", type=Path, help="Rendered page HTML directory, enables contract rows")
     parser.add_argument("--candidate-pack", type=Path)
     args = parser.parse_args()
     pages = json.loads(args.pages.read_text(encoding="utf-8"))
@@ -97,7 +151,11 @@ def main() -> None:
         for name, field in entry["fields"].items():
             tally.setdefault(name, {}).setdefault(field["state"], 0)
             tally[name][field["state"]] += 1
-    args.out.write_text(json.dumps({"raids": merged, "state_counts": tally}, indent=1, ensure_ascii=False), encoding="utf-8")
+    document = {"raids": merged, "state_counts": tally}
+    if args.snapshots:
+        titles = {rid: info["title"] for rid, info in pages.items()}
+        document["contract"] = contract_rows(merged, args.snapshots, audit, titles)
+    args.out.write_text(json.dumps(document, indent=1, ensure_ascii=False), encoding="utf-8")
     print(json.dumps(tally, indent=1))
     if args.candidate_pack:
         shutil.copyfile(args.pack, args.candidate_pack)
