@@ -12,6 +12,10 @@ The [D1 coverage checkpoint](d1-coverage.md) adds offline source and progression
 
 The [D2.1 identity and progression evidence](d21-identity-progression.md) adds a digest-pinned producer review bundle, original source candidate identities and paired P4.1 fixtures. Review its unresolved state mappings and shared serialization decisions before changing production data contracts.
 
+The [D2.2 weapon and selectable-option evidence](d22-weapon-normalization.md) preserves multi-clause source tables, option and upgrade alternatives, and the 46-weapon Grand review queue. It identifies disputed cap values and source-backed fixtures for joint evaluator work.
+
+The [D2.3 summon aura evidence](d23-summon-auras.md) adds explicit level and aura state observations, source-specific role and stacking restrictions, and 16 fixtures for P4.2. Review its unresolved cap mappings and shared profile serialization decisions with TBE.
+
 Use the validated offline pack at `pipeline/out/game.sqlite`, the matching snapshot directory `pipeline/.cache/`, and the local reports beside the pack. These files are ignored by Git. In another checkout or development environment, obtain the matching local snapshot and pack from the data engineering checkout; a source checkout alone does not include them. Keep the original pack and player database separate from candidate output. Rebuild the reports from the same cache if needed:
 
 ```powershell
