@@ -107,7 +107,7 @@ def recover_pending(directory: Path, previous: dict) -> None:
 
 
 def acquire(entries: list[dict], pending: list[dict], directory: Path, manifest: Path, records: dict,
-            unavailable: dict | None = None) -> None:
+            unavailable: dict | None = None, on_unavailable=None) -> None:
     """Fetch entries. With `unavailable`, an HTTP 404 or an invalid image is recorded there and skipped;
     any other failure (403, 429, 5xx, redirects, robots) still stops the run for review."""
     wanted = {entry["filename"]: entry for entry in pending if entry["filename"]}
@@ -138,6 +138,7 @@ def acquire(entries: list[dict], pending: list[dict], directory: Path, manifest:
                 if unavailable is None or error.code != 404:
                     raise
                 unavailable[filename] = {"source_url": entry["source_url"], "status": 404}
+                on_unavailable and on_unavailable()
                 continue
         metadata = image_metadata(data)
         kind = metadata["format"]
@@ -146,6 +147,7 @@ def acquire(entries: list[dict], pending: list[dict], directory: Path, manifest:
         if not kind or kind != expected or entry.get("sha256", sha) != sha:
             if unavailable is not None and "local_file" not in entry:
                 unavailable[filename] = {"source_url": entry["source_url"], "status": "invalid-image", "bytes": len(data)}
+                on_unavailable and on_unavailable()
                 continue
             raise ValueError(f"Invalid image format or digest mismatch: {filename}")
         temporary.write_bytes(data)
@@ -181,7 +183,8 @@ def main() -> None:
             entries = [entry for entry in json.loads(args.acquire.read_text(encoding="utf-8"))
                        if entry["filename"] not in gone]
             try:
-                acquire(entries, pending, args.art, manifest, records, gone if args.tolerate_missing else None)
+                acquire(entries, pending, args.art, manifest, records, gone if args.tolerate_missing else None,
+                        lambda: write_json(gone_path, gone))
             finally:
                 if args.tolerate_missing:
                     write_json(gone_path, gone)
