@@ -215,6 +215,9 @@ pub struct Catalog {
     weapons: BTreeMap<String, (u32, GridWeapon)>,
     summons: BTreeMap<String, Summon>,
     resolved: BTreeMap<u32, GridWeapon>,
+    borrowed: Option<Summon>,
+    configured: BTreeMap<u32, progression::Configured>,
+    sabre: BTreeSet<String>,
 }
 
 fn bonus(stat: &str, group: &str, value: f64) -> Bonus {
@@ -310,6 +313,9 @@ impl Catalog {
             weapons,
             summons,
             resolved: BTreeMap::new(),
+            borrowed: None,
+            configured: BTreeMap::new(),
+            sabre: BTreeSet::new(),
         })
     }
 }
@@ -396,6 +402,8 @@ struct Gear<'a> {
     reserve_boost: u16,
     sub_cap: f64,
     sub_hp: f64,
+    advantage: f64,
+    dominion: Option<(f64, f64)>,
 }
 struct Loadout<'a> {
     class: &'a Class,
@@ -452,7 +460,8 @@ impl Catalog {
         if eligible.len() < 10 {
             return Err("Need ten compatible, verified weapon copies".into());
         }
-        if inv.fixed_subs.len() != 5 || !distinct(inv.fixed_subs.iter().map(String::as_str)) {
+        let flexible_pair = self.borrowed.is_some() && inv.fixed_subs.len() == 4;
+        if (!flexible_pair && inv.fixed_subs.len() != 5) || !distinct(inv.fixed_subs.iter().map(String::as_str)) {
             return Err("Expected five distinct locked sub summons".into());
         }
         let valid = |id: &str| {
@@ -463,6 +472,14 @@ impl Catalog {
         if !inv.fixed_subs.iter().all(|id| valid(id)) {
             return Err("Missing locked summon or unsupported stage".into());
         }
+        // Four fixed stat slots leave two unordered aura-only positions.
+        let options: Vec<_> = inv.sub_options.iter()
+            .filter(|id| valid(id) && !inv.fixed_subs.contains(id)).collect();
+        let sub_sets: Vec<_> = if flexible_pair {
+            pairs(&options).filter(|[a,b]| a != b).map(|[a,b]| (Some(a), b)).collect()
+        } else {
+            options.into_iter().map(|s| (None, s)).collect()
+        };
         let valid_main = |s: &Summon| {
             s.main.iter().any(|b| {
                 engine::applies_to_element(b, self.element)
@@ -470,9 +487,7 @@ impl Catalog {
                     && b.value > 0.
             })
         };
-        let support = self
-            .summons
-            .get(&inv.support)
+        let support = self.borrowed.as_ref().or_else(|| self.summons.get(&inv.support))
             .filter(|s| s.stage == inv.support_stage && valid_main(s))
             .ok_or("Missing or unsupported friend aura")?;
         let reserves: Vec<_> = inv
@@ -515,7 +530,8 @@ impl Catalog {
             if search != Search::Exhaustive {
                 // Equivalent hand copies leave the same multiset of spare weapons.
                 let mut seen = BTreeSet::new();
-                hands.retain(|(copy, item)| seen.insert((&copy.id, copy.uncap, copy.skill_level, item.atk.to_bits())));
+                hands.retain(|(copy, item)| seen.insert((&copy.id, copy.uncap, copy.skill_level, item.atk.to_bits(),
+                    self.configured.contains_key(&copy.uid).then_some(copy.uid))));
                 hands.truncate(3);
             }
             let mut gear = Vec::new();
@@ -525,6 +541,22 @@ impl Catalog {
                 // fewer slots are locked, greedily seed the other slots first.
                 let mut base = vec![hand];
                 base.extend(&fixed);
+                let mut alternatives = Vec::new();
+                if self.borrowed.is_some() && base.len() < 8 && search == Search::Bounded {
+                    // Two extra complete grids per hand. Let the actual aura pair,
+                    // reserve and party decide whether either family beats the ATK seed.
+                    for group in ["omega", "normal"] {
+                        let mut pool = free.clone();
+                        pool.sort_by_key(|(_, w)| std::cmp::Reverse((
+                            w.bonuses.iter().filter(|b| b.group == group && b.stat == "atk")
+                                .map(|b| (b.value * 100.).round() as i64).sum::<i64>(),
+                            w.atk as i64,
+                        )));
+                        let mut grid = base.clone();
+                        grid.extend(pool.into_iter().take(10 - base.len()));
+                        alternatives.push(grid);
+                    }
+                }
                 if search == Search::Exhaustive && base.len() < 8 {
                     return Err("Exact control requires seven locked subs".into());
                 }
@@ -538,6 +570,9 @@ impl Catalog {
                     if free.len() > 8 {
                         // Retain channel-specific and defensive options as well as raw ATK.
                         let mut keep = BTreeSet::new();
+                        // Reserve two alternatives for configured copies before raw ATK pruning.
+                        keep.extend(free.iter().filter(|(c, _)| self.configured.contains_key(&c.uid))
+                            .take(2).map(|(c, _)| c.uid));
                         for stat in [
                             "ougi_damage",
                             "triple_attack_rate",
@@ -571,10 +606,26 @@ impl Catalog {
                     1 => free.iter().map(|&x| vec![x]).collect(),
                     _ => pairs(&free).map(|p| p.to_vec()).collect(),
                 };
-                for extra in sets {
+                let regular = sets.into_iter().map(|extra| {
                     let mut grid = base.clone();
                     grid.extend(extra);
+                    grid
+                });
+                let mut tried = BTreeSet::new();
+                for grid in regular.chain(alternatives) {
+                    if self.borrowed.is_some() {
+                        let mut key = grid.iter().map(|(c, _)| c.uid).collect::<Vec<_>>();
+                        key.sort_unstable();
+                        if !tried.insert(key) { continue; }
+                    }
                     let weapons: Vec<_> = grid.iter().map(|x| x.1).collect();
+                    let mut dominion = None;
+                    if !self.configured.is_empty() {
+                        let mut keys = grid.iter().filter_map(|(c, _)| self.configured.get(&c.uid))
+                            .filter_map(|c| c.dominion());
+                        dominion = keys.next();
+                        if keys.next().is_some() { continue; }
+                    }
                     let family_count = weapons
                         .iter()
                         .filter(|w| {
@@ -589,18 +640,17 @@ impl Catalog {
                         if !valid_main(aura) {
                             continue;
                         }
-                        for sub in inv
-                            .sub_options
-                            .iter()
-                            .filter(|id| valid(id) && *id != main && !inv.fixed_subs.contains(id))
-                        {
+                        for &(other, sub) in &sub_sets {
+                            if other == Some(main) || sub == main { continue; }
                             let mut ids = vec![main.as_str(), inv.support.as_str()];
                             ids.extend(inv.fixed_subs.iter().map(String::as_str));
+                            if let Some(id) = other { ids.push(id); }
                             ids.push(sub);
                             let mut auras = aura.main.clone();
                             auras.extend(support.main.clone());
                             let mut atk = aura.atk;
                             let (mut sub_cap, mut sub_hp) = (0.0f64, 0.0f64);
+                            let mut advantage = 0.0f64;
                             for (i, &id) in ids.iter().enumerate().skip(2) {
                                 let s = &self.summons[id];
                                 if i < 6 {
@@ -613,6 +663,7 @@ impl Catalog {
                                     match b.stat.as_str() {
                                         "damage_cap" => sub_cap = sub_cap.max(b.value),
                                         "hp" => sub_hp = sub_hp.max(b.value),
+                                        "advantage" => advantage = advantage.max(b.value),
                                         _ => {}
                                     }
                                 }
@@ -680,6 +731,8 @@ impl Catalog {
                                     reserve_boost: boost,
                                     sub_cap,
                                     sub_hp,
+                                    advantage,
+                                    dominion,
                                 });
                             }
                         }
@@ -1038,9 +1091,12 @@ impl Catalog {
                                 continue;
                             }
                             evaluated += 1;
-                            let Some((strategy, rank)) = summary.evaluate_for(raid, gear, ca, plan) else {
+                            let Some((strategy, mut rank)) = summary.evaluate_for(raid, gear, ca, plan) else {
                                 continue;
                             };
+                            if gear.dominion.is_some() || gear.advantage > 0. {
+                                self.adjust(&mut rank, gear, job.class, &front);
+                            }
                             if best
                                 .as_ref()
                                 .map_or(true, |(old, ..): &([i64; 11], _, _, _, _, _)| rank > *old)
@@ -1082,6 +1138,7 @@ impl Catalog {
         };
         let mut decisions = Vec::new();
         let mut details = report::setup(gear, raid);
+        self.explain_configured(gear, job.class, &front, &mut details, &mut decisions);
         let mut limits =
             vec!["Tool availability only. No timing, landed debuff, damage threshold or clear is guaranteed.".into()];
         if let Some(w) = &raid.window {
@@ -1309,7 +1366,7 @@ impl Catalog {
             job.class.name, gear.hand_and_subs[0].1.name, g.omega, g.ex
         ) });
         for (i, slot) in ["Main", "Support"].iter().enumerate() {
-            let summon = &self.summons[gear.summons[i]];
+            let summon = self.slot(gear.summons[i], i);
             for b in summon
                 .main
                 .iter()
@@ -1338,7 +1395,8 @@ impl Catalog {
                 .iter()
                 .filter(|b| engine::applies_to_element(b, self.element))
             {
-                if (b.stat == "hp" && b.value == gear.sub_hp) || (b.stat == "damage_cap" && b.value == gear.sub_cap) {
+                if (b.stat == "hp" && b.value == gear.sub_hp) || (b.stat == "damage_cap" && b.value == gear.sub_cap)
+                    || (b.stat == "advantage" && b.value == gear.advantage) {
                     // A tie still contributes only once.
                     if !included.insert(&b.stat) { continue; }
                     details.push(report::aura(
@@ -1373,7 +1431,7 @@ impl Catalog {
                 characters: front.iter().map(|p| p.id).chain(gear.reserve.iter().copied())
                     .map(|id| Selection::new(id, &self.facts.actors[id].name)).collect(),
                 weapons: gear.hand_and_subs.iter().map(|(copy, w)| Selection::new(&copy.id, &w.name)).collect(),
-                summons: gear.summons.iter().map(|id| Selection::new(id, &self.summons[*id].name)).collect(),
+                summons: gear.summons.iter().enumerate().map(|(i,id)| Selection::new(id, &self.slot(id, i).name)).collect(),
             },
             raid_id: raid_id.into(),
             class_id: job.job.id.clone(),
@@ -1395,7 +1453,7 @@ impl Catalog {
             summons: gear
                 .summons
                 .iter()
-                .map(|id| format!("{} [{}]", self.summons[*id].name, id))
+                .enumerate().map(|(i,id)| format!("{} [{}]", self.slot(id, i).name, id))
                 .collect(),
             reasons: decisions.iter().map(Evidence::review).collect(),
             evidence: decisions,
@@ -1423,6 +1481,8 @@ mod tests {
             reserve_boost: 0,
             sub_cap: 0.,
             sub_hp: 0.,
+            advantage: 0.,
+            dominion: None,
         }
     }
 

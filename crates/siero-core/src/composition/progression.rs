@@ -10,6 +10,11 @@ pub struct Confirmed {
     copies: BTreeMap<u32, Attack>,
     stones: BTreeMap<String, Stone>,
     limits: Vec<String>,
+    #[serde(default)]
+    configured: BTreeMap<u32, Configured>,
+    #[serde(default)]
+    profiles: BTreeMap<String, Profile>,
+    borrowed: Option<Profile>,
 }
 
 #[derive(Deserialize)]
@@ -28,8 +33,22 @@ struct Stone {
 
 impl Catalog {
     // Consume the scoped catalog so a UID or stage cannot leak into another build.
-    pub fn build_confirmed(mut self, request: Confirmed) -> Result<Build> {
+    pub fn build_confirmed(self, db: &Connection, request: Confirmed) -> Result<Build> {
+        self.prepare_confirmed(db, request)?()
+    }
+
+    pub fn prepare_confirmed(mut self, db: &Connection, request: Confirmed) -> Result<impl Fn() -> Result<Build>> {
         let inv = &request.inventory;
+        if let Some(profile) = request.borrowed {
+            self.borrowed = Some(self.profile(&inv.support, profile)?);
+            for (id, state) in request.profiles {
+                let stone = self.profile(&id, state)?;
+                self.summons.insert(id, stone);
+            }
+            self.configure(db, inv, request.configured)?;
+        } else if !request.configured.is_empty() || !request.profiles.is_empty() {
+            return Err("Missing borrowed profile".into());
+        }
         for copy in &inv.weapons {
             let Some(value) = request.copies.get(&copy.uid) else {
                 continue;
@@ -66,8 +85,163 @@ impl Catalog {
             stone.atk = state.atk as f64;
             stone.stage = state.stage;
         }
-        let mut result = self.build(inv, &request.raid, request.ca, Search::Bounded)?;
-        result.limits.extend(request.limits);
-        Ok(result)
+        Ok(move || {
+            let mut result = self.build(&request.inventory, &request.raid, request.ca, Search::Bounded)?;
+            result.limits.extend(request.limits.iter().cloned());
+            Ok(result)
+        })
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct Configured {
+    atk: u32,
+    names: Vec<String>,
+    effects: BTreeMap<String, f64>,
+}
+
+impl Configured {
+    pub(super) fn dominion(&self) -> Option<(f64, f64)> {
+        Some((*self.effects.get("sabre_atk")?, *self.effects.get("sabre_hp")?))
+    }
+}
+
+#[derive(Deserialize)]
+struct Profile {
+    role: String,
+    stage: u32,
+    atk: u32,
+    effects: Aura,
+}
+
+#[derive(Deserialize)]
+struct Aura {
+    elemental: Option<f64>,
+    omega: Option<f64>,
+    family: Option<String>,
+    hp: Option<f64>,
+    advantage: Option<f64>,
+    required_count: Option<u32>,
+}
+
+impl Catalog {
+    pub(super) fn slot(&self, id: &str, index: usize) -> &Summon {
+        if index == 1 {
+            if let Some(friend) = &self.borrowed { return friend; }
+        }
+        &self.summons[id]
+    }
+
+    fn profile(&self, id: &str, p: Profile) -> Result<Summon> {
+        let original = self.summons.get(id).ok_or("Unsupported summon catalog entry")?;
+        let mut s = Summon {
+            name: original.name.clone(), stage: p.stage, atk: p.atk as f64,
+            main: vec![], sub: vec![],
+        };
+        let a = p.effects;
+        if matches!(p.role.as_str(), "main" | "support") {
+            if let Some(v) = a.elemental {
+                let mut b = bonus("atk", "elemental", v);
+                b.condition = a.required_count.map(|n| format!("{n} matching summons in main and stat slots"));
+                s.main.push(b);
+            }
+            if let Some(v) = a.hp { s.main.push(bonus("hp", "normal", v)); }
+            if let Some(v) = a.omega {
+                if a.family.as_deref() != engine::omega_family(self.element) {
+                    return Err("Incompatible Omega aura family".into());
+                }
+                s.main.push(bonus("aura_boost", "omega", v));
+            }
+        } else {
+            if let Some(v) = a.hp { s.sub.push(bonus("hp", "normal", v)); }
+            if let Some(v) = a.advantage {
+                let mut b = bonus("advantage", "other", v);
+                b.condition = Some("advantage".into());
+                s.sub.push(b);
+            }
+        }
+        Ok(s)
+    }
+
+    fn configure(&mut self, db: &Connection, inv: &Inventory, configs: BTreeMap<u32, Configured>) -> Result<()> {
+        if configs.is_empty() { return Ok(()); }
+        let locked_keys = inv.locked_subs.iter().filter(|uid| {
+            configs.get(uid).and_then(Configured::dominion).is_some()
+        }).count();
+        if locked_keys > 1 {
+            return Err("Conflicting locked Ultima configurations".into());
+        }
+        let weapons: BTreeMap<_, _> = engine::load_weapons(db, self.element)
+            .map_err(|e| e.to_string())?.into_iter().map(|w| (w.id.clone(), w)).collect();
+        for copy in &inv.weapons {
+            let Some(c) = configs.get(&copy.uid) else { continue };
+            let w = weapons.get(&copy.id).ok_or("Missing configured equipment")?;
+            if !matches!(w.series.as_deref(), Some("grand" | "ultima")) ||
+                c.atk == 0 || copy.skill_level > engine::skill_level_for_uncap(copy.uncap) {
+                return Err("Unverified configured copy".into());
+            }
+            let mut item = w.clone();
+            // Replace the legacy load entirely. Never inherit the max-level or default key bonuses.
+            item.atk = c.atk as f64;
+            item.skill_level = copy.skill_level;
+            item.key_slots.clear();
+            item.chosen.clear();
+            item.families.clear();
+            item.unread_skills = 0;
+            item.base_unread = 0;
+            item.bonuses = c.effects.iter().filter(|(stat, _)| {
+                matches!(stat.as_str(), "atk" | "hp" | "double_attack_rate" | "triple_attack_rate" | "critical_rate")
+            }).map(|(stat, value)| bonus(stat, "normal", *value)).collect();
+            item.fixed = item.bonuses.clone();
+            self.resolved.insert(copy.uid, item);
+        }
+        if configs.values().any(|c| c.dominion().is_some()) {
+            let mut stmt = db.prepare("SELECT id FROM characters WHERE instr(',' || lower(specialty) || ',', ',sabre,') > 0")
+                .map_err(|e| e.to_string())?;
+            self.sabre = stmt.query_map([], |r| r.get(0)).map_err(|e| e.to_string())?
+                .collect::<rusqlite::Result<_>>().map_err(|e| e.to_string())?;
+        }
+        self.configured = configs;
+        Ok(())
+    }
+
+    fn recipients(&self, class: &Class, front: &[Pick; 3]) -> usize {
+        usize::from(class.weapons.iter().any(|s| s == "sabre"))
+            + front.iter().filter(|p| self.sabre.contains(p.id)).count()
+    }
+
+    pub(super) fn adjust(&self, rank: &mut [i64; 11], gear: &Gear, class: &Class, front: &[Pick; 3]) {
+        // Average only the ranking proxy. Never report an averaged buff on individual actors.
+        let mut factor = 1. + gear.advantage / 100.;
+        if let Some((atk, hp)) = gear.dominion {
+            let share = self.recipients(class, front) as f64 / 4.;
+            factor *= 1. + share * atk / (100. + gear.grid.ex);
+            rank[10] += (share * hp * 100.).round() as i64;
+        }
+        rank[9] = (rank[9] as f64 * factor).round() as i64;
+    }
+
+    pub(super) fn explain_configured(&self, gear: &Gear, class: &Class, front: &[Pick; 3],
+                                    details: &mut Vec<Stat>, decisions: &mut Vec<Evidence>) {
+        for (copy, w) in &gear.hand_and_subs {
+            let Some(c) = self.configured.get(&copy.uid) else { continue };
+            let label = format!("{} #{} SL{}", w.name, copy.uid, copy.skill_level);
+            decisions.push(Evidence::Equipment { message: format!("{label}: {}", c.names.join(", ")) });
+            for (stat, value) in &c.effects {
+                let condition = if stat.starts_with("sabre_") {
+                    let mut names: Vec<_> = front.iter().filter(|p| self.sabre.contains(p.id))
+                        .map(|p| p.actor.name.as_str()).collect();
+                    if class.weapons.iter().any(|s| s == "sabre") { names.insert(0, "MC"); }
+                    if names.is_empty() { continue; }
+                    format!("Sabre specialty only ({}). Separate from grid-wide totals.", names.join(", "))
+                } else if stat == "chain_cap" {
+                    "Chain burst cap only. No damage forecast.".into()
+                } else {
+                    "Before aura boosts. Already included in the grid.".into()
+                };
+                details.push(Stat { group: "Weapon skills", label: format!("{label} · {}", stat.replace('_', " ")),
+                    value: Some(*value), unit: "%", condition: Some(condition) });
+            }
+        }
     }
 }

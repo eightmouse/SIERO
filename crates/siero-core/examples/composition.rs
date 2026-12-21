@@ -220,7 +220,22 @@ fn main() {
     if args.get(3).is_some_and(|s| s == "--confirmed") {
         let answer = serde_json::from_reader(std::io::stdin().lock())
             .map_err(|e| format!("Invalid resolved inventory: {e}"))
-            .and_then(|request| c.build_confirmed(request));
+            .and_then(|request| {
+                let build = c.prepare_confirmed(&db, request)?;
+                let first = build()?;
+                if let Some(pair) = args.windows(2).find(|a| a[0] == "--runs") {
+                    let runs = pair[1].parse::<usize>().unwrap();
+                    let mut times = Vec::new();
+                    for _ in 0..runs {
+                        let start = Instant::now();
+                        let repeat = build()?;
+                        times.push(start.elapsed().as_micros());
+                        assert_eq!(repeat, first);
+                    }
+                    println!("{}", serde_json::to_string(&times).unwrap());
+                }
+                Ok(first)
+            });
         println!("{}", serde_json::to_string(&answer).unwrap());
         return;
     }

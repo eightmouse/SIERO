@@ -104,8 +104,9 @@ def stone(entry, uncap, observation, element):
     return dict(stage=uncap, atk=observation["atk"], elemental=int(match[1]))
 
 
-def resolve(db, evidence, request):
-    require(request.get("version") == 1, "Expected confirmed inventory v1")
+def resolve(db, evidence, request, bundles=None):
+    v2 = request.get("version") == 2
+    require(request.get("version") == 1 or (v2 and bundles), "Expected confirmed inventory v1 or v2")
     require(request.get("element") in ("water", "fire", "earth", "wind", "light", "dark"),
             "Unknown element")
     inv = copy.deepcopy(request["inventory"])
@@ -159,28 +160,57 @@ def resolve(db, evidence, request):
     inv["jobs"] = jobs
     competing = {r["legacy_key"][0] for r in abilities["weapon_skills"] if len(r["candidates"]) != 1}
     copies, stones = {}, {}
+    configured, profiles, borrowed = {}, {}, None
+    if v2:
+        from .equipment import profile, weapon
+        weapons = bundles[0][0]["weapons"]
+        summons = bundles[1][0]["summons"]
+        require(request.get("aura_slots_unlocked") is True, "Confirm aura-only slots")
+        require(len(inv["fixed_subs"]) in (4, 5), "Confirm four stat slots and optionally one aura slot")
+        pools = [set(inv["mains"]), set(inv["fixed_subs"][:4]), set(inv["fixed_subs"][4:] + inv["sub_options"])]
+        require(sum(map(len, pools)) == len(set.union(*pools)), "Confirm one role per owned summon")
+        require(set.union(*pools) <= inv["summons"].keys(), "Missing owned summon")
+        # All candidate slots in this pilot must match the team element.
+        require(all(summons[i]["element"] == request["element"] for i in set.union(*pools)),
+                "Mixed-element summon count unresolved")
+        count = 1 + len(pools[1])
+        require(count == 5, "Expected four distinct stat slots")
+        foe = facts["raids"][request["raid"]]["foe"]
+        borrowed = profile(summons[inv["support"]], "support", inv["support_stage"],
+                           request["borrowed"], request["element"], foe, count)
+        limits.append("Only reviewed aura clauses scored. Calls, turn-dependent effects and DEF omitted.")
     require(len({w["uid"] for w in inv["weapons"]}) == len(inv["weapons"]), "Repeated weapon UID")
     for w in inv["weapons"]:
         require(set(w) == {"uid", "id", "uncap", "skill_level"}, "Unsupported weapon configuration")
+        if v2 and w["id"] in weapons:
+            series, = db.execute("SELECT series FROM weapons WHERE id=?", (w["id"],)).fetchone()
+            configured[w["uid"]] = weapon(weapons[w["id"]], w, request["copies"][str(w["uid"])],
+                                          request["element"], series)
+            continue
         resolved = attack(db, ids["weapons"][w["id"]], w, request["copies"].get(str(w["uid"])), competing)
         if resolved:
             copies[w["uid"]] = resolved
-    require(inv["support"] not in inv["summons"], "Separate owned and support profiles required for same ID")
-    for i, uncap in {**inv["summons"], inv["support"]: inv["support_stage"]}.items():
+    require(v2 or inv["support"] not in inv["summons"], "Separate support profile required for same ID")
+    owned = inv["summons"] if v2 else {**inv["summons"], inv["support"]: inv["support_stage"]}
+    for i, uncap in owned.items():
+        if v2 and (summons[i]["page_evidence"] or isinstance(request["stones"].get(i), dict)):
+            role = "main" if i in pools[0] else "stat_sub" if i in pools[1] else "sub_aura"
+            profiles[i] = profile(summons[i], role, uncap, request["stones"][i], request["element"], foe, count)
+            continue
         resolved = stone(ids["summons"][i], uncap, request["stones"].get(i), request["element"])
         if resolved:
             stones[i] = resolved
     return facts, dict(inventory=inv, raid=request["raid"], ca=request["ca"], copies=copies,
-                       stones=stones, limits=limits)
+                       stones=stones, limits=limits, configured=configured, profiles=profiles, borrowed=borrowed)
 
 
-def build(binary, pack, directory, request):
+def build(binary, pack, directory, request, bundles=None):
     """Bind evidence before compiling any request. Legacy Inventory stays a separate input."""
     d21.verify(pack, d21.PACK_SHA)
     evidence = json.loads(d21.verify(directory / "evidence.json", EVIDENCE))
     db = sqlite3.connect(pack.resolve().as_uri() + "?mode=ro", uri=True)
     try:
-        facts, compiled = resolve(db, evidence, request)
+        facts, compiled = resolve(db, evidence, request, bundles)
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         return {"Err": f"Unresolved inventory: {exc}"}
     finally:
