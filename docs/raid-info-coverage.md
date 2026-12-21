@@ -13,6 +13,18 @@ Open items from that work:
 - The six Ennead raids (Rank 121+ and 18 players in the cache, Rank 120+ and 30 on the rendered page) and Leviathan Malice's player count conflict between sources. The pack keeps its values until resolved.
 - Data Engineering proposes a per-field state so "unpublished at source" can differ from "not recorded". Agree on it with the Team Building Engineer before changing the schema.
 
+## Agreed direction (Team Building Engineer, 22 December 2026)
+
+Not yet applied: no schema change or pack promotion has happened, and the P4 candidate stays as it is. Until the revision is approved and promoted, the app reads neither the candidate pack nor the sidecar. The review build is back on the development pack.
+
+- `blue_honors` keeps its meaning: the `_min` HP-based figure for a near-sure blue chest. A new nullable `blue_honors_rec` will carry the "recommended" figure. The two are independent: no assumed order, never one in place of the other, every present/absent combination handled. Label them distinctly ("minimum", "recommended") and never merge them.
+- An additive table `raid_info_field(raid_id, field, availability, agreement, derived, …)` will give per-field state:
+  - `availability`: `present`, `unpublished` (show "not published at source", meaning that source and snapshot only, never "none required"), `not_acquired`, `not_applicable` (not emitted yet).
+  - `agreement`: `agreed`, `single_source`, `refined`, `conflict`.
+  - A missing row means today's "not recorded"; the current interface stays correct.
+- Conflicts: `raid_info` keeps the compatibility value and all observations are stored separately. Once exposed, show "sources disagree" with both values and their sources, without picking one.
+- A `blue_pct` computed from a formula is flagged `derived` and shown as derived, not stated.
+
 One gap was a rendering defect and is fixed in the interface: a raid with a contribution share but no honor figure (`proto-bahamut-impossible` 50%, `diaspora-impossible` 20%) showed no chest information at all, and a raid with honors but no share (the six Omega II raids) printed an empty share.
 
 ## Gaps that need extraction or acquisition

@@ -35,3 +35,5 @@ These positions are in the interface now and show `—` until the evaluator repo
 5. Optionally, weapon-skill-only totals that match the game's "Might" and "Ω Might" (excluding summon ATK auras and stamina), if a closer match to the in-game breakdown is wanted.
 
 Add any new values as `details` rows with stable labels and units, then register the labels in `src/lib/stats.ts`.
+
+The Team Building Engineer recorded these as P5 planning inputs, not current commitments (22 December 2026). Item 4 is closest: the engine computes it internally but doesn't report it. Items 1–3 need character HP/ATK state and enemy DEF modelling the engine doesn't have yet. P4 makes no damage forecasts, so those positions stay "—". The engine labels in `report.rs` are treated as a contract and won't be renamed without notice.
