@@ -217,6 +217,13 @@ fn main() {
     assert!(Element::PLAYABLE.contains(&element));
     let c = Catalog::load(&db, &json, element).unwrap();
     println!("catalog {} us", start.elapsed().as_micros());
+    if args.get(3).is_some_and(|s| s == "--confirmed") {
+        let answer = serde_json::from_reader(std::io::stdin().lock())
+            .map_err(|e| format!("Invalid resolved inventory: {e}"))
+            .and_then(|request| c.build_confirmed(request));
+        println!("{}", serde_json::to_string(&answer).unwrap());
+        return;
+    }
     if args.get(3).is_some_and(|s| s == "--scale") {
         for line in std::io::stdin().lines() {
             let (own, raid, ca, exact, runs): (Inventory, String, bool, bool, usize) =

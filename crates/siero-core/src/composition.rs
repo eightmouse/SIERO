@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, String>;
 
 pub mod desktop;
+mod progression;
+pub use progression::Confirmed;
 mod report;
 pub use report::{Evidence, Stat};
 
@@ -212,6 +214,7 @@ pub struct Catalog {
     facts: Facts,
     weapons: BTreeMap<String, (u32, GridWeapon)>,
     summons: BTreeMap<String, Summon>,
+    resolved: BTreeMap<u32, GridWeapon>,
 }
 
 fn bonus(stat: &str, group: &str, value: f64) -> Bonus {
@@ -306,6 +309,7 @@ impl Catalog {
             facts,
             weapons,
             summons,
+            resolved: BTreeMap::new(),
         })
     }
 }
@@ -430,6 +434,9 @@ impl Catalog {
         let eligible: Vec<Piece> = copies
             .values()
             .filter_map(|&w| {
+                if let Some(item) = self.resolved.get(&w.uid) {
+                    return Some((w, item));
+                }
                 let (stage, item) = self.weapons.get(&w.id)?;
                 (*stage == w.uncap && item.skill_level == w.skill_level).then_some((w, item))
             })
@@ -508,7 +515,7 @@ impl Catalog {
             if search != Search::Exhaustive {
                 // Equivalent hand copies leave the same multiset of spare weapons.
                 let mut seen = BTreeSet::new();
-                hands.retain(|(copy, _)| seen.insert(&copy.id));
+                hands.retain(|(copy, item)| seen.insert((&copy.id, copy.uncap, copy.skill_level, item.atk.to_bits())));
                 hands.truncate(3);
             }
             let mut gear = Vec::new();
