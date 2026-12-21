@@ -63,7 +63,7 @@ def level_mentions(raw: str | None) -> list[dict]:
     return labels
 
 
-def page_fields(body: str) -> list[dict]:
+def page_fields(body: str, field_pattern: re.Pattern = PROGRESSION_FIELD) -> list[dict]:
     """Read only top-level named fields of a Character/Class/Weapon infobox.
 
     Capture entire field text, including continuation lines; retain repeated
@@ -87,7 +87,7 @@ def page_fields(body: str) -> list[dict]:
         if depth <= 0:
             if current:
                 fields.append(current)
-            return [dict(field, level_mentions=level_mentions(field["raw"])) for field in fields if PROGRESSION_FIELD.fullmatch(field["field"])]
+            return [dict(field, level_mentions=level_mentions(field["raw"])) for field in fields if field_pattern.fullmatch(field["field"])]
     # Incomplete template boundaries are uncertain; the source page remains in cache.
     return []
 
