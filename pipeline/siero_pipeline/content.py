@@ -166,16 +166,24 @@ def _expr(v: str | None) -> int | None:
     return int(round(value, places))
 
 
+def _raid_field(block: str, name: str) -> str | None:
+    """Like _field, but also reads a field written on the same line as the previous one
+    (`...{{Itm|Galbinus Centrum,5}}|cost_join=Rank 120+, 3 EP`)."""
+    m = re.search(rf"(?:^\s*|(?<=\}}\}}))\|{name}\s*=(.*?)(?=^\s*\|[a-z_]+\s*=|(?<=\}}\}})\|[a-z_]+\s*=|\Z)",
+                  block, re.M | re.S)
+    return text(m.group(1)) if m else None
+
+
 def raid_info(body: str) -> dict:
     """Hosting, joining and blue-chest details from a raid template."""
-    pct = _field(body, "loot_blue_contribution")
+    pct = _raid_field(body, "loot_blue_contribution")
     return {
-        "host": _items(_field(body, "cost_host")),
-        "join": _items(_field(body, "cost_join")),
-        "unlock": _items(_field(body, "unlock")),
-        "players": integer(_field(body, "participants")),
+        "host": _items(_raid_field(body, "cost_host")),
+        "join": _items(_raid_field(body, "cost_join")),
+        "unlock": _items(_raid_field(body, "unlock")),
+        "players": integer(_raid_field(body, "participants")),
         "blue_pct": (clean(pct) or "").strip() or None if pct else None,
-        "blue_honors": _expr(_field(body, "loot_blue_contribution_min")),
+        "blue_honors": _expr(_raid_field(body, "loot_blue_contribution_min")),
     }
 
 
