@@ -22,7 +22,15 @@ No level or level-cap field exists for weapons or summons. The usual caps (100, 
 
 ## Fate Episodes and level 100 unlocks
 
-The pack has 86 active skills and 4 support entries whose unlock text starts "Lvl 100". None of those texts mentions a Fate Episode. The source does state the requirement explicitly elsewhere, for level 100 enhancements ("Complete a Fate Episode to unlock"). Silence is therefore suggestive but not proof that no episode is needed. The figure of 94 unlocks does not match these counts, so the exact set needs to be named before anyone relies on it.
+The pack has 86 active skills and 4 support entries whose unlock text starts "Lvl 100". None of those texts mentions a Fate Episode. The source does state the requirement explicitly elsewhere, for level 100 enhancements ("Complete a Fate Episode to unlock"). Silence is therefore suggestive but not proof that no episode is needed.
+
+The engine owner's count from the D2.1 candidate bundle is 90 skill rows (94 candidates; `3040164000:skill:0` has four and `3040198000:skill:0` two) and 6 support rows. The difference from the pack counts is not yet explained; the bundle includes source candidates the pack does not keep.
+
+Seven unlocks feed current composition facts and should be verified first, all skill index 4: `3040006000`, `3040008000`, `3040041000`, `3040060000`, `3040141000`, `3040159000`, `3040298000`. In the pack each has unlock text exactly "Lvl 100" and no other entry of those characters mentions a Fate Episode. Status: unverified.
+
+## What the engine needs
+
+ATK at a confirmed stage's level cap is enough. Below-cap values are not interpolated and intermediate transcendence stages may stay withheld, so no bulk acquisition is justified. Needed from definition pages: the stage for each `atkN`, the level cap per stage, and the stage for each `auraN`/`subauraN`. Without the aura mapping a summon below its catalog maximum stays unusable even with a known ATK. Whether documented values exclude plus marks is also unverified. SP and partial transcendence are read from the player's screen and are not derived.
 
 ## Reliably derivable versus player input
 
