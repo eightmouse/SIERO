@@ -46,6 +46,8 @@ if (mode !== "empty") {
   seed("weapon", "1040019500", { uncap: 0, level: 1, skill_level: 1, plus: 0 });
   seed("weapon", "1040019500", {});
   seed("weapon", "1040009999", { uncap: 3, skill_level: "sp" }, { item_name: "Left the catalog", in_catalog: false });
+  // Values an older file can hold although this item can't have them.
+  seed("character", "3040643000", { uncap: 5, transcendence: "started", level: 80 }, { source: "v1" });
   seed("summon", "2040094000", { uncap: 5, transcendence: 3, level: 230 });
 }
 

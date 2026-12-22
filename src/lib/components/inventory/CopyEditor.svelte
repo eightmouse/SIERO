@@ -5,14 +5,23 @@
    */
   import { untrack } from "svelte";
   import { LIMITS, type Copy, type Progression, type Transcendence } from "../../inventory";
-  import { saveCopy, type Failure, type Item } from "../../owned.svelte";
+  import { possible, saveCopy, type Failure, type Item } from "../../owned.svelte";
 
   let { item, copy, onremove, removing = false }: { item: Item; copy: Copy; onremove: () => void; removing?: boolean } = $props();
 
-  let draft = $state<Progression>(untrack(() => ({ ...copy.progression })));
+  // An item that left the catalog has no known maximum, and can't be edited anyway.
+  function start(): Progression { return item.gone ? { ...copy.progression } : possible(item, copy.progression); }
+  /** Says which stored values the item can't have. They stay stored until the next change. */
+  function dropped(): string {
+    const now = start(), was = copy.progression;
+    const lost = [now.uncap !== was.uncap ? `${was.uncap}★` : "", now.transcendence !== was.transcendence ? "transcendence" : ""].filter(Boolean).join(" and ");
+    return lost ? `This copy had ${lost} from an older version, which this item can't have. Your next change here clears it.` : "";
+  }
+
+  let draft = $state<Progression>(untrack(() => start()));
   let phase = $state<"" | "saving" | "saved">("");
   let failed = $state<Failure | null>(null);
-  let note = $state("");
+  let note = $state(untrack(() => dropped()));
   let running = false, again = false;
 
   const top = $derived(Math.min(5, item.max_uncap));
@@ -24,6 +33,7 @@
   async function save() {
     if (running) { again = true; return; }
     running = true;
+    if (note.startsWith("This copy had")) note = "";
     phase = "saving";
     let result;
     do {
@@ -34,7 +44,7 @@
     failed = result.failure ?? null;
     phase = failed ? "" : "saved";
     // Nothing was entered twice: when it can't be retried, show what is stored.
-    if (failed && !failed.retry) draft = { ...copy.progression };
+    if (failed && !failed.retry) draft = start();
   }
 
   function setUncap(n: number | null) {

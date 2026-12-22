@@ -5,7 +5,7 @@
    */
   import { tick, untrack } from "svelte";
   import type { Kind, Previous, Rarity } from "../lib/inventory";
-  import { addCopy, allItems, canEdit, copiesOf, keyOf, loadInventory, owned, storageText, undoRemoval, type Failure, type Item } from "../lib/owned.svelte";
+  import { addCopy, allItems, canEdit, copiesOf, keyOf, loadInventory, owned, possible, storageText, undoRemoval, type Failure, type Item } from "../lib/owned.svelte";
   import { ELEMENTS } from "../lib/profile.svelte";
   import { ui } from "../lib/state.svelte";
   import { art } from "../lib/art";
@@ -104,7 +104,7 @@
     busy = false;
     if (picked !== keyOf(i.kind, i.id)) return;
     failed = failure ?? null;
-    offer = ok?.previous ? { uid: ok.row.uid, previous: ok.previous } : null;
+    offer = ok?.previous ? { uid: ok.row.uid, previous: { ...ok.previous, progression: possible(i, ok.previous.progression) } } : null;
   }
   function press(i: Item) {
     const key = keyOf(i.kind, i.id), same = picked === key;
@@ -200,8 +200,8 @@
         {#each list.slice(0, limit) as i (keyOf(i.kind, i.id))}
           {@const key = keyOf(i.kind, i.id)}
           {@const copies = copiesOf(i)}
-          {@const p = copies[0]?.progression}
-          {@const unset = copies.filter((c) => c.progression.uncap === null).length}
+          {@const p = copies[0] && (i.gone ? copies[0].progression : possible(i, copies[0].progression))}
+          {@const unset = copies.filter((c) => (i.gone ? c.progression : possible(i, c.progression)).uncap === null).length}
           <button class="tile {i.kind}" class:mine={copies.length > 0} class:sel={picked === key} tabindex={stop === key ? 0 : -1} aria-label={label(i)} data-tip={i.gone ? undefined : `${i.kind}:${i.id}`} data-tip-id={twins(i) ? i.id : undefined}
             style:--c={i.element && i.element !== "any" ? `var(--${i.element})` : "var(--gold)"} onclick={() => press(i)}>
             <span class="pic"><Picture item={i} />

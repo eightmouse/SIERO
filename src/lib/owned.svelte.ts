@@ -130,6 +130,16 @@ export const storageText = (s: InventoryStorage | null): string =>
   : s?.state === "unavailable" ? `Your Inventory can't be opened. ${sentence(s.reason ?? "")} The file was left as it is.`
   : "";
 
+/**
+ * The values this item can really have. A file from an older version can hold more stars than
+ * the item reaches, or a transcendence it doesn't have: those can't be saved and become unknown.
+ */
+export function possible(item: Item, p: Progression): Progression {
+  const uncap = p.uncap !== null && p.uncap > Math.min(5, item.max_uncap) ? null : p.uncap;
+  const started = p.transcendence !== null && p.transcendence !== "none";
+  return { ...p, uncap, transcendence: started && (item.max_uncap < 6 || uncap !== 5) ? null : p.transcendence };
+}
+
 /** One copy in a line, naming only what is known. `all` also names confirmed zeros, for values about to be saved. */
 export function summary(p: Progression, all = false): string {
   const parts = [

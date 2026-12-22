@@ -2,7 +2,7 @@
   /** The side panel: what the selected item is, and the copies the player registered. */
   import { tick, untrack } from "svelte";
   import type { Copy, Previous, Progression } from "../../inventory";
-  import { addCopy, canEdit, copiesOf, owned, removeCopy, saveCopy, summary, type Failure, type Item } from "../../owned.svelte";
+  import { addCopy, canEdit, copiesOf, owned, possible, removeCopy, saveCopy, summary, type Failure, type Item } from "../../owned.svelte";
   import ElementMark from "../ElementMark.svelte";
   import ScrollRail from "../ScrollRail.svelte";
   import CopyEditor from "./CopyEditor.svelte";
@@ -35,7 +35,7 @@
     failed = null;
     const { ok, failure } = await addCopy(item);
     failed = failure ?? null;
-    offer = ok?.previous ? { uid: ok.row.uid, previous: ok.previous } : null;
+    offer = ok?.previous ? { uid: ok.row.uid, previous: { ...ok.previous, progression: possible(item, ok.previous.progression) } } : null;
     working = false;
   }
   async function remove(copy: Copy) {
@@ -80,11 +80,12 @@
     {:else if copies.length}
       <div class="ch"><b>{item.kind === "character" ? "In your Inventory" : `Your copies · ${copies.length}`}</b></div>
       {#each copies as copy, i (copy.uid)}
+        {@const p = item.gone ? copy.progression : possible(item, copy.progression)}
         {@const isOpen = open === copy.uid || item.kind === "character"}
         <div class="copy" class:open={isOpen} data-uid={copy.uid}>
           {#if item.kind !== "character"}
             <button class="line" aria-expanded={isOpen} onclick={() => (open = isOpen ? null : copy.uid)}>
-              <b>{i + 1}</b><span>{#if copy.progression.uncap !== null && !item.gone}<Stars kind={item.kind} uncap={copy.progression.uncap} max={item.max_uncap} transcendence={copy.progression.transcendence} />{/if}<small>{summary(copy.progression)}</small></span><i>{isOpen ? "–" : "+"}</i>
+              <b>{i + 1}</b><span>{#if p.uncap !== null && !item.gone}<Stars kind={item.kind} uncap={p.uncap} max={item.max_uncap} transcendence={p.transcendence} />{/if}<small>{summary(p)}</small></span><i>{isOpen ? "–" : "+"}</i>
             </button>
           {/if}
           {#if isOpen}
