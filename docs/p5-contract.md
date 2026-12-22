@@ -31,7 +31,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.1c-2`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.1c-3`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -142,7 +142,14 @@ Verified sub auras count only where the search uses them: HP and damage cap, the
 
 ### Recovery
 
-The grid search keeps three hands and favors ATK. That can drop the only weapon that makes a route possible, for example Frostbite as the one charge attack hand beside nine locked weapons. If no team is found, the search checks whether any three characters would work with a charge attack skill or double attack that the player's weapons can offer. If not, the answer is `NoTeam`. If so, it compares four grids per kind of hand, aimed at each route. This runs once, and only after a failed search.
+The grid search keeps three hands and favors ATK. That can drop the only weapon that makes a route possible, for example Shade and Suffering, whose double attack comes from the number of staves. Two rules cover this:
+
+- With nine locked weapons there is one grid per main hand, so every hand is compared, up to the existing limit of 4,096 equipment sets per class.
+- If no team is found and something was left out, the search checks whether any three characters would work with support that the player's weapons can offer. If not, the answer is `NoTeam`. If so, it compares four grids per kind of hand: with a charge attack skill, with double attack, with both and with neither. This runs once. If it finds nothing either, the answer is `SearchLimited`.
+
+Double attack is read from `engine::evaluate`, so conditions, weapon counts, caps and boost thresholds follow the same rules as the final result. There is no separate list of effects to keep up to date. With open slots the check counts all weapons at once, which no real grid exceeds. It can therefore call for a needless second search or `SearchLimited`, but it can't rule out a grid that works.
+
+Recovery adds one weapon for double attack, or a set of weapons if only several together provide it. It looks for that set beside each main hand and can miss one that needs a different hand. The answer is then `SearchLimited`. No weapon in the pack needs a set today.
 
 ### Bounds
 
@@ -161,9 +168,9 @@ python -B -m pipeline.tools.check_p51c target/release/examples $root pipeline/ou
 
 It also compares all 222 credited summon effects with the clauses D2.3 separated using its own parser. D2.3 read 163 the same way. It left 59 open, such as those naming two elements, and those are complete clauses in its text too. None had a condition.
 
-With every SSR item owned (5,088 copies) and two classes, p95 was 33 to 47 ms per encounter over 60 answers, from snapshot to team. The ceiling for expanded Inventories is 250 ms. Mixed Inventories had a p95 of 20 ms, with a ceiling of 100 ms.
+With every SSR item owned (5,088 copies) and two classes, p95 was 39 to 98 ms per encounter, from snapshot to team. The spread is mostly machine load: the build before the last recovery change measured the same when run in turn. With nine locked weapons on top, p95 was 49 to 60 ms, up from 24 to 31 ms, because every hand is compared. The ceiling for expanded Inventories is 250 ms. Mixed Inventories had a p95 of 39 ms, with a ceiling of 100 ms.
 
-A test also compares refusals with an exact search on small water Inventories with eight or nine locked weapons. All 360 answers agree: 99 teams and 261 refusals.
+Two tests compare answers with an exact search on small Inventories with eight or nine locked weapons. On water, all 360 answers agree: 99 teams and 261 refusals. Across the seven encounters and the Auto, Charge Attack and Normal Attack strategies, all 378 agree: 252 teams and 126 refusals. In the second set, adding main hands never lost a team or lowered its rank.
 
 These are targeted checks of legality and evidence. The 72 Inventory scenarios and 120 search comparisons under Qualification have not been run, and nothing here measures how good a team is.
 
