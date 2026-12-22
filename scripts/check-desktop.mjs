@@ -2,8 +2,17 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { contributor, isActive, kindOf } from "../src/lib/stats.ts";
 
 const expected = process.argv[2] ? JSON.parse(readFileSync(process.argv[2], "utf8")) : null;
+// What Details must show of each response: the interface's own label registry decides which rows
+// belong there, the engine's response supplies every value.
+for (const { Ok: team } of Object.values(expected ?? {})) {
+  const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+  team.cells = team.details.filter(d => kindOf(d.label) && isActive(d.value, kindOf(d.label))).map(d => [d.label,
+    d.value === null ? "—" : (kindOf(d.label).qualifier ?? "") + number.format(d.value) + (d.unit === "%" ? "%" : d.unit ? ` ${d.unit}` : "")]);
+  team.boosts = team.details.map(contributor).filter(Boolean).map(c => c.from + number.format(c.value) + "%");
+}
 
 const port = Number(process.env.SIERO_TEST_PORT ?? 9487);
 const app = process.env.SIERO_DEV_PORT ? `http://localhost:${Number(process.env.SIERO_DEV_PORT)}/` : "http://tauri.localhost/";
@@ -65,9 +74,9 @@ async function walkthrough(matrix) {
         if (node.matches?.("canvas[data-element]")) reveals.push(node.dataset.element);
       }
     });
-    observer.observe($(".stage"), { childList: true });
+    observer.observe($(".stage").parentElement, { childList: true });
     try {
-      const button = $(".dbody .btn");
+      const button = $(".dfoot .btn");
       button.click();
       button.click();
       await until(".screen.on .t-head");
@@ -101,27 +110,30 @@ async function walkthrough(matrix) {
       check(ids.join() === team.selections.characters.map(c => c.id).join(), key + " party " + ids);
       if (strategy !== "auto") continue;
       await press(".statsbtn", "i");
-      const stats = [...document.querySelectorAll(".stats .st")];
-      check(stats.length === team.details.length, key + " detail count");
-      for (const row of team.details) {
-        const value = row.value === null ? "not calculated" :
-          new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(row.value) +
-          (row.unit && row.unit !== "%" ? " " : "") + row.unit;
-        check(stats.some(s => s.querySelector(".lb")?.textContent === row.label &&
-          s.querySelector("b")?.textContent === value), key + " stat " + row.label);
+      const cells = [...document.querySelectorAll(".details .cell:not(.wide)")];
+      check(cells.length === team.cells.length, key + " detail count " + cells.length + " for " + team.cells.length);
+      for (const [label, value] of team.cells) {
+        check(cells.some(c => c.title.split(" · Conditional: ")[0].replace(/ · not calculated$/, "") === label &&
+          c.querySelector("b").textContent === value), key + " stat " + label);
       }
+      const boosts = [...document.querySelectorAll(".details .er > span:has(> b)")].map(b => b.textContent.replace("◆", ""));
+      check(boosts.sort().join() === team.boosts.sort().join(), key + " enhancements " + boosts);
       $(".statsbtn").click();
       await tab("Grid & summons");
-      const slots = [...document.querySelectorAll(".rack .strip button")];
+      const slots = [...document.querySelectorAll(".tabpane.on .inspect")];
       check(slots.length === 18, key + " slots");
       for (const b of slots) {
-        const [kind, id] = b.dataset.tip.split(":");
+        const [kind, id] = b.closest("[data-tip]").dataset.tip.split(":");
         const item = team.selections[kind === "weapon" ? "weapons" : "summons"][Number(b.dataset.slot)];
         check(item.id === id, key + " wrong equipment");
-        if (item.copy_uid) {
-          b.click();
-          await delay(25);
-          check($(".rack strong").textContent.endsWith("#" + item.copy_uid), key + " copy UID");
+        b.click();
+        await delay(25);
+        const entry = $(".rack button[aria-pressed=true]");
+        check(entry?.textContent.includes(item.name), key + " wrong list entry");
+        if (item.copy_uid && team.evidence.some(e => e.kind === "equipment" && e.message.startsWith(item.name + " #" + item.copy_uid + " SL"))) {
+          entry.click();
+          await delay(40);
+          check([...document.querySelectorAll(".epop .copy > b")].some(c => c.textContent.startsWith("#" + item.copy_uid + " ")), key + " copy UID");
         }
       }
       await tab("Reasoning");
@@ -164,7 +176,7 @@ async function walkthrough(matrix) {
     await choose("tiamat-impossible");
     check(!$(".ready select"), "Unsupported plan");
     await build();
-    check($(".decline.on") && !$(".statsbtn, .stats, .evidence, .lineup"), "Stale result");
+    check($(".decline.on") && !$(".statsbtn, .details, .evidence, .lineup"), "Stale result");
     return { qualified: keys.length };
   }
   await choose("atum-impossible");
@@ -175,17 +187,12 @@ async function walkthrough(matrix) {
   check($(".tabpane.on .lineup") && $(".inventory"), "Expected generated Party");
   await press(".statsbtn", "i");
   check($(".tabpane.on .lineup"), "Details changed tabs");
-  const rows = [...document.querySelectorAll(".stats .st")];
-  const value = label => rows.find(r => r.querySelector(".lb").textContent === label)?.querySelector("b").textContent;
-  check(value("Character HP") === "not calculated" && value("Character ATK") === "not calculated", "Missing totals");
-  check(value("Enmity (estimate)") === "0%" && value("Bonus damage (upper bound)") === "0%", "Lost evaluated zero");
-  check(value("Equipment ATK") && value("Max HP modifier") && $(".stats").textContent.includes("Summon auras"), "Incomplete setup");
-  check($(".stats .condition")?.innerText.includes("Conditional · Full HP"), "Missing condition");
-  check(rows.length === 24 && !$(".stats details[open]"), "Expected compact setup");
-  for (const summary of document.querySelectorAll(".stats details summary")) {
-    summary.click();
-    check(summary.parentElement.open && summary.parentElement.querySelector(".st"), "Hidden evaluation");
-  }
+  const rows = [...document.querySelectorAll(".details .cell")];
+  const value = label => rows.find(r => r.title.split(" · ")[0] === label)?.querySelector("b").textContent;
+  check([...document.querySelectorAll(".details .hl b")].map(b => b.textContent).join("") === "———", "Missing totals");
+  check(!value("Enmity (estimate)") && !value("Bonus damage (upper bound)"), "Inactive boost listed");
+  check(value("Equipment ATK") && value("Max HP modifier") && $(".details .er"), "Incomplete setup");
+  check(rows.length && rows.every(r => r.querySelector("b").textContent), "Empty statistic");
   const atk = value("Equipment ATK");
 
   $(".statsbtn").click();
@@ -193,31 +200,27 @@ async function walkthrough(matrix) {
   await delay(550);
   check($(".tabpane.on .evidence .pnh b")?.title === $(".pcard .cap b").innerText, "Party selection changed");
   await tab("Grid & summons");
-  const slots = document.querySelectorAll(".rack .strip button");
-  check(slots.length === 18 && document.querySelectorAll(".inspect").length === 18, "Missing slots");
-  const weapons = [...document.querySelectorAll(".gp .inspect")];
+  const slots = [...document.querySelectorAll(".tabpane.on .inspect")];
+  const weapons = slots.filter(s => s.closest("[data-tip]").dataset.tip.startsWith("weapon:"));
   const ids = weapons.map(w => w.closest("[data-tip]").dataset.tip);
-  check(weapons.length === 10 && weapons[0].dataset.slot === "0" &&
+  check(slots.length === 18 && weapons.length === 10 && weapons[0].dataset.slot === "0" &&
     new Set(weapons.map(w => w.dataset.slot)).size === 10, "Lost weapon copy");
-  for (const [i, weapon] of weapons.entries()) {
-    if (i > 1 && ids[i] !== ids[i - 1]) check(!ids.slice(1, i).includes(ids[i]), "Split weapon group");
-    weapon.click();
+  check(document.querySelectorAll(".wlist button").length === new Set(ids).size && document.querySelectorAll(".slist button").length === 8, "Missing list entry");
+  for (const [i, slot] of slots.entries()) {
+    if (i > 1 && i < 10 && ids[i] !== ids[i - 1]) check(!ids.slice(1, i).includes(ids[i]), "Split weapon group");
+    slot.click();
     await delay(40);
-    check(slots[i].dataset.slot === weapon.dataset.slot && slots[i].dataset.tip === ids[i] &&
-      slots[i].ariaPressed === "true" && $(".rack strong").innerText === weapon.ariaLabel, "Mismatched weapon");
+    const entry = $(".rack button[aria-pressed=true]");
+    check(slot.ariaPressed === "true" && entry?.textContent.includes(slot.ariaLabel.split(" · ").slice(1).join(" · ")), "Mismatched equipment");
+    entry.click();
+    await delay(40);
+    check($("#equip-pop")?.textContent.includes("Evaluated in this build"), "Missing contribution");
   }
-  for (const index of [10, 11]) {
-    slots[index].click();
-    await delay(50);
-    check($(".rack strong").innerText === slots[index].getAttribute("aria-label"), "Wrong summon slot");
-  }
-  $(".inspect").click();
-  await delay(50);
-  check(slots[0].getAttribute("aria-pressed") === "true", "Main hand disconnected");
+  slots[0].click();
 
   await tab("Reasoning");
   const evidence = $(".tabpane.on .evidence");
-  check(!$(".stats") && evidence && $(".caveats") && !$(".panel.limits") && !$("dialog[open]") && $(".checks [data-kind=encounter]"), "Missing appraisal");
+  check(!$(".details") && evidence && $(".caveats") && !$(".panel.limits") && !$("dialog[open]") && $(".checks [data-kind=encounter]"), "Missing appraisal");
   $(".pieces .pc:nth-child(2)").click();
   await delay(60);
   const content = evidence.innerText;
@@ -275,7 +278,7 @@ async function walkthrough(matrix) {
     const dialog = $("dialog[open]");
     check(dialog?.contains(document.activeElement), "Missing modal focus");
     if (name === ".caveats") {
-      check(dialog.querySelectorAll(".limits li").length === 6 && dialog.innerText.includes("Cassius"), "Missing caveats");
+      check(dialog.querySelectorAll(".limits li").length === 7 && dialog.innerText.includes("Cassius"), "Missing caveats");
     } else {
       check(dialog.querySelector("[data-kind=strategy]") && dialog.innerText.includes("compositions evaluated"), "Missing strategy");
       count += dialog.querySelectorAll("[data-kind]").length;
@@ -291,10 +294,10 @@ async function walkthrough(matrix) {
   await tab("Reasoning");
   check(!$(".evidence") && $(".tabpane.on .slip"), "Generated reasoning leaked into reference");
   await press(".statsbtn", "i");
-  check(!$(".stats").innerText.includes("Equipment ATK") && !$(".stats").innerText.includes("Generated"), "Generated setup leaked");
+  check($(".details") && !$(".details").innerText.includes("Equip. ATK") && !$(".details .enh"), "Generated setup leaked");
   await press(".t-head button", "Back to build");
   await tab("Reasoning");
-  check($(".tabpane.on .evidence")?.innerText === content && !$(".stats"), "Stale reference after return");
+  check($(".tabpane.on .evidence")?.innerText === content && !$(".details"), "Stale reference after return");
 
   await choose("yggdrasil-arbos-omega-impossible");
   await build("wind");
@@ -317,7 +320,7 @@ async function walkthrough(matrix) {
   check(!$(".ready select"), "Strategy offered for unsupported encounter");
   await build();
   check($(".decline.on")?.innerText.includes("No supported recommendation"), "Expected a decline");
-  check(!$(".statsbtn, .stats, .evidence, .report, .lineup"), "Stale build after decline");
+  check(!$(".statsbtn, .details, .evidence, .report, .lineup"), "Stale build after decline");
   return { viewport: [innerWidth, innerHeight], equipmentATK: atk, rows: rows.length, evidence: count };
 }
 
