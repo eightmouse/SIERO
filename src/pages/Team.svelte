@@ -13,7 +13,6 @@
   const build = $derived(generated());
   const reference = $derived(!builder.show || ui.teamTab === 3 ? referenceTeam() : undefined);
   const details = $derived(ui.teamTab === 3 ? undefined : build?.details);
-  const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 
   const TABS = ["Party", "Grid & summons", "Reasoning", "Proven teams"];
   // The design preview uses the original Tiamat team.
@@ -22,11 +21,14 @@
   let statsBtn = $state<HTMLButtonElement>();
   // Only the design preview can use sample numbers.
   const stats = $derived(reference?.grid_stats.map(([group, label, value, fill]) => ({ group, label, value, fill, from: "" })) ?? (builder.show ? [] : BUILD_STATS));
-  const groups = $derived([...new Set((details ?? stats).map((s) => s.group))]);
   $effect(() => {
     ui.pick; ui.screen; ui.teamTab; builder.show; builder.result; reference;
     statsOpen = false;
   });
+  // Configured copies report their own skills, which can differ from the pack's list.
+  const listed = $derived(build && ui.teamTab !== 3
+    ? build.selections.weapons.filter((w) => w.copy_uid == null || !build.evidence.some((e) => e.kind === "equipment" && e.message.startsWith(`${w.name} #${w.copy_uid} SL`))).map((w) => w.id)
+    : (reference?.weapons ?? []).flatMap((w) => (w.how === "Open" ? [] : [w.id])));
   const picked = $derived(raidById(ui.pick));
   const real = $derived((!!reference || builder.show) && picked);
   // The builder has no answer for this raid and strategy yet: a decline, a build in flight or nothing.
@@ -61,25 +63,9 @@
     </nav>
   </div>
   {#if statsOpen && (details || reference || !builder.show)}
-    {#snippet sources()}
-      {#each groups as group}
-        {@const rows = details!.filter(row => row.group === group).sort((a,b) => Number(a.value === null) - Number(b.value === null))}
-        {@const shared = rows.every(row => row.condition === rows[0].condition) && rows[0].condition}
-        <details class="sg"><summary>{group}</summary>
-          {#each rows as row}
-            <div class="st"><span class="lb">{row.label}</span>
-              <b class:unavailable={row.value === null}>{row.value === null ? "not calculated" : format.format(row.value === 0 ? 0 : row.value) + (row.unit && row.unit !== "%" ? " " : "") + row.unit}</b>
-              {#if row.condition && !shared}<small>Conditional · {row.condition}</small>{/if}
-            </div>
-          {/each}
-          {#if shared}<small class="condition">Conditional · {shared}</small>{/if}
-        </details>
-      {/each}
-    {/snippet}
-    <Details rows={details ?? stats.map((s) => ({ group: s.group, label: s.label, value: s.value }))} generated={!!details}
+    <Details rows={details ?? stats.map((s) => ({ group: s.group, label: s.label, value: s.value }))} generated={!!details} weapons={listed}
       element={(details ? build?.element : reference?.element) ?? (real ? "" : "fire")}
-      caption={details ? "Generated · " + (build?.inventory_label ?? "wiki test inventory") : real ? "Proven · pack levels, keys excluded" : "what the grid and summons add up to"}
-      sources={details ? sources : undefined} />
+      caption={details ? "Generated · " + (build?.inventory_label ?? "wiki test inventory") : real ? "Proven · pack levels, keys excluded" : "what the grid and summons add up to"} />
   {/if}
   {#if builder.show && !build}
     <div class="tabpane decline" class:on={ui.teamTab !== 3}>
@@ -137,14 +123,6 @@
   :global([data-style^="glass"]) .encounter { background: var(--panel); padding: 5px 16px 5px 6px; border-radius: 14px; margin: -5px -6px; }
   .seg { margin-left: auto; }
   .statsbtn + .seg { margin-left: 0; }
-  .sg { padding: 6px 0; } .sg + .sg { border-top: 1px dashed color-mix(in srgb, var(--gold) 45%, transparent); }
-  .st { display: grid; grid-template-columns: 1fr auto; column-gap: 10px; padding: 4px 0; }
-  .st .lb { font-weight: 750; } .st b { font-size: 14px; font-weight: 850; font-variant-numeric: tabular-nums; color: var(--accent-text); }
-  .st b.unavailable { color: var(--ink-2); font-size: 12px; font-weight: 600; }
-  .condition { display: block; padding: 5px 0; color: var(--ink-2); font-size: 12px; }
-  .sg summary { cursor: pointer; font-size: 13px; font-weight: 800; padding: 4px; color: var(--accent-text); }
-  .sg summary:hover { background: var(--card-2); }
-  .st small { grid-column: 1 / -1; font-size: 12px; color: var(--ink-2); font-weight: 600; }
   .t-head { position: absolute; left: 40px; right: 40px; top: 18px; display: flex; align-items: center; gap: 12px; }
   .tmini { width: 64px; height: 36px; border-radius: 9px; overflow: hidden; border: 2px solid var(--edge); }
   .tmini img { width: 100%; height: 100%; object-fit: cover; object-position: center 28%; display: block; transform: scale(1.18); }

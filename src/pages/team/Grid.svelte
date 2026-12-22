@@ -120,7 +120,9 @@
       if (!message) return [];
       const label = message.slice(0, message.indexOf(": "));
       const values = build!.details.filter((row) => row.label.startsWith(label + " · ") && row.value !== null)
-        .map((row) => `${row.label.slice(label.length + 3)} ${format.format(row.value!)}${row.unit === "%" ? "%" : row.unit ? " " + row.unit : ""}`);
+        .map((row) => `${row.label.slice(label.length + 3)} ${format.format(row.value!)}${row.unit === "%" ? "%" : row.unit ? " " + row.unit : ""}`
+          // Bonuses outside the grid totals say who they apply to.
+          + (row.condition && !row.condition.endsWith("Already included in the grid.") ? ` (${row.condition.replace(/\.$/, "")})` : ""));
       return [{ label: label.slice(copy.name.length + 1).replace(/ SL(\d+)$/, " · SL $1"), text: message.slice(label.length + 2), values }];
     });
     return { shared, copies: configured };

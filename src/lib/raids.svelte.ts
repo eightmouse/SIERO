@@ -1,8 +1,15 @@
-import { encounterProfiles, getRaids, inApp, type Plan, type Profile, type Raid } from "./api";
+import { encounterProfiles, getRaids, getReview, inApp, type Plan, type Profile, type Raid, type Review } from "./api";
 
 export type Ready = "g" | "a" | "x";
 
 export const raids = $state({ list: [] as Raid[], loaded: false });
+
+/** Set only in a private review build. */
+export const review = $state({ info: null as Review | null });
+
+export async function loadReview() {
+  review.info = await getReview();
+}
 
 export async function loadRaids() {
   if (raids.loaded) return;

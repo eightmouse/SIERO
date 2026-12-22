@@ -264,6 +264,9 @@
             <p>These are evaluation criteria. Individual scores and weights are unavailable.</p>
             <h3>Raid requirements</h3>
             {#each report.needs as need}<p>{need.message}</p>{/each}
+            {#each build.details.filter((d) => d.group === "Encounter") as d}
+              <p>{d.label}: <b>{d.value === null ? "unverified" : `${d.value} ${d.unit}`}</b>{d.condition ? `. ${d.condition}` : ""}</p>
+            {/each}
           {/if}
           <h3>Strategy & team fit</h3>
           {#each report.plan as item}<p data-kind={item.kind}>{item.message}</p>{/each}

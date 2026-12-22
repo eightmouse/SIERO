@@ -11,6 +11,7 @@
   import Collection from "./pages/Collection.svelte";
   import { ui, tintWindow } from "./lib/state.svelte";
   import { loadCatalog } from "./lib/profile.svelte";
+  import { loadReview } from "./lib/raids.svelte";
   import { followRaid } from "./lib/current.svelte";
 
   // the picked raid's teams load as soon as a raid is picked, for every screen
@@ -40,6 +41,7 @@
     document.documentElement.dataset.material = await getMaterial().catch(() => "none");
     tintWindow(ui.look);
     loadCatalog();
+    loadReview();
     status = await getStatus().catch(() => null);
   });
 </script>

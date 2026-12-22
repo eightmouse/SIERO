@@ -1,19 +1,22 @@
 <script lang="ts">
   /**
-   * Details: the grid's numbers in the order players know from the game's weapon skill
-   * breakdown. Estimated damage, damage to the weak element, absolute max HP and the total
-   * weapon skill enhancement are not calculated yet: their places stay, marked unavailable.
-   * Values come only from the evaluator (generated) or the Proven summary; nothing is
-   * computed here. Conditions and per-source rows stay one click away.
+   * Details: this build's numbers, in the order players know from the game's weapon skill
+   * breakdown. Only modifiers the build has are listed. Estimated damage, damage to the
+   * weak element and absolute max HP matter to every build but are not calculated yet, so
+   * their places stay, marked as such. Values come only from the evaluator (generated) or
+   * the Proven summary; nothing is computed here. Why each piece is there is Reasoning's job.
    */
-  import { onMount, type Snippet } from "svelte";
+  import { onMount } from "svelte";
   import StatIcon from "../../lib/components/StatIcon.svelte";
   import ElementMark from "../../lib/components/ElementMark.svelte";
-  import { kindOf, ORDER, type StatFamily } from "../../lib/stats";
+  import { enmitySkills, type ConditionalSkill } from "../../lib/api";
+  import { contributor, isActive, kindOf, ORDER, type StatFamily } from "../../lib/stats";
 
   export interface Row { group: string; label: string; value: number | string | null; unit?: string; condition?: string | null }
-  let { rows, caption, element, generated, sources }: {
-    rows: Row[]; caption: string; element: string; generated: boolean; sources?: Snippet;
+  let { rows, caption, element, generated, weapons }: {
+    rows: Row[]; caption: string; element: string; generated: boolean;
+    /** Equipped weapon ids whose skills the pack describes (configured copies report their own). */
+    weapons: string[];
   } = $props();
 
   const WEAK: Record<string, string> = { fire: "wind", water: "fire", earth: "water", wind: "earth", light: "dark", dark: "light" };
@@ -21,27 +24,42 @@
   const foe = $derived(WEAK[element] ?? "");
   const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 
-  type Cell = { key: string; short: string; icon: string; family: StatFamily; text: string; zero: boolean; missing: boolean; condition: string; full: string };
+  type Cell = { key: string; order: number; short: string; icon: string; family: StatFamily; text: string; missing: boolean; condition: string; full: string };
   const cells = $derived.by(() => {
     const out: Cell[] = [];
     for (const row of rows) {
       const kind = kindOf(row.label);
-      // Generated rows without a familiar meaning stay in the sources list.
-      if (!kind && generated) continue;
-      let text: string, zero = false, missing = false;
-      if (row.value === null) { text = "—"; missing = true; }
-      else if (typeof row.value === "string") text = row.value;
-      else {
-        zero = row.value === 0;
-        const unit = row.unit === "%" ? "%" : row.unit ? ` ${row.unit}` : "";
-        text = (zero ? "" : kind?.qualifier ?? "") + number.format(zero ? 0 : row.value) + unit;
-      }
-      out.push({ key: kind?.id ?? row.label, short: kind?.short ?? row.label, icon: kind?.id ?? "other", family: kind?.family ?? "other",
-        text, zero, missing, condition: row.condition ?? "", full: row.label });
+      // Encounter checks, per-copy skills and auras are explained in Reasoning.
+      if ((!kind && generated) || !isActive(row.value, kind)) continue;
+      const unit = row.unit === "%" ? "%" : row.unit ? ` ${row.unit}` : "";
+      const text = row.value === null ? "—" : typeof row.value === "string" ? row.value : (kind?.qualifier ?? "") + number.format(row.value) + unit;
+      out.push({ key: row.label, order: ORDER.indexOf(kind?.id ?? ""), short: kind?.short ?? row.label, icon: kind?.id ?? "other", family: kind?.family ?? "other",
+        text, missing: row.value === null, condition: row.condition ?? "", full: row.label });
     }
-    const rank = (c: Cell) => { const i = ORDER.indexOf(c.key); return i < 0 ? ORDER.length : i; };
+    const rank = (c: Cell) => { return c.order < 0 ? ORDER.length : c.order; };
     return out.sort((a, b) => rank(a) - rank(b));
   });
+
+  // What enhances this element's weapon skills, by skill group. The engine reports the
+  // contributors but not their total.
+  const enhancements = $derived.by(() => {
+    const order = ["Main", "Friend", "Weapons", "Raid", "Reserve"];
+    const found = rows.map(contributor).filter((c) => !!c).sort((a, b) => order.indexOf(a.from) - order.indexOf(b.from));
+    return ([["normal", "Normal", "boostn"], ["omega", "Ω", "boosto"]] as const)
+      .map(([group, name, icon]) => ({ name, icon, from: found.filter((c) => c.group === group) })).filter((g) => g.from.length);
+  });
+
+  // Enmity counts nothing at full HP, so its total alone can't say whether the build has it.
+  // The equipped weapons' own records do.
+  let enmity = $state<ConditionalSkill[]>([]);
+  $effect(() => {
+    let live = true;
+    enmitySkills(weapons, element).then((found) => { if (live) enmity = found; });
+    return () => (live = false);
+  });
+  const enmityRow = $derived(rows.find((r) => kindOf(r.label)?.id === "enmity"));
+  const enmityFrom = $derived([...new Set(enmity.map((e) => e.weapon))].join(", "));
+  const enmitySource = $derived(enmity.map((e) => `${e.weapon}: ${e.skill}${e.unlock_level ? ` (from Lv ${e.unlock_level})` : ""}`).join("\n"));
 
   let root: HTMLDivElement;
   onMount(() => root?.focus({ preventScroll: true }));
@@ -59,40 +77,47 @@
     <div class="hl"><StatIcon id="maxhp" family="hp" size={18} /><span>Max HP</span><b class="na" title="Absolute HP is not calculated yet. The HP boost is below.">—</b></div>
   </div>
 
-  <div class="enh">
-    <span class="eh">{#if element}<ElementMark el={element} size={14} />{/if}{cap(element) || "Grid"} weapon skill enhancements</span>
-    <div class="ecells" title="The total enhancement from summon auras and weapons is not reported yet. Its sources are listed under Sources and conditions.">
-      {#each [["boostn", "Normal"], ["boosto", "Ω"], ["odious", "Od"]] as [icon, name]}
-        <span class="ec"><StatIcon id={icon} family="other" size={16} /><i>{name}</i><b class="na">—</b></span>
+  {#if enhancements.length}
+    <div class="enh">
+      <span class="eh">{#if element}<ElementMark el={element} size={14} />{/if}{cap(element) || "Grid"} weapon skill enhancements</span>
+      {#each enhancements as g}
+        <div class="er"><StatIcon id={g.icon} family="other" size={16} /><i>{g.name}</i>
+          {#each g.from as c}<span title={c.condition ? `Conditional: ${c.condition}` : undefined}>{c.from}{#if c.condition}<i class="cond" aria-label="conditional">◆</i>{/if}<b>{number.format(c.value)}%</b></span>{/each}
+        </div>
       {/each}
     </div>
-  </div>
+  {/if}
 
   <div class="boosts">
     <span class="eh">Weapon skill boosts</span>
     {#if cells.length}
       <div class="grid">
-        {#each cells as c}
-          <div class="cell {c.family}" class:zero={c.zero} title={c.full + (c.condition ? ` · Conditional: ${c.condition}` : "") + (c.missing ? " · not calculated" : "")}>
+        {#each cells as c (c.key)}
+          <div class="cell {c.family}" title={c.full + (c.condition ? ` · Conditional: ${c.condition}` : "") + (c.missing ? " · not calculated" : "")}>
             <StatIcon id={c.icon} family={c.family} size={16} />
             <span class="lb">{c.short}{#if c.condition}<i class="cond" aria-label="conditional">◆</i>{/if}</span>
             <b class:na={c.missing}>{c.text}</b>
           </div>
         {/each}
+        {#if enmity.length && !(enmityRow && isActive(enmityRow.value))}
+          <div class="cell wide" title={enmitySource}>
+            <StatIcon id="enmity" family="atk" size={16} />
+            <span class="lb">Enmity <small>{enmityFrom}</small></span>
+            {#if enmityRow}<b>{enmityRow.value === null ? "—" : "0%"} <small>at full HP</small></b>{:else}<b class="na">—</b>{/if}
+          </div>
+        {/if}
       </div>
     {:else}
-      <p class="empty">Grid details are unavailable for this configuration.</p>
+      <p class="empty">{generated ? "No weapon skill boosts counted at full HP." : "This recorded setup could not be evaluated, so its boosts are unknown."}</p>
     {/if}
   </div>
 
   <div class="foot">
-    {#if cells.some((c) => c.condition)}<span><i class="cond">◆</i> conditional</span>{/if}
-    {#if cells.some((c) => /^[≈≤]/.test(c.text))}<span>≈ estimate · ≤ upper bound</span>{/if}
-    <span>— not calculated</span>
+    {#if cells.some((c) => c.condition) || enhancements.some((g) => g.from.some((c) => c.condition))}<span><i class="cond">◆</i> conditional</span>{/if}
+    {#if cells.some((c) => c.text.startsWith("≈"))}<span>≈ estimate</span>{/if}
+    {#if cells.some((c) => c.text.startsWith("≤"))}<span>≤ upper bound</span>{/if}
+    <span>— not calculated yet</span>
   </div>
-  {#if sources}
-    <details class="src"><summary>Sources and conditions</summary><div class="sbody">{@render sources()}</div></details>
-  {/if}
   </div>
 </div>
 
@@ -117,11 +142,11 @@
   .eh { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 2px 0 4px; font-size: 11px; font-weight: 850; letter-spacing: .04em; color: var(--accent-text);
     background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--gold) 22%, transparent) 30%, color-mix(in srgb, var(--gold) 22%, transparent) 70%, transparent); padding: 3px 0; }
   .enh { padding: 4px 16px 2px; }
-  .ecells { display: grid; grid-template-columns: repeat(3, 1fr); }
-  .ec { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 2px 0; }
-  .ec + .ec { box-shadow: -1px 0 0 color-mix(in srgb, var(--gold) 35%, transparent); }
-  .ec i { font-style: normal; font-size: 11px; font-weight: 800; color: var(--ink-2); }
-  .ec b { font-size: 15px; }
+  .er { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; min-height: 24px; }
+  .er > i { min-width: 20px; font-style: normal; font-size: 12px; font-weight: 800; }
+  .er span { display: flex; align-items: baseline; gap: 5px; font-size: 11px; font-weight: 650; color: var(--ink-2); }
+  .er span + span { padding-left: 8px; border-left: 1px solid color-mix(in srgb, var(--gold) 35%, transparent); }
+  .er b { font-size: 12.5px; font-weight: 850; font-variant-numeric: tabular-nums; color: var(--ink); }
 
   .boosts { padding: 2px 16px 0; }
   .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 8px; padding: 6px; border-radius: 10px;
@@ -129,15 +154,10 @@
   .cell { display: flex; align-items: center; gap: 5px; min-width: 0; height: 22px; padding: 0 8px 0 2px; border-radius: 7px; background: var(--card-2); }
   .cell .lb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 750; }
   .cell b { flex: none; font-size: 12.5px; font-weight: 850; font-variant-numeric: tabular-nums; color: var(--ink); }
-  .cell.zero b { color: var(--ink-3); font-weight: 650; }
-  .cell.zero :global(.si) { filter: saturate(.25); opacity: .7; }
+  .cell.wide { grid-column: 1 / -1; } .cell small { font-size: 10.5px; font-weight: 650; color: var(--ink-2); }
   .cond { font-style: normal; margin-left: 4px; font-size: 8px; vertical-align: 2px; color: var(--gold-ink); }
   :global(:root[data-style$="dark"]) .cond { color: var(--gold-2); }
   .empty { color: var(--ink-2); padding: 6px 0; }
 
   .foot { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 7px 16px 2px; font-size: 10px; font-weight: 650; color: var(--ink-3); }
-  .src { margin: 6px 16px 4px; border-top: 1px dashed color-mix(in srgb, var(--gold) 45%, transparent); }
-  .src summary { cursor: pointer; padding: 6px 2px 2px; font-size: 12px; font-weight: 800; color: var(--accent-text); }
-  .src summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-  .sbody { max-height: 260px; overflow-y: auto; overflow-wrap: anywhere; padding-right: 4px; }
 </style>

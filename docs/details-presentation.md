@@ -1,10 +1,21 @@
 # Details presentation
 
-The Details window on Team follows the information order of the game's weapon skill breakdown: estimated damage, damage to the weak element, max HP, the element's weapon skill enhancements, then a compact grid of weapon skill boosts. The interface computes nothing. Every value comes from the evaluator's `details` rows (generated teams) or the Proven summary `grid_stats` (Proven teams). The full per-group list with conditions and per-source rows stays under **Sources and conditions**.
+The Details window on Team shows the numbers of the selected build, in the information order of the game's weapon skill breakdown. The interface computes nothing. Every value comes from the evaluator's `details` rows (generated teams) or the Proven summary `grid_stats` (Proven teams).
+
+## What appears
+
+- **Estimated damage, damage to the weak element and max HP** matter to every build but are not calculated yet. They keep their places and show `—`.
+- **Weapon skill enhancements** appear when the engine reports contributors: main and friend auras, weapons, the raid's family boost and reserve passives. They are listed side by side and never added up, because the engine does not report the total.
+- **Weapon skill boosts** lists the modifiers that count for this build. A zero, or a bare base rate (DA 6.5%, TA 3%), means nothing was counted at full HP and is left out. The interface never says a zero means the build lacks the skill.
+- **Enmity** counts nothing at full HP, so its total cannot say whether it is relevant. It appears when an equipped weapon's own pack record applies to the build's element (`Database::enmity_skills`), as "0% at full HP" with the weapon named. Configured copies are excluded, because the engine reports their confirmed skills.
+- **Per-piece bonuses outside every total** (sabre-only ATK and HP, chain cap, a sub aura's advantage) keep a place, with the recipients in the hover text.
+- An evaluated value and an unavailable one always look different: `null` shows `—`.
+
+Reasoning explains why: skill evidence, encounter counts and their conditions, equipment, auras and the build's limitations. Details has no sources section.
 
 ## Label mapping
 
-`src/lib/stats.ts` maps an engine or Proven label to a short in-game style label and an icon family only where the meanings agree. Unmapped generated rows appear only under Sources and conditions. Unmapped Proven or sample rows keep their own label with the neutral icon.
+`src/lib/stats.ts` maps an engine or Proven label to a short in-game style label and an icon family only where the meanings agree. Unmapped generated rows do not appear in Details. Unmapped Proven or sample rows keep their own label with the neutral icon.
 
 | Shown | Engine label (`report.rs`) | Proven label (`compare.rs`) | Notes |
 | --- | --- | --- | --- |
@@ -16,9 +27,10 @@ The Details window on Team follows the information order of the game's weapon sk
 | HP | Max HP modifier | — | A percentage modifier, never absolute HP. |
 | DMG cap, Amplify, Echo, DMG supp. | Damage cap (estimate), Amplification, Bonus damage (upper bound), Supplemental damage | DMG cap, Amplify, Echo, Supplemental | |
 | Critical, DEF ignore | Expected critical bonus, DEF ignored | Critical | |
-| Normal boost, Ω boost, Encounter, Reserve, Equip. ATK | weapon-sourced skill boosts, Encounter boost, Reserve boost, Equipment ATK | — | Equipment ATK is never shown as damage. |
+| Equip. ATK | Equipment ATK | — | Never shown as damage. |
+| Weapon skill enhancements | weapon-sourced skill boosts, Main and Support skill boost auras, Encounter boost, Reserve boost | — | Contributors, listed separately. |
 
-Values keep the engine's qualifiers: ≈ for estimates and expected values, ≤ for upper bounds, ◆ for conditional rows (the condition is in the hover text and under Sources). A verified zero shows `0%` in muted type. An unavailable value shows `—`.
+Values keep the engine's qualifiers: ≈ for estimates and expected values, ≤ for upper bounds, ◆ for conditional rows (the condition is in the hover text). An unavailable value shows `—`.
 
 ## Icon families
 
@@ -33,6 +45,8 @@ These positions are in the interface now and show `—` until the evaluator repo
 3. **Max HP** as an absolute value. Character HP is currently `not calculated`; the HP modifier alone is not enough.
 4. **Weapon skill enhancement totals** per group (normal, omega, odious): the combined summon aura and weapon boost that multiplies weapon skills. The engine uses this internally but reports only the weapon-sourced part and the individual aura rows.
 5. Optionally, weapon-skill-only totals that match the game's "Might" and "Ω Might" (excluding summon ATK auras and stamina), if a closer match to the in-game breakdown is wanted.
+
+6. **Per-effect evaluation status and completeness.** For every effect on the selected weapons, summons and characters, the engine reports its source, recipient, condition, value where evaluated, and an explicit status that reliably separates evaluated, conditional, inactive, unsupported and unevaluated effects. It also reports whether the list is complete for the build. The interface never infers a status. The exact fields need joint agreement before implementation. Until then the interface cannot list relevant effects the evaluator ignores, such as charge attack damage and skill damage cap skills.
 
 Add any new values as `details` rows with stable labels and units, then register the labels in `src/lib/stats.ts`.
 

@@ -11,6 +11,8 @@ struct AppState {
     preview: Option<Vec<serde_json::Value>>,
     db: Mutex<Database>,
     mechanics: Option<String>,
+    /// Set only when a private review build's `review.json` describes the pack in use.
+    review: Option<serde_json::Value>,
     /// Which OS material sits behind the window: "mica", "acrylic", "vibrancy" or "none".
     material: &'static str,
 }
@@ -52,11 +54,24 @@ fn raids(state: State<'_, AppState>) -> Result<Vec<Raid>, String> {
     db.raids().map_err(|e| e.to_string())
 }
 
+/// What a private review build carries: its source, data state and raid value states.
+#[tauri::command]
+fn review(state: State<'_, AppState>) -> Option<serde_json::Value> {
+    state.review.clone()
+}
+
 /// Name, element, type and where to get one weapon, summon or character (for tooltips).
 #[tauri::command]
 fn item_info(state: State<'_, AppState>, kind: String, id: String) -> Result<Option<ItemInfo>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     db.item_info(&kind, &id).map_err(|e| e.to_string())
+}
+
+/// Enmity skills the equipped weapons list for this element, for Details.
+#[tauri::command]
+fn enmity_skills(state: State<'_, AppState>, weapons: Vec<String>, element: String) -> Result<Vec<siero_core::ConditionalSkill>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.enmity_skills(&weapons, &element).map_err(|e| e.to_string())
 }
 
 /// The raid's needs a party covers and misses, for rechecking after a swap.
@@ -317,6 +332,21 @@ fn qualification(dir: &Path) -> Result<(Database, Vec<serde_json::Value>), Box<d
     Ok((Database::preview(&pack)?, serde_json::from_slice(&profiles)?))
 }
 
+/// Reads `review.json` beside a private review build. Its raid states describe one exact
+/// pack, so they are dropped unless that pack is beside the executable and in use.
+fn review_of(dir: &Path, pinned: bool) -> Option<serde_json::Value> {
+    let mut info: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("review.json")).ok()?).ok()?;
+    let fields = info.as_object_mut()?;
+    let digest = fields.get("pack_sha256").and_then(|d| d.as_str()).unwrap_or_default().to_owned();
+    if pinned {
+        fields.insert("data".into(), "pinned P4 qualification pack".into());
+    }
+    if pinned || verified(&dir.join(siero_core::db::GAME_FILE), &digest).is_err() {
+        fields.remove("raids");
+    }
+    Some(info)
+}
+
 fn installed(data_dir: &Path) -> Result<Database, Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     install_pack_from(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../pipeline/out")
@@ -330,6 +360,23 @@ fn installed(data_dir: &Path) -> Result<Database, Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_states_need_their_exact_pack() {
+        let dir = std::env::temp_dir().join(format!("siero-review-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(review_of(&dir, false).is_none());
+        std::fs::write(dir.join("game.sqlite"), b"abc").unwrap();
+        let write = |digest: &str| std::fs::write(dir.join("review.json"),
+            format!(r#"{{"label":"x","data":"candidate","pack_sha256":"{digest}","raids":{{"a":{{}}}}}}"#)).unwrap();
+        write("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert!(review_of(&dir, false).unwrap().get("raids").is_some());
+        let pinned = review_of(&dir, true).unwrap();
+        assert!(pinned.get("raids").is_none() && pinned["data"] != "candidate");
+        write("wrong");
+        assert!(review_of(&dir, false).unwrap().get("raids").is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn rejects_wrong_preview_digest() {
@@ -387,8 +434,10 @@ pub fn run() {
             #[cfg(debug_assertions)]
             let mechanics = mechanics.or_else(|| std::fs::read_to_string(
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("../pipeline/out/composition.json")).ok());
+            let review = exe_dir().and_then(|dir| review_of(&dir, preview.is_some()));
             app.manage(AppState {
                 preview,
+                review,
                 mechanics,
                 db: Mutex::new(db),
                 material,
@@ -398,7 +447,7 @@ pub fn run() {
             window.show()?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status, raids, item_info, catalog, proven_teams, team_needs, encounter_profiles, build_team, window_material, window_tint, open_link])
+        .invoke_handler(tauri::generate_handler![status, raids, review, item_info, enmity_skills, catalog, proven_teams, team_needs, encounter_profiles, build_team, window_material, window_tint, open_link])
         .run(tauri::generate_context!())
         .expect("error while running SIERO");
 }

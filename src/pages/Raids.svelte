@@ -7,16 +7,17 @@
     return parts.length <= 2 ? { text: parts.join(", "), more: 0 } : { text: parts.slice(0, 2).join(", "), more: parts.length - 2 };
   }
   const ANY = "linear-gradient(180deg, var(--fire), var(--water), var(--earth), var(--wind), var(--light), var(--dark))";
-  import { onMount, untrack } from "svelte";
+  import { onMount } from "svelte";
   import { art } from "../lib/art";
   import { ui } from "../lib/state.svelte";
-  import { inApp } from "../lib/api";
+  import { inApp, type Raid, type RaidStates } from "../lib/api";
+  import ScrollRail from "../lib/components/ScrollRail.svelte";
   import { builder, generate } from "../lib/current.svelte";
   onMount(loadProfiles);
   const profiles = $derived(encounters.profiles);
   const message = $derived(encounters.message);
   import { BOSS_ART, BEATS, READY_TEXT, type El } from "../lib/sample";
-  import { raids, loadRaids, raidById, groups, groupLabel, readiness, raidThumb, encounters, loadProfiles, PLAN_LABEL as planLabel } from "../lib/raids.svelte";
+  import { raids, loadRaids, raidById, groups, groupLabel, readiness, raidThumb, encounters, review, loadProfiles, PLAN_LABEL as planLabel } from "../lib/raids.svelte";
 
   const FILTERS: [string, string][] = [["all", "All"], ["fire", "Fire"], ["water", "Water"], ["earth", "Earth"], ["wind", "Wind"], ["light", "Light"], ["dark", "Dark"], ["ready", inApp ? "Builder" : "Ready for me"]];
   let filter = $state("all");
@@ -31,45 +32,27 @@
 
   const grouped = $derived(groups(raids.list));
   // How far the art header has folded (0 tall, 1 strip), from the details' scroll.
-  const ART = 144, FOLD = 56;
+  const FOLD = 56;
+  let list = $state<HTMLDivElement>();
   let scroller = $state<HTMLDivElement>();
   let collapse = $state(0);
-  // A slim thumb drawn over the panel edge, below the art, instead of the native scrollbar,
-  // which would narrow the art and leave a gap down the right side.
-  let bar = $state({ show: false, top: 0, h: 0 });
-  function measure() {
-    const el = scroller;
-    if (!el) return;
-    collapse = Math.min(1, el.scrollTop / FOLD);
-    const max = el.scrollHeight - el.clientHeight;
-    if (max < 2) { bar = { show: false, top: 0, h: 0 }; return; }
-    const top = ART - FOLD * collapse + 6, track = el.clientHeight - top - 6;
-    const h = Math.max(24, track * el.clientHeight / el.scrollHeight);
-    bar = { show: true, top: top + (track - h) * el.scrollTop / max, h };
+  /** 1 while more details lie below the fold, easing to 0 at the end. */
+  let more = $state(0);
+  function measure(scrolled: number, left: number) {
+    collapse = Math.min(1, scrolled / FOLD);
+    more = Math.min(1, left / 24);
   }
-  // Each raid opens at the top. Only the raid and the element are dependencies: measure()
-  // reads the fold state, which must not re-run this (it would reset every scroll).
-  $effect(() => {
-    ui.pick;
-    if (!scroller) return;
-    scroller.scrollTop = 0;
-    untrack(measure);
-    const watch = new ResizeObserver(measure);
-    watch.observe(scroller);
-    if (scroller.lastElementChild) watch.observe(scroller.lastElementChild);
-    return () => watch.disconnect();
-  });
-  function drag(e: PointerEvent) {
-    const el = scroller, thumb = e.currentTarget as HTMLElement;
-    if (!el) return;
-    const y0 = e.clientY, s0 = el.scrollTop, max = el.scrollHeight - el.clientHeight;
-    const track = el.clientHeight - (ART - FOLD * collapse + 12) - bar.h;
-    thumb.setPointerCapture(e.pointerId);
-    const move = (m: PointerEvent) => { el.scrollTop = s0 + (m.clientY - y0) / ui.scale * max / Math.max(1, track); };
-    const up = () => { thumb.removeEventListener("pointermove", move); thumb.removeEventListener("pointerup", up); };
-    thumb.addEventListener("pointermove", move);
-    thumb.addEventListener("pointerup", up);
-    e.preventDefault();
+  // Each raid opens at the top.
+  $effect(() => { ui.pick; if (scroller) scroller.scrollTop = 0; });
+
+  /** Joining terms: one line, or one per source when the sources disagree. */
+  function joining(r: Raid, st: RaidStates | undefined): { text: string; source?: string }[] {
+    const line = (cost: string | number | null | undefined, players: string | number | null | undefined) =>
+      [cost, players ? `up to ${players}` : ""].filter(Boolean).join(" · ");
+    const cost = st?.join_cost?.conflict, players = st?.players?.conflict;
+    if (!cost && !players) return r.join_cost || r.players ? [{ text: line(r.join_cost, r.players) }] : [];
+    return [...new Set([...(cost ?? []), ...(players ?? [])].map((o) => o.source))].map((source) => ({ source,
+      text: line(cost ? cost.find((o) => o.source === source)?.value : r.join_cost, players ? players.find((o) => o.source === source)?.value : r.players) }));
   }
   const boss = $derived(raidById(ui.pick) ?? raids.list[0]);
   const profile = $derived(boss && profiles[boss.id]);
@@ -96,7 +79,8 @@
 
   <div class="panel tierpanel">
     <div class="pnh"><b>Raids</b><span>{raids.list.length} raids · {grouped.length} groups</span></div>
-    <div class="tiers">
+    <div class="lwrap">
+    <div class="tiers" bind:this={list}>
       {#each grouped as g}
         <div class="tier">
           <div class="alt"><b>{groupLabel(g.name)}</b><span>{g.level}</span></div>
@@ -113,6 +97,8 @@
         </div>
       {/each}
     </div>
+    <ScrollRail target={list} right={3} />
+    </div>
     {#if inApp}
       <div class="legend"><span><span class="rd g"></span>Builder available</span><span><span class="rd x"></span>Unsupported encounter</span></div>
     {:else}
@@ -125,7 +111,11 @@
     {@const honors = boss.blue_honors}
     {@const share = boss.blue_pct}
     {@const host = shortCost(boss.host_cost)}
-    <aside class="dossier panel" style:--c={collapse}>
+    {@const st = review.info?.raids?.[boss.id]}
+    {@const rec = st?.honors_rec}
+    {@const worked = share ? "" : st?.blue_pct?.derived ?? ""}
+    {@const join = joining(boss, st)}
+    <aside class="dossier panel" style:--c={collapse} style:--more={more}>
       <!-- The art header starts tall and folds to a strip as the details scroll; the build
            button stays pinned below the scrolling details. -->
       <div class="dart">
@@ -140,8 +130,9 @@
       {#if boss.unlock}
         <button class="unl" aria-label="How to unlock">?<span class="pop" role="tooltip"><b>How to unlock</b>{boss.unlock}</span></button>
       {/if}
+      <div class="dwrap">
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div class="dscroll" bind:this={scroller} onscroll={measure} tabindex="0" aria-label="Raid details">
+      <div class="dscroll" bind:this={scroller} tabindex="0" aria-label="Raid details">
       <div class="dspace" aria-hidden="true"></div>
       <div class="dbody">
         <h3>{boss.name.replace(/ \((Impossible|Hard)\)$/, "")}</h3>
@@ -163,29 +154,37 @@
         {/if}
         <div class="dline"><span>Boss HP</span><b>{hp(boss.hp)}</b></div>
         <div class="dline"><span>Element advantage</span><b>{BEATS[el]}</b></div>
-        <!-- Chest, hosting and joining details. A value missing from the data pack reads
-             "not recorded": never zero, never "none required". -->
-        <div class="blue" class:unrec={!honors && !share} title={honors || share ? "Blue chests drop by chance. At this share of the total damage they become close to guaranteed." : "This raid's blue chest contribution is not recorded in the data pack."}>
+        <!-- Chest, hosting and joining details. A missing value reads "not published" when the
+             checked source has no figure and "not recorded" when nobody has looked: never
+             zero, never "none required". The minimum and the recommended honors are
+             independent figures and always named. -->
+        <div class="blue" class:unrec={!honors && !share && !rec && !worked} title={honors || share || rec || worked ? "Blue chests drop by chance. The minimum makes one close to guaranteed by boss HP alone; the recommended figure should normally be enough." : undefined}>
           <span class="bi"></span>
-          {#if honors}
-            <div><b>≈ {honors.toLocaleString("en-US")} honors</b><small>approximate, for a near-sure blue chest{share ? ` · ${share} of the fight` : ""}</small></div>
-          {:else if share}
-            <div><b>≈ {share} of the fight</b><small>approximate, for a near-sure blue chest · honor figure not recorded</small></div>
-          {:else}
-            <div><b>Blue chest honors</b><small>not recorded for this raid</small></div>
-          {/if}
+          <div>
+            {#if honors}
+              <b>≈ {honors.toLocaleString("en-US")} honors</b><small>minimum for a near-sure blue chest{share ? ` · ${share} of the fight` : ""}</small>
+              {#if rec}<small class="rec"><b>{rec.toLocaleString("en-US")}</b> recommended</small>{/if}
+            {:else if rec}
+              <b>{rec.toLocaleString("en-US")} honors</b><small>recommended for a blue chest{share ? ` · ${share} of the fight` : worked ? ` · works out to ${worked} of the fight` : ""}</small>
+            {:else if share || worked}
+              <b>≈ {share || worked} of the fight</b><small>{share ? "for a near-sure blue chest" : "worked out, not stated by the source"} · honors {st?.blue_honors?.unpublished ? "not published" : "not recorded"}</small>
+            {:else}
+              <b>Blue chest honors</b><small>{st?.blue_honors?.unpublished ? "not published for this raid" : "not recorded for this raid"}</small>
+            {/if}
+          </div>
         </div>
         <div class="meta">
-          <div class="hrow"><span>Host</span>{#if boss.host_cost}<b>{host.text}</b>{:else}<b class="unrec">not recorded</b>{/if}
+          <div class="hrow"><span>Host</span>{#if boss.host_cost}<b>{host.text}</b>{:else}<b class="unrec">{st?.host_cost?.unpublished ? "not published" : "not recorded"}</b>{/if}
             {#if host.more && boss.host_cost}<button class="more">+ {host.more} more<span class="pop" role="tooltip"><b>To host</b>{#each boss.host_cost.split(/,\s*/) as part}<i>{part}</i>{/each}</span></button>{/if}</div>
-          <div><span>Join</span>{#if boss.join_cost}<b>{boss.join_cost}{boss.players ? ` · up to ${boss.players}` : ""}</b>{:else}<b class="unrec">not recorded{boss.players ? ` · up to ${boss.players} players` : ""}</b>{/if}</div>
+          <div class="join"><span>Join</span><div>
+            {#if join.length > 1}<em>Sources disagree</em>{/if}
+            {#each join as j}<b>{j.text}{#if j.source}<small>{j.source}</small>{/if}</b>{:else}<b class="unrec">{st?.join_cost?.unpublished ? "not published" : "not recorded"}</b>{/each}
+          </div></div>
         </div>
       </div>
       </div>
-      {#if bar.show}
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div class="sbar" style:top="{bar.top}px" style:height="{bar.h}px" onpointerdown={drag}></div>
-      {/if}
+      <ScrollRail target={scroller} top={160} onmeasure={measure} />
+      </div>
       <div class="dfoot">
         <button class="btn dark big" aria-busy={builder.pending} disabled={builder.pending || !!ui.reveal} onclick={() => generate(boss.id)}>{builder.showActivity ? "Building…" : "Build my team →"}</button>
       </div>
@@ -203,7 +202,8 @@
   .chip:not(.on):hover { color: var(--ink); border-color: color-mix(in srgb, var(--gold) 70%, var(--edge)); transform: translateY(-1px); }
   .chip.on { background: var(--btn); color: var(--btn-ink); border: 1px solid var(--btn-edge); text-shadow: 0 1px 0 var(--btn-edge); }
   .tierpanel { left: 40px; top: 92px; width: 884px; bottom: 24px; display: flex; flex-direction: column; }
-  .tiers { flex: 1; overflow-y: auto; padding: 0 14px 0 20px; margin-right: 6px; scrollbar-width: thin; scrollbar-color: #e0ad4a80 transparent; }
+  .lwrap, .dwrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .tiers { flex: 1; min-height: 0; overflow-y: auto; padding: 0 20px; scrollbar-width: none; }
   .tier { display: flex; align-items: center; min-height: 104px; padding: 10px 0; }
   .tier + .tier { border-top: 1px solid var(--edge-2); }
   .alt { width: 104px; flex: none; padding-right: 8px; }
@@ -236,15 +236,11 @@
   /* 600 x 300 key art: keep the boss and its rider, leave out the logo and title text */
   .dart img.wide { width: 444px; left: 0; top: -20px; }
   @keyframes fade { from { opacity: 0; } }
+  /* faded where it meets the art, and at the bottom while there is more to read */
   .dscroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; outline: none;
-    -webkit-mask: linear-gradient(180deg, transparent calc(var(--h) - 18px), #000 calc(var(--h) + 2px)); mask: linear-gradient(180deg, transparent calc(var(--h) - 18px), #000 calc(var(--h) + 2px)); }
-  .dscroll::-webkit-scrollbar { display: none; }
+    -webkit-mask: linear-gradient(180deg, transparent calc(var(--h) - 18px), #000 calc(var(--h) + 2px), #000 calc(100% - 26px * var(--more)), transparent); mask: linear-gradient(180deg, transparent calc(var(--h) - 18px), #000 calc(var(--h) + 2px), #000 calc(100% - 26px * var(--more)), transparent); }
   .dscroll:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); border-radius: 24px 24px 0 0; }
   .dspace { height: 144px; }
-  .sbar { position: absolute; right: 4px; z-index: 3; width: 4px; border-radius: 4px; cursor: grab; touch-action: none;
-    background: color-mix(in srgb, var(--gold) 55%, transparent); transition: width .15s, background .15s; }
-  .sbar:hover, .sbar:active { width: 6px; right: 3px; background: var(--gold); }
-  .sbar:active { cursor: grabbing; }
   .dbody { padding: 4px 18px 12px; display: flex; flex-direction: column; }
   .dfoot { flex: none; padding: 10px 18px 18px; box-shadow: 0 -1px 0 var(--edge-2); }
   .dfoot .btn { width: 100%; justify-content: center; }
@@ -285,6 +281,10 @@
   .blue.unrec .bi { filter: grayscale(1); opacity: .45; }
   .blue.unrec b { color: var(--ink-2); font-weight: 750; }
   .meta b.unrec { color: var(--ink-3); font-style: italic; font-weight: 600; }
+  .blue .rec { display: block; margin-top: 2px; } .blue .rec b { display: inline; font-weight: 800; }
+  .meta .join { align-items: start; } .meta .join > div { display: grid; grid-template-columns: 1fr; gap: 2px; min-width: 0; }
+  .meta .join em { font-style: normal; font-weight: 800; color: var(--accent-text); }
+  .meta .join b small { display: block; font-size: 10px; font-weight: 600; color: var(--ink-3); }
   .meta { margin: 10px 0 14px; display: grid; gap: 5px; font-size: 11px; }
   .meta div { display: grid; grid-template-columns: 40px 1fr; gap: 8px; }
   .meta span { color: var(--ink-3); font-weight: 700; } .meta b { font-weight: 650; color: var(--ink-2); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
