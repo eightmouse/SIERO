@@ -51,3 +51,15 @@ These positions are in the interface now and show `—` until the evaluator repo
 Add any new values as `details` rows with stable labels and units, then register the labels in `src/lib/stats.ts`.
 
 The Team Building Engineer recorded these as P5 planning inputs, not current commitments (22 December 2026). Item 4 is closest: the engine computes it internally but doesn't report it. Items 1–3 need character HP/ATK state and enemy DEF modelling the engine doesn't have yet. P4 makes no damage forecasts, so those positions stay "—". The engine labels in `report.rs` are treated as a contract and won't be renamed without notice.
+
+## P5 safeguard: no silent omissions
+
+Proposed by the Team Building Engineer and requested by the owner, 22 December 2026. Not implemented.
+
+Today an engine row whose label `src/lib/stats.ts` does not recognize disappears from Details without notice. In the 21 qualification responses, 252 of 707 rows appear in Details. The other 455 are encounter rows, per-item rows, zeros or unmapped labels. `scripts/check-desktop.mjs` takes its expected rows from the same registry, so it catches wrong, missing and extra values but not an unrecognized label.
+
+From P5 on, every statistic or evaluation field the engine reports needs an explicit presentation disposition: where it is shown, or that it is left out and why.
+
+- The Team Building Engineer supplies the full list of engine labels and fields. UI/UX records a disposition for each.
+- A check fails when a response contains a label or field without one, so a new engine value cannot reach players' builds unnoticed.
+- A zero or inactive value is a runtime state of a known label, not a disposition. This complements the per-effect status in item 6 above.
