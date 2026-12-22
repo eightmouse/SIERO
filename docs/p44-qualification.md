@@ -1,6 +1,6 @@
 # P4.4 · Development candidate
 
-**Proposed version 0.3.0-rc.1.** Local qualification only. Package metadata remains 0.2.0 pending release approval.
+**Proposed version 0.3.0-rc.1.** Local qualification only. Package metadata stayed at 0.2.0 and 0.3.0 was never set. The accepted engine is part of [0.4.0](milestone-0.4.0.md).
 
 ## Proposed release notes
 

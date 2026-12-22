@@ -51,11 +51,12 @@ A recommendation is a starting point for planning a fight. Timing, clear probabi
 |---|---|---|
 | 0.1 | Foundation: the app window, game data, storage | Done |
 | 0.2 | Desktop interface: Home, raid picker, party, equipment, appraisal, themes and elemental reveals | Done |
-| 0.3 | Recommendation engine and encounter-specific evaluation | Working pilot, expanding coverage |
-| 0.4 | Your collection: screenshot recognition, manual entry and inventory management | Planned |
-| 0.5 | Team suggestions for wider encounter coverage, deeper mechanics and evaluated alternatives | Planned |
-| 0.6 | Custom teams and sharing by code or link | Planned |
-| 0.7 | Fight companion | Planned |
+| 0.3 | Recommendation engine and encounter-specific evaluation for seven encounters | Done as a pilot |
+| 0.4 | Engine, refined interface, wider game data and artwork working together in one app ([details](docs/milestone-0.4.0.md)) | Private development checkpoint |
+| 0.5 | Your collection: screenshot recognition, manual entry and inventory management | Planned |
+| 0.6 | Team suggestions for wider encounter coverage, deeper mechanics and evaluated alternatives | Planned |
+| 0.7 | Custom teams and sharing by code or link | Planned |
+| 0.8 | Fight companion | Planned |
 | 1.0 | Polish and first public release | Planned |
 
 ## Support
