@@ -31,16 +31,19 @@
     const y = clampY(r.top + (r.height - h) * (target.matches(".pcard") ? 0.68 : 0.5));
     const above = { x, y: r.top - gap - h };
     const below = { x, y: r.bottom + gap };
-    const choices = [
-      ...(r.top - stage.top < stage.bottom - r.bottom ? [below, above] : [above, below]),
-      { x: r.right + gap, y }, { x: r.left - gap - w, y },
+    const right = { x: r.right + gap, y }, left = { x: r.left - gap - w, y };
+    // Party cards always prefer the same spot: beside the card, at the same height, right
+    // first. Other pieces prefer the roomier vertical side. Either changes only to stay visible.
+    const party = target.matches(".pcard");
+    const choices = party ? [right, left, below, above] : [
+      ...(r.top - stage.top < stage.bottom - r.bottom ? [below, above] : [above, below]), right, left,
     ];
     const avoid = [...(target.closest(".screen")?.querySelectorAll(".tabpane.on :is(.nums, .acts, .verdict), .t-head > *") ?? [])]
       .map(node => node.getBoundingClientRect());
     const fits = choices.filter(p => p.x >= stage.left + edge && p.x + w <= stage.right - edge &&
       p.y >= stage.top + edge && p.y + h <= stage.bottom - edge);
-    const best = fits.find(p => avoid.every(a => p.x + w <= a.left || p.x >= a.right ||
-      p.y + h <= a.top || p.y >= a.bottom)) ?? fits[0] ?? choices[0];
+    const best = (party ? fits[0] : fits.find(p => avoid.every(a => p.x + w <= a.left || p.x >= a.right ||
+      p.y + h <= a.top || p.y >= a.bottom)) ?? fits[0]) ?? choices[0];
     const down = best !== above;
     pos = { x: (clampX(best.x) + w / 2 - stage.left) / s,
       y: (clampY(best.y) + (down ? 0 : h) - stage.top) / s, below: down };

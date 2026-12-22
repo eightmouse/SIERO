@@ -89,6 +89,15 @@ pub struct ItemInfo {
     pub obtain: Option<String>,
 }
 
+/// A weapon skill that applies to an element under a condition the full-HP totals don't meet.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ConditionalSkill {
+    pub weapon: String,
+    pub skill: String,
+    /// The level that unlocks it, 0 when it has none. Whether a copy reached it is not known.
+    pub unlock_level: i64,
+}
+
 impl Database {
     /// Opens (or creates) both databases inside `dir`.
     pub fn open(dir: &Path) -> Result<Self> {
@@ -200,6 +209,25 @@ impl Database {
         Ok(Some(ItemInfo { kind: kind.into(), id: id.into(), name, element, detail: detail.filter(|d| !d.is_empty()), rarity, obtain }))
     }
 
+    /// Enmity skills on these weapons whose own record applies to `element`. Presentation
+    /// only: it says what the weapons list, never a value or whether a copy has it unlocked.
+    pub fn enmity_skills(&self, weapons: &[String], element: &str) -> Result<Vec<ConditionalSkill>> {
+        let mut stmt = self.game.prepare(
+            "SELECT DISTINCT w.name, ws.name, ws.unlock_level FROM weapon_skills ws JOIN weapons w ON w.id = ws.weapon_id
+             JOIN effects e ON e.source_kind = 'weapon_skill' AND e.source_id = ws.weapon_id || ':' || ws.slot || ':' || ws.unlock_level
+             WHERE ws.weapon_id = ?1 AND e.stat = 'enmity' AND instr(';' || e.condition || ';', ';element:' || ?2 || ';') > 0
+             ORDER BY ws.slot, ws.unlock_level",
+        )?;
+        let mut out = Vec::new();
+        for id in weapons.iter().collect::<std::collections::BTreeSet<_>>() {
+            let rows = stmt.query_map([id.as_str(), element], |r| {
+                Ok(ConditionalSkill { weapon: r.get(0)?, skill: r.get(1)?, unlock_level: r.get(2)? })
+            })?;
+            for row in rows { out.push(row?); }
+        }
+        Ok(out)
+    }
+
     pub fn status(&self) -> Result<Status> {
         Ok(Status {
             pack_version: meta(&self.game, "pack_version")?,
@@ -282,6 +310,25 @@ mod tests {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(v, USER_MIGRATIONS.len() as u32);
+    }
+
+    #[test]
+    fn enmity_needs_a_record_for_the_element() {
+        let db = Database::open_in_memory().unwrap();
+        db.game().execute_batch(
+            "INSERT INTO weapons (id, name, rarity, element, weapon_type) VALUES
+               ('a', 'Claw', 'SSR', 'dark', 'melee'), ('b', 'Horn', 'SSR', 'dark', 'melee'), ('c', 'Plain', 'SSR', 'dark', 'melee');
+             INSERT INTO weapon_skills (weapon_id, slot, unlock_level, name) VALUES
+               ('a', 2, 120, 'Dark Enmity'), ('b', 1, 0, 'Wind Enmity'), ('c', 1, 0, 'Named Enmity Only');
+             INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition) VALUES
+               ('weapon_skill', 'a:2:120', 'enmity', 'omega', '{}', 'element:dark'),
+               ('weapon_skill', 'b:1:0', 'enmity', 'omega', '{}', 'element:wind'),
+               ('weapon_skill', 'c:1:0', 'atk', 'omega', '{}', 'element:dark');",
+        ).unwrap();
+        let ids: Vec<String> = ["a", "a", "b", "c"].map(String::from).to_vec();
+        assert_eq!(db.enmity_skills(&ids, "dark").unwrap(),
+            vec![ConditionalSkill { weapon: "Claw".into(), skill: "Dark Enmity".into(), unlock_level: 120 }]);
+        assert!(db.enmity_skills(&ids, "fire").unwrap().is_empty());
     }
 
     #[test]

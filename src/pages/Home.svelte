@@ -311,7 +311,8 @@
     background-size: 260% 100%; background-position: 130% 0; }
   .fc:hover .poses .glint { background-position: -130% 0; transition: background-position .8s ease; }
   .fc .shd { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 72%, #0005); pointer-events: none; }
-  .fc .gem { position: absolute; top: -6px; left: 50%; width: 12px; height: 12px; transform: translateX(-50%) rotate(45deg); border: 2px solid var(--gold-2); box-shadow: 0 2px 6px #0004; }
+  /* centred on the slanted top edge: half the frame height × tan 8° right of the box centre */
+  .fc .gem { position: absolute; top: -6px; left: calc(50% + var(--fh) * .0703); width: 12px; height: 12px; transform: translateX(-50%) rotate(45deg); border: 2px solid var(--gold-2); box-shadow: 0 2px 6px #0004; }
   .fc .tag { position: absolute; left: 6px; top: 10px; font-style: normal; font-size: 10px; font-weight: 850; letter-spacing: .08em; padding: 2px 7px; border-radius: 6px;
     color: #5a3a06; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
   /* name, class or uncap stars, written on the portrait's lower edge (outside the slanted frame, so it stays sharp) */

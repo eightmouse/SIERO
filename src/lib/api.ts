@@ -96,6 +96,32 @@ export async function getRaids(): Promise<Raid[]> {
   }
 }
 
+/** What Data Engineering knows about one raid value beyond the value itself. */
+export interface FieldState {
+  /** The checked page gives no figure. That page and snapshot only, never "none required". */
+  unpublished?: boolean;
+  /** Sources that disagree, each with its own value. */
+  conflict?: { value: string | number; source: string }[];
+  /** Worked out from a formula rather than stated. */
+  derived?: string;
+}
+export interface RaidStates {
+  host_cost?: FieldState; join_cost?: FieldState; players?: FieldState; blue_pct?: FieldState; blue_honors?: FieldState;
+  /** A separate "should be enough" figure. Never a substitute for the minimum. */
+  honors_rec?: number;
+}
+/** A private review build says so, and may carry candidate data. Absent in standard builds. */
+export interface Review {
+  label: string; branch: string; commit: string; data: string; art: string;
+  raids?: Record<string, RaidStates>;
+}
+export const getReview = () => (inApp ? invoke<Review | null>("review").catch(() => null) : Promise.resolve(null));
+
+/** A skill the equipped weapons list for this element, whose condition the full-HP totals don't meet. */
+export interface ConditionalSkill { weapon: string; skill: string; unlock_level: number }
+export const enmitySkills = (weapons: string[], element: string): Promise<ConditionalSkill[]> =>
+  inApp ? invoke<ConditionalSkill[]>("enmity_skills", { weapons, element }).catch(() => []) : Promise.resolve([]);
+
 export const REPO = "https://github.com/eightmouse/SIERO";
 export const KOFI = "https://ko-fi.com/eightmouse";
 

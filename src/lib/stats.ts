@@ -1,0 +1,96 @@
+/**
+ * Player-facing names and icons for the evaluator's grid statistics.
+ *
+ * Each entry lists the exact labels it stands for: the generated Details rows
+ * (`composition/report.rs`) and the Proven Teams summary (`compare.rs`). A label maps
+ * here only when the meanings agree; anything else keeps its own label and the
+ * neutral icon. Nothing is calculated here.
+ */
+
+/** Visual families: offense, hit count, HP, defense, damage caps, everything else. */
+export type StatFamily = "atk" | "hits" | "hp" | "def" | "cap" | "other";
+
+export interface StatKind {
+  id: string;
+  /** Short label in the familiar in-game style. */
+  short: string;
+  family: StatFamily;
+  /** Engine and Proven labels this stands for. */
+  labels: string[];
+  /** How the value is qualified: an estimate, an upper bound or an expected value. */
+  qualifier?: "≈" | "≤";
+  /** Rates that include a base every character has: at the base, the build adds nothing. */
+  base?: number;
+}
+
+export const STAT_KINDS: StatKind[] = [
+  { id: "atk", short: "Normal ATK", family: "atk", labels: ["Normal ATK"] },
+  { id: "omega", short: "Ω ATK", family: "atk", labels: ["Omega ATK", "Ω ATK"] },
+  { id: "ex", short: "EX ATK", family: "atk", labels: ["EX ATK"] },
+  { id: "odious", short: "Od ATK", family: "atk", labels: ["Odious ATK"] },
+  { id: "elemental", short: "Elemental", family: "atk", labels: ["Elemental ATK", "Elemental"] },
+  { id: "stamina", short: "Stamina", family: "atk", labels: ["Stamina"] },
+  { id: "enmity", short: "Enmity", family: "atk", labels: ["Enmity (estimate)"], qualifier: "≈" },
+  { id: "crit", short: "Critical", family: "atk", labels: ["Expected critical bonus", "Critical"], qualifier: "≈" },
+  { id: "da", short: "DA rate", family: "hits", labels: ["Double attack rate incl. base", "Double attack"], base: 6.5 },
+  { id: "ta", short: "TA rate", family: "hits", labels: ["Triple attack rate incl. base", "Triple attack"], base: 3 },
+  { id: "hp", short: "HP", family: "hp", labels: ["Max HP modifier", "HP"] },
+  { id: "defign", short: "DEF ignore", family: "def", labels: ["DEF ignored"] },
+  { id: "cap", short: "DMG cap", family: "cap", labels: ["Damage cap (estimate)", "DMG cap"], qualifier: "≈" },
+  { id: "amplify", short: "Amplify", family: "cap", labels: ["Amplification", "Amplify"] },
+  { id: "echo", short: "Echo", family: "cap", labels: ["Bonus damage (upper bound)", "Echo"], qualifier: "≤" },
+  { id: "supp", short: "DMG supp.", family: "cap", labels: ["Supplemental damage", "Supplemental"] },
+  { id: "equip", short: "Equip. ATK", family: "other", labels: ["Equipment ATK"] },
+];
+
+/**
+ * Modifiers reported per piece that no grid total includes, so they would otherwise be
+ * lost: bonuses for one weapon specialty, the chain burst cap and a sub aura's advantage.
+ * Their conditions say who receives them.
+ */
+const SEPARATE: [RegExp, StatKind][] = [
+  [/ · sabre atk$/, { id: "atk", short: "Sabre ATK", family: "atk", labels: [] }],
+  [/ · sabre hp$/, { id: "hp", short: "Sabre HP", family: "hp", labels: [] }],
+  [/ · chain cap$/, { id: "cap", short: "Chain cap", family: "cap", labels: [] }],
+  [/^Sub · .+ · advantage$/, { id: "elemental", short: "Advantage", family: "atk", labels: [] }],
+];
+
+const byLabel = new Map(STAT_KINDS.flatMap((k) => k.labels.map((l) => [l, k] as const)));
+
+/** The registered kind for an engine or Proven label, if the meanings agree. */
+export const kindOf = (label: string): StatKind | undefined =>
+  byLabel.get(label) ?? SEPARATE.find(([pattern]) => pattern.test(label))?.[1];
+
+/**
+ * Whether this modifier counts for the build. Zero (or a bare base rate) means nothing was
+ * counted at full HP: the skill may be absent, switched off or, like enmity, not apply at
+ * full HP. The engine does not say which. Null means it was not evaluated, which is not the
+ * same. Proven values arrive as rounded text ("+0%", "6%").
+ */
+export function isActive(value: number | string | null, kind?: StatKind): boolean {
+  if (value === null) return true;
+  const n = typeof value === "number" ? value : /^[+≈≤]?\d[\d,.]*%?$/.test(value) ? parseFloat(value.replace(/[+≈≤,]/g, "")) : NaN;
+  if (Number.isNaN(n)) return true;
+  const inactive = kind?.base ?? 0;
+  return typeof value === "number" ? Math.abs(n - inactive) >= 0.005 : n > inactive;
+}
+
+/** A reported contributor to an element's weapon skill enhancement. */
+export interface Contributor { group: "normal" | "omega"; from: string; value: number; condition: string }
+
+/** Main and support auras, weapons, the raid's family boost and reserve passives. Listed as
+ *  reported, never added up: the engine does not report the total. */
+export function contributor(row: { label: string; value: number | string | null; condition?: string | null }): Contributor | undefined {
+  if (typeof row.value !== "number" || !isActive(row.value)) return undefined;
+  const condition = row.condition ?? "", value = row.value;
+  const weapon = row.label.match(/^(Normal|Omega) skill boost from weapons$/);
+  if (weapon) return { group: weapon[1].toLowerCase() as Contributor["group"], from: "Weapons", value, condition };
+  const aura = row.label.match(/^(Main|Support) · .+ · (normal|omega) weapon skill boost$/);
+  if (aura) return { group: aura[2] as Contributor["group"], from: aura[1] === "Main" ? "Main" : "Friend", value, condition };
+  if (row.label === "Encounter boost") return { group: "omega", from: "Raid", value, condition };
+  if (row.label === "Reserve boost") return { group: "omega", from: "Reserve", value, condition };
+  return undefined;
+}
+
+/** Display order of the boost grid. */
+export const ORDER = STAT_KINDS.map((k) => k.id);
