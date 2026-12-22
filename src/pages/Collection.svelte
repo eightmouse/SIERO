@@ -5,7 +5,7 @@
    */
   import { tick, untrack } from "svelte";
   import type { Kind, Previous, Rarity } from "../lib/inventory";
-  import { addCopy, allItems, canEdit, copiesOf, keyOf, loadInventory, owned, possible, storageText, undoRemoval, type Failure, type Item } from "../lib/owned.svelte";
+  import { addCopy, allItems, canEdit, copiesOf, keyOf, loadInventory, offerOf, owned, possible, storageText, undoRemoval, type Failure, type Item } from "../lib/owned.svelte";
   import { ELEMENTS } from "../lib/profile.svelte";
   import { ui } from "../lib/state.svelte";
   import { art } from "../lib/art";
@@ -25,7 +25,7 @@
     { key: "specialty", label: "Specialty", kinds: ["character"], values: TYPES },
     { key: "race", label: "Race", kinds: ["character"], values: RACES },
     { key: "type", label: "Weapon type", kinds: ["weapon"], values: TYPES },
-    { key: "max", label: "Highest uncap in the game", kinds: ["character", "weapon", "summon"], values: ["3", "4", "5", "6"], note: "What the item can reach, not your copy." },
+    { key: "max", label: "Highest in the game", kinds: ["character", "weapon", "summon"], values: ["3", "4", "5", "6"], note: "What the item can reach, not your copy." },
   ];
 
   let kind = $state<Kind>("character");
@@ -76,26 +76,46 @@
     return (i: Item) => (n.get(key(i)) ?? 0) > 1;
   });
 
-  // Tiles are added in batches while scrolling: the largest category has almost 3,000.
-  const BATCH = 120;
-  let limit = $state(BATCH);
-  let scroller = $state<HTMLDivElement>(), more_ = $state<HTMLDivElement>();
+  // Only the rows near the view are on the page: laying out almost 3,000 tiles made scrolling stutter.
+  const COLUMNS = 8, SPARE = 4, PAD = 14;
+  let scroller = $state<HTMLDivElement>();
+  let rowHeight = $state(131), view = $state(500), firstRow = $state(0);
+  const rows = $derived(Math.ceil(list.length / COLUMNS));
+  const fromRow = $derived(Math.max(0, Math.min(firstRow, rows - 1) - SPARE));
+  const toRow = $derived(Math.min(rows, firstRow + Math.ceil(view / rowHeight) + 1 + SPARE));
+  const from = $derived(fromRow * COLUMNS), shown = $derived(list.slice(from, toRow * COLUMNS));
   $effect(() => {
     kind; query; elements; rarities; held; more;
-    untrack(() => { limit = BATCH; if (scroller) scroller.scrollTop = 0; });
+    untrack(() => { firstRow = 0; if (scroller) scroller.scrollTop = 0; });
   });
+  // Every tile of a category has the same height.
   $effect(() => {
-    if (!more_ || !scroller) return;
-    const watch = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) limit += BATCH; }, { root: scroller, rootMargin: "700px" });
-    limit;
-    watch.observe(more_);
-    return () => watch.disconnect();
+    kind; const any = shown.length > 0;
+    tick().then(() => { const tile = any && scroller?.querySelector<HTMLElement>(".tile"); if (tile && tile.offsetHeight) rowHeight = tile.offsetHeight + PAD; });
   });
+  function scrolled() {
+    if (!scroller) return;
+    firstRow = Math.max(0, Math.floor((scroller.scrollTop - PAD) / rowHeight));
+    // A focused tile that scrolls far away leaves the page: the list keeps the focus for it.
+    const at = tileAt();
+    if (at >= 0 && (at < from || at >= from + shown.length)) scroller.focus({ preventScroll: true });
+  }
+  /** Which entry has the focus, or -1. */
+  const tileAt = () => { const el = document.activeElement as HTMLElement | null; return el?.classList.contains("tile") && scroller?.contains(el) ? Number(el.dataset.at) : -1; };
+  async function focusAt(i: number) {
+    if (!scroller) return;
+    const top = PAD + Math.floor(i / COLUMNS) * rowHeight, below = top + rowHeight - scroller.clientHeight;
+    if (scroller.scrollTop > top - PAD) scroller.scrollTop = top - PAD;
+    else if (scroller.scrollTop < below) scroller.scrollTop = below;
+    firstRow = Math.max(0, Math.floor((scroller.scrollTop - PAD) / rowHeight));
+    await tick();
+    scroller.querySelector<HTMLElement>(`[data-at="${i}"]`)?.focus({ preventScroll: true });
+  }
   $effect(() => { if (ui.screen === "collection") untrack(loadInventory); });
 
   // registering
   let busy = $state(false);
-  let offer = $state<{ uid: number; previous: Previous } | null>(null);
+  let offer = $state<{ uid: string; previous: Previous } | null>(null);
   let failed = $state<Failure | null>(null);
   async function register(i: Item) {
     if (busy) return;
@@ -104,7 +124,7 @@
     busy = false;
     if (picked !== keyOf(i.kind, i.id)) return;
     failed = failure ?? null;
-    offer = ok?.previous ? { uid: ok.row.uid, previous: { ...ok.previous, progression: possible(i, ok.previous.progression) } } : null;
+    offer = ok ? offerOf(i, ok) : null;
   }
   function press(i: Item) {
     const key = keyOf(i.kind, i.id), same = picked === key;
@@ -116,20 +136,18 @@
 
   // One Tab stop for the grid; arrow keys move inside it.
   let side = $state<HTMLElement>();
-  const stop = $derived(list.slice(0, limit).some((i) => keyOf(i.kind, i.id) === picked) ? picked : list[0] ? keyOf(list[0].kind, list[0].id) : null);
+  const stop = $derived(shown.some((i) => keyOf(i.kind, i.id) === picked) ? picked : (() => { const i = list[Math.min(firstRow * COLUMNS, list.length - 1)]; return i ? keyOf(i.kind, i.id) : null; })());
   function arrows(e: KeyboardEvent) {
-    const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 0, ArrowUp: 0, Home: 0, End: 0 }[e.key];
-    const tiles = [...(scroller?.querySelectorAll<HTMLElement>(".tile") ?? [])], at = tiles.indexOf(document.activeElement as HTMLElement);
-    if (step === undefined || at < 0) return;
+    const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: COLUMNS, ArrowUp: -COLUMNS, Home: -Infinity, End: Infinity }[e.key];
+    const here = tileAt(), at = here >= 0 ? here : document.activeElement === scroller ? firstRow * COLUMNS : -1;
+    if (step === undefined || at < 0 || !list.length) return;
     e.preventDefault();
-    const columns = tiles.findIndex((t) => t.offsetTop > tiles[0].offsetTop), row = columns < 0 ? tiles.length : columns;
-    const to = e.key === "Home" ? 0 : e.key === "End" ? tiles.length - 1 : at + (e.key === "ArrowDown" ? row : e.key === "ArrowUp" ? -row : step);
-    tiles[Math.max(0, Math.min(tiles.length - 1, to))]?.focus();
+    focusAt(Math.max(0, Math.min(list.length - 1, at + step)));
   }
   function escape(e: KeyboardEvent) {
     if (e.key !== "Escape") return;
     if (moreOpen) moreOpen = false;
-    else if (side?.contains(document.activeElement)) scroller?.querySelector<HTMLElement>(".tile.sel")?.focus();
+    else if (side?.contains(document.activeElement)) toItem();
   }
 
   // The undo message waits while it is pointed at or focused.
@@ -137,22 +155,35 @@
   const last = $derived(owned.removed[owned.removed.length - 1]);
   $effect(() => {
     if (!last || hold || undoing) return;
-    const timer = setTimeout(() => { owned.removed = []; undoFailed = ""; }, 10000);
+    const timer = setTimeout(dismiss, 10000);
     return () => clearTimeout(timer);
   });
+  let bar = $state<HTMLDivElement>();
+  // Removing takes its own button away: the keyboard goes on at Undo, and back to the item after it.
+  $effect(() => { if (last && bar) untrack(() => { if (!bar!.contains(document.activeElement)) bar!.querySelector<HTMLElement>(".btn")?.focus({ preventScroll: true }); }); });
+  async function toItem() {
+    await tick();
+    const i = list.findIndex((x) => keyOf(x.kind, x.id) === picked);
+    if (i >= 0) focusAt(i); else side?.querySelector<HTMLElement>("button")?.focus();
+  }
+  function dismiss() {
+    const inside = bar?.contains(document.activeElement);
+    owned.removed = []; undoFailed = ""; hold = false;
+    if (inside) toItem();
+  }
   async function undo() {
     if (undoing || !last) return;
     undoing = true;
     const { ok, failure } = await undoRemoval();
     undoing = false;
     undoFailed = failure?.text ?? "";
-    if (ok) { hold = false; kind = ok.kind; picked = keyOf(ok.kind, ok.item_id); offer = null; failed = null; }
-    else if (failure && !failure.retry) { picked = picked ?? null; failed = failure; }
+    if (ok) { hold = false; kind = ok.kind; picked = keyOf(ok.kind, ok.item_id); offer = null; failed = null; toItem(); }
+    else if (failure && !failure.retry) { picked = picked ?? null; failed = failure; toItem(); }
   }
 
   function label(i: Item) {
-    const n = copiesOf(i).length, uncap = copiesOf(i)[0]?.progression.uncap;
-    const mine = !owned.copies ? "" : !n ? ", not owned" : i.kind === "character" ? `, owned${uncap === null ? ", uncap not set" : ""}` : `, ${n} owned`;
+    const n = copiesOf(i).length;
+    const mine = !owned.copies ? "" : !n ? ", not owned" : i.kind === "character" ? ", owned" : `, ${n} owned`;
     return `${i.name}${i.title ? `, ${i.title}` : ""}, ${i.gone ? "" : `${i.rarity} `}${i.element}${mine}`;
   }
 </script>
@@ -161,7 +192,7 @@
 
 <section class="screen" class:on={ui.screen === "collection"}>
   <div class="head">
-    <div><h2 class="ptitle">Inventory</h2><p>{owned.copies || !owned.ready ? "Click an item to register it. Click it again to edit it." : "You can browse, but nothing can be registered right now."} <b>Generated teams don't use your Inventory yet.</b></p></div>
+    <div><h2 class="ptitle">Inventory</h2><p>{owned.copies || !owned.ready ? "Click what you own to register it." : "You can browse, but nothing can be registered right now."} <b>Generated teams don't use your Inventory yet.</b></p></div>
     <div class="kinds" role="group" aria-label="Category">
       {#each KINDS as [k, text]}
         <button class="chip" class:on={kind === k} aria-pressed={kind === k} onclick={() => { if (kind !== k) { kind = k; moreOpen = false; } }}>{text}{#if count}<small>{count[k].toLocaleString("en-US")}</small>{/if}</button>
@@ -196,13 +227,13 @@
     {#if owned.storage && owned.storage.state !== "ready"}<div class="state" role="status">{storageText(owned.storage)}</div>{/if}
     <div class="lwrap">
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="grid" class:unread={!owned.copies} bind:this={scroller} onkeydown={arrows}>
-        {#each list.slice(0, limit) as i (keyOf(i.kind, i.id))}
+      <div class="grid" class:unread={!owned.copies} bind:this={scroller} bind:clientHeight={view} tabindex="-1" onscroll={scrolled} onkeydown={arrows}>
+        <div class="rows" style:padding-top="{PAD + fromRow * rowHeight}px" style:padding-bottom="{18 + (rows - toRow) * rowHeight}px">
+        {#each shown as i, n (keyOf(i.kind, i.id))}
           {@const key = keyOf(i.kind, i.id)}
           {@const copies = copiesOf(i)}
           {@const p = copies[0] && (i.gone ? copies[0].progression : possible(i, copies[0].progression))}
-          {@const unset = copies.filter((c) => (i.gone ? c.progression : possible(i, c.progression)).uncap === null).length}
-          <button class="tile {i.kind}" class:mine={copies.length > 0} class:sel={picked === key} tabindex={stop === key ? 0 : -1} aria-label={label(i)} data-tip={i.gone ? undefined : `${i.kind}:${i.id}`} data-tip-id={twins(i) ? i.id : undefined}
+          <button class="tile {i.kind}" class:mine={copies.length > 0} class:sel={picked === key} data-at={from + n} tabindex={stop === key ? 0 : -1} aria-label={label(i)} data-tip={i.gone ? undefined : `${i.kind}:${i.id}`} data-tip-id={twins(i) ? i.id : undefined}
             style:--c={i.element && i.element !== "any" ? `var(--${i.element})` : "var(--gold)"} onclick={() => press(i)}>
             <span class="pic"><Picture item={i} />
               {#if i.element && i.element !== "any"}<span class="em"><ElementMark el={i.element} size={16} /></span>{/if}
@@ -211,8 +242,9 @@
             </span>
             <span class="nm">{i.name}</span>
             <!-- What matters most about the item right now: the player's own values, else its version. -->
-            {#if copies.length > 1}<small>{unset ? `${unset} uncap${unset > 1 ? "s" : ""} not set` : `${copies.length} copies`}</small>
-            {:else if p}<small>{#if i.gone}Not in game data{:else if p.uncap === null}Uncap not set{:else}<Stars kind={i.kind} uncap={p.uncap} max={i.max_uncap} transcendence={p.transcendence} size={11} />{/if}</small>
+            {#if copies.length > 1}<small>{copies.length} copies</small>
+            {:else if i.gone}<small>Not in game data</small>
+            {:else if p && p.uncap !== null && i.kind !== "character"}<small><Stars kind={i.kind} uncap={p.uncap} max={i.max_uncap} transcendence={p.transcendence} size={11} /></small>
             {:else}<small>{i.title ?? (i.weapon_type ? i.weapon_type[0].toUpperCase() + i.weapon_type.slice(1) : "")}</small>{/if}
           </button>
         {:else}
@@ -223,7 +255,7 @@
             {:else}<b>Nothing matches.</b><button class="btn" onclick={reset}>Clear search and filters</button>{/if}
           </div>
         {/each}
-        {#if limit < list.length}<div class="more" bind:this={more_}></div>{/if}
+        </div>
       </div>
       <ScrollRail target={scroller} right={3} />
     </div>
@@ -235,7 +267,7 @@
       {#key picked}<ItemPanel {item} {busy} bind:offer bind:failed onregister={() => register(item)} />{/key}
     {:else}
       <div class="hello"><img src={art("siero_chibi.png")} alt="" />
-        {#if owned.copies || !owned.ready}<b>Pick something you own.</b><p>One click registers it. Then tell me what you know about it, like its uncap. Anything you skip stays "not set".</p>
+        {#if owned.copies || !owned.ready}<b>Pick something you own.</b><p>One click registers it. For weapons and summons, add each copy you have. Its uncap is optional.</p>
         {:else}<b>I can't read your Inventory.</b><p>You can still look around.</p>{/if}
       </div>
     {/if}
@@ -243,10 +275,10 @@
 
   {#if last}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="undo card" onpointerenter={() => (hold = true)} onpointerleave={() => (hold = false)} onfocusin={() => (hold = true)} onfocusout={() => (hold = false)}>
+    <div class="undo card" bind:this={bar} onpointerenter={() => (hold = true)} onpointerleave={() => (hold = false)} onfocusin={(e) => (hold = (e.target as HTMLElement).matches(":focus-visible"))} onfocusout={() => (hold = false)}>
       <span role="status">{undoFailed || `Removed ${last.name}.`}{owned.removed.length > 1 && !undoFailed ? ` ${owned.removed.length} removals can be undone.` : ""}</span>
-      <button class="btn dark" disabled={undoing} onclick={undo}>{undoFailed ? "Try again" : "Undo"}</button>
-      <button class="x" aria-label="Dismiss" onclick={() => { owned.removed = []; undoFailed = ""; hold = false; }}>×</button>
+      <button class="btn dark" aria-disabled={undoing} onclick={undo}>{undoFailed ? "Try again" : "Undo"}</button>
+      <button class="x" aria-label="Dismiss" onclick={dismiss}>×</button>
     </div>
   {/if}
 </section>
@@ -282,7 +314,8 @@
   .state { flex: none; padding: 8px 20px; font-weight: 650; line-height: 1.4; background: color-mix(in srgb, var(--warn) 18%, transparent); box-shadow: inset 3px 0 0 var(--warn); }
 
   .lwrap { position: relative; flex: 1; min-height: 0; }
-  .grid { position: absolute; inset: 0; overflow-y: auto; scrollbar-width: none; padding: 14px 20px 18px; display: grid; grid-template-columns: repeat(8, 1fr); gap: 14px 11px; align-content: start; }
+  .grid { position: absolute; inset: 0; overflow-y: auto; scrollbar-width: none; overflow-anchor: none; outline: none; }
+  .rows { padding: 14px 20px 18px; display: grid; grid-template-columns: repeat(8, 1fr); gap: 14px 11px; align-content: start; }
   .tile { position: relative; min-width: 0; text-align: left; }
   .pic { position: relative; display: block; height: 84px; border-radius: 12px; overflow: hidden; border: 2px solid var(--edge); box-shadow: 0 4px 10px var(--shadow); background: radial-gradient(75% 90% at 50% 60%, color-mix(in srgb, var(--c) 26%, transparent), transparent 80%), var(--tile); transition: border-color .2s, box-shadow .2s; }
   .character .pic { height: 104px; }
@@ -300,7 +333,6 @@
   .mine .pic { border-color: var(--gold); box-shadow: 0 0 0 1px #e0ad4a66, 0 4px 10px var(--shadow); }
   .tile:hover .pic { border-color: var(--gold-2); box-shadow: 0 0 0 2px #e0ad4a66, 0 6px 14px var(--shadow); }
   .tile.sel .pic { border-color: #fff; box-shadow: 0 0 0 2px var(--gold), 0 0 14px #e0ad4a99; }
-  .more { grid-column: 1 / -1; height: 1px; }
   .none { grid-column: 1 / -1; display: grid; justify-items: center; gap: 12px; padding-top: 120px; font-size: 13px; }
   .foot { flex: none; display: flex; align-items: center; gap: 14px; height: 34px; padding: 0 20px; border-top: 1px solid var(--edge-2); font-size: 11px; font-weight: 650; color: var(--ink-2); }
   .foot button { font-weight: 750; text-decoration: underline; color: var(--accent-text); }

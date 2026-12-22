@@ -5,7 +5,7 @@
  * ?inventory=unavailable | newer_database | temporary shows that storage state,
  * ?inventory=failing makes every edit fail, ?inventory=empty starts with nothing registered.
  */
-import { LIMITS, UNKNOWN, type Added, type CatalogItem, type Copy, type InventoryError, type InventoryList, type InventoryStorage, type Kind, type Progression } from "./inventory";
+import { UNKNOWN, type Added, type CatalogItem, type Copy, type Field, type InventoryError, type InventoryList, type InventoryStorage, type Kind, type Progression } from "./inventory";
 
 const mode = new URLSearchParams(location.search).get("inventory") ?? "";
 const storage: InventoryStorage =
@@ -38,22 +38,26 @@ let revision = 1, next = 100;
 type Row = Copy & { removed?: string };
 const rows: Row[] = [];
 const seed = (kind: Kind, item_id: string, progression: Partial<Progression>, more: Partial<Copy> = {}) =>
-  rows.push({ kind, uid: next++, item_id, item_name: SAMPLE.find((i) => i.id === item_id)?.name ?? null, in_catalog: true, revision: 1, source: "manual", progression: { ...UNKNOWN, ...progression }, ...more });
+  rows.push({ kind, uid: String(next++), item_id, item_name: SAMPLE.find((i) => i.id === item_id)?.name ?? null, in_catalog: true, revision: "1", source: "manual", unverified: [], progression: { ...UNKNOWN, ...progression }, ...more });
 if (mode !== "empty") {
   seed("character", "3040028000", { uncap: 5, level: 100 });
+  seed("character", "3040050000", { uncap: 4 }, { source: "v1", unverified: ["uncap"] });
   seed("character", "3040012000", {});
   seed("weapon", "1040019500", { uncap: 4, level: 150, skill_level: 15, plus: 99 });
-  seed("weapon", "1040019500", { uncap: 0, level: 1, skill_level: 1, plus: 0 });
+  seed("weapon", "1040019500", { uncap: 3, skill_level: 10 }, { source: "v1", unverified: ["uncap", "skill_level"] });
   seed("weapon", "1040019500", {});
   seed("weapon", "1040009999", { uncap: 3, skill_level: "sp" }, { item_name: "Left the catalog", in_catalog: false });
   // Values an older file can hold although this item can't have them.
-  seed("character", "3040643000", { uncap: 5, transcendence: "started", level: 80 }, { source: "v1" });
+  seed("character", "3040643000", { uncap: 5, transcendence: "started", level: 80 }, { source: "v1", unverified: ["uncap", "transcendence", "level"] });
   seed("summon", "2040094000", { uncap: 5, transcendence: 3, level: 230 });
+  seed("summon", "2040094000", { uncap: 5, transcendence: "started" }, { source: "v1", unverified: ["uncap", "transcendence"] });
+  // An older uid beyond what a number holds exactly.
+  seed("summon", "2040094000", {}, { uid: "9007199254740993" });
 }
 
 const fail = (error: InventoryError): never => { throw error; };
 const wait = () => new Promise((r) => setTimeout(r, 60));
-const out = ({ removed: _, ...row }: Row): Copy => ({ ...row, progression: { ...row.progression } });
+const out = ({ removed: _, ...row }: Row): Copy => ({ ...row, unverified: [...row.unverified], progression: { ...row.progression } });
 const active = (kind: Kind, id: string) => rows.filter((r) => r.kind === kind && r.item_id === id && !r.removed);
 const known = (p: Progression) => Object.values(p).some((v) => v !== null);
 
@@ -65,11 +69,13 @@ async function open() {
 function writable() {
   if (mode === "failing") fail({ code: "not_saved", reason: "The disk is full." });
 }
-function find(kind: Kind, uid: number, seen: number): Row {
+function find(kind: Kind, uid: string, seen: string): Row {
   const row = rows.find((r) => r.kind === kind && r.uid === uid);
   if (!row || row.removed || row.revision !== seen) return fail({ code: "changed", rows: row ? active(kind, row.item_id).map(out) : [] });
   return row;
 }
+
+const bump = (row: Row) => { row.revision = String(BigInt(row.revision) + 1n); };
 
 /** The whole catalog when a local export is served, otherwise the few items above. */
 export async function inventoryCatalog(): Promise<CatalogItem[]> {
@@ -82,7 +88,7 @@ export async function inventoryCatalog(): Promise<CatalogItem[]> {
 export async function inventoryList(): Promise<InventoryList> {
   await wait();
   const read = storage.state === "ready" || storage.state === "temporary";
-  return { storage, revision: read ? revision : null, copies: read ? rows.filter((r) => !r.removed).map(out) : null };
+  return { storage, revision: read ? String(revision) : null, copies: read ? rows.filter((r) => !r.removed).map(out) : null };
 }
 
 export async function inventoryAdd(kind: Kind, itemId: string, expectedCopies: number): Promise<Added> {
@@ -94,47 +100,50 @@ export async function inventoryAdd(kind: Kind, itemId: string, expectedCopies: n
   if (copies.length !== expectedCopies) fail({ code: "changed", rows: copies.map(out) });
   writable();
   const last = rows.filter((r) => r.kind === kind && r.item_id === itemId && r.removed && known(r.progression)).sort((a, b) => (a.removed! < b.removed! ? 1 : -1))[0];
-  const row: Row = { kind, uid: next++, item_id: itemId, item_name: found.name, in_catalog: true, revision: 1, source: "manual", progression: { ...UNKNOWN } };
+  const row: Row = { kind, uid: String(next++), item_id: itemId, item_name: found.name, in_catalog: true, revision: "1", source: "manual", unverified: [], progression: { ...UNKNOWN } };
   rows.push(row);
   revision++;
-  return { row: out(row), previous: last ? { uid: last.uid, removed_at: last.removed!, progression: { ...last.progression } } : null };
+  return { row: out(row), previous: last ? { uid: last.uid, removed_at: last.removed!, progression: { ...last.progression }, unverified: [...last.unverified] } : null };
 }
 
-export async function inventoryUpdate(kind: Kind, uid: number, seen: number, p: Progression): Promise<Copy> {
+export async function inventoryUpdate(kind: Kind, uid: string, seen: string, confirmed: Partial<Progression>): Promise<Copy> {
   await open();
   const row = find(kind, uid, seen);
+  const p: Progression = { ...row.progression, ...confirmed };
   const found = (await inventoryCatalog()).find((i) => i.kind === kind && i.id === row.item_id);
   if (!found) return fail({ code: "not_in_catalog" });
   const bad = (n: unknown, max: number) => n !== null && (!Number.isInteger(n) || (n as number) < 0 || (n as number) > max);
   if (bad(p.uncap, Math.min(5, found.max_uncap))) fail({ code: "invalid", field: "uncap" });
   if (p.transcendence !== null && p.transcendence !== "none" && (p.uncap !== 5 || found.max_uncap < 6)) fail({ code: "invalid", field: "transcendence" });
-  if (bad(p.level, LIMITS.level) || p.level === 0) fail({ code: "invalid", field: "level" });
-  if (p.skill_level !== "sp" && (bad(p.skill_level, LIMITS.skill_level) || p.skill_level === 0)) fail({ code: "invalid", field: "skill_level" });
-  if (bad(p.plus, LIMITS.plus)) fail({ code: "invalid", field: "plus" });
   writable();
-  Object.assign(row, { progression: { ...p }, revision: row.revision + 1, source: "manual" });
+  // A level belongs to the uncap it was recorded at.
+  const moved = p.uncap !== row.progression.uncap || p.transcendence !== row.progression.transcendence;
+  const stale = moved ? (["level", "skill_level"] as Field[]).filter((field) => p[field] !== null) : [];
+  row.unverified = [...new Set([...row.unverified, ...stale])].filter((field) => !(field in confirmed));
+  row.progression = p;
+  bump(row);
   revision++;
   return out(row);
 }
 
-export async function inventoryRemove(kind: Kind, uid: number, seen: number): Promise<Copy> {
+export async function inventoryRemove(kind: Kind, uid: string, seen: string): Promise<Copy> {
   await open();
   const row = find(kind, uid, seen);
   writable();
   row.removed = new Date().toISOString();
-  row.revision++;
+  bump(row);
   revision++;
   return out(row);
 }
 
-export async function inventoryRestore(kind: Kind, uid: number): Promise<Copy> {
+export async function inventoryRestore(kind: Kind, uid: string): Promise<Copy> {
   await open();
   const row = rows.find((r) => r.kind === kind && r.uid === uid);
   if (!row?.removed) return fail({ code: "changed", rows: row ? [out(row)] : [] });
   if (kind === "character" && active(kind, row.item_id).length) fail({ code: "already_owned" });
   writable();
   delete row.removed;
-  row.revision++;
+  bump(row);
   revision++;
   return out(row);
 }

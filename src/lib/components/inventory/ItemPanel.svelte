@@ -1,8 +1,8 @@
 <script lang="ts">
   /** The side panel: what the selected item is, and the copies the player registered. */
   import { tick, untrack } from "svelte";
-  import type { Copy, Previous, Progression } from "../../inventory";
-  import { addCopy, canEdit, copiesOf, owned, possible, removeCopy, saveCopy, summary, type Failure, type Item } from "../../owned.svelte";
+  import type { Copy, Previous } from "../../inventory";
+  import { addCopy, also, canEdit, copiesOf, highest, offerOf, owned, possible, removeCopy, saveCopy, state as stateOf, type Failure, type Item } from "../../owned.svelte";
   import ElementMark from "../ElementMark.svelte";
   import ScrollRail from "../ScrollRail.svelte";
   import CopyEditor from "./CopyEditor.svelte";
@@ -11,13 +11,12 @@
 
   /** `offer` is what a copy removed earlier had, for the copy just registered. */
   let { item, offer = $bindable(null), failed = $bindable(null), busy, onregister }: {
-    item: Item; offer: { uid: number; previous: Previous } | null; failed: Failure | null; busy: boolean; onregister: () => void } = $props();
+    item: Item; offer: { uid: string; previous: Previous } | null; failed: Failure | null; busy: boolean; onregister: () => Promise<void> } = $props();
 
   const copies = $derived(copiesOf(item));
-  let open = $state<number | null>(untrack(() => copies[copies.length - 1]?.uid ?? null));
+  let open = $state<string | null>(untrack(() => copies[copies.length - 1]?.uid ?? null));
   let working = $state(false);
   let body = $state<HTMLDivElement>();
-  let restored = $state(0);
   const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
   // A copy that appears (registered, undone) opens; one that goes leaves the last one open.
@@ -29,14 +28,17 @@
     seen = now;
   });
 
+  /** When the control just used is gone, the keyboard goes on in the open copy. */
+  async function keepFocus() { await tick(); if (document.activeElement === document.body) (body?.querySelector<HTMLElement>(".copy.open button.on") ?? body?.querySelector<HTMLElement>(".copy button, .own button"))?.focus(); }
   async function add() {
     if (working) return;
     working = true;
     failed = null;
     const { ok, failure } = await addCopy(item);
     failed = failure ?? null;
-    offer = ok?.previous ? { uid: ok.row.uid, previous: { ...ok.previous, progression: possible(item, ok.previous.progression) } } : null;
+    offer = ok ? offerOf(item, ok) : null;
     working = false;
+    keepFocus();
   }
   async function remove(copy: Copy) {
     if (working) return;
@@ -44,10 +46,10 @@
     failed = (await removeCopy(item, copy)).failure ?? null;
     working = false;
   }
-  async function reuse(copy: Copy, progression: Progression) {
-    failed = (await saveCopy(item, copy, progression)).failure ?? null;
+  async function reuse(copy: Copy, { uncap, transcendence }: Previous["progression"]) {
+    failed = (await saveCopy(item, copy, { uncap, transcendence })).failure ?? null;
     if (!failed?.retry) offer = null;
-    restored++;
+    keepFocus();
   }
 </script>
 
@@ -71,36 +73,42 @@
         {#if item.specialty.length}<div><dt>Specialty</dt><dd>{item.specialty.map(cap).join(", ")}</dd></div>{/if}
         {#if item.race.length}<div><dt>Race</dt><dd>{item.race.map(cap).join(", ")}</dd></div>{/if}
         <!-- What the game allows. Never the player's own uncap. -->
-        <div><dt>Highest uncap in the game</dt><dd>{item.max_uncap >= 6 ? "5★ + transcendence" : `${item.max_uncap}★`}</dd></div>
+        <div><dt>Highest in the game</dt><dd>{highest(item)}</dd></div>
       </dl>
     {/if}
 
     {#if !owned.copies}
       <p class="quiet">Your Inventory can't be read right now, so SIERO can't tell whether you own this.</p>
     {:else if copies.length}
-      <div class="ch"><b>{item.kind === "character" ? "In your Inventory" : `Your copies · ${copies.length}`}</b></div>
+      {#if item.kind === "character"}
+        {@const more = also(copies[0])}
+        <div class="own"><b>✓ In your Inventory</b><button class="remove" aria-disabled={working} onclick={() => remove(copies[0])}>Remove from Inventory</button></div>
+        {#if more}<p class="also">Also recorded: {more.text}{more.open ? " (not confirmed)" : ""}</p>{/if}
+      {:else}
+      <div class="ch"><b>Your copies · {copies.length}</b>{#if !item.gone}<p>Leave a copy <i>Not specified</i> and SIERO will assume the highest progression it supports. This doesn't affect teams yet.</p>{/if}</div>
       {#each copies as copy, i (copy.uid)}
         {@const p = item.gone ? copy.progression : possible(item, copy.progression)}
-        {@const isOpen = open === copy.uid || item.kind === "character"}
+        {@const isOpen = open === copy.uid }
         <div class="copy" class:open={isOpen} data-uid={copy.uid}>
-          {#if item.kind !== "character"}
             <button class="line" aria-expanded={isOpen} onclick={() => (open = isOpen ? null : copy.uid)}>
-              <b>{i + 1}</b><span>{#if p.uncap !== null && !item.gone}<Stars kind={item.kind} uncap={p.uncap} max={item.max_uncap} transcendence={p.transcendence} />{/if}<small>{summary(p)}</small></span><i>{isOpen ? "–" : "+"}</i>
+              <b>{i + 1}</b><span>{#if p.uncap !== null && !item.gone}<Stars kind={item.kind} uncap={p.uncap} max={item.max_uncap} transcendence={p.transcendence} />{/if}<small class:guess={p.uncap === null}>{stateOf(item, p)}</small></span><i>{isOpen ? "–" : "+"}</i>
             </button>
-          {/if}
           {#if isOpen}
             {#if offer?.uid === copy.uid}
-              <div class="offer"><p>{item.kind === "character" ? "When you removed this character it had" : "A copy you removed earlier had"} <b>{summary(offer.previous.progression, true)}</b>. Use those values?</p>
-                <div><button class="btn dark" onclick={() => reuse(copy, offer!.previous.progression)}>Use them</button><button class="btn" onclick={() => (offer = null)}>No, start empty</button></div></div>
+              <div class="offer"><p>A copy you removed earlier was <b>{stateOf(item, offer.previous.progression)}</b>. Is this the same one?</p>
+                <div><button class="btn dark" onclick={() => reuse(copy, offer!.previous.progression)}>Yes, use that</button><button class="btn" onclick={() => { offer = null; keepFocus(); }}>No</button></div></div>
             {/if}
-            {#key `${copy.uid}:${restored}`}<CopyEditor {item} {copy} removing={working} onremove={() => remove(copy)} />{/key}
+            {@const more = also(copy)}
+            <CopyEditor {item} {copy} removing={working} onremove={() => remove(copy)} />
+            {#if more}<p class="also">Also recorded: {more.text}{more.open ? " (not confirmed)" : ""}</p>{/if}
           {/if}
         </div>
       {/each}
-      {#if item.kind !== "character" && !item.gone}<button class="btn add" disabled={working || !canEdit()} onclick={add}>+ Add another copy</button>{/if}
+      {#if !item.gone}<button class="btn add" disabled={!canEdit()} onclick={add}>+ Add another copy</button>{/if}
+      {/if}
     {:else}
       <p class="quiet">Not in your Inventory.</p>
-      {#if !item.gone}<button class="btn dark add" disabled={busy || !canEdit()} onclick={onregister}>Register it</button>{/if}
+      {#if !item.gone}<button class="btn dark add" disabled={!canEdit()} aria-disabled={busy} onclick={() => onregister().then(keepFocus)}>Register it</button>{/if}
     {/if}
     {#if failed}<p class="fail" role="alert">{failed.text}</p>{/if}
   </div>
@@ -119,7 +127,11 @@
   dl { padding: 8px 0; border-top: 1px solid var(--edge-2); border-bottom: 1px solid var(--edge-2); }
   dl div { display: flex; justify-content: space-between; gap: 10px; padding: 2.5px 0; font-size: 11px; }
   dt { color: var(--ink-2); font-weight: 600; } dd { font-weight: 750; text-align: right; }
-  .ch { margin: 12px 0 4px; } .ch b { font-size: 12px; font-weight: 850; }
+  .own { display: flex; align-items: center; margin-top: 12px; } .own b { font-size: 12px; font-weight: 850; }
+  .remove { margin-left: auto; padding: 5px 10px; border-radius: 8px; font-size: 11px; font-weight: 700; color: var(--ink-2); border: 1px solid var(--edge-2); } .remove:hover { color: var(--ink); border-color: var(--warn); }
+  .also { margin-top: 8px; font-size: 10.5px; font-weight: 600; line-height: 1.4; color: var(--ink-3); }
+  .guess { font-style: italic; }
+  .ch { margin: 12px 0 4px; } .ch b { font-size: 12px; font-weight: 850; } .ch p { margin-top: 3px; font-size: 10.5px; font-weight: 550; line-height: 1.4; color: var(--ink-2); }
   .copy + .copy { border-top: 1px solid var(--edge-2); }
   .line { width: 100%; display: flex; align-items: center; gap: 9px; padding: 8px 0; text-align: left; }
   .line > b { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; font-size: 10.5px; font-weight: 850; color: var(--accent-text); background: color-mix(in srgb, var(--gold) 20%, transparent); }

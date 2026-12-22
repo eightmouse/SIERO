@@ -2,10 +2,11 @@
   import { art } from "../lib/art";
   import { ui, go, useSample, toast } from "../lib/state.svelte";
   import { summonArt } from "../lib/sample";
-  import { allItems, copiesOf, loadInventory, owned, storageText } from "../lib/owned.svelte";
+  import { allItems, copiesOf, loadInventory, owned, possible, storageText } from "../lib/owned.svelte";
   import { portrait } from "../lib/fit";
   import { profile, saveProfile, move, toggle, charOf, mcOf, summonOf, catalog, SLOTS, ELEMENTS, BACKGROUNDS } from "../lib/profile.svelte";
   import ElementMark from "../lib/components/ElementMark.svelte";
+  import Stars from "../lib/components/inventory/Stars.svelte";
   import type { Status } from "../lib/api";
 
   let { fresh, status }: { fresh: boolean; status: Status | null } = $props();
@@ -55,6 +56,14 @@
     }
     return { rows, total, any: total.chars + total.weapons + total.summons > 0, maxC: Math.max(1, ...rows.map((r) => r.chars)), maxW: Math.max(1, ...rows.map((r) => r.weapons)) };
   });
+
+  /** A favourite's uncap as the player registered it. Nothing is shown for one that isn't known. */
+  function confirmed(id: string) {
+    const item = allItems().find((i) => i.kind === "character" && i.id === id), copy = item && copiesOf(item)[0];
+    if (!item || !copy || item.gone || copy.unverified.includes("uncap")) return null;
+    const { uncap, transcendence } = possible(item, copy.progression);
+    return uncap === null ? null : { uncap, transcendence: copy.unverified.includes("transcendence") ? null : transcendence, max: item.max_uncap };
+  }
 
   let copied = $state(false);
   async function copyId() {
@@ -120,12 +129,13 @@
         <div class="fc mc">
           <div class="fr"><span class="un"><img src={art(mc.img)} alt="" draggable="false" use:portrait={{ zoom: 1 }} /></span><span class="shd"></span></div>
           <span class="ped" aria-hidden="true"></span>
-          <i class="gem" style:background="var(--{mc.el})"></i><em class="tag">MC</em><em class="lv">Lv 100</em>
+          <i class="gem" style:background="var(--{mc.el})"></i><em class="tag">MC</em>
           <span class="info"><b>{mc.name}</b><span class="cls">Class</span></span>
         </div>
       {/each}
       {#each Array(SLOTS.chars) as _, i}
         {@const c = charOf(profile.chars[i] ?? "")}
+        {@const known = c?.id ? confirmed(c.id) : null}
         {#if c}
           <div class="fc" data-tip={c.id ? `character:${c.id}` : undefined} class:over={over === `c${i}`} draggable="true" role="button" tabindex="0"
             title="Drag to reorder, click to change" onclick={() => (picking = "chars")} onkeydown={(e) => { if (e.key === "Enter") picking = "chars"; }}
@@ -137,8 +147,8 @@
               <span class="shd"></span><span class="glint"></span>
             </div>
             <span class="ped" aria-hidden="true"></span>
-            <i class="gem" style:background="var(--{c.el})"></i><em class="lv">Lv 100</em>
-            <span class="info"><b>{c.name}</b><span class="stars" aria-label="5 star uncap">{#each [0, 1, 2, 3, 4] as k}<i>★</i>{/each}</span></span>
+            <i class="gem" style:background="var(--{c.el})"></i>
+            <span class="info"><b>{c.name}</b>{#if known}<Stars kind="character" uncap={known.uncap} max={known.max} transcendence={known.transcendence} size={10} />{/if}</span>
           </div>
         {:else}
           <button class="fc empty" onclick={() => (picking = "chars")}><span class="fr"><span class="plus">+</span></span><span class="info"><b>Add</b></span></button>
@@ -246,7 +256,7 @@
             {:else}<p class="none">{catalog.ready ? "No match." : "Loading the summons…"}</p>{/each}
           {/if}
         </div>
-        <p class="note">Every SSR in the game for now; once import lands, this shows what you own.</p>
+        <p class="note">Every SSR in the game. Favourites don't change your Inventory.</p>
       </div>
     </div>
   {/if}
@@ -338,11 +348,6 @@
     color: #fff; text-shadow: 0 1px 4px #000c; pointer-events: none; }
   .info b { font-size: 13px; font-weight: 850; letter-spacing: -.01em; }
   .info .cls { font-size: 9.5px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--gold-2); }
-  .stars { display: flex; gap: 1px; font-size: 10px; line-height: 1; }
-  .stars i { font-style: normal; color: #ffcf4d; text-shadow: 0 0 1px #8a5a00, 0 1px 0 #8a5a00; }
-  .fc .lv { position: absolute; right: 2px; top: 8px; z-index: 2; font-style: normal; font-size: 9.5px; font-weight: 850; padding: 1px 6px; border-radius: 5px;
-    color: #fff; background: #0a1422b3; box-shadow: 0 0 0 1px var(--gold-2); }
-  .fc.mc .lv { right: 6px; }
   .fc .shd { background: linear-gradient(180deg, transparent 58%, #0a1422d0) !important; }
   .fc.empty .info { color: var(--ink-3); text-shadow: none; bottom: 46%; }
   .fc.empty { cursor: pointer; }

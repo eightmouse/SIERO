@@ -80,7 +80,7 @@
           <button class="btn" onclick={() => ui.teamTab = 3}>Proven teams</button>
         {:else if !encounters.loaded || supported}
           <h2>No team built yet</h2>
-          <p>Nothing has been generated for <b>{picked?.name ?? "this raid"}</b>{supported ? ` with the ${PLAN_LABEL[builder.plan]} strategy` : ""}. Build to evaluate your inventory for this encounter.</p>
+          <p>Nothing has been generated for <b>{picked?.name ?? "this raid"}</b>{supported ? ` with the ${PLAN_LABEL[builder.plan]} strategy` : ""}. Build one from the test inventory. Your own Inventory is not used yet.</p>
           <button class="btn dark" disabled={!supported} onclick={buildHere}>Build my team →</button>
           <button class="btn" onclick={() => go("raids")}>Change raid or strategy</button>
           {#if current.teams.length}<button class="btn" onclick={() => ui.teamTab = 3}>Proven teams</button>{/if}

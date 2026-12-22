@@ -1,6 +1,6 @@
 /** What the interface knows of the player's Inventory: the catalog, the registered copies and the edits. */
 import { inventoryAdd, inventoryCatalog, inventoryList, inventoryRemove, inventoryRestore, inventoryUpdate,
-  type CatalogItem, type Copy, type InventoryError, type InventoryStorage, type Kind, type Previous, type Progression } from "./inventory";
+  type Added, type CatalogItem, type Copy, type InventoryError, type Field, type InventoryStorage, type Kind, type Previous, type Progression } from "./inventory";
 
 /** `gone` marks an item that is registered but no longer in the game data. */
 export interface Item extends CatalogItem { gone?: boolean }
@@ -26,10 +26,13 @@ export const copiesOf = (item: { kind: Kind; id: string }): Copy[] => owned.copi
 /** Edits are possible: the storage is open, for keeps or for this session only. */
 export const canEdit = () => owned.storage?.state === "ready" || owned.storage?.state === "temporary";
 
+/** A uid can be too large for a number. */
+const byAge = (a: Copy, b: Copy) => { const x = BigInt(a.uid), y = BigInt(b.uid); return x < y ? -1 : x > y ? 1 : 0; };
+
 function put(kind: Kind, id: string, rows: Copy[]) {
   if (!owned.copies) return;
   const key = keyOf(kind, id);
-  if (rows.length) owned.copies[key] = [...rows].sort((a, b) => a.uid - b.uid);
+  if (rows.length) owned.copies[key] = [...rows].sort(byAge);
   else delete owned.copies[key];
 }
 const putRow = (row: Copy) => put(row.kind, row.item_id, [...copiesOf({ kind: row.kind, id: row.item_id }).filter((c) => c.uid !== row.uid), row]);
@@ -42,7 +45,7 @@ export async function loadInventory() {
     const [found, list] = await Promise.all([inventoryCatalog(), inventoryList()]);
     const grouped: Record<string, Copy[]> = {};
     for (const copy of list.copies ?? []) (grouped[keyOf(copy.kind, copy.item_id)] ??= []).push(copy);
-    for (const rows of Object.values(grouped)) rows.sort((a, b) => a.uid - b.uid);
+    for (const rows of Object.values(grouped)) rows.sort(byAge);
     // A copy outlives the catalog entry it was registered from. Keep it reachable.
     const gone: Item[] = Object.values(grouped).filter((rows) => !rows[0].in_catalog).map(([c]) => ({ kind: c.kind, id: c.item_id, name: c.item_name ?? "Unknown item",
       title: null, rarity: "SSR", element: "", max_uncap: 0, race: [], specialty: [], weapon_type: null, series: null, gone: true }));
@@ -98,8 +101,9 @@ export const addCopy = (item: Item): Promise<Result<{ row: Copy; previous: Previ
   return added;
 });
 
-export const saveCopy = (item: Item, copy: Copy, progression: Progression): Promise<Result<Copy>> => run(item, async () => {
-  const row = await inventoryUpdate(copy.kind, copy.uid, copy.revision, $state.snapshot(progression) as Progression);
+/** Confirms only the fields given. The others stay as they are stored. */
+export const saveCopy = (item: Item, copy: Copy, confirmed: Partial<Progression>): Promise<Result<Copy>> => run(item, async () => {
+  const row = await inventoryUpdate(copy.kind, copy.uid, copy.revision, confirmed);
   putRow(row);
   return row;
 });
@@ -140,14 +144,30 @@ export function possible(item: Item, p: Progression): Progression {
   return { ...p, uncap, transcendence: started && (item.max_uncap < 6 || uncap !== 5) ? null : p.transcendence };
 }
 
-/** One copy in a line, naming only what is known. `all` also names confirmed zeros, for values about to be saved. */
-export function summary(p: Progression, all = false): string {
-  const parts = [
-    p.uncap === null ? "Uncap not set" : `${p.uncap}★`,
-    p.transcendence === null || (p.transcendence === "none" && !all) ? "" : p.transcendence === "none" ? "Not transcended" : p.transcendence === "started" ? "Transcended" : `Transcendence ${p.transcendence}`,
-    p.level === null ? "" : `Lvl ${p.level}`,
-    p.skill_level === null ? "" : `Skill ${p.skill_level === "sp" ? "SP" : p.skill_level}`,
-    p.plus || (all && p.plus === 0) ? `+${p.plus}` : "",
-  ];
-  return parts.filter(Boolean).join(" · ");
+/** The most this item can reach, in words. A fact about the game, never about a copy. */
+export const highest = (item: Item): string => (item.max_uncap >= 6 ? "5★ and transcendence" : `${item.max_uncap}★`);
+
+/** A copy's own state in words. One the player said nothing about names no stars. */
+export function state(item: Item, { uncap, transcendence: t }: Pick<Progression, "uncap" | "transcendence">): string {
+  if (uncap === null) return item.gone ? "" : "Not specified";
+  if (uncap < 5 || (item.max_uncap < 6 && !item.gone)) return `${uncap}★`;
+  if (t === null) return item.gone ? "5★" : "5★, transcendence not known";
+  return t === "none" ? "5★, not transcended" : t === "started" ? "Transcended, stage not known" : `Transcendence stage ${t}`;
+}
+
+/** Stored values this screen doesn't ask for, in words. `open` marks ones nobody confirmed for the copy as it is now. */
+export function also(copy: Copy): { text: string; open: boolean } | null {
+  const { uncap, transcendence, level, skill_level, plus } = copy.progression;
+  const parts: [Field, string][] = [["level", level === null ? "" : `Lvl ${level}`], ["skill_level", skill_level === null ? "" : `Skill ${skill_level === "sp" ? "SP" : skill_level}`], ["plus", plus === null ? "" : `+${plus}`]];
+  // A character's uncap isn't asked for either.
+  if (copy.kind === "character") parts.unshift(["uncap", uncap === null ? "" : `${uncap}★`], ["transcendence", transcendence === null || transcendence === "none" ? "" : transcendence === "started" ? "Transcended" : `Transcendence stage ${transcendence}`]);
+  const there = parts.filter(([, text]) => text);
+  return there.length ? { text: there.map(([, text]) => text).join(" · "), open: there.some(([field]) => copy.unverified.includes(field)) } : null;
+}
+
+/** The state a copy removed earlier had, to offer for the one just registered. Characters have none to offer. */
+export function offerOf(item: Item, { row, previous }: Added): { uid: string; previous: Previous } | null {
+  if (!previous || item.kind === "character") return null;
+  const progression = possible(item, previous.progression);
+  return progression.uncap === null ? null : { uid: row.uid, previous: { ...previous, progression } };
 }
