@@ -53,7 +53,7 @@ fn child_process() {
         "add" => drop(store.add(Kind::Weapon, "w1", 1).unwrap()),
         "update" => {
             let c = first(&store);
-            store.update(Kind::Weapon, c.uid, c.revision, full()).unwrap();
+            store.update(Kind::Weapon, c.uid, c.revision, all(full())).unwrap();
         }
         "remove" => {
             let c = first(&store);
@@ -135,6 +135,11 @@ fn full() -> Progression {
     Progression { uncap: Some(5), transcendence: Some(Transcendence::Stage(3)), level: Some(230), skill_level: Some(SkillLevel::Sp), plus: Some(99) }
 }
 
+/// A change that names every field.
+fn all(p: Progression) -> Change {
+    Change { uncap: Some(p.uncap), transcendence: Some(p.transcendence), level: Some(p.level), skill_level: Some(p.skill_level), plus: Some(p.plus) }
+}
+
 /// 1,500 weapons, 300 summons and 700 characters in every state version 1 could hold.
 fn populated(dir: &Folder) {
     let conn = dir.raw();
@@ -214,7 +219,7 @@ fn upgrade_keeps_every_copy_and_makes_defaults_unknown() {
     assert_eq!(rows(&conn, "SELECT * FROM saved_teams ORDER BY 1"), old["saved_teams"]);
 
     // The only values that differ are the listed ones.
-    let backup = &dir.backups("user-before-v2-")[0];
+    let backup = &dir.backups("user-before-v3-")[0];
     conn.execute("ATTACH ?1 AS old", [backup.to_string_lossy()]).unwrap();
     for (table, id) in [("owned_weapons", "uid"), ("owned_summons", "uid"), ("owned_characters", "character_id")] {
         let skill = if table == "owned_weapons" { "OR n.skill_level IS NOT nullif(o.skill_level, 1)" } else { "" };
@@ -266,7 +271,7 @@ fn upgrade_killed_at_any_step_leaves_version_1() {
         assert_eq!(version_of(&dir.file()), 1, "at {n}");
         assert_eq!(dump(&dir.file()), before, "at {n}");
         assert_eq!(dir.open().storage().state, State::Ready, "at {n}");
-        assert_eq!(version_of(&dir.file()), 2);
+        assert_eq!(version_of(&dir.file()), 3);
     }
     assert!(stopped > 20, "{stopped}");
 }
@@ -296,14 +301,127 @@ fn upgrade_without_room_or_backup_leaves_version_1() {
     drop(conn);
     assert_eq!((version_of(&dir.file()), dump(&dir.file())), (1, before));
     assert_eq!(dir.open().storage().state, State::Ready);
+}
 
-    // A copy number the interface could not hold exactly.
+/// Everything the interface does with a copy, with the numbers exactly as it receives them.
+#[test]
+fn large_numbers_survive_the_trip_through_the_interface() {
+    const HIGH: i64 = (1 << 53) + 1;
     let dir = Folder::new();
     awkward(&dir);
-    dir.raw().execute("INSERT INTO owned_weapons (uid, weapon_id) VALUES (9007199254740993, 'w1')", []).unwrap();
-    let store = dir.open();
-    assert!(store.storage().reason.as_deref().unwrap().contains("too large"));
-    assert_eq!(version_of(&dir.file()), 1);
+    // One copy above what JavaScript holds exactly, and a deleted one above that.
+    dir.raw().execute_batch(&format!(
+        "INSERT INTO owned_weapons (uid, weapon_id) VALUES ({HIGH}, 'w2'), ({}, 'w3'); DELETE FROM owned_weapons WHERE weapon_id = 'w3';
+         INSERT INTO owned_summons (uid, summon_id) VALUES ({HIGH}, 's1'); DELETE FROM owned_summons;", HIGH + 2)).unwrap();
+    let mut store = dir.open();
+    assert_eq!(store.storage().state, State::Ready);
+    let sent = |v: &Value, field| number_from(&v[field], field).unwrap();
+    let kept = serde_json::to_value(store.list()).unwrap()["copies"].as_array().unwrap().iter().find(|c| c["item_id"] == "w2").unwrap().clone();
+    assert_eq!(kept["uid"], json!("9007199254740993"));
+
+    for (kind, id, uid) in [(Kind::Weapon, "w3", HIGH + 3), (Kind::Summon, "s1", HIGH + 1)] {
+        let table = kind.table().0;
+        let added = serde_json::to_value(store.add(kind, id, 0).unwrap()).unwrap()["row"].clone();
+        assert_eq!(added["uid"], json!(uid.to_string()));
+        store.conn.as_ref().unwrap().execute(&format!("UPDATE {table} SET revision = {HIGH} WHERE uid = {uid}"), []).unwrap();
+        let change = Change::from_json(&json!({ "uncap": 1 })).unwrap();
+        let edited = serde_json::to_value(store.update(kind, sent(&added, "uid"), HIGH, change).unwrap()).unwrap();
+        assert_eq!((&edited["uid"], &edited["revision"]), (&added["uid"], &json!((HIGH + 1).to_string())));
+        let removed = serde_json::to_value(store.remove(kind, sent(&edited, "uid"), sent(&edited, "revision")).unwrap()).unwrap();
+        let previous = serde_json::to_value(store.add(kind, id, 0).unwrap()).unwrap()["previous"].clone();
+        assert_eq!(previous["uid"], added["uid"]);
+        let back = store.restore(kind, sent(&removed, "uid")).unwrap();
+        assert_eq!((back.uid, back.progression.uncap), (uid, Some(1)));
+    }
+
+    store.conn.as_ref().unwrap().execute(&format!("UPDATE inventory_state SET revision = {HIGH}"), []).unwrap();
+    assert_eq!(serde_json::to_value(store.list()).unwrap()["revision"], json!("9007199254740993"));
+    for bad in [json!(5), json!("05"), json!("+5"), json!(" 5"), json!("5.0"), json!(""), json!("9223372036854775808"), json!(null)] {
+        assert_eq!(number_from(&bad, "uid"), Err(Error::Invalid { field: "uid" }), "{bad}");
+    }
+
+    // The very last number was used once.
+    store.conn.as_ref().unwrap().execute("UPDATE sqlite_sequence SET seq = 9223372036854775807 WHERE name = 'owned_weapons'", []).unwrap();
+    let before = store.snapshot().unwrap();
+    assert!(matches!(store.add(Kind::Weapon, "w3", 2), Err(Error::NotSaved { reason }) if reason.contains("no number left")));
+    assert_eq!(store.snapshot().unwrap(), before);
+}
+
+#[test]
+fn old_values_stay_unverified_until_each_is_confirmed() {
+    use Field::*;
+    let dir = Folder::new();
+    dir.raw().execute_batch(&format!("{V1}
+        INSERT INTO owned_weapons (weapon_id, uncap, skill_level, plus) VALUES ('w1', 6, 15, 99), ('w1', 4, 1, 0), ('w1', 0, 1, 0);
+        INSERT INTO owned_summons (summon_id, uncap, plus) VALUES ('s1', 5, 9);
+        INSERT INTO owned_characters (character_id, uncap, plus) VALUES ('c1', 4, 3);
+        PRAGMA user_version = 1;")).unwrap();
+    let mut store = dir.open();
+    let copies = store.snapshot().unwrap().copies;
+    assert_eq!(copies.iter().map(|c| c.unverified.clone()).collect::<Vec<_>>(),
+        [vec![Uncap, Plus], vec![Uncap, Transcendence, SkillLevel, Plus], vec![Uncap], vec![], vec![Uncap, Plus]]);
+    assert!(copies.iter().all(|c| c.source == "v1"));
+
+    // Confirming the same uncap says nothing about the values that were not shown.
+    let change = |v: Value| Change::from_json(&v).unwrap();
+    let w = &copies[1];
+    let w = store.update(Kind::Weapon, w.uid, w.revision, change(json!({ "uncap": 5 }))).unwrap();
+    assert_eq!((&w.progression, &w.unverified, w.source.as_str()), (&copies[1].progression, &vec![Transcendence, SkillLevel, Plus], "v1"));
+    // Lowering it alone contradicts the transcendence still stored.
+    assert_eq!(store.update(Kind::Weapon, w.uid, w.revision, change(json!({ "uncap": 4 }))).unwrap_err(), Error::Invalid { field: "transcendence" });
+    let w = store.update(Kind::Weapon, w.uid, w.revision, change(json!({ "uncap": 4, "transcendence": null }))).unwrap();
+    assert_eq!(w.progression, Progression { uncap: Some(4), transcendence: None, ..copies[1].progression });
+    assert_eq!(serde_json::to_value(&w).unwrap()["unverified"], json!(["skill_level", "plus"]));
+
+    // Removal, undo, an offer and a restart keep the marks.
+    let gone = store.remove(Kind::Weapon, w.uid, w.revision).unwrap();
+    let offer = store.add(Kind::Weapon, "w1", 2).unwrap();
+    assert_eq!((offer.previous.unwrap().unverified, offer.row.unverified), (vec![SkillLevel, Plus], vec![]));
+    store.restore(Kind::Weapon, gone.uid).unwrap();
+    drop(store);
+    let mut store = dir.open();
+    let w = store.snapshot().unwrap().copies.into_iter().find(|c| c.kind == Kind::Weapon && c.uid == w.uid).unwrap();
+    assert_eq!(w.unverified, [SkillLevel, Plus]);
+    let w = store.update(Kind::Weapon, w.uid, w.revision, change(json!({ "skill_level": 15, "plus": null }))).unwrap();
+    assert_eq!((w.progression.plus, w.unverified), (None, vec![]));
+}
+
+#[test]
+fn a_level_from_another_uncap_is_kept_but_not_confirmed() {
+    let dir = Folder::new();
+    let mut store = dir.open();
+    let row = store.add(Kind::Weapon, "w1", 0).unwrap().row;
+    let mut save = |c: &Copy, v: Value| store.update(Kind::Weapon, c.uid, c.revision, Change::from_json(&v).unwrap()).unwrap();
+    let row = save(&row, json!({ "uncap": 5, "transcendence": "none", "level": 200, "skill_level": 20, "plus": 99 }));
+    assert!(row.unverified.is_empty());
+    let same = save(&row, json!({ "uncap": 5, "transcendence": "none" }));
+    assert!(same.unverified.is_empty());
+    let lower = save(&same, json!({ "uncap": 3, "transcendence": null }));
+    assert_eq!((lower.progression.level, &lower.unverified), (Some(200), &vec![Field::Level, Field::SkillLevel]));
+    let seen = save(&lower, json!({ "level": 100, "skill_level": 10 }));
+    assert!(seen.unverified.is_empty());
+    let both = save(&seen, json!({ "uncap": 4, "level": 150 }));
+    assert_eq!(both.unverified, [Field::SkillLevel]);
+}
+
+/// The first review build wrote version 2, where one edit marked every value of the row as manual.
+#[test]
+fn a_version_2_file_is_upgraded_too() {
+    let dir = Folder::new();
+    dir.raw().execute_batch(&format!("{V1} INSERT INTO owned_weapons (weapon_id, uncap, skill_level) VALUES ('w1', 3, 9), ('w1', 4, 9);
+        BEGIN; {} COMMIT; PRAGMA user_version = 2;
+        UPDATE owned_weapons SET source = 'manual', revision = 2 WHERE uid = 1; UPDATE owned_weapons SET removed_at = '2026-12-22' WHERE uid = 2;
+        INSERT INTO owned_weapons (weapon_id, item_name, uncap, level, source) VALUES ('w1', 'Blade', 4, 150, 'manual'); UPDATE inventory_state SET revision = 37;",
+        include_str!("../../schema/user_v2.sql"))).unwrap();
+    let before = dump(&dir.file());
+    let mut store = dir.open();
+    let seen = store.snapshot().unwrap();
+    assert_eq!((seen.revision, seen.copies.len()), (37, 2));
+    assert_eq!(seen.copies.iter().map(|c| (c.source.as_str(), c.unverified.clone())).collect::<Vec<_>>(),
+        [("v1", vec![Field::Uncap, Field::SkillLevel]), ("manual", vec![])]);
+    assert_eq!(store.restore(Kind::Weapon, 2).unwrap().unverified, [Field::Uncap, Field::SkillLevel]);
+    let backup = &dir.backups("user-before-v3-")[0];
+    assert_eq!((version_of(backup), dump(backup)), (2, before));
 }
 
 #[test]
@@ -315,7 +433,7 @@ fn windows_starting_together_upgrade_once() {
         for mut c in starts {
             assert!(c.wait().unwrap().success());
         }
-        assert_eq!(dir.backups("user-before-v2-").len(), 1);
+        assert_eq!(dir.backups("user-before-v3-").len(), 1);
         assert_eq!(dir.open().counts().unwrap().weapons, 1500);
     }
 }
@@ -328,7 +446,7 @@ fn going_back_to_the_backup_works() {
     let mut store = dir.open();
     store.add(Kind::Character, "c1", 0).unwrap();
     drop(store);
-    let backup = dir.backups("user-before-v2-").remove(0);
+    let backup = dir.backups("user-before-v3-").remove(0);
     for end in ["", "-wal", "-shm"] {
         let _ = std::fs::remove_file(dir.0.join(format!("{USER_FILE}{end}")));
     }
@@ -342,7 +460,7 @@ fn going_back_to_the_backup_works() {
 #[test]
 fn unusable_files_are_left_alone() {
     let newer = Folder::new();
-    newer.raw().execute_batch("CREATE TABLE future (x); INSERT INTO future VALUES (1); PRAGMA user_version = 3;").unwrap();
+    newer.raw().execute_batch("CREATE TABLE future (x); INSERT INTO future VALUES (1); PRAGMA user_version = 4;").unwrap();
     let other = Folder::new();
     other.raw().execute_batch("CREATE TABLE notes (x);").unwrap();
     let garbage = Folder::new();
@@ -404,7 +522,7 @@ fn register_edit_remove_and_undo_every_kind_and_rarity() {
             assert!(added.row.item_name.is_some() && added.row.source == "manual");
             let skill_level = (kind == Kind::Weapon).then_some(SkillLevel::Level(10));
             let to = Progression { uncap: Some(1), transcendence: Some(Transcendence::None), level: Some(40), skill_level, plus: Some(0) };
-            let edited = store.update(kind, added.row.uid, added.row.revision, to).unwrap();
+            let edited = store.update(kind, added.row.uid, added.row.revision, all(to)).unwrap();
             assert_eq!((edited.progression, edited.uid), (to, added.row.uid));
             let removed = store.remove(kind, edited.uid, edited.revision).unwrap();
             assert!(store.snapshot().unwrap().copies.iter().all(|c| (c.kind, c.uid) != (kind, removed.uid)));
@@ -432,17 +550,17 @@ fn unknown_is_never_zero() {
         for value in [&known[field], &json!(null)] {
             let mut to = unknown.clone();
             to[field] = value.clone();
-            revision = store.update(Kind::Weapon, row.uid, revision, Progression::from_json(&to).unwrap()).unwrap().revision;
+            revision = store.update(Kind::Weapon, row.uid, revision, Change::from_json(&to).unwrap()).unwrap().revision;
             store = dir.open();
             let list = serde_json::to_value(store.list()).unwrap();
             assert_eq!(list["copies"][0]["progression"], to);
         }
     }
     let to = full();
-    store.update(Kind::Weapon, row.uid, revision, to).unwrap();
+    store.update(Kind::Weapon, row.uid, revision, all(to)).unwrap();
     let json = serde_json::to_value(dir.open().list()).unwrap()["copies"][0]["progression"].clone();
     assert_eq!(json, json!({ "uncap": 5, "transcendence": 3, "level": 230, "skill_level": "sp", "plus": 99 }));
-    assert_eq!(Progression::from_json(&json).unwrap(), to);
+    assert_eq!(Change::from_json(&json).unwrap(), all(to));
 }
 
 #[test]
@@ -454,7 +572,7 @@ fn copies_are_independent() {
         let others = format!("SELECT * FROM {table} WHERE uid <> {} ORDER BY uid", copies[1].uid);
         let before = rows(&dir.raw(), &others);
         let to = Progression { skill_level: None, ..full() };
-        let edited = store.update(kind, copies[1].uid, copies[1].revision, to).unwrap();
+        let edited = store.update(kind, copies[1].uid, copies[1].revision, all(to)).unwrap();
         store.remove(kind, edited.uid, edited.revision).unwrap();
         assert_eq!(rows(&dir.raw(), &others), before);
         // A new copy gets a new number. The removed values are offered, not applied.
@@ -481,8 +599,8 @@ fn duplicates_and_stale_edits_change_nothing() {
     assert_eq!(two.restore(Kind::Weapon, 99).unwrap_err(), Error::Changed { rows: vec![] });
     assert_eq!(one.snapshot().unwrap().revision, revision);
 
-    let edited = one.update(Kind::Weapon, w.uid, w.revision, full()).unwrap();
-    assert_eq!(two.update(Kind::Weapon, w.uid, w.revision, Progression::default()).unwrap_err(), Error::Changed { rows: vec![edited.clone()] });
+    let edited = one.update(Kind::Weapon, w.uid, w.revision, all(full())).unwrap();
+    assert_eq!(two.update(Kind::Weapon, w.uid, w.revision, all(Progression::default())).unwrap_err(), Error::Changed { rows: vec![edited.clone()] });
     assert_eq!(two.remove(Kind::Weapon, w.uid, w.revision).unwrap_err(), Error::Changed { rows: vec![edited] });
 
     // Registered again after a removal: undo would make two.
@@ -523,13 +641,14 @@ fn invalid_input_is_refused_with_its_field() {
             to[k] = v.clone();
         }
         let row = &rows[id];
-        let got = Progression::from_json(&to).and_then(|p| store.update(row.kind, row.uid, row.revision, p));
+        let got = Change::from_json(&to).and_then(|c| store.update(row.kind, row.uid, row.revision, c));
         assert_eq!(got.unwrap_err(), Error::Invalid { field }, "{id} {change}");
     }
-    for field in ["uncap", "transcendence", "level", "skill_level", "plus"] {
-        let mut to = json!({ "uncap": null, "transcendence": null, "level": null, "skill_level": null, "plus": null });
-        to.as_object_mut().unwrap().remove(field);
-        assert_eq!(Progression::from_json(&to).unwrap_err(), Error::Invalid { field });
+    for bad in [json!({}), json!(null), json!([1]), json!({ "uncaps": 3 }), json!({ "uncap": 3, "awakening": "x" })] {
+        assert_eq!(Change::from_json(&bad).unwrap_err(), Error::Invalid { field: "changes" });
+    }
+    for alone in [json!({ "transcendence": 2 }), json!({ "transcendence": "started" })] {
+        assert_eq!(Change::from_json(&alone).unwrap_err(), Error::Invalid { field: "transcendence" });
     }
     assert_eq!(dump(&dir.file()), before);
     // The database refuses contradictions on its own.
@@ -544,7 +663,7 @@ fn a_catalog_that_drops_an_item_keeps_the_copy() {
     let dir = Folder::new();
     let mut store = dir.open();
     let w = store.add(Kind::Weapon, "w1", 0).unwrap().row;
-    let w = store.update(Kind::Weapon, w.uid, w.revision, full()).unwrap();
+    let w = store.update(Kind::Weapon, w.uid, w.revision, all(full())).unwrap();
     drop(store);
 
     let without = game();
@@ -553,7 +672,7 @@ fn a_catalog_that_drops_an_item_keeps_the_copy() {
     let seen = store.snapshot().unwrap().copies.remove(0);
     assert_eq!(seen, Copy { in_catalog: false, ..w.clone() });
     assert_eq!(seen.item_name.as_deref(), Some("Blade"));
-    assert_eq!(store.update(Kind::Weapon, w.uid, w.revision, Progression::default()).unwrap_err(), Error::NotInCatalog);
+    assert_eq!(store.update(Kind::Weapon, w.uid, w.revision, all(Progression::default())).unwrap_err(), Error::NotInCatalog);
     let gone = store.remove(Kind::Weapon, w.uid, w.revision).unwrap();
     store.restore(Kind::Weapon, gone.uid).unwrap();
     drop(store);
@@ -578,7 +697,7 @@ fn an_edit_killed_at_any_step_is_all_or_nothing() {
     let mut store = source.open();
     let a = store.add(Kind::Weapon, "w1", 0).unwrap().row;
     let b = store.add(Kind::Weapon, "w2", 0).unwrap().row;
-    store.update(Kind::Weapon, a.uid, a.revision, full()).unwrap();
+    store.update(Kind::Weapon, a.uid, a.revision, all(full())).unwrap();
     store.remove(Kind::Weapon, b.uid, b.revision).unwrap();
     drop(store);
     let before = source.open().snapshot().unwrap();
@@ -624,7 +743,7 @@ fn a_failed_save_changes_nothing_and_can_be_retried() {
     store.conn.as_ref().unwrap().busy_timeout(std::time::Duration::from_millis(50)).unwrap();
     let holder = dir.raw();
     holder.execute_batch("BEGIN IMMEDIATE").unwrap();
-    assert!(matches!(store.update(Kind::Weapon, row.uid, row.revision, full()), Err(Error::NotSaved { .. })));
+    assert!(matches!(store.update(Kind::Weapon, row.uid, row.revision, all(full())), Err(Error::NotSaved { .. })));
     holder.execute_batch("ROLLBACK").unwrap();
     assert_eq!(store.snapshot().unwrap(), before);
 
@@ -643,7 +762,7 @@ fn a_failed_save_changes_nothing_and_can_be_retried() {
     assert_eq!(store.counts().unwrap().weapons, n);
     store.conn.as_ref().unwrap().query_row("PRAGMA max_page_count = 100000", [], |r| r.get::<_, i64>(0)).unwrap();
     store.add(Kind::Weapon, "w1", n).unwrap();
-    store.update(Kind::Weapon, row.uid, row.revision, full()).unwrap();
+    store.update(Kind::Weapon, row.uid, row.revision, all(full())).unwrap();
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //! They are async so that a slow disk never holds up the window.
 
 use serde_json::Value;
-use siero_core::inventory::{Added, CatalogItem, Copy, Error, Kind, Listing, Progression, Result, Store};
+use siero_core::inventory::{number_from, Added, CatalogItem, Change, Copy, Error, Kind, Listing, Result, Store};
 use tauri::State;
 
 use crate::AppState;
@@ -34,19 +34,20 @@ pub async fn inventory_add(state: App<'_>, kind: String, item_id: String, expect
 }
 
 #[tauri::command]
-pub async fn inventory_update(state: App<'_>, kind: String, uid: i64, revision: i64, progression: Value) -> Result<Copy> {
-    let (kind, to) = (Kind::parse(&kind)?, Progression::from_json(&progression)?);
-    with(&state, |store| store.update(kind, uid, revision, to))
+pub async fn inventory_update(state: App<'_>, kind: String, uid: Value, revision: Value, changes: Value) -> Result<Copy> {
+    let (kind, change) = (Kind::parse(&kind)?, Change::from_json(&changes)?);
+    let (uid, revision) = (number_from(&uid, "uid")?, number_from(&revision, "revision")?);
+    with(&state, |store| store.update(kind, uid, revision, change))
 }
 
 #[tauri::command]
-pub async fn inventory_remove(state: App<'_>, kind: String, uid: i64, revision: i64) -> Result<Copy> {
-    let kind = Kind::parse(&kind)?;
+pub async fn inventory_remove(state: App<'_>, kind: String, uid: Value, revision: Value) -> Result<Copy> {
+    let (kind, uid, revision) = (Kind::parse(&kind)?, number_from(&uid, "uid")?, number_from(&revision, "revision")?);
     with(&state, |store| store.remove(kind, uid, revision))
 }
 
 #[tauri::command]
-pub async fn inventory_restore(state: App<'_>, kind: String, uid: i64) -> Result<Copy> {
-    let kind = Kind::parse(&kind)?;
+pub async fn inventory_restore(state: App<'_>, kind: String, uid: Value) -> Result<Copy> {
+    let (kind, uid) = (Kind::parse(&kind)?, number_from(&uid, "uid")?);
     with(&state, |store| store.restore(kind, uid))
 }

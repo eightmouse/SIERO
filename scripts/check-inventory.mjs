@@ -61,6 +61,7 @@ async function start(port) {
 
 const clear = () => { for (const n of MINE) rmSync(join(data, n), { recursive: true, force: true }); };
 const passed = (text) => console.log("ok  " + text);
+const HIGH = 2n ** 53n + 1n;
 const none = { uncap: null, transcendence: null, level: null, skill_level: null, plus: null };
 
 /** A version 1 file: 1,500 weapons, 300 summons and 700 characters from the real catalog. */
@@ -81,8 +82,10 @@ function populate(schema) {
   for (let i = 0; i < 1500; i++) { const x = weapons[((i % 1200) * 7) % weapons.length]; w.run(x.id, i % (x.top + 1), 1 + (i % 15), (i % 4) * 33); }
   for (let i = 0; i < 300; i++) { const x = some(summons)[i]; s.run(x.id, i % (x.top + 1)); }
   for (let i = 0; i < 700; i++) { const x = some(characters)[i]; c.run(x.id, i % (x.top + 1)); }
+  // One copy above what JavaScript holds exactly, and a deleted one above that.
+  db.exec(`INSERT INTO owned_weapons (uid, weapon_id) VALUES (${HIGH}, '${weapons[0].id}'), (${HIGH + 2n}, '${weapons[0].id}'); DELETE FROM owned_weapons WHERE uid = ${HIGH + 2n};`);
   db.exec("INSERT INTO saved_teams (name, team_json) VALUES ('光', '{}'); PRAGMA user_version = 1; COMMIT;");
-  const rows = db.prepare("SELECT uid, weapon_id AS id, uncap, skill_level, plus FROM owned_weapons ORDER BY uid").all();
+  const rows = db.prepare("SELECT CAST(uid AS TEXT) AS uid, weapon_id AS id, uncap, skill_level, plus FROM owned_weapons ORDER BY owned_weapons.uid").all();
   db.close();
   return rows;
 }
@@ -100,13 +103,15 @@ try {
   const old = populate(schema);
   app = await start(9611);
   let status = await app.status();
-  assert.deepEqual([status.owned_weapons, status.owned_summons, status.owned_characters, status.storage.state], [1500, 300, 700, "ready"]);
+  assert.deepEqual([status.owned_weapons, status.owned_summons, status.owned_characters, status.storage.state], [1501, 300, 700, "ready"]);
   let list = await app.call("list");
   const weapons = list.copies.filter((c) => c.kind === "weapon");
-  assert.deepEqual(weapons.map((c) => [c.uid, c.item_id, c.progression]), old.map((o) => [o.uid, o.id, { uncap: o.uncap === 0 ? null : Math.min(5, o.uncap),
+  assert.deepEqual(weapons.map((c) => [c.uid, c.item_id, c.unverified, c.progression]), old.map((o) => [o.uid, o.id,
+    [o.uncap && "uncap", o.uncap === 6 && "transcendence", o.skill_level > 1 && "skill_level", o.plus && "plus"].filter(Boolean), { uncap: o.uncap === 0 ? null : Math.min(5, o.uncap),
     transcendence: o.uncap === 6 ? "started" : null, level: null, skill_level: o.skill_level === 1 ? null : o.skill_level, plus: o.plus || null }]));
   assert(list.copies.every((c) => c.in_catalog && c.source === "v1"));
   assert.equal(readdirSync(join(data, "backups")).length, 1);
+  assert.equal(weapons.at(-1).uid, String(HIGH));
   passed("a populated version 1 file is upgraded with every copy, and a backup");
 
   // 2. Every kind and rarity through the commands
@@ -120,30 +125,36 @@ try {
     assert.deepEqual([row.progression, previous], [none, null]);
     assert.equal((await app.call("add", { kind, itemId: item.id, expectedCopies: 0 })).code, "changed");
     const progression = { uncap: 1, transcendence: "none", level: 40, skill_level: kind === "weapon" ? "sp" : null, plus: 0 };
-    const edited = await app.call("update", { kind, uid: row.uid, revision: row.revision, progression });
-    assert.deepEqual(edited.progression, progression);
+    const edited = await app.call("update", { kind, uid: row.uid, revision: row.revision, changes: progression });
+    assert.deepEqual([edited.progression, edited.unverified], [progression, []]);
     const removed = await app.call("remove", { kind, uid: row.uid, revision: edited.revision });
     const back = await app.call("restore", { kind, uid: row.uid });
     assert.deepEqual([back.uid, back.progression], [row.uid, progression]);
     kept.push(back);
-    assert(removed.revision < back.revision);
+    assert(BigInt(removed.revision) < BigInt(back.revision));
+    if (kind === "weapon") assert(BigInt(row.uid) > HIGH + 2n);
   }
-  passed("add, edit, remove and undo work for R, SR and SSR of every kind; a double click adds one");
+  passed("add, edit, remove and undo work for R, SR and SSR of every kind; a double click adds one; large numbers stay exact");
+
+  const doubtful = weapons.find((c) => c.unverified.join() === "uncap,skill_level,plus");
+  const sure = await app.call("update", { kind: "weapon", uid: doubtful.uid, revision: doubtful.revision, changes: { uncap: doubtful.progression.uncap } });
+  assert.deepEqual([sure.progression, sure.unverified], [doubtful.progression, ["skill_level", "plus"]]);
+  passed("confirming one old value leaves the others unverified");
 
   // 3. Refusals
-  const lone = kept[0], bad = (progression) => app.call("update", { kind: lone.kind, uid: lone.uid, revision: lone.revision, progression: { ...lone.progression, ...progression } });
+  const lone = kept[0], bad = (progression) => app.call("update", { kind: lone.kind, uid: lone.uid, revision: lone.revision, changes: progression });
   const code = async (answer) => { const a = await answer; return a.field ? `${a.code} ${a.field}` : a.code; };
   const add = (kind, itemId) => code(app.call("add", { kind, itemId, expectedCopies: 0 }));
   assert.deepEqual([await add("weapon", "1040008000"), await add("weapon", "1039900000"), await add("weapon", "x"), await add("thing", "x")],
     ["not_in_catalog", "not_registerable", "not_in_catalog", "invalid kind"]);
-  assert.deepEqual([await code(bad({ uncap: 5 })), await code(bad({ uncap: "2" })), await code(bad({ transcendence: 2 })), await code(bad({ level: -4 })), await code(bad({ skill_level: 3 })), await code(bad({ plus: undefined }))],
-    ["invalid uncap", "invalid uncap", "invalid transcendence", "invalid level", "invalid skill_level", "invalid plus"]);
+  assert.deepEqual([await code(bad({ uncap: 5 })), await code(bad({ uncap: "2" })), await code(bad({ transcendence: 2 })), await code(bad({ level: -4 })), await code(bad({ skill_level: 3 })), await code(bad({ pluss: 1 })), await code(app.call("remove", { kind: lone.kind, uid: Number(lone.uid), revision: lone.revision }))],
+    ["invalid uncap", "invalid uncap", "invalid transcendence", "invalid level", "invalid skill_level", "invalid changes", "invalid uid"]);
   passed("picture numbers, upgrade materials and impossible values are refused with their code");
 
   // 4. A second window
   other = await start(9612);
   const seen = (await other.call("list")).copies.find((c) => c.kind === lone.kind && c.uid === lone.uid);
-  const newer = await app.call("update", { kind: seen.kind, uid: seen.uid, revision: seen.revision, progression: none });
+  const newer = await app.call("update", { kind: seen.kind, uid: seen.uid, revision: seen.revision, changes: none });
   const stale = await other.call("remove", { kind: seen.kind, uid: seen.uid, revision: seen.revision });
   assert.deepEqual([stale.code, stale.rows], ["changed", [newer]]);
   await other.stop();

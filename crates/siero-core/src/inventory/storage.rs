@@ -12,13 +12,15 @@ use super::{Error, Items, Result, State, Storage, Store};
 pub const USER_FILE: &str = "user.sqlite";
 
 /// Applied in order. Index + 1 = the `user_version` it brings the file to.
-const MIGRATIONS: &[&str] = &[include_str!("../../schema/user_v1.sql"), include_str!("../../schema/user_v2.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../../schema/user_v1.sql"),
+    include_str!("../../schema/user_v2.sql"),
+    include_str!("../../schema/user_v3.sql"),
+];
 const CURRENT: i64 = MIGRATIONS.len() as i64;
 
 /// Routine backups kept. Upgrade backups are never deleted.
 const KEEP: usize = 3;
-/// The largest whole number JavaScript holds exactly.
-const MAX_UID: i64 = (1 << 53) - 1;
 
 #[derive(Debug)]
 pub(super) enum Refused {
@@ -184,9 +186,6 @@ pub(super) fn upgrade(conn: &Connection, path: &Path, backups: &Path) -> Opened<
         back_up(&read_only(path)?, backups, &format!("user-before-v{CURRENT}-"))?;
     }
     let before = if found > 0 { identities(conn)? } else { Vec::new() };
-    if before.iter().any(|(_, uid, _)| *uid > MAX_UID) {
-        return Err(Refused::Other("The number of one copy is too large.".into()));
-    }
     for sql in &MIGRATIONS[found as usize..] {
         use rusqlite::fallible_iterator::FallibleIterator;
         let mut batch = Batch::new(conn, sql);

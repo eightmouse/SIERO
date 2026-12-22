@@ -16,7 +16,7 @@ use serde_json::Value;
 
 pub use storage::USER_FILE;
 
-/// Typing checks, not documented game maximums. `src/lib/inventory.ts` repeats them.
+/// Typing checks, not documented game maximums.
 const MAX_LEVEL: i64 = 300;
 const MAX_SKILL_LEVEL: i64 = 50;
 const MAX_PLUS: i64 = 999;
@@ -195,7 +195,7 @@ impl Serialize for SkillLevel {
     }
 }
 
-/// What the player confirmed about one copy. `None` is unknown, never 0 or "none".
+/// What was observed about one copy. `None` is unknown, never 0, "none" or an assumed maximum.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Progression {
     /// Filled stars, 0 to 5.
@@ -207,37 +207,122 @@ pub struct Progression {
     pub plus: Option<i64>,
 }
 
-impl Progression {
-    /// Reads what the interface sent. A field left out is an error, not "unknown", so
-    /// a caller can never clear a value by accident.
+/// One value of a `Progression`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Field {
+    Uncap,
+    Transcendence,
+    Level,
+    SkillLevel,
+    Plus,
+}
+
+impl Field {
+    const ALL: [Field; 5] = [Field::Uncap, Field::Transcendence, Field::Level, Field::SkillLevel, Field::Plus];
+
+    fn name(self) -> &'static str {
+        match self {
+            Field::Uncap => "uncap",
+            Field::Transcendence => "transcendence",
+            Field::Level => "level",
+            Field::SkillLevel => "skill_level",
+            Field::Plus => "plus",
+        }
+    }
+}
+
+/// The fields to save, which confirms them. One left out (`None`) keeps its value.
+/// `Some(None)` makes a value unknown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Change {
+    pub uncap: Option<Option<i64>>,
+    pub transcendence: Option<Option<Transcendence>>,
+    pub level: Option<Option<i64>>,
+    pub skill_level: Option<Option<SkillLevel>>,
+    pub plus: Option<Option<i64>>,
+}
+
+impl Change {
+    /// Reads what the interface sent. A name it doesn't know is an error, because a
+    /// misspelled field would otherwise look like one left out.
     pub fn from_json(value: &Value) -> Result<Self> {
-        fn number(value: &Value, field: &'static str, max: i64, min: i64) -> Result<Option<i64>> {
-            match value.get(field) {
-                Some(Value::Null) => Ok(None),
-                Some(v) => v.as_i64().filter(|n| (min..=max).contains(n)).map(Some).ok_or(Error::Invalid { field }),
-                None => Err(Error::Invalid { field }),
+        fn number(v: &Value, field: Field, min: i64, max: i64) -> Result<Option<i64>> {
+            match v {
+                Value::Null => Ok(None),
+                v => v.as_i64().filter(|n| (min..=max).contains(n)).map(Some).ok_or(Error::Invalid { field: field.name() }),
             }
         }
-        let transcendence = match value.get("transcendence") {
-            Some(Value::Null) => None,
-            Some(Value::String(s)) if s == "none" => Some(Transcendence::None),
-            Some(Value::String(s)) if s == "started" => Some(Transcendence::Started),
-            Some(_) => number(value, "transcendence", 5, 1)?.map(|n| Transcendence::Stage(n as u8)),
-            None => return Err(Error::Invalid { field: "transcendence" }),
-        };
-        let skill_level = match value.get("skill_level") {
-            Some(Value::String(s)) if s == "sp" => Some(SkillLevel::Sp),
-            _ => number(value, "skill_level", MAX_SKILL_LEVEL, 1)?.map(SkillLevel::Level),
-        };
-        Ok(Progression {
-            uncap: number(value, "uncap", 5, 0)?,
-            transcendence,
-            level: number(value, "level", MAX_LEVEL, 1)?,
-            skill_level,
-            plus: number(value, "plus", MAX_PLUS, 0)?,
-        })
+        let fields = value.as_object().filter(|o| !o.is_empty()).ok_or(Error::Invalid { field: "changes" })?;
+        let mut change = Change::default();
+        for (name, v) in fields {
+            let field = Field::ALL.into_iter().find(|f| f.name() == name).ok_or(Error::Invalid { field: "changes" })?;
+            match field {
+                Field::Uncap => change.uncap = Some(number(v, field, 0, 5)?),
+                Field::Transcendence => {
+                    change.transcendence = Some(match v.as_str() {
+                        Some("none") => Some(Transcendence::None),
+                        Some("started") => Some(Transcendence::Started),
+                        _ => number(v, field, 1, 5)?.map(|n| Transcendence::Stage(n as u8)),
+                    })
+                }
+                Field::Level => change.level = Some(number(v, field, 1, MAX_LEVEL)?),
+                Field::SkillLevel => {
+                    change.skill_level = Some(match v.as_str() {
+                        Some("sp") => Some(SkillLevel::Sp),
+                        _ => number(v, field, 1, MAX_SKILL_LEVEL)?.map(SkillLevel::Level),
+                    })
+                }
+                Field::Plus => change.plus = Some(number(v, field, 0, MAX_PLUS)?),
+            }
+        }
+        // A confirmed stage must not rest on an uncap nobody confirmed.
+        if matches!(change.transcendence, Some(Some(Transcendence::Started | Transcendence::Stage(_)))) && change.uncap != Some(Some(5)) {
+            return Err(Error::Invalid { field: "transcendence" });
+        }
+        Ok(change)
     }
 
+    fn has(&self, field: Field) -> bool {
+        match field {
+            Field::Uncap => self.uncap.is_some(),
+            Field::Transcendence => self.transcendence.is_some(),
+            Field::Level => self.level.is_some(),
+            Field::SkillLevel => self.skill_level.is_some(),
+            Field::Plus => self.plus.is_some(),
+        }
+    }
+
+    fn apply(&self, now: Progression) -> Progression {
+        Progression {
+            uncap: self.uncap.unwrap_or(now.uncap),
+            transcendence: self.transcendence.unwrap_or(now.transcendence),
+            level: self.level.unwrap_or(now.level),
+            skill_level: self.skill_level.unwrap_or(now.skill_level),
+            plus: self.plus.unwrap_or(now.plus),
+        }
+    }
+}
+
+/// JavaScript rounds whole numbers above 2^53, so a `uid` and a revision travel as text.
+fn as_text<S: Serializer>(n: &i64, s: S) -> std::result::Result<S::Ok, S::Error> {
+    s.collect_str(n)
+}
+
+fn as_text_or_null<S: Serializer>(n: &Option<i64>, s: S) -> std::result::Result<S::Ok, S::Error> {
+    match n {
+        Some(n) => s.collect_str(n),
+        None => s.serialize_none(),
+    }
+}
+
+/// Reads a `uid` or revision back. Only the exact text SIERO sent is accepted.
+pub fn number_from(value: &Value, field: &'static str) -> Result<i64> {
+    let text = value.as_str().ok_or(Error::Invalid { field })?;
+    text.parse::<i64>().ok().filter(|n| n.to_string() == text).ok_or(Error::Invalid { field })
+}
+
+impl Progression {
     /// Checks the values against each other and against what this item can reach.
     fn check(&self, item: &CatalogItem) -> Result<()> {
         if self.uncap.is_some_and(|n| n > item.max_uncap) {
@@ -259,14 +344,20 @@ impl Progression {
 pub struct Copy {
     pub kind: Kind,
     /// Unique within its kind, never changed and never reused.
+    #[serde(serialize_with = "as_text")]
     pub uid: i64,
     pub item_id: String,
     pub item_name: Option<String>,
     pub in_catalog: bool,
+    #[serde(serialize_with = "as_text")]
     pub revision: i64,
-    /// "manual", "import" or "v1". A v1 row holds values the player never confirmed here.
+    /// How the row came to be: "manual", "import" or "v1". Never changes. Whether a value is
+    /// confirmed is in `unverified`.
     pub source: String,
     pub progression: Progression,
+    /// Values nobody confirmed for the copy as it is now: carried over from version 1, or a
+    /// level from before its uncap changed.
+    pub unverified: Vec<Field>,
     /// Carried over from version 1, unverified and not editable.
     pub awakening: Option<String>,
     pub awakening_level: Option<i64>,
@@ -277,6 +368,7 @@ pub struct Copy {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Snapshot {
     /// Rises by one with every committed edit. Comparable within one session.
+    #[serde(serialize_with = "as_text")]
     pub revision: i64,
     pub copies: Vec<Copy>,
 }
@@ -301,6 +393,7 @@ pub struct Storage {
 #[derive(Debug, Clone, Serialize)]
 pub struct Listing {
     pub storage: Storage,
+    #[serde(serialize_with = "as_text_or_null")]
     pub revision: Option<i64>,
     pub copies: Option<Vec<Copy>>,
 }
@@ -308,9 +401,11 @@ pub struct Listing {
 /// What the copy of this item removed last looked like. Offered, never applied.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Previous {
+    #[serde(serialize_with = "as_text")]
     pub uid: i64,
     pub removed_at: String,
     pub progression: Progression,
+    pub unverified: Vec<Field>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -435,21 +530,35 @@ impl Store {
             }
             let previous = store.previous(tx, kind, item_id)?;
             let (table, column) = kind.table();
+            // SQLite would report this as a full disk.
+            let used_up = "SELECT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = ?1 AND seq = 9223372036854775807)";
+            if tx.query_row(used_up, [table], |r| r.get(0))? {
+                return Err(Error::NotSaved { reason: "This file has no number left for another copy.".into() });
+            }
             tx.execute(&format!("INSERT INTO {table} ({column}, item_name, source) VALUES (?1, ?2, 'manual')"), [item_id, &name])?;
             Ok(Added { row: store.one(tx, kind, tx.last_insert_rowid())?, previous })
         })
     }
 
-    /// Replaces the progression of one copy. Saving confirms every value in it.
-    pub fn update(&mut self, kind: Kind, uid: i64, revision: i64, to: Progression) -> Result<Copy> {
+    /// Saves the fields in `change`, which confirms them. The others keep their values.
+    pub fn update(&mut self, kind: Kind, uid: i64, revision: i64, change: Change) -> Result<Copy> {
         self.write(|store, tx| {
             let now = store.expect(tx, kind, uid, revision)?;
+            let to = change.apply(now.progression);
             to.check(store.items.find(kind, &now.item_id)?)?;
+            // A level seen at another uncap may no longer fit this one. It is kept, but not as confirmed.
+            let moved = (to.uncap, to.transcendence) != (now.progression.uncap, now.progression.transcendence);
+            let unverified: Vec<_> = Field::ALL.into_iter().filter(|f| match f {
+                _ if change.has(*f) => false,
+                Field::Level if moved && to.level.is_some() => true,
+                Field::SkillLevel if moved && to.skill_level.is_some() => true,
+                _ => now.unverified.contains(f),
+            }).map(Field::name).collect();
             let table = kind.table().0;
             tx.execute(
-                &format!("UPDATE {table} SET uncap = ?2, transcendence = ?3, level = ?4, plus = ?5, source = 'manual',
+                &format!("UPDATE {table} SET uncap = ?2, transcendence = ?3, level = ?4, plus = ?5, unverified = ?6,
                           revision = revision + 1, updated_at = datetime('now') WHERE uid = ?1"),
-                (uid, to.uncap, to.transcendence.map(Transcendence::to_text), to.level, to.plus),
+                (uid, to.uncap, to.transcendence.map(Transcendence::to_text), to.level, to.plus, unverified.join(",")),
             )?;
             if kind == Kind::Weapon {
                 let (number, sp) = match to.skill_level {
@@ -549,8 +658,8 @@ impl Store {
             )
             .optional()?;
         let Some((uid, removed_at)) = last else { return Ok(None) };
-        let progression = self.one(tx, kind, uid)?.progression;
-        Ok((progression != Progression::default()).then_some(Previous { uid, removed_at, progression }))
+        let Copy { progression, unverified, .. } = self.one(tx, kind, uid)?;
+        Ok((progression != Progression::default()).then_some(Previous { uid, removed_at, progression, unverified }))
     }
 
     fn copies<P: rusqlite::Params>(&self, conn: &Connection, kind: Kind, filter: &str, params: P) -> rusqlite::Result<Vec<Copy>> {
@@ -561,7 +670,7 @@ impl Store {
             Kind::Summon => "NULL, NULL, NULL, NULL, 0",
         };
         let mut stmt = conn.prepare_cached(&format!(
-            "SELECT uid, {column}, item_name, revision, source, uncap, transcendence, level, plus, {extra} FROM {table} WHERE {filter}"
+            "SELECT uid, {column}, item_name, revision, source, uncap, transcendence, level, plus, {extra}, unverified FROM {table} WHERE {filter}"
         ))?;
         let rows = stmt.query_map(params, |r| self.copy(kind, r))?;
         rows.collect()
@@ -584,6 +693,10 @@ impl Store {
                 level: r.get(7)?,
                 skill_level,
                 plus: r.get(8)?,
+            },
+            unverified: {
+                let names: String = r.get(14)?;
+                Field::ALL.into_iter().filter(|f| names.split(',').any(|n| n == f.name())).collect()
             },
             awakening: r.get(9)?,
             awakening_level: r.get(10)?,

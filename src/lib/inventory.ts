@@ -24,7 +24,7 @@ export interface CatalogItem {
   series: string | null;
 }
 
-/** What the player confirmed about one copy. null is unknown, never 0 or "none". */
+/** What was observed about one copy. null is unknown, never 0, "none" or an assumed maximum. */
 export interface Progression {
   /** Filled stars, 0 to 5. */
   uncap: number | null;
@@ -35,16 +35,21 @@ export interface Progression {
   plus: number | null;
 }
 
+export type Field = keyof Progression;
+
 export interface Copy {
   kind: Kind;
-  /** Unique within its kind. */
-  uid: number;
+  /** Unique within its kind. Text, like every revision: a JavaScript number would round a large one. */
+  uid: string;
   item_id: string;
   item_name: string | null;
   in_catalog: boolean;
-  revision: number;
+  revision: string;
+  /** How the row came to be. Whether a value is confirmed is in `unverified`. */
   source: "manual" | "import" | "v1";
   progression: Progression;
+  /** Values nobody confirmed for the copy as it is now: from version 1, or a level from before its uncap changed. */
+  unverified: Field[];
 }
 
 export interface InventoryStorage {
@@ -53,19 +58,16 @@ export interface InventoryStorage {
 }
 
 /** revision and copies are null when the storage cannot be read. */
-export interface InventoryList { storage: InventoryStorage; revision: number | null; copies: Copy[] | null }
-export interface Previous { uid: number; removed_at: string; progression: Progression }
+export interface InventoryList { storage: InventoryStorage; revision: string | null; copies: Copy[] | null }
+export interface Previous { uid: string; removed_at: string; progression: Progression; unverified: Field[] }
 export interface Added { row: Copy; previous: Previous | null }
 
 /** What a failed command rejects with. */
 export type InventoryError =
   | { code: "not_in_catalog" | "not_registerable" | "already_owned" | "newer_database" }
   | { code: "changed"; rows: Copy[] }
-  | { code: "invalid"; field: "kind" | "expected_copies" | keyof Progression }
+  | { code: "invalid"; field: "kind" | "expected_copies" | "uid" | "revision" | "changes" | Field }
   | { code: "not_saved" | "storage_unavailable"; reason: string };
-
-/** Typing checks, not documented game maximums. */
-export const LIMITS = { level: 300, skill_level: 50, plus: 999 } as const;
 
 export const UNKNOWN: Readonly<Progression> = { uncap: null, transcendence: null, level: null, skill_level: null, plus: null };
 
@@ -74,16 +76,17 @@ export interface InventoryCommands {
   inventoryCatalog(): Promise<CatalogItem[]>;
   inventoryList(): Promise<InventoryList>;
   inventoryAdd(kind: Kind, itemId: string, expectedCopies: number): Promise<Added>;
-  inventoryUpdate(kind: Kind, uid: number, revision: number, progression: Progression): Promise<Copy>;
-  inventoryRemove(kind: Kind, uid: number, revision: number): Promise<Copy>;
-  inventoryRestore(kind: Kind, uid: number): Promise<Copy>;
+  /** Saves and confirms the fields sent. One left out keeps its value. null makes a value unknown. */
+  inventoryUpdate(kind: Kind, uid: string, revision: string, changes: Partial<Progression>): Promise<Copy>;
+  inventoryRemove(kind: Kind, uid: string, revision: string): Promise<Copy>;
+  inventoryRestore(kind: Kind, uid: string): Promise<Copy>;
 }
 
 const app: InventoryCommands = {
   inventoryCatalog: () => invoke("inventory_catalog"),
   inventoryList: () => invoke("inventory_list"),
   inventoryAdd: (kind, itemId, expectedCopies) => invoke("inventory_add", { kind, itemId, expectedCopies }),
-  inventoryUpdate: (kind, uid, revision, progression) => invoke("inventory_update", { kind, uid, revision, progression }),
+  inventoryUpdate: (kind, uid, revision, changes) => invoke("inventory_update", { kind, uid, revision, changes }),
   inventoryRemove: (kind, uid, revision) => invoke("inventory_remove", { kind, uid, revision }),
   inventoryRestore: (kind, uid) => invoke("inventory_restore", { kind, uid }),
 };
