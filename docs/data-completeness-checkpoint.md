@@ -1,61 +1,65 @@
-# Data completeness checkpoint, 22 December 2026
+# Data completeness, final acquisition status, 22 December 2026
 
-A snapshot taken while artwork acquisition is still running. All artwork, packs and sidecars are local and git-ignored. Nothing is promoted to the primary checkout.
+The artwork run, filename follow-ups, encounter source retrieval and the 61-image recognition pilot have finished. All artwork, packs, page snapshots and sidecars are local and git-ignored. Nothing is promoted to the primary checkout.
 
 ## Artwork coverage (primary art, against the validated pack)
 
-| Category | Before | At checkpoint |
+| Category | Before | Final |
 | --- | ---: | ---: |
-| Characters | 685/1030 | 686/1030 |
+| Characters | 685/1030 | 1025/1030 |
 | Classes | 81/81 | 81/81 |
-| Weapons | 264/2996 | 1204/2996 |
-| Summons | 311/429 | 311/429 |
-| Encounters | 69/78 | 69/78 |
+| Weapons | 264/2996 | 2779/2996 |
+| Summons | 311/429 | 404/429 |
+| Encounters | 69/78 | 78/78 |
 
 | Element | Characters | Weapons | Summons |
 | --- | --- | --- | --- |
-| Fire | 113 → 114 /183 | 48 → 203 /510 | 46/69 |
-| Water | 100/154 | 46 → 188 /482 | 48/70 |
-| Earth | 108/175 | 39 → 195 /506 | 44/68 |
-| Wind | 123/183 | 30 → 185 /487 | 54/78 |
-| Light | 124/171 | 53 → 225 /515 | 62/74 |
-| Dark | 116/160 | 48 → 208 /496 | 57/70 |
-| Any | 1/4 | none | none |
+| Fire | 183/183 | 494/510 | 65/69 |
+| Water | 154/154 | 445/482 | 65/70 |
+| Earth | 174/175 | 469/506 | 63/68 |
+| Wind | 181/183 | 450/487 | 71/78 |
+| Light | 171/171 | 469/515 | 72/74 |
+| Dark | 159/160 | 452/496 | 68/70 |
+| Any | 3/4 | none | none |
 
 | Rarity | Characters | Weapons | Summons |
 | --- | --- | --- | --- |
-| SSR | 685/685 | 264 → 1204 /2041 | 311/321 |
-| SR | 0/275 | 0/679 | 0/65 |
-| R | 0 → 1 /70 | 0/181 | 0/34 |
-| N | none | 0/95 | 0/9 |
+| SSR | 685/685 | 1837/2041 | 311/321 |
+| SR | 271/275 | 669/679 | 54/65 |
+| R | 69/70 | 178/181 | 30/34 |
+| N | none | 95/95 | 9/9 |
 
-The run takes SSR weapons first, then SSR summons, so the other rows have mostly not been attempted.
+The 2,957 new files passed format validation, all have manifest records, none duplicates another by hash, and no earlier file changed.
 
-The 941 new files passed format validation (940 weapons at 640x554, one character at 160x430), all have manifest records, none duplicates another by hash, and no earlier file changed.
+## Unresolved artwork
 
-## Acquisition failures
+247 requests returned HTTP 404 and are recorded in `pipeline/out/artwork/artwork-unavailable.json`: 217 weapons, 25 summons, 5 characters. No 403, 429 or redirect occurred. Network timeouts and dropped connections stopped the run several times; it resumed from disk each time.
 
-125 HTTP 404 results, all SSR: 124 weapons and one summon (Justice, `2040236000`). No 403, 429 or redirect has occurred. Earlier stops were network timeouts and a local socket error; one run was killed externally around 01:40 without logging and has been restarted.
+For most of them the saved list pages show a smaller image (`Weapon_m`, `Summon_m`) under the same ID. Seven sampled item pages referenced no large image under any other name. This is consistent with the large version never having been uploaded, but it was not checked for every item. No replacement name was guessed.
 
-The weapon 404s by series: Ultima 45, Superlative 35, CCW (Rebirth) 33, Cosmos 5, Seraphic 3, Bahamut 3, unlabelled 1. Many are same-name element variants. Their real file names are unresolved: the guessed `Weapon_b_<id>.png` does not exist and no other source has been checked yet. Recorded in `pipeline/out/artwork/artwork-unavailable.json`.
+Cosmic weapons: the pack holds ten IDs (for example `1040019500`, Cosmic Sword) whose large images do not exist. The saved weapon lists show the same ten names under different IDs (for example `1040008000`), and all ten large images exist there (640x554). They are stored apart in `pipeline/out/artwork/cosmic-listed/` and are not mapped to the pack IDs. Which ID is correct needs a decision; the pack is unchanged.
 
-About 2,138 requests remained when measured (1,668 weapons, 344 characters, 117 summons, 9 encounters), at least three hours at the 5 s delay.
+## Recognition pilot
+
+61 of 61 reference images retrieved, all JPEG 280x160, none missing or invalid. Files and `manifest.json` (hash, size, format, dimensions, source) are in `pipeline/out/list-crops/`. The wider reference set was not requested.
 
 ## Encounter data
 
-- 78 encounters are compiled. The 13 listed raids with no cached source (see `data-pipeline.md`) are still missing and have not been retried.
+- All 13 outstanding sources in `data-pipeline.md` were retrieved as rendered pages into `pipeline/out/encounter-pages/`. The four Test links serve one shared "Primarch Trials" page. The nine templates give host, join, unlock and participant values.
+- They are not compiled. The compiler reads wiki source text, not rendered pages, so the pack still has 78 encounters.
 - Hosting, joining and blue-chest data: see `raid-info-validation.md` (candidate pack and sidecar only; six join and six player-count conflicts retained).
 
 ## Mechanical data
 
 - Fixed: join cost written on the host line (six raids).
 - Added: `gap_taxonomy.py`, which classifies clauses with no effect record (weapon skills 1,968; options 612; main auras 71; sub auras 56; 1,310 of them state a percentage).
-- Not done: no new effect records. The repeated wordings need stat names agreed with the engine owner first.
+- No new effect records. The repeated wordings need stat names agreed with the engine owner first.
+- Progression evidence: see `progression-evidence.md`.
 
-## Remaining blockers and work
+## Remaining decisions and work
 
-1. Finish the artwork run, then resolve the 404 variant names (SSR first).
-2. Acquire the 13 missing encounter sources.
-3. Agree new effect stat names, and the `raid_info` schema revision (owner approval needed).
+1. Cosmic weapon ID choice.
+2. Whether to compile the 13 encounters, which needs a rendered-page extractor or their source text.
+3. New effect stat names and the `raid_info` schema revision (owner approval needed).
 4. Artwork redistribution rights are not established. No artwork may be distributed.
-5. Branch `engineering/data-completeness` is not pushed.
+5. The branch is pushed and not merged. Merging pipeline changes that alter pack contents is a promotion.
