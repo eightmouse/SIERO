@@ -1,0 +1,219 @@
+"""Checks personal recommendations on the real catalog, from registered copies to the team.
+
+    cargo build --locked --release -p siero-core --example resolve --example recommend
+    python -B -m pipeline.tools.check_p51c target/release/examples <evidence root> <pack> [--runs 3]
+
+The evidence root holds d21-final and d23-checkpoint. Seven encounters, three strategies and
+several Inventories run without an app or a player's file. Teams are checked here again from the
+pack and the D2.1 and D2.3 evidence, not from what the engine says about itself. This covers
+legality and evidence. It doesn't measure how good a team is.
+"""
+import argparse
+import json
+import random
+import re
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from ..siero_pipeline import d21
+from ..siero_pipeline import progression as oracle
+
+# Element, encounter and a lent summon whose main aura is plainly stated.
+RAIDS = [("fire", "tiamat-aura-omega-impossible"), ("water", "atum-impossible"), ("water", "colossus-ira-omega-impossible"),
+         ("earth", "leviathan-mare-omega-impossible"), ("wind", "yggdrasil-arbos-omega-impossible"),
+         ("light", "celeste-ater-omega-impossible"), ("dark", "luminiera-credo-omega-impossible")]
+JOBS = {"100301_sw": ["Armor Break II", "Rage IV", "Dispel"], "150301_sw": ["Unpredictable", "Bleak Disorder", "Dispel"]}
+KINDS = {"character": "characters", "weapon": "weapons", "summon": "summons"}
+
+
+def run(binary, pack, cases, runs=1):
+    out = subprocess.run([binary, pack, str(runs)], input=json.dumps(cases), capture_output=True, encoding="utf-8")
+    if out.returncode:
+        raise SystemExit(out.stderr[-2000:])
+    return [json.loads(line) for line in out.stdout.splitlines()]
+
+
+def auras(folder, root, pack, db):
+    """Every credited summon effect against the clauses D2.3 separated with its own parser."""
+    evidence = json.loads((root / "d23-checkpoint" / "evidence.json").read_text(encoding="utf-8"))["summons"]
+    copies = [dict(kind="summon", id=i, changes={}) for i, in db.execute("SELECT id FROM summons WHERE rarity='SSR' ORDER BY id")]
+    out = subprocess.run([folder / "resolve", pack], input=json.dumps(copies), capture_output=True, encoding="utf-8", check=True)
+    kinds = {("atk", "elemental"): {"elemental atk"}, ("atk", "normal"): {"allies' normal atk"},
+             ("hp", "normal"): {"allies' hp", "hp"}, ("aura_boost", "normal"): {"weapon skill boost"},
+             ("aura_boost", "omega"): {"weapon skill boost"}}
+    counts, review = Counter(), []
+    for asset in json.loads(out.stdout)["assets"]:
+        i, state = asset["candidate"]["item_id"], asset["state"]
+        if "resolved" not in state:
+            continue
+        for role in ("main", "sub"):
+            aura = state["resolved"]["current"]["Ok"]["mechanics"]["summon"][role]
+            clauses = [c for p in evidence[i]["profiles"] for a in p["aura_fields"].values() if a["role"] == role
+                       for c in a["clauses"]]
+            counts["withheld"] += len(aura["withheld"])
+            for b in aura["effects"]:
+                counts["credited"] += 1
+                word = {"atk": "ATK", "hp": "HP", "damage_cap": "damage cap", "aura_boost": "weapon skills"}[b["stat"]]
+                same = [c for c in clauses if word in (c["raw"] or "") and re.search(rf"(?<!\d){b['value']:.0f}% boost", c["raw"], re.I)]
+                fits = [c for c in same if c["status"] == "source_stated" and c["kind"] in kinds.get((b["stat"], b["group"]), ())]
+                element = (b["condition"] or "").removeprefix("element:")
+                if any(not c["conditions"] and c["value"] == b["value"] and c["recipient_element"] in (None, element) for c in fits):
+                    counts["credited, D2.3 agrees"] += 1
+                elif any(c["conditions"] for c in fits) or not same:
+                    raise SystemExit(f"{i} {role}: {b} has no unconditional clause in D2.3")
+                else:
+                    counts["credited, D2.3 left open"] += 1
+                    review.append(re.sub("Fire|Water|Earth|Wind|Light|Dark", "X", re.sub(r"\d+", "N", same[0]["raw"])))
+    print("Summon effects:", dict(counts))
+    for text, n in Counter(review).most_common():
+        print(f"  read here, open in D2.3: {n} x {text}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("pack", type=Path)
+    parser.add_argument("--runs", type=int, default=3)
+    args = parser.parse_args()
+    db = sqlite3.connect(args.pack.resolve().as_uri() + "?mode=ro", uri=True)
+    auras(args.folder, args.root, args.pack, db)
+    evidence = json.loads(d21.verify(args.root / "d21-final" / "evidence.json", oracle.EVIDENCE))
+    facts = json.loads(db.execute("SELECT value FROM meta WHERE key='composition'").fetchone()[0])
+    sources = defaultdict(list)
+    for row in evidence["ability_candidates"]["character_skills"]:
+        i, kind, ix, _ = row["legacy_key"]
+        sources[f"{i}:{kind}:{ix}"].extend(row["candidates"])
+    items = {k: {r[0]: r for r in db.execute(f"SELECT id,element,rarity,max_uncap{',weapon_type' if k == 'weapon' else ''} FROM {t}"
+                                             f" WHERE rarity='SSR'{' AND weapon_type<>' + repr('boost') if k == 'weapon' else ''} ORDER BY id")}
+             for k, t in KINDS.items()}
+    unlocked = [s["source"] for j, names in JOBS.items()
+                for s in facts["classes"][j]["own"] + [facts["classes"][j]["options"][n] for n in names]]
+    friend = {}
+    for el in {e for e, _ in RAIDS}:
+        # The pack holds some Omega summons only transcended, which isn't supported. Then a plain elemental aura.
+        best = db.execute("SELECT s.id,s.max_uncap FROM summons s JOIN effects e ON e.source_kind='summon_aura' AND e.source_id=s.id||':main'"
+                          " WHERE s.rarity='SSR' AND s.element=? AND s.max_uncap<6 AND (e.modifier_group='omega' OR s.aura LIKE '%% Elemental ATK.%'"
+                          " AND e.modifier_group='elemental' AND s.aura NOT LIKE '%(%')"
+                          " ORDER BY e.modifier_group='omega' DESC,json_extract(e.value_json,'$.value') DESC,s.id", (el,)).fetchone()
+        friend[el] = dict(id=best[0], uncap=best[1])
+        print("Lent summon,", el, *db.execute("SELECT name,max_uncap,substr(aura,1,60) FROM summons WHERE id=?", (best[0],)).fetchone())
+
+    def inventory(style, el, rng):
+        copies = []
+        for kind, table in items.items():
+            for i, row in table.items():
+                n = 1 if kind == "character" else rng.randint(1, 2)
+                if style == "few" and (row[1] != el or rng.random() > 0.05):
+                    continue
+                if style in ("half", "mixed") and rng.random() > 0.5:
+                    continue
+                for _ in range(n):
+                    changes = {}
+                    if style == "mixed" and rng.random() < 0.6:
+                        changes["uncap"] = rng.randint(min(row[3], 5) - 1, min(row[3], 5))
+                        if kind == "weapon" and rng.random() < 0.5:
+                            changes["skill_level"] = rng.randint(1, 10)
+                        if row[3] == 6 and changes["uncap"] == 5 and rng.random() < 0.5:
+                            changes["transcendence"] = rng.choice(["none", "started", 5])
+                    copies.append(dict(kind=kind, id=i, changes=changes))
+        return copies
+
+    labels, cases = [], []
+    for el, raid in RAIDS:
+        for style in ("everything", "half", "mixed", "few"):
+            copies = inventory(style, el, random.Random(f"{raid} {style}"))
+            for plan in ("auto", "charge", "normal"):
+                for progression in ("obtainable", "current"):
+                    if style != "mixed" and progression == "current":
+                        continue
+                    labels.append((el, raid, style, plan, progression, copies))
+                    cases.append(dict(copies=copies, request=dict(
+                        raid=raid, plan=plan, progression=progression, unlocked=unlocked, sub_aura_slots=True, support=friend[el],
+                        jobs=[dict(id=j, skills=s) for j, s in JOBS.items()])))
+    answers = run(args.folder / "recommend", args.pack, cases, args.runs)
+
+    # Community teams must not matter. Remove them and ask again.
+    with tempfile.TemporaryDirectory() as tmp:
+        bare = Path(tmp) / "game.sqlite"
+        shutil.copyfile(args.pack, bare)
+        other = sqlite3.connect(bare)
+        removed = other.execute("DELETE FROM reference_teams").rowcount
+        other.commit()
+        other.close()
+        again = run(args.folder / "recommend", bare, cases)
+    assert [a["answer"] for a in answers] == [a["answer"] for a in again], "Recorded teams change the result, or it isn't deterministic"
+
+    tally, reasons, standing, slow = Counter(), Counter(), Counter(), defaultdict(list)
+    for (el, raid, style, plan, progression, copies), found in zip(labels, answers, strict=True):
+        slow[style].extend(found["times"])
+        where = (raid, style, plan, progression)
+        result = found["answer"].get("Ok")
+        tally[style, progression, "team" if result else "refused"] += 1
+        if not result:
+            why = found["answer"]["Err"]["reason"]
+            assert not any("selected" in a["outcome"] for a in found["answer"]["Err"]["assets"] if isinstance(a["outcome"], dict))
+            reasons[style, json.dumps(why)[:150]] += 1
+            continue
+        # Copy numbers count within a kind, in the order the copies were added.
+        by_uid, count = {}, Counter()
+        for c in copies:
+            count[c["kind"]] += 1
+            by_uid[c["kind"], count[c["kind"]]] = c
+        build, picked, levels = result["build"], defaultdict(dict), {}
+        for a in result["assets"]:
+            if not isinstance(a["outcome"], dict):
+                continue
+            c, sel = a["asset"]["candidate"], a["outcome"]["selected"]
+            mine = by_uid[c["kind"], c["uid"]]
+            assert mine["id"] == c["item_id"], where
+            assert items[c["kind"]][mine["id"]][1] == el, where
+            assert sel["position"] not in picked[c["kind"]], where
+            picked[c["kind"]][sel["position"]] = mine["id"]
+            standing[progression, sel["standing"]] += 1
+            state = a["asset"]["state"]["resolved"]
+            top = min(items[c["kind"]][mine["id"]][3], 5)
+            low = mine["changes"].get("uncap", top) < top
+            if progression == "current":
+                assert sel["standing"] in ("confirmed", "assumed"), where
+                assert not low or c["kind"] == "character", where
+                profile = state["current"]["Ok"]
+            else:
+                assert not low or sel["standing"] == "upgrade", where
+                profile = state["potential"] or state["current"]["Ok"]
+            assert mine["changes"].get("transcendence") in (None, "none"), where
+            if c["kind"] == "character":
+                levels[mine["id"]] = profile["level"]["value"]
+        s = build["selections"]
+        assert (len(s["characters"]), len(s["weapons"]), len(s["summons"])) == (5, 10, 8), where
+        assert s["summons"][1]["id"] == friend[el]["id"] and 1 not in picked["summon"], where
+        for kind, key in (("character", "characters"), ("weapon", "weapons"), ("summon", "summons")):
+            for n, pick in enumerate(s[key]):
+                assert (kind, n) == ("summon", 1) or picked[kind][n] == pick["id"], where
+        names = [p["name"] for p in s["characters"]]
+        assert len(set(names)) == 5 and items["weapon"][s["weapons"][0]["id"]][4] in facts["classes"][build["class_id"]]["weapons"], where
+        for e in build["evidence"]:
+            if e["kind"] != "skill" or e["actor_id"] in facts["classes"]:
+                continue
+            i = e["actor_id"]
+            entry = oracle.form(evidence["identities"]["characters"][i])
+            assert oracle.base_skill(sources[e["source"]], entry["source"], levels[i], e["skill"]), (where, e)
+            assert not (sources[e["source"]][0]["source_obtain"]["raw"] or "").startswith("Lvl 100"), (where, e)
+    for (style, progression, kind), n in sorted(tally.items()):
+        print(f"{style}, {progression}: {n} {kind}")
+    for (style, why), n in sorted(reasons.items()):
+        print(f"  refused, {style}: {n} x {why}")
+    print("Standing of the selected copies:", {" ".join(k): n for k, n in sorted(standing.items())})
+    print(f"Same answers without the {removed} recorded teams, and in a second process.")
+    for style, times in slow.items():
+        times.sort()
+        print(f"{style}: median {times[len(times) // 2] / 1000:.1f} ms, p95 {times[int(len(times) * .95)] / 1000:.1f} ms, "
+              f"worst {times[-1] / 1000:.1f} ms over {len(times)} answers")
+
+
+if __name__ == "__main__":
+    main()

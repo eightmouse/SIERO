@@ -456,7 +456,7 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
 /// Skill families that summon auras and Exalto-type skills boost: Optimus ("Fire's",
 /// "Hellfire's", "Inferno's"...) and Omega ("Ironflame's", "Oceansoul's"...). Skills
 /// without one (Ultima and Opus keys, most series skills) are never boosted.
-const FAMILIES: [&str; 24] = [
+pub(crate) const FAMILIES: [&str; 24] = [
     "fire's", "hellfire's", "inferno's", "water's", "tsunami's", "hoarfrost's", "earth's", "mountain's", "terra's",
     "wind's", "whirlwind's", "ventosus's", "light's", "thunder's", "zion's", "dark's", "hatred's", "oblivion's",
     "ironflame's", "oceansoul's", "lifetree's", "stormwyrm's", "knightcode's", "mistfall's",

@@ -1,0 +1,42 @@
+//! Answers requests from lists of registered copies, for checks and measurements.
+//!
+//!     cargo run --release -p siero-core --example recommend -- <pack> [runs] < cases.json
+//!
+//! The input is a list of {"copies": [{"kind", "id", "changes"}], "request"}. Every Inventory is
+//! temporary and the pack is opened read-only. Prints one JSON answer per line with the timings
+//! in microseconds, snapshot and resolution included.
+use siero_core::composition::{assumptions::Rules, personal};
+use siero_core::inventory::{Change, Items, Kind, Store};
+use std::collections::HashMap;
+use std::time::Instant;
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let pack = args.next().expect("usage: recommend <pack> [runs] < cases.json");
+    let runs: usize = args.next().map_or(1, |n| n.parse().unwrap());
+    let game = rusqlite::Connection::open_with_flags(pack, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let cases: Vec<serde_json::Value> = serde_json::from_reader(std::io::stdin()).unwrap();
+    let rules = Rules::load(&game).unwrap();
+    for case in cases {
+        let mut store = Store::temporary(Items::load(&game).unwrap()).unwrap();
+        let mut held: HashMap<(Kind, String), u32> = HashMap::new();
+        for row in case["copies"].as_array().unwrap() {
+            let (kind, id) = (Kind::parse(row["kind"].as_str().unwrap()).unwrap(), row["id"].as_str().unwrap());
+            let count = held.entry((kind, id.to_string())).or_default();
+            let copy = store.add(kind, id, *count).unwrap().row;
+            *count += 1;
+            if row["changes"].as_object().is_some_and(|c| !c.is_empty()) {
+                store.update(kind, copy.uid, copy.revision, Change::from_json(&row["changes"]).unwrap()).unwrap();
+            }
+        }
+        let request: personal::Request = serde_json::from_value(case["request"].clone()).unwrap();
+        let mut times = Vec::new();
+        let mut answer = None;
+        for _ in 0..runs.max(1) {
+            let start = Instant::now();
+            answer = Some(personal::recommend(&rules, &store.snapshot().unwrap(), &request).unwrap());
+            times.push(start.elapsed().as_micros() as u64);
+        }
+        println!("{}", serde_json::json!({ "answer": answer, "times": times }));
+    }
+}

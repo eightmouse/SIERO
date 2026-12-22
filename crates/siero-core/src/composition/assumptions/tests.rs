@@ -1,4 +1,5 @@
 use super::*;
+use crate::composition::aura::AuraText;
 use crate::inventory::{Change, Copy as Owned, Items, Snapshot, Store};
 use serde_json::json;
 
@@ -128,7 +129,7 @@ fn ownership_alone_assumes_the_highest_supported_state_and_says_so() {
     assert_eq!((*atk, &main.text, main.effects[0].value, &sub.text), (2500., &AuraText::Read, 100., &AuraText::Unread));
     assert!(better.is_none());
     let Mechanics::Summon { main, sub, .. } = resolved(Kind::Summon, "p", json!({}), &[]).0.unwrap().mechanics else { panic!() };
-    assert_eq!((main.text, sub.text), (AuraText::ReadWithVariableText, AuraText::NotListed));
+    assert_eq!((main.text, main.effects.len(), main.withheld.len(), sub.text), (AuraText::Read, 0, 1, AuraText::NotListed));
 }
 
 #[test]
@@ -356,7 +357,15 @@ fn real_pack_gives_owned_copies_the_values_the_engine_already_uses() {
             Mechanics::Summon { atk, main, sub } => {
                 let s = &summons[&a.candidate.item_id];
                 assert_eq!((s.stage, s.atk), (p.uncap.value, *atk));
-                assert_eq!(serde_json::to_value((&s.main, &s.sub)).unwrap(), serde_json::to_value((&main.effects, &sub.effects)).unwrap());
+                // The same numbers. Which of them count is the clause rule's decision.
+                for (all, a) in [(&s.main, main), (&s.sub, sub)] {
+                    let values = |list: &mut dyn Iterator<Item = &Bonus>| {
+                        let mut v: Vec<_> = list.map(|b| format!("{} {} {}", b.stat, b.group, b.value)).collect();
+                        v.sort();
+                        v
+                    };
+                    assert_eq!(values(&mut all.iter()), values(&mut a.effects.iter().chain(&a.withheld)));
+                }
                 found.1 += 1;
             }
             Mechanics::Character { .. } => {}

@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, String>;
 
 pub mod assumptions;
+pub mod aura;
 pub mod desktop;
+pub mod personal;
 pub mod runtime;
 mod interactions;
 mod progression;
@@ -17,7 +19,7 @@ pub use progression::Confirmed;
 mod report;
 pub use report::{Evidence, Stat};
 
-#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Plan { Auto, Charge, Normal }
 
@@ -71,7 +73,7 @@ struct Skill {
     family: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Actor {
     name: String,
     element: Element,
@@ -80,7 +82,7 @@ struct Actor {
     #[serde(default)]
     delayed: usize,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Class {
     name: String,
     weapons: Vec<String>,
@@ -98,7 +100,7 @@ enum Focus {
     Dispel,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Window {
     focus: Focus,
@@ -106,7 +108,7 @@ struct Window {
     target: Option<u16>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Encounter {
     foe: Element,
@@ -251,6 +253,8 @@ pub struct Catalog {
     borrowed: Option<Summon>,
     configured: BTreeMap<u32, progression::Configured>,
     sabre: BTreeSet<String>,
+    /// Holds one player's resolved copies and nothing from the catalog.
+    personal: bool,
 }
 
 fn bonus(stat: &str, group: &str, value: f64) -> Bonus {
@@ -353,6 +357,7 @@ impl Catalog {
             borrowed: None,
             configured: BTreeMap::new(),
             sabre: BTreeSet::new(),
+            personal: false,
         })
     }
 }
@@ -593,10 +598,13 @@ impl Catalog {
         // Four fixed stat slots leave two unordered aura-only positions.
         let options: Vec<_> = inv.sub_options.iter()
             .filter(|id| valid(id) && !inv.fixed_subs.contains(id)).collect();
-        let sub_sets: Vec<_> = if flexible_pair {
-            pairs(&options).filter(|[a,b]| a != b).map(|[a,b]| (Some(a), b)).collect()
+        let sub_sets: Vec<Vec<&String>> = if self.personal && options.len() < 2 {
+            // Closed or empty aura slots are a fact about this player, not a missing input.
+            vec![options]
+        } else if flexible_pair {
+            pairs(&options).filter(|[a,b]| a != b).map(|p| p.to_vec()).collect()
         } else {
-            options.into_iter().map(|s| (None, s)).collect()
+            options.into_iter().map(|s| vec![s]).collect()
         };
         let valid_main = |s: &Summon| {
             s.main.iter().any(|b| {
@@ -761,12 +769,11 @@ impl Catalog {
                         if !valid_main(aura) {
                             continue;
                         }
-                        for &(other, sub) in &sub_sets {
-                            if other == Some(main) || sub == main { continue; }
+                        for subs in &sub_sets {
+                            if subs.contains(&main) { continue; }
                             let mut ids = vec![main.as_str(), inv.support.as_str()];
                             ids.extend(inv.fixed_subs.iter().map(String::as_str));
-                            if let Some(id) = other { ids.push(id); }
-                            ids.push(sub);
+                            ids.extend(subs.iter().map(|s| s.as_str()));
                             let mut auras = aura.main.clone();
                             auras.extend(support.main.clone());
                             let mut atk = aura.atk;
@@ -1566,7 +1573,7 @@ impl Catalog {
                 characters: front.iter().map(|p| p.id).chain(gear.reserve.iter().copied())
                     .map(|id| Selection::new(id, &self.facts.actors[id].name)).collect(),
                 weapons: gear.hand_and_subs.iter().map(|(copy, w)| Selection {
-                    copy_uid: self.facts.interactions.then_some(copy.uid),
+                    copy_uid: (self.facts.interactions || self.personal).then_some(copy.uid),
                     ..Selection::new(&copy.id, &w.name)
                 }).collect(),
                 summons: gear.summons.iter().enumerate().map(|(i,id)| Selection::new(id, &self.slot(id, i).name)).collect(),

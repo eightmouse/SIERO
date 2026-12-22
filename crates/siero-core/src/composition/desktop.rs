@@ -23,7 +23,7 @@ pub struct Recommendation {
     pub build: Build,
 }
 
-fn profile(id: &str, raid: &Encounter) -> Option<(Element, String)> {
+pub(super) fn profile(id: &str, raid: &Encounter) -> Option<(Element, String)> {
     if !PILOT.contains(&id) { return None; }
     let element = Element::PLAYABLE.into_iter().find(|&el| raid.supports(el))?;
     let advice = if let Some(window) = &raid.window {

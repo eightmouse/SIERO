@@ -1,6 +1,6 @@
 # P5 recommendation contract
 
-P5.1a uses the [C1 snapshot](inventory.md) integrated at `18f4cfb`. Neutral snapshot resolution (P5.1a) and progression assumptions (P5.1b) are implemented and not yet used by the app. The remaining policy describes planned work.
+P5.1a uses the [C1 snapshot](inventory.md) integrated at `18f4cfb`. Neutral snapshot resolution (P5.1a), progression assumptions (P5.1b) and headless personal recommendations (P5.1c) are implemented and not yet used by the app. The remaining policy describes planned work.
 
 ## P5.1a runtime boundary
 
@@ -31,7 +31,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.1b-1`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.1c-1`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -56,11 +56,11 @@ Each copy has one state:
 - **Transcendence:** unfinished stays withheld and finished is unsupported. Neither is lowered to 5 stars. Unknown is reported as `TranscendenceUnknown`. If an unconfirmed stage or a level above the 5-star cap suggests it, there is no current profile and no potential, because 5 stars could be a step down.
 - **Characters:** abilities follow the level and are base effects only. An ability counts when its text states an unlock level below 100 and no other condition. No source says whether level 100 abilities also need a Fate Episode, so they are `UnlockNotProven`. The confirmed P4 path accepts those once the player confirms level 100.
 - **Weapons:** a lower skill level works only for a single documented ATK skill with an exact point at that level. No interpolation.
-- **Summons:** no source states the level of the pack's ATK, so profiles carry `LevelNotStated` and a recorded level is a gap. `AuraText` separates no text, unread text, read text and text that also scales or changes. "Read" doesn't mean every clause was read.
+- **Summons:** no source states the level of the pack's ATK, so profiles carry `LevelNotStated` and a recorded level is a gap. `AuraText` separates no text, unread text and read text. "Read" doesn't mean every clause was read, and only [plainly stated effects](#summon-effects) are credited.
 - **Classes:** the Inventory records neither classes nor their unlocks. `Rules::job` accepts a package only from unlocks the caller confirms.
 - **Selectable weapon skills:** such weapons stay withheld. `Rules::choices` lists what the catalog offers, with unlock levels and names, and says nothing about what a copy has.
 
-The result can't be read as a confirmed P4 request, and nothing here writes to the Inventory. P5.1c needs its own way to pass profiles to the search. The existing one matches characters by catalog maximum, so the 15 SSR characters that can transcend would not match at 5 stars.
+The result can't be read as a confirmed P4 request, and nothing here writes to the Inventory.
 
 ### Coverage
 
@@ -75,7 +75,7 @@ One copy of each of the 4,349 registrable items, nothing recorded, on the develo
 The other 1,302 are R and SR, which the engine doesn't evaluate. "Resolved" means usable values, not complete mechanics:
 
 - Of the 684 characters, 144 have no tool the engine reads. The rest have 854 abilities, of which 844 count at the assumed level, 9 have an unproven unlock and 1 has an unresolved form.
-- Of the 307 summons, 45 have a main aura without a readable number, and 32 read a number from a text that also varies.
+- Of the 307 summons, 45 have a main aura without a readable number. Of the 342 effects the pack reads from main and sub auras, 222 are credited and 120 withheld.
 - Below the highest uncap there are no weapon or summon values at all. The pack stores one state per item.
 
 ### Evidence needed for more
@@ -84,7 +84,7 @@ Data Engineering owns these. None blocks P5.1c.
 
 1. What `atk1` to `atk5` and `aura1` to `aura5` mean, and the level cap at each stage. This opens lower uncaps for weapons and summons ([assessment](progression-evidence.md)).
 2. Whether the seven level 100 abilities need a Fate Episode.
-3. Reviewed values for finished transcendence, and for 5-star summons that can go further.
+3. Reviewed values for finished transcendence, and for 5-star summons that can go further. This one limits teams most: the Omega and the elemental Primal summons of all six elements are in the pack only as transcended.
 
 Selected weapon skills and class unlocks are not recorded anywhere. That is a later Inventory decision.
 
@@ -98,6 +98,62 @@ python -B -m pipeline.tools.check_p51 target/release/examples/resolve.exe "$root
 ```
 
 At this checkpoint 19,160 copies gave 10,846 profiles on each of the development and pinned packs, and none held anything the oracle refuses. SIERO is stricter in two places: the level 100 abilities, and 157 weapon states with documented lower skill levels in series the engine doesn't support. Loading the rules took about 0.3 s, once. Reading and resolving 4,349 copies took 9.2 ms at the median and 9.9 ms at p95.
+
+## P5.1c personal recommendations
+
+[`personal::recommend`](../crates/siero-core/src/composition/personal.rs) takes the loaded `Rules`, a snapshot and a `Request`. It resolves the snapshot, keeps the usable copies of the encounter's element and runs the shared search on them. Nothing else can enter: the search gets no catalog weapons or summons, no sample collection and no recorded teams. The confirmed P4 path is separate and unchanged.
+
+The Inventory doesn't record everything, so the request states the rest. Nothing missing is assumed:
+
+| Input | Rule |
+| --- | --- |
+| Encounter and strategy | One of the seven supported encounters. Auto, Charge or Normal |
+| Class packages and unlocks | Up to four. Each skill has to be in `unlocked`. Refused packages are listed with the reason |
+| Sub aura slots | Used only if stated as open. Closed or unfilled slots stay empty |
+| Support | One summon the player can borrow, at its reviewed uncap. It is never matched against owned copies |
+| Progression | `Current` uses what the player has. `Obtainable` uses the highest supported state of each owned copy |
+| Required weapons | Optional physical copies the grid must contain |
+
+### Characters
+
+The search compares a character's stage with the one in the facts. The personal path gives it facts made for this player: only owned characters, at their resolved uncap, with only the abilities the profile grants. The comparison itself is unchanged, so no other ability can return. This is how the 15 SSR characters that can transcend are used at 5 stars. The seven unproven level 100 abilities stay out here, also at a confirmed level 100.
+
+### Summon effects
+
+The pack reads numbers out of aura texts and can lose what limits them. "Skill damage cap" becomes a general cap, "Cinderella girls' ATK" becomes everyone's, and "for each weapon group" disappears. [aura.rs](../crates/siero-core/src/composition/aura.rs) credits an effect only if one complete clause states the same number, kind and recipients with nothing attached. Anything in brackets, after a heading ending in a colon, or followed by a bracket doesn't qualify. Neither does a clause that doesn't say who gets the boost, or which kind of ATK it raises.
+
+Everything else goes to `withheld`. It gets no credit and doesn't influence the ranking, and other effects of the same summon still count. Withheld doesn't mean wrong. "50% boost to Wind and Light ATK" may well be a plain boost, but the text doesn't name the kind. P5.3 owns normalization and stacking. The desktop sample and older controls still use the unfiltered numbers.
+
+Verified sub auras count only where the search uses them: HP and damage cap, the strongest of each.
+
+### Result
+
+- `Identity` holds the Inventory revision, a fingerprint of the copies, the policy, pack stamp, facts version and request. Compare it with `personal::identity` to see whether a result is out of date. The fingerprint covers a restored backup that repeats a revision.
+- Every registered copy has an outcome: selected, not chosen, not shortlisted, spare summon, other element, no current profile, or unusable. Its state carries the evidence.
+- A selected copy is `Confirmed`, `Assumed`, `Upgrade` or `Unresolved`. `Upgrade` means a confirmed value would have to rise. It doesn't say the team needs that. `Unresolved` means the current state is unknown, which is no evidence for an upgrade.
+- Between copies with the same values, the ready one is used.
+- A `Refusal` has a specific reason and the same outcomes. A search that finds no team explains it per class. Nothing is filled in.
+
+### Bounds
+
+- Two main summons, four stat subs by ATK, three aura candidates and four reserves reach the search. One copy of each summon is used. Another choice could be better, and results say so.
+- Five characters, ten weapons and five summons are the minimum.
+- Characters use base abilities only. Reviewed enhancements, interactions, Grand and Ultima profiles remain on the confirmed path.
+
+### Reproduce the checks
+
+```powershell
+cargo build --locked --release -p siero-core --example resolve --example recommend
+python -B -m pipeline.tools.check_p51c target/release/examples $root pipeline/out/game.sqlite
+```
+
+[check_p51c](../pipeline/tools/check_p51c.py) runs 105 cases over the seven encounters: everything owned, half, mixed progression, and too little. It checks ownership, stages, abilities and class weapons again from the pack and the D2.1 evidence. At this checkpoint 83 gave a legal team and 22 a refusal. The answers were the same in a second process with the recorded teams removed.
+
+It also compares all 222 credited summon effects with the clauses D2.3 separated using its own parser. D2.3 read 163 the same way. It left 59 open, such as those naming two elements, and those are complete clauses in its text too. None had a condition.
+
+With every SSR item owned (5,088 copies) and two classes, p95 was 45 to 108 ms per encounter over 100 answers, from snapshot to team. The ceiling for expanded Inventories is 250 ms.
+
+These are targeted checks of legality and evidence. The 72 Inventory scenarios and 120 search comparisons under Qualification have not been run, and nothing here measures how good a team is.
 
 ## Progression and readiness
 

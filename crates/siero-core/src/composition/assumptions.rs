@@ -5,6 +5,7 @@
 //! never merged. Nothing here is written to the Inventory or accepted as a confirmed P4 profile.
 //! See docs/p5-contract.md.
 
+use super::aura::Aura;
 use super::runtime::{Candidate, Disposition, Observation, Resolution, RuntimeCatalog};
 use super::*;
 use crate::inventory::{Field, Kind, SkillLevel, Transcendence};
@@ -14,7 +15,7 @@ use std::collections::HashMap;
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.1b-1";
+pub const POLICY: &str = "p5.1c-1";
 
 /// The highest stage any reviewed rule covers. A finished transcendence counts as 6 in the pack.
 const HIGHEST_STAGE: i64 = 5;
@@ -53,25 +54,6 @@ pub enum Limit {
     PlusMarksNotModelled,
     AwakeningNotModelled,
     ExtrasNotModelled,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AuraText {
-    /// The pack has no text for this slot.
-    NotListed,
-    /// There is a text, and the engine reads no number from it.
-    Unread,
-    /// Numbers were read. Other clauses may still be missing.
-    Read,
-    /// Numbers were read, and the text also scales, caps or changes with something.
-    ReadWithVariableText,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Aura {
-    pub text: AuraText,
-    pub effects: Vec<Bonus>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -212,11 +194,13 @@ struct Kit {
     abilities: Vec<(String, Ability)>,
 }
 struct Arm {
+    element: Element,
     item: GridWeapon,
     /// Exact points of a single documented ATK skill. Empty when the rule doesn't apply.
     curve: Vec<(u32, f64)>,
 }
 struct Stone {
+    top: u32,
     atk: f64,
     main: Aura,
     sub: Aura,
@@ -229,6 +213,8 @@ pub struct Rules {
     kits: HashMap<String, Kit>,
     arms: HashMap<String, std::result::Result<Arm, Vec<Unsupported>>>,
     stones: HashMap<String, std::result::Result<Stone, Vec<Unsupported>>>,
+    /// Name and element.
+    summons: HashMap<String, (String, Element)>,
     choices: HashMap<String, Vec<Choice>>,
 }
 
@@ -270,19 +256,6 @@ fn in_order(item: &mut GridWeapon) {
         list.sort_by_cached_key(|b| format!("{b:?}"));
     }
     item.families.sort();
-}
-
-fn aura(game: &Connection, id: &str, role: &str, text: Option<String>) -> crate::Result<Aura> {
-    const VARIABLE: [&str; 7] = ["up to", "down to", "max:", "based on", "for each", "for every", "turn"];
-    let effects = engine::summon_auras(game, id, role)?;
-    let lower = text.unwrap_or_default().to_lowercase();
-    let text = match (lower.trim().is_empty(), effects.is_empty()) {
-        (true, true) => AuraText::NotListed,
-        (_, true) => AuraText::Unread,
-        _ if VARIABLE.iter().any(|v| lower.contains(v)) => AuraText::ReadWithVariableText,
-        _ => AuraText::Read,
-    };
-    Ok(Aura { text, effects })
 }
 
 impl Rules {
@@ -359,7 +332,7 @@ impl Rules {
                             Some([Some(points)]) if item.bonuses.len() == 1 => std::mem::take(points),
                             _ => vec![],
                         };
-                        *entry = Ok(Arm { item, curve });
+                        *entry = Ok(Arm { element, item, curve });
                     }
                 }
             }
@@ -371,8 +344,8 @@ impl Rules {
             }
         }
 
-        let mut stones = HashMap::new();
-        let mut query = game.prepare("SELECT id,rarity,element,max_uncap,COALESCE(atk_max,0),aura,sub_aura FROM summons")?;
+        let (mut stones, mut summons) = (HashMap::new(), HashMap::new());
+        let mut query = game.prepare("SELECT id,rarity,element,max_uncap,COALESCE(atk_max,0),aura,sub_aura,name FROM summons")?;
         let mut rows = query.query([])?;
         while let Some(r) = rows.next()? {
             let id: String = r.get(0)?;
@@ -383,17 +356,68 @@ impl Rules {
                 (r.get::<_, i64>(3)? > HIGHEST_STAGE, Unsupported::OnlyTranscendedValues),
                 (atk <= 0., Unsupported::NoAttack),
             ].into_iter().filter_map(|(found, reason)| found.then_some(reason)).collect();
+            let aura = |role: &str, text: Option<String>| -> crate::Result<Aura> {
+                Ok(Aura::read(&text.unwrap_or_default(), engine::summon_auras(game, &id, role)?))
+            };
             let stone = if why.is_empty() {
-                Ok(Stone { atk, main: aura(game, &id, "main", r.get(5)?)?, sub: aura(game, &id, "sub", r.get(6)?)? })
+                Ok(Stone { top: r.get(3)?, atk, main: aura("main", r.get(5)?)?, sub: aura("sub", r.get(6)?)? })
             } else { Err(why) };
+            if let Ok(element) = serde_json::from_value(r.get::<_, String>(2)?.into()) {
+                summons.insert(id.clone(), (r.get(7)?, element));
+            }
             stones.insert(id, stone);
         }
-        Ok(Self { catalog: RuntimeCatalog::load(game)?, facts, kits, arms, stones, choices })
+        Ok(Self { catalog: RuntimeCatalog::load(game)?, facts, kits, arms, stones, summons, choices })
     }
 
     /// Every selectable skill the catalog lists for a weapon, for later comparison. Never a default.
     pub fn choices(&self, weapon: &str) -> &[Choice] {
         self.choices.get(weapon).map_or(&[], Vec::as_slice)
+    }
+
+    /// The element of an encounter SIERO supports.
+    pub(super) fn encounter(&self, raid: &str) -> Option<Element> {
+        desktop::profile(raid, self.facts.raids.get(raid)?).map(|(element, _)| element)
+    }
+
+    /// The element of an item with mechanics.
+    pub(super) fn element(&self, kind: Kind, id: &str) -> Option<Element> {
+        match kind {
+            Kind::Character => self.kits.get(id).map(|k| k.element),
+            Kind::Weapon => self.arms.get(id)?.as_ref().ok().map(|a| a.element),
+            Kind::Summon => self.summons.get(id).map(|s| s.1),
+        }
+    }
+
+    pub(super) fn summon_name(&self, id: &str) -> Option<&str> {
+        self.summons.get(id).map(|s| s.0.as_str())
+    }
+
+    /// Name, element, the one supported uncap, and the reviewed ATK and main aura.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn support(&self, id: &str) -> Option<(&str, Element, u32, std::result::Result<(f64, &Aura), &[Unsupported]>)> {
+        let (name, element) = self.summons.get(id)?;
+        let stone = self.stones.get(id)?;
+        let top = stone.as_ref().map_or(0, |s| s.top);
+        Some((name, *element, top, stone.as_ref().map(|s| (s.atk, &s.main)).map_err(Vec::as_slice)))
+    }
+
+    /// One encounter, some classes, and the given characters with only the given abilities.
+    pub(super) fn scoped_facts<'a>(&self, raid: &str, classes: impl Iterator<Item = &'a str>,
+                                   actors: &BTreeMap<String, (u32, BTreeSet<String>)>) -> Facts {
+        Facts {
+            interactions: false,
+            version: self.facts.version,
+            built_at: self.facts.built_at.clone(),
+            actors: actors.iter().filter_map(|(id, (uncap, granted))| {
+                let mut actor = self.facts.actors.get(id)?.clone();
+                actor.uncap = *uncap;
+                actor.skills.retain(|s| granted.contains(&s.source));
+                Some((id.clone(), actor))
+            }).collect(),
+            classes: classes.filter_map(|id| Some((id.to_string(), self.facts.classes.get(id)?.clone()))).collect(),
+            raids: self.facts.raids.get(raid).map(|r| (raid.to_string(), r.clone())).into_iter().collect(),
+        }
     }
 
     /// A class package, only from skills the caller confirms as unlocked. `unlocked` holds the
