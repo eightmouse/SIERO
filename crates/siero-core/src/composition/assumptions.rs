@@ -1,0 +1,668 @@
+//! Mechanical resolution of owned copies under a versioned assumption policy.
+//!
+//! A copy has a current state, built from what the player confirmed plus recorded assumptions
+//! for what nobody said, and a potential at the highest progression SIERO supports. The two are
+//! never merged. Nothing here is written to the Inventory or accepted as a confirmed P4 profile.
+//! See docs/p5-contract.md.
+
+use super::runtime::{Candidate, Disposition, Observation, Resolution, RuntimeCatalog};
+use super::*;
+use crate::inventory::{Field, Kind, SkillLevel, Transcendence};
+use std::collections::HashMap;
+
+#[cfg(test)]
+mod tests;
+
+/// Raise this whenever the same snapshot and pack could resolve differently.
+pub const POLICY: &str = "p5.1b-1";
+
+/// The highest stage any reviewed rule covers. A finished transcendence counts as 6 in the pack.
+const HIGHEST_STAGE: i64 = 5;
+
+/// D2.1 found more than one form behind these IDs, or none it could match to a page. The pack
+/// keeps no form, so ownership alone doesn't say which abilities the player has.
+const UNRESOLVED_FORMS: [&str; 4] = ["3040088000", "3040101000", "3040377000", "3040580000"];
+
+/// Where a value in a profile comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Basis<T> {
+    Confirmed,
+    /// The player confirmed nothing. `unverified` is an old value nobody confirmed.
+    Assumed { unverified: Option<T> },
+    /// The player confirmed a lower value. Only a potential contains this.
+    Upgrade { from: T },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Setting<T> {
+    pub value: T,
+    pub basis: Basis<T>,
+}
+
+/// Something the profile leaves out. None of these is a zero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Limit {
+    /// The item can go further than any reviewed rule covers.
+    TranscendenceNotSupported,
+    /// Whether the copy is transcended is not known. This is not "not transcended".
+    TranscendenceUnknown,
+    /// The pack gives the values of the highest stage without naming their level.
+    LevelNotStated,
+    PlusMarksNotModelled,
+    AwakeningNotModelled,
+    ExtrasNotModelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuraText {
+    /// The pack has no text for this slot.
+    NotListed,
+    /// There is a text, and the engine reads no number from it.
+    Unread,
+    /// Numbers were read. Other clauses may still be missing.
+    Read,
+    /// Numbers were read, and the text also scales, caps or changes with something.
+    ReadWithVariableText,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Aura {
+    pub text: AuraText,
+    pub effects: Vec<Bonus>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AbilityGap {
+    /// Unlocks at this level, which the profile doesn't reach.
+    Locked(u32),
+    /// Needs something a level alone doesn't prove, such as an episode.
+    UnlockNotProven,
+    /// The pack doesn't identify one ability or one form.
+    Ambiguous,
+}
+
+/// What the engine can use. Weapons and summons carry the same values as the reviewed pack
+/// profile. Abilities are the engine's source keys, base effects only.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mechanics {
+    Character { abilities: Vec<String>, withheld: Vec<(String, AbilityGap)> },
+    Weapon(GridWeapon),
+    Summon { atk: f64, main: Aura, sub: Aura },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Profile {
+    pub uncap: Setting<u32>,
+    /// Missing when the pack doesn't state it.
+    pub level: Option<Setting<u32>>,
+    /// Weapons only.
+    pub skill_level: Option<Setting<u32>>,
+    pub mechanics: Mechanics,
+    pub limits: Vec<Limit>,
+}
+
+impl Profile {
+    fn same_state(&self, other: &Self) -> bool {
+        let of = |p: &Self| (p.uncap.value, p.level.map(|s| s.value), p.skill_level.map(|s| s.value));
+        of(self) == of(other)
+    }
+}
+
+/// Why the copy can't be evaluated as it is recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gap {
+    /// There is a value nobody confirmed, and it isn't the one that would be assumed.
+    Unconfirmed(Field),
+    /// No reviewed values exist for this uncap.
+    NoValuesAtUncap(u32),
+    /// No reviewed values exist for this level.
+    NoValuesAtLevel(u32),
+    /// The highest level at this uncap isn't documented, so it can't be assumed.
+    LevelCapUnknown(u32),
+    /// The confirmed level is below the cap of the uncap that would be assumed.
+    UncapUnknownAtLevel(u32),
+    /// No exact documented value exists at this skill level.
+    NoValuesAtSkillLevel(u32),
+}
+
+/// Why SIERO has no mechanics for an item, whatever its progression.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unsupported {
+    Rarity,
+    Element,
+    Transcended,
+    /// Every value in the pack belongs to a finished transcendence.
+    OnlyTranscendedValues,
+    Series(String),
+    SelectableSkills,
+    UnreadSkills,
+    NoReadableSkill,
+    SkillCondition,
+    NoAttack,
+    MissingFromFacts,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    /// See the candidate's disposition.
+    Withheld,
+    Unsupported(Vec<Unsupported>),
+    /// Confirmed values that can't belong to the same copy.
+    Contradictory(Vec<Field>),
+    Resolved {
+        /// The checked identity the engine uses for this copy.
+        uid: u32,
+        current: std::result::Result<Box<Profile>, Vec<Gap>>,
+        /// The highest supported state, when the current one isn't already that.
+        potential: Option<Box<Profile>>,
+    },
+}
+
+#[derive(Debug, Serialize)]
+pub struct Asset {
+    pub candidate: Candidate,
+    pub state: State,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Assets {
+    pub policy: &'static str,
+    pub inventory_revision: i64,
+    pub catalog_built_at: String,
+    pub facts_version: u32,
+    pub assets: Vec<Asset>,
+}
+
+/// A selectable skill the catalog lists. Listing one says nothing about what a copy has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Choice {
+    pub slot: i64,
+    pub key: String,
+    pub upgrade: i64,
+    pub unlock_level: i64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobGap {
+    UnknownClass,
+    NoClassSkills,
+    TooManySkills,
+    RepeatedSkill(String),
+    NotAnOption(String),
+    /// The Inventory doesn't record class unlocks, and they are never assumed.
+    UnlockNotConfirmed(String),
+}
+
+enum Ability {
+    From(u32),
+    Not(AbilityGap),
+}
+struct Kit {
+    element: Element,
+    abilities: Vec<(String, Ability)>,
+}
+struct Arm {
+    item: GridWeapon,
+    /// Exact points of a single documented ATK skill. Empty when the rule doesn't apply.
+    curve: Vec<(u32, f64)>,
+}
+struct Stone {
+    atk: f64,
+    main: Aura,
+    sub: Aura,
+}
+
+/// Everything resolution needs, read once from the pack.
+pub struct Rules {
+    pub catalog: RuntimeCatalog,
+    facts: Facts,
+    kits: HashMap<String, Kit>,
+    arms: HashMap<String, std::result::Result<Arm, Vec<Unsupported>>>,
+    stones: HashMap<String, std::result::Result<Stone, Vec<Unsupported>>>,
+    choices: HashMap<String, Vec<Choice>>,
+}
+
+/// The unlock level, only when the text names nothing else. "⇧" and "⇮" introduce later
+/// enhancements, which the base ability doesn't need. No source says whether a level 100
+/// ability also needs its episode, so a level doesn't prove that one.
+fn unlock(text: &str) -> Ability {
+    let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
+    match first.trim().strip_prefix("Lvl ").and_then(|n| n.parse().ok()) {
+        Some(level) if level < 100 && (rest.is_empty() || rest.starts_with(['⇧', '⇮'])) => Ability::From(level),
+        _ => Ability::Not(AbilityGap::UnlockNotProven),
+    }
+}
+
+/// The highest level at an uncap, where a reviewed rule states it.
+fn level_cap(kind: Kind, stars: u32) -> Option<u32> {
+    match (kind, stars) {
+        (Kind::Weapon, 3) => Some(100),
+        (Kind::Weapon, 4) => Some(150),
+        (Kind::Weapon, 5) => Some(200),
+        (Kind::Character, 4) => Some(80),
+        (Kind::Character, 5) => Some(100),
+        _ => None,
+    }
+}
+
+/// A level that is certainly too high for an uncap. Weaker than the cap, so it only refutes.
+fn level_bound(kind: Kind, stars: u32) -> Option<u32> {
+    match (kind, stars) {
+        (Kind::Weapon, 0..=2) => Some(100),
+        (Kind::Character, 0..=3) => Some([40, 50, 60, 80][stars as usize]),
+        _ => level_cap(kind, stars),
+    }
+}
+
+/// The loader walks a hash map, so a weapon's skills come in a different order each run.
+fn in_order(item: &mut GridWeapon) {
+    for list in [&mut item.bonuses, &mut item.fixed] {
+        list.sort_by_cached_key(|b| format!("{b:?}"));
+    }
+    item.families.sort();
+}
+
+fn aura(game: &Connection, id: &str, role: &str, text: Option<String>) -> crate::Result<Aura> {
+    const VARIABLE: [&str; 7] = ["up to", "down to", "max:", "based on", "for each", "for every", "turn"];
+    let effects = engine::summon_auras(game, id, role)?;
+    let lower = text.unwrap_or_default().to_lowercase();
+    let text = match (lower.trim().is_empty(), effects.is_empty()) {
+        (true, true) => AuraText::NotListed,
+        (_, true) => AuraText::Unread,
+        _ if VARIABLE.iter().any(|v| lower.contains(v)) => AuraText::ReadWithVariableText,
+        _ => AuraText::Read,
+    };
+    Ok(Aura { text, effects })
+}
+
+impl Rules {
+    pub fn load(game: &Connection) -> Result<Self> {
+        let json: String = game.query_row("SELECT value FROM meta WHERE key='composition'", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        let facts = Catalog::read_facts(game, &json)?;
+        Self::read(game, facts).map_err(|e| e.to_string())
+    }
+
+    fn read(game: &Connection, facts: Facts) -> crate::Result<Self> {
+        let mut texts: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        let mut query = game.prepare("SELECT character_id,kind,ix,name,COALESCE(obtain,'') FROM character_skills")?;
+        let mut rows = query.query([])?;
+        while let Some(r) = rows.next()? {
+            let key = format!("{}:{}:{}", r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?);
+            texts.entry(key).or_default().push((r.get(3)?, r.get(4)?));
+        }
+        let kits = facts.actors.iter().map(|(id, actor)| {
+            let abilities = actor.skills.iter().map(|s| (s.source.clone(), match texts.get(&s.source).map(Vec::as_slice) {
+                Some([(name, text)]) if *name == s.name && !UNRESOLVED_FORMS.contains(&id.as_str()) => unlock(text),
+                _ => Ability::Not(AbilityGap::Ambiguous),
+            })).collect();
+            (id.clone(), Kit { element: actor.element, abilities })
+        }).collect();
+
+        // The consumer rule of P4.1: one active base skill, and only documented points.
+        let mut curves: HashMap<String, Vec<Option<Vec<(u32, f64)>>>> = HashMap::new();
+        let mut query = game.prepare("SELECT s.weapon_id,s.slot,s.unlock_level,e.stat,e.value_json,e.certainty
+            FROM weapon_skills s LEFT JOIN effects e ON e.source_kind='weapon_skill'
+            AND e.source_id=s.weapon_id||':'||s.slot||':'||s.unlock_level")?;
+        let mut rows = query.query([])?;
+        while let Some(r) = rows.next()? {
+            let (stat, certainty): (Option<String>, Option<String>) = (r.get(3)?, r.get(5)?);
+            let simple = (r.get::<_, i64>(1)?, r.get::<_, i64>(2)?) == (1, 0)
+                && stat.as_deref() == Some("atk") && certainty.as_deref() == Some("documented");
+            let points = r.get::<_, Option<String>>(4)?.filter(|_| simple).and_then(|json| points(&json));
+            curves.entry(r.get(0)?).or_default().push(points);
+        }
+
+        let mut choices: HashMap<String, Vec<Choice>> = HashMap::new();
+        let mut query = game.prepare("SELECT weapon_id,ix,key,upgrade,unlock_level,name FROM weapon_skill_options
+            ORDER BY weapon_id,ix,length(key),key,upgrade")?;
+        let mut rows = query.query([])?;
+        while let Some(r) = rows.next()? {
+            choices.entry(r.get(0)?).or_default().push(Choice {
+                slot: r.get(1)?, key: r.get(2)?, upgrade: r.get(3)?, unlock_level: r.get(4)?, name: r.get(5)?,
+            });
+        }
+
+        let mut arms = HashMap::new();
+        let mut query = game.prepare("SELECT id,rarity,max_uncap,series,element FROM weapons")?;
+        let mut rows = query.query([])?;
+        while let Some(r) = rows.next()? {
+            let mut why = Vec::new();
+            if r.get::<_, String>(1)? != "SSR" { why.push(Unsupported::Rarity); }
+            if r.get::<_, String>(4)? == "any" { why.push(Unsupported::Element); }
+            if r.get::<_, i64>(2)? > HIGHEST_STAGE { why.push(Unsupported::OnlyTranscendedValues); }
+            if let Some(series) = r.get::<_, Option<String>>(3)?.filter(|s| !ORDINARY_SERIES.contains(&s.as_str())) {
+                why.push(Unsupported::Series(series));
+            }
+            arms.insert(r.get::<_, String>(0)?, Err(why));
+        }
+        for element in Element::PLAYABLE {
+            for mut item in engine::load_weapons(game, element)? {
+                let Some(entry) = arms.get_mut(&item.id) else { continue };
+                if let Err(why) = entry {
+                    // The engine loads these once for every element.
+                    if why.contains(&Unsupported::Element) { continue }
+                    why.extend(unsupported_skills(&item));
+                    if why.is_empty() {
+                        in_order(&mut item);
+                        let curve = match curves.get_mut(&item.id).map(Vec::as_mut_slice) {
+                            Some([Some(points)]) if item.bonuses.len() == 1 => std::mem::take(points),
+                            _ => vec![],
+                        };
+                        *entry = Ok(Arm { item, curve });
+                    }
+                }
+            }
+        }
+        // Anything the engine didn't load has no element it can play.
+        for entry in arms.values_mut() {
+            if let Err(why) = entry {
+                if why.is_empty() { why.push(Unsupported::Element); }
+            }
+        }
+
+        let mut stones = HashMap::new();
+        let mut query = game.prepare("SELECT id,rarity,element,max_uncap,COALESCE(atk_max,0),aura,sub_aura FROM summons")?;
+        let mut rows = query.query([])?;
+        while let Some(r) = rows.next()? {
+            let id: String = r.get(0)?;
+            let atk = r.get::<_, i64>(4)? as f64;
+            let why: Vec<_> = [
+                (r.get::<_, String>(1)? != "SSR", Unsupported::Rarity),
+                (r.get::<_, String>(2)? == "any", Unsupported::Element),
+                (r.get::<_, i64>(3)? > HIGHEST_STAGE, Unsupported::OnlyTranscendedValues),
+                (atk <= 0., Unsupported::NoAttack),
+            ].into_iter().filter_map(|(found, reason)| found.then_some(reason)).collect();
+            let stone = if why.is_empty() {
+                Ok(Stone { atk, main: aura(game, &id, "main", r.get(5)?)?, sub: aura(game, &id, "sub", r.get(6)?)? })
+            } else { Err(why) };
+            stones.insert(id, stone);
+        }
+        Ok(Self { catalog: RuntimeCatalog::load(game)?, facts, kits, arms, stones, choices })
+    }
+
+    /// Every selectable skill the catalog lists for a weapon, for later comparison. Never a default.
+    pub fn choices(&self, weapon: &str) -> &[Choice] {
+        self.choices.get(weapon).map_or(&[], Vec::as_slice)
+    }
+
+    /// A class package, only from skills the caller confirms as unlocked. `unlocked` holds the
+    /// engine's source keys.
+    pub fn job(&self, class: &str, skills: &[String], unlocked: &BTreeSet<String>) -> std::result::Result<Job, Vec<JobGap>> {
+        let Some(found) = self.facts.classes.get(class) else { return Err(vec![JobGap::UnknownClass]) };
+        let mut why = Vec::new();
+        if found.own.is_empty() { why.push(JobGap::NoClassSkills); }
+        if skills.len() > 3 { why.push(JobGap::TooManySkills); }
+        let mut needed: Vec<_> = found.own.iter().collect();
+        for (i, name) in skills.iter().enumerate() {
+            if skills[..i].contains(name) { why.push(JobGap::RepeatedSkill(name.clone())); }
+            match found.options.get(name) {
+                Some(skill) => needed.push(skill),
+                None => why.push(JobGap::NotAnOption(name.clone())),
+            }
+        }
+        why.extend(needed.into_iter().filter(|s| !unlocked.contains(&s.source))
+            .map(|s| JobGap::UnlockNotConfirmed(s.source.clone())));
+        if why.is_empty() { Ok(Job { id: class.into(), skills: skills.to_vec() }) } else { Err(why) }
+    }
+
+    pub fn resolve(&self, resolution: Resolution) -> Result<Assets> {
+        if resolution.catalog_built_at != self.facts.built_at {
+            return Err("The Inventory was resolved against another game pack.".into());
+        }
+        Ok(Assets {
+            policy: POLICY,
+            inventory_revision: resolution.revision,
+            catalog_built_at: resolution.catalog_built_at,
+            facts_version: self.facts.version,
+            assets: resolution.candidates.into_iter().map(|candidate| Asset { state: self.state(&candidate), candidate }).collect(),
+        })
+    }
+
+    fn state(&self, c: &Candidate) -> State {
+        let (Disposition::PendingRules { uid }, Some(catalog_max)) = (&c.disposition, c.catalog_max_uncap) else {
+            return State::Withheld;
+        };
+        let missing = vec![Unsupported::MissingFromFacts];
+        let unsupported = match c.kind {
+            Kind::Character => match self.kits.get(&c.item_id) {
+                // The facts hold SSR characters only.
+                None => Some(vec![Unsupported::Rarity]),
+                Some(kit) if kit.element == Element::Any => Some(vec![Unsupported::Element]),
+                Some(_) => None,
+            },
+            Kind::Weapon => self.arms.get(&c.item_id).map_or(Some(missing), |a| a.as_ref().err().cloned()),
+            Kind::Summon => self.stones.get(&c.item_id).map_or(Some(missing), |s| s.as_ref().err().cloned()),
+        };
+        if let Some(why) = unsupported {
+            return State::Unsupported(why);
+        }
+        let seen = &c.observations;
+        // Only a finished one gets here. Its values aren't reviewed, and it is never lowered.
+        if matches!(seen.transcendence, Observation::Confirmed(t) if t != Transcendence::None) {
+            return State::Unsupported(vec![Unsupported::Transcended]);
+        }
+        let top = catalog_max.min(HIGHEST_STAGE) as u32;
+        let conflicts = contradictions(c, top);
+        if !conflicts.is_empty() {
+            return State::Contradictory(conflicts);
+        }
+        // An unconfirmed transcendence can't be set aside, unless a confirmed lower uncap rules it out.
+        let marked = matches!(seen.transcendence, Observation::Unverified(t) if t != Transcendence::None)
+            && !matches!(seen.uncap, Observation::Confirmed(n) if n < HIGHEST_STAGE);
+        let maybe_beyond = marked || level_beyond(c, top);
+        let mut current = self.current(c, top);
+        if marked {
+            let mut gaps = current.err().unwrap_or_default();
+            gaps.push(Gap::Unconfirmed(Field::Transcendence));
+            current = Err(gaps);
+        }
+        // The supported maximum could be a step down from a transcended copy.
+        let potential = (!maybe_beyond || catalog_max <= HIGHEST_STAGE).then(|| self.potential(c, top))
+            .filter(|best| !current.as_ref().is_ok_and(|now| now.same_state(best)));
+        State::Resolved { uid: *uid, current: current.map(Box::new), potential: potential.map(Box::new) }
+    }
+
+    /// What the player confirmed, with assumptions only where nothing was said.
+    fn current(&self, c: &Candidate, top: u32) -> std::result::Result<Profile, Vec<Gap>> {
+        let mut gaps = Vec::new();
+        let seen = &c.observations;
+        let uncap = match number(seen.uncap) {
+            Observation::Unverified(n) if n != top => { gaps.push(Gap::Unconfirmed(Field::Uncap)); None }
+            other => Some(fill(other, top)),
+        };
+        let stars_confirmed = matches!(seen.uncap, Observation::Confirmed(_));
+        if let Some(uncap) = uncap {
+            if c.kind != Kind::Character && uncap.value != top {
+                gaps.push(Gap::NoValuesAtUncap(uncap.value));
+            }
+        }
+        let stars = uncap.map_or(top, |u| u.value);
+        let level = match (number(seen.level), level_cap(c.kind, stars)) {
+            (Observation::Confirmed(n), _) if level_beyond(c, top) => { gaps.push(Gap::NoValuesAtLevel(n)); None }
+            (Observation::Unverified(_), _) if level_beyond(c, top) => { gaps.push(Gap::Unconfirmed(Field::Level)); None }
+            // Nothing says at which level the pack's summon values were taken.
+            (Observation::Confirmed(n), _) if c.kind == Kind::Summon => { gaps.push(Gap::NoValuesAtLevel(n)); None }
+            (Observation::Unverified(_), _) if c.kind == Kind::Summon => { gaps.push(Gap::Unconfirmed(Field::Level)); None }
+            (Observation::Absent, _) if c.kind == Kind::Summon => None,
+            (Observation::Confirmed(n), cap) => {
+                // A character's mechanics follow the level. A weapon's values exist only at a cap.
+                if c.kind == Kind::Weapon && !stars_confirmed && cap != Some(n) { gaps.push(Gap::UncapUnknownAtLevel(n)); }
+                else if c.kind == Kind::Weapon && stars == top && cap != Some(n) { gaps.push(Gap::NoValuesAtLevel(n)); }
+                Some(Setting { value: n, basis: Basis::Confirmed })
+            }
+            (Observation::Unverified(n), cap) if cap != Some(n)
+                && !(stars_confirmed && level_bound(c.kind, stars).is_some_and(|most| n > most)) => {
+                gaps.push(Gap::Unconfirmed(Field::Level));
+                None
+            }
+            (other, Some(cap)) => Some(fill(other, cap)),
+            (_, None) => {
+                if c.kind == Kind::Character { gaps.push(Gap::LevelCapUnknown(stars)); }
+                None
+            }
+        };
+        let skill_level = (c.kind == Kind::Weapon).then(|| {
+            let cap = engine::skill_level_for_uncap(stars);
+            match skill(seen.skill_level) {
+                // Older than the confirmed uncap and impossible for it.
+                Some(Observation::Unverified(n)) if n < cap || (n > cap && !stars_confirmed) => {
+                    gaps.push(Gap::Unconfirmed(Field::SkillLevel));
+                    None
+                }
+                Some(other) => Some(fill(other, cap)),
+                None => { gaps.push(Gap::Unconfirmed(Field::SkillLevel)); None }
+            }
+        }).flatten();
+        if let (Some(s), Kind::Weapon) = (skill_level, c.kind) {
+            if stars == top && self.weapon(&c.item_id, s.value).is_none() { gaps.push(Gap::NoValuesAtSkillLevel(s.value)); }
+        }
+        let Some(uncap) = uncap.filter(|_| gaps.is_empty()) else { return Err(gaps) };
+        Ok(self.profile(c, uncap, level, skill_level))
+    }
+
+    /// The highest supported state, saying which confirmed values it would raise.
+    fn potential(&self, c: &Candidate, top: u32) -> Profile {
+        let seen = &c.observations;
+        let skill_level = (c.kind == Kind::Weapon).then(|| {
+            let cap = engine::skill_level_for_uncap(top);
+            // An unverified SP has no number to show. The candidate keeps it.
+            skill(seen.skill_level).map_or(Setting { value: cap, basis: Basis::Assumed { unverified: None } }, |s| raise(s, cap))
+        });
+        let level = level_cap(c.kind, top).map(|cap| raise(number(seen.level), cap));
+        self.profile(c, raise(number(seen.uncap), top), level, skill_level)
+    }
+
+    /// Only for a state whose values are known to exist.
+    fn profile(&self, c: &Candidate, uncap: Setting<u32>, level: Option<Setting<u32>>, skill_level: Option<Setting<u32>>) -> Profile {
+        let mechanics = match c.kind {
+            Kind::Character => {
+                let reached = level.map_or(0, |l| l.value);
+                let (mut abilities, mut withheld) = (Vec::new(), Vec::new());
+                for (source, ability) in &self.kits[&c.item_id].abilities {
+                    match *ability {
+                        Ability::From(n) if n <= reached => abilities.push(source.clone()),
+                        Ability::From(n) => withheld.push((source.clone(), AbilityGap::Locked(n))),
+                        Ability::Not(gap) => withheld.push((source.clone(), gap)),
+                    }
+                }
+                Mechanics::Character { abilities, withheld }
+            }
+            Kind::Weapon => Mechanics::Weapon(skill_level.and_then(|s| self.weapon(&c.item_id, s.value))
+                .expect("the caller checked this skill level")),
+            Kind::Summon => match &self.stones[&c.item_id] {
+                Ok(s) => Mechanics::Summon { atk: s.atk, main: s.main.clone(), sub: s.sub.clone() },
+                Err(_) => unreachable!("unsupported summons have no profile"),
+            },
+        };
+        let seen = &c.observations;
+        let beyond = c.catalog_max_uncap.is_some_and(|n| n > HIGHEST_STAGE);
+        let limits = [
+            (beyond, Limit::TranscendenceNotSupported),
+            (beyond && uncap.value == HIGHEST_STAGE as u32 && !matches!(seen.transcendence, Observation::Confirmed(_))
+                && !matches!(uncap.basis, Basis::Upgrade { .. }), Limit::TranscendenceUnknown),
+            (c.kind == Kind::Summon, Limit::LevelNotStated),
+            (!matches!(seen.plus, Observation::Absent | Observation::Confirmed(0)), Limit::PlusMarksNotModelled),
+            (seen.has_unverified_awakening, Limit::AwakeningNotModelled),
+            (seen.has_unverified_extras, Limit::ExtrasNotModelled),
+        ].into_iter().filter_map(|(found, limit)| found.then_some(limit)).collect();
+        Profile { uncap, level, skill_level, mechanics, limits }
+    }
+
+    /// The reviewed weapon at its highest uncap and level, with this skill level.
+    fn weapon(&self, id: &str, skill_level: u32) -> Option<GridWeapon> {
+        let Ok(arm) = self.arms.get(id)? else { return None };
+        let mut item = arm.item.clone();
+        if skill_level != item.skill_level {
+            let at = |level| arm.curve.iter().find(|(l, _)| *l == level).map(|(_, v)| *v);
+            let [effect] = item.bonuses.as_mut_slice() else { return None };
+            // The curve must be the one behind the reviewed value.
+            if effect.formula.is_some() || at(item.skill_level) != Some(effect.value) { return None; }
+            effect.value = at(skill_level)?;
+            item.fixed = item.bonuses.clone();
+            item.skill_level = skill_level;
+        }
+        Some(item)
+    }
+}
+
+/// Documented percent values by skill level. No interpolation.
+fn points(json: &str) -> Option<Vec<(u32, f64)>> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let (levels, values) = (v["levels"].as_array()?, v["values"].as_array()?);
+    (v["unit"] == "%" && levels.len() == values.len()).then(|| levels.iter().zip(values)
+        .filter_map(|(l, x)| Some((l.as_u64()? as u32, x.as_f64()?))).collect())
+}
+
+/// A level that only a transcended copy reaches, where nothing confirmed rules that out.
+fn level_beyond(c: &Candidate, top: u32) -> bool {
+    let seen = &c.observations;
+    let level = match number(seen.level) {
+        Observation::Confirmed(n) | Observation::Unverified(n) => n,
+        Observation::Absent => return false,
+    };
+    c.catalog_max_uncap.is_some_and(|n| n > HIGHEST_STAGE)
+        && !matches!(seen.uncap, Observation::Confirmed(n) if n < HIGHEST_STAGE)
+        && !matches!(seen.transcendence, Observation::Confirmed(_))
+        && level_bound(c.kind, top).is_some_and(|most| level > most)
+}
+
+/// Confirmed values that exclude each other. An unverified value never refutes a confirmed one.
+fn contradictions(c: &Candidate, top: u32) -> Vec<Field> {
+    let stars = match number(c.observations.uncap) { Observation::Confirmed(n) => n, _ => top };
+    let level = matches!(number(c.observations.level), Observation::Confirmed(n)
+        if n == 0 || (!level_beyond(c, top) && level_bound(c.kind, stars).is_some_and(|most| n > most)));
+    let skill_level = matches!(skill(c.observations.skill_level), Some(Observation::Confirmed(n))
+        if n == 0 || n > engine::skill_level_for_uncap(stars));
+    [(level, Field::Level), (skill_level, Field::SkillLevel)].into_iter().filter_map(|(bad, f)| bad.then_some(f)).collect()
+}
+
+fn map<T, U>(seen: Observation<T>, f: impl Fn(T) -> U) -> Observation<U> {
+    match seen {
+        Observation::Absent => Observation::Absent,
+        Observation::Unverified(v) => Observation::Unverified(f(v)),
+        Observation::Confirmed(v) => Observation::Confirmed(f(v)),
+    }
+}
+
+/// C1 keeps these between 0 and 999. Anything else saturates and so never matches a cap.
+fn number(seen: Observation<i64>) -> Observation<u32> {
+    map(seen, |n| u32::try_from(n).unwrap_or(if n < 0 { 0 } else { u32::MAX }))
+}
+
+/// Missing for SP, which is not a number.
+fn skill(seen: Observation<SkillLevel>) -> Option<Observation<u32>> {
+    match seen {
+        Observation::Absent => Some(Observation::Absent),
+        Observation::Unverified(SkillLevel::Level(n)) => Some(number(Observation::Unverified(n))),
+        Observation::Confirmed(SkillLevel::Level(n)) => Some(number(Observation::Confirmed(n))),
+        Observation::Unverified(SkillLevel::Sp) | Observation::Confirmed(SkillLevel::Sp) => None,
+    }
+}
+
+/// The confirmed value, or the assumed one.
+fn fill(seen: Observation<u32>, assumed: u32) -> Setting<u32> {
+    match seen {
+        Observation::Confirmed(value) => Setting { value, basis: Basis::Confirmed },
+        Observation::Unverified(v) => Setting { value: assumed, basis: Basis::Assumed { unverified: Some(v) } },
+        Observation::Absent => Setting { value: assumed, basis: Basis::Assumed { unverified: None } },
+    }
+}
+
+/// The highest value, keeping what was confirmed below it.
+fn raise(seen: Observation<u32>, best: u32) -> Setting<u32> {
+    match fill(seen, best) {
+        Setting { value: from, basis: Basis::Confirmed } if from != best => Setting { value: best, basis: Basis::Upgrade { from } },
+        same => same,
+    }
+}

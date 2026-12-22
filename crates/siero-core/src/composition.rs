@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Result<T> = std::result::Result<T, String>;
 
+pub mod assumptions;
 pub mod desktop;
 pub mod runtime;
 mod interactions;
@@ -263,6 +264,29 @@ fn bonus(stat: &str, group: &str, value: f64) -> Bonus {
     }
 }
 
+/// Ordinary series with reviewed slot rules. Weapons without a series count as ordinary too.
+const ORDINARY_SERIES: [&str; 6] = ["omega", "omega rebirth", "xeno", "proven", "olden primal", "regalia"];
+
+/// Why a weapon's skills can't be scored. No key defaults, specialty averaging or
+/// incomplete skill variants.
+fn unsupported_skills(w: &GridWeapon) -> Vec<assumptions::Unsupported> {
+    use assumptions::Unsupported::*;
+    let known = |b: &Bonus| b.condition.as_deref().is_none_or(|c| c.split(';').all(|p| {
+        matches!(p, "fixed" | "advantage")
+            || p.starts_with("family:")
+            || p.starts_with("weapon_type:")
+            || p.starts_with("boost_at_least:")
+            || p.starts_with("element:")
+    }));
+    [
+        (!w.key_slots.is_empty(), SelectableSkills),
+        (w.unread_skills > 0, UnreadSkills),
+        (w.bonuses.is_empty(), NoReadableSkill),
+        (w.atk <= 0., NoAttack),
+        (!w.bonuses.iter().all(known), SkillCondition),
+    ].into_iter().filter_map(|(found, reason)| found.then_some(reason)).collect()
+}
+
 impl Catalog {
     pub fn load(game: &Connection, json: &str, element: Element) -> Result<Self> {
         Self::from_facts(game, Self::read_facts(game, json)?, element)
@@ -283,10 +307,10 @@ impl Catalog {
             let el = serde_json::to_value(element).unwrap();
             // Only ordinary series with reviewed slot rules. Exclude class-only
             // and special-series weapons until their constraints are represented.
-            let mut query = game.prepare(
+            let mut query = game.prepare(&format!(
                 "SELECT id,max_uncap FROM weapons WHERE element=?1 AND rarity='SSR'
-                AND (series IS NULL OR series IN ('omega','omega rebirth','xeno','proven','olden primal','regalia'))",
-            )?;
+                AND (series IS NULL OR series IN ('{}'))", ORDINARY_SERIES.join("','"),
+            ))?;
             let stages = query
                 .query_map([el.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))?
                 .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
@@ -294,26 +318,7 @@ impl Catalog {
                 .into_iter()
                 .filter_map(|w| {
                     let stage = stages.get(&w.id)?;
-                    // No key defaults, specialty averaging or incomplete skill variants.
-                    if !w.key_slots.is_empty()
-                        || w.unread_skills > 0
-                        || w.bonuses.is_empty()
-                        || w.atk <= 0.
-                        || w.bonuses.iter().any(|b| {
-                            b.condition.as_deref().is_some_and(|c| {
-                                !c.split(';').all(|p| {
-                                    matches!(p, "fixed" | "advantage")
-                                        || p.starts_with("family:")
-                                        || p.starts_with("weapon_type:")
-                                        || p.starts_with("boost_at_least:")
-                                        || p.starts_with("element:")
-                                })
-                            })
-                        })
-                    {
-                        return None;
-                    }
-                    Some((w.id.clone(), (*stage, w)))
+                    unsupported_skills(&w).is_empty().then(|| (w.id.clone(), (*stage, w)))
                 })
                 .collect();
             let mut summons = BTreeMap::new();

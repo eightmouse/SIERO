@@ -1,6 +1,6 @@
 # P5 recommendation contract
 
-P5.1a uses the [C1 snapshot](inventory.md) integrated at `18f4cfb`. Only neutral snapshot resolution is implemented. The remaining policy describes planned work.
+P5.1a uses the [C1 snapshot](inventory.md) integrated at `18f4cfb`. Neutral snapshot resolution (P5.1a) and progression assumptions (P5.1b) are implemented and not yet used by the app. The remaining policy describes planned work.
 
 ## P5.1a runtime boundary
 
@@ -15,7 +15,7 @@ Load [RuntimeCatalog](../crates/siero-core/src/composition/runtime.rs) once from
 
 Colliding rows are all withheld and ordered by their content, so the result never depends on the order of the input.
 
-P5.1b should consume this result with separately versioned rules and assumption policy. Keep projected values separate from observations. Bind downstream results to the Inventory revision, request, pack and policy identities. The build stamp alone cannot verify a pack digest. Only the existing confirmed path accepts complete P4 profiles.
+P5.1b consumes this result with its own versioned rules and assumption policy. Keep projected values separate from observations. Bind downstream results to the Inventory revision, request, pack and policy identities. The build stamp alone cannot verify a pack digest. Only the existing confirmed path accepts complete P4 profiles.
 
 ### Reproduce the core checks
 
@@ -28,6 +28,76 @@ cargo test --locked --offline -p siero-core --lib -- --include-ignored --nocaptu
 ```
 
 The catalog check registered 4,349 identities in memory. Of these, 270 weapons had unresolved selectable slots. These counts measure representation, not recommendation coverage. The separate pinned control exercises seven encounters and three strategies through the existing confirmed preview in Rust. Neither check launches the app.
+
+## P5.1b progression assumptions
+
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.1b-1`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+
+Each copy has one state:
+
+| State | Meaning |
+| --- | --- |
+| `Withheld` | P5.1a withheld it. The candidate has the reasons |
+| `Unsupported` | SIERO has no mechanics for the item or for its finished transcendence, whatever else is known |
+| `Contradictory` | Confirmed values that can't belong to one copy |
+| `Resolved` | `current` is a profile or a list of gaps. `potential` is the highest supported state, present only when `current` isn't already that |
+
+`current` is what the player has, as far as SIERO knows. `potential` is what the copy could become. Never present the second as owned. Every progression value in a profile states its basis:
+
+- `Confirmed` by the player.
+- `Assumed`, with an old unconfirmed value beside it if there is one.
+- `Upgrade { from }`, a confirmed lower value that the potential raises. It never appears in `current`.
+
+### Rules
+
+- **Nothing recorded:** assume the highest supported state. That is the catalog maximum up to 5 stars, the level cap where a reviewed rule states it (weapons 100, 150 and 200 at 3, 4 and 5 stars, characters 80 and 100 at 4 and 5), and the matching weapon skill level.
+- **Confirmed lower:** it stays. If no reviewed value exists for that state, `current` lists the gap and only `potential` has numbers.
+- **Unconfirmed:** a value that differs from the assumption is a gap, neither used nor replaced. One that equals it is still `Assumed`. An unconfirmed level or skill level that is too high for a confirmed uncap is ignored.
+- **Transcendence:** unfinished stays withheld and finished is unsupported. Neither is lowered to 5 stars. Unknown is reported as `TranscendenceUnknown`. If an unconfirmed stage or a level above the 5-star cap suggests it, there is no current profile and no potential, because 5 stars could be a step down.
+- **Characters:** abilities follow the level and are base effects only. An ability counts when its text states an unlock level below 100 and no other condition. No source says whether level 100 abilities also need a Fate Episode, so they are `UnlockNotProven`. The confirmed P4 path accepts those once the player confirms level 100.
+- **Weapons:** a lower skill level works only for a single documented ATK skill with an exact point at that level. No interpolation.
+- **Summons:** no source states the level of the pack's ATK, so profiles carry `LevelNotStated` and a recorded level is a gap. `AuraText` separates no text, unread text, read text and text that also scales or changes. "Read" doesn't mean every clause was read.
+- **Classes:** the Inventory records neither classes nor their unlocks. `Rules::job` accepts a package only from unlocks the caller confirms.
+- **Selectable weapon skills:** such weapons stay withheld. `Rules::choices` lists what the catalog offers, with unlock levels and names, and says nothing about what a copy has.
+
+The result can't be read as a confirmed P4 request, and nothing here writes to the Inventory. P5.1c needs its own way to pass profiles to the search. The existing one matches characters by catalog maximum, so the 15 SSR characters that can transcend would not match at 5 stars.
+
+### Coverage
+
+One copy of each of the 4,349 registrable items, nothing recorded, on the development pack:
+
+| | SSR | Resolved | Not resolved |
+| --- | ---: | ---: | --- |
+| Characters | 685 | 684 | 1 without an element |
+| Weapons | 2,041 | 444 | 970 in series without reviewed rules, 357 with skills the engine can't read, 270 with selectable skills. Weapons with several reasons count once, in this order, after selectable skills |
+| Summons | 321 | 307 | 14 whose only values are for a finished transcendence |
+
+The other 1,302 are R and SR, which the engine doesn't evaluate. "Resolved" means usable values, not complete mechanics:
+
+- Of the 684 characters, 144 have no tool the engine reads. The rest have 854 abilities, of which 844 count at the assumed level, 9 have an unproven unlock and 1 has an unresolved form.
+- Of the 307 summons, 45 have a main aura without a readable number, and 32 read a number from a text that also varies.
+- Below the highest uncap there are no weapon or summon values at all. The pack stores one state per item.
+
+### Evidence needed for more
+
+Data Engineering owns these. None blocks P5.1c.
+
+1. What `atk1` to `atk5` and `aura1` to `aura5` mean, and the level cap at each stage. This opens lower uncaps for weapons and summons ([assessment](progression-evidence.md)).
+2. Whether the seven level 100 abilities need a Fate Episode.
+3. Reviewed values for finished transcendence, and for 5-star summons that can go further.
+
+Selected weapon skills and class unlocks are not recorded anywhere. That is a later Inventory decision.
+
+### Reproduce the comparison
+
+[check_p51](../pipeline/tools/check_p51.py) puts every SSR item through several states and compares each profile with the Python rules of the confirmed path. `$root` is the evidence folder from [P4.4](p44-qualification.md). It only reads the pack, so the development pack is fine here.
+
+```powershell
+cargo build --locked --release -p siero-core --example resolve
+python -B -m pipeline.tools.check_p51 target/release/examples/resolve.exe "$root/d21-final" pipeline/out/game.sqlite
+```
+
+At this checkpoint 19,160 copies gave 10,846 profiles on each of the development and pinned packs, and none held anything the oracle refuses. SIERO is stricter in two places: the level 100 abilities, and 157 weapon states with documented lower skill levels in series the engine doesn't support. Loading the rules took about 0.3 s, once. Reading and resolving 4,349 copies took 9.2 ms at the median and 9.9 ms at p95.
 
 ## Progression and readiness
 

@@ -1,0 +1,370 @@
+use super::*;
+use crate::inventory::{Change, Copy as Owned, Items, Snapshot, Store};
+use serde_json::json;
+
+/// Actors a (4 stars), b (5) and t (transcends). Weapons w (one documented curve), v (another
+/// curve that doesn't match its value), k (selectable), o (grand), x (transcends). Summons s and z.
+fn game() -> Connection {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(include_str!("../../../schema/game.sql")).unwrap();
+    db.execute_batch("
+        INSERT INTO meta VALUES ('schema_version','8'),('built_at','fixture');
+        INSERT INTO characters(id,name,rarity,element,max_uncap) VALUES
+            ('a','A','SSR','fire',4),('b','B','SSR','fire',5),('t','T','SSR','fire',6),('r','R','SR','fire',4);
+        INSERT INTO character_skills(character_id,kind,ix,variant,name,obtain) VALUES
+            ('a','skill',1,'','One','Lvl 1\n⇧ Lvl 55Enhanced.'),('a','skill',2,'','Two','Lvl 45'),
+            ('a','skill',3,'','Three','Lvl 45\nComplete an event'),
+            ('b','skill',1,'','One','Lvl 1'),('b','skill',2,'','Two','Lvl 90'),('b','skill',3,'','Three','Lvl 100'),
+            ('b','skill',4,'','Four','Lvl 1'),('b','skill',4,'x','Other','Lvl 1'),
+            ('t','skill',1,'','One','Lvl 95');
+        INSERT INTO weapons(id,name,rarity,element,weapon_type,max_uncap,atk_max,series) VALUES
+            ('w','W','SSR','fire','sabre',4,2000,NULL),('v','V','SSR','fire','sabre',4,2000,'omega'),
+            ('k','K','SSR','fire','sabre',4,2000,NULL),('o','O','SSR','fire','sabre',4,2000,'grand'),
+            ('x','X','SSR','fire','sabre',6,4000,NULL),('n','N','SSR','any','sabre',4,2000,NULL),
+            ('u','U','SSR','fire','sabre',4,2000,NULL);
+        INSERT INTO weapon_skills(weapon_id,slot,unlock_level,name,icon) VALUES
+            ('w',1,0,'Might','i'),('v',1,0,'Might','i'),('k',1,0,'Might','i'),('o',1,0,'Might','i'),
+            ('x',1,0,'Might','i'),('n',1,0,'Might','i'),('u',1,0,'Riddle','i'),('v',2,0,'Majesty','i');
+        INSERT INTO weapon_skill_options(weapon_id,ix,key,upgrade,unlock_level,name) VALUES
+            ('k',2,'a10',0,0,'Ten'),('k',2,'a2',0,120,'Two');
+        INSERT INTO summons(id,name,rarity,element,max_uncap,atk_max,aura,sub_aura) VALUES
+            ('s','S','SSR','fire',4,2500,'100% boost to Fire Elemental ATK.','Something else'),
+            ('p','P','SSR','fire',4,2500,'100% boost to Fire ATK (Boost rises based on turns passed).',NULL),
+            ('z','Z','SSR','fire',6,4000,NULL,NULL);
+        INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,condition,certainty) VALUES
+            ('summon_aura','s:main','atk','elemental','{\"value\":100}','element:fire','documented'),
+            ('summon_aura','p:main','atk','elemental','{\"value\":100}','element:fire','documented');
+    ").unwrap();
+    for id in ["w", "v", "k", "o", "x", "n"] {
+        db.execute("INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,certainty)
+            VALUES ('weapon_skill',?1,'atk','normal','{\"unit\":\"%\",\"levels\":[1,10,15],\"values\":[3,12,14.5]}','documented')",
+            [format!("{id}:1:0")]).unwrap();
+    }
+    db.execute_batch("INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,certainty)
+        VALUES ('weapon_skill','v:2:0','hp','normal','{\"unit\":\"%\",\"levels\":[1,15],\"values\":[1,5]}','documented')").unwrap();
+    let skill = |id: &str, ix: u32, name: &str| json!({"source": format!("{id}:skill:{ix}"), "name": name, "hits": 1});
+    let facts = json!({
+        "version": 2, "built_at": "fixture", "raids": {},
+        "actors": {
+            "a": {"name":"A","element":"fire","uncap":4,"skills":[skill("a",1,"One"),skill("a",2,"Two"),skill("a",3,"Three")]},
+            "b": {"name":"B","element":"fire","uncap":5,"skills":[skill("b",1,"One"),skill("b",2,"Two"),skill("b",3,"Three"),skill("b",4,"Four")]},
+            "t": {"name":"T","element":"fire","uncap":6,"skills":[skill("t",1,"One")]},
+        },
+        "classes": {"j": {"name":"J","weapons":["sabre"],"own":[skill("j",0,"Own")],"options":{"Sub": skill("j",1,"Sub")}}},
+    });
+    db.execute("INSERT INTO meta VALUES ('composition',?1)", [facts.to_string()]).unwrap();
+    db
+}
+
+fn setup() -> (Store, Rules) {
+    let db = game();
+    (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap())
+}
+
+/// One copy of an item, seen with these confirmed changes and these fields left unconfirmed.
+fn seen(kind: Kind, id: &str, changes: serde_json::Value, unverified: &[Field]) -> Snapshot {
+    let (mut store, _) = setup();
+    let row = store.add(kind, id, 0).unwrap().row;
+    if changes != json!({}) {
+        store.update(kind, row.uid, row.revision, Change::from_json(&changes).unwrap()).unwrap();
+    }
+    let mut snapshot = store.snapshot().unwrap();
+    snapshot.copies[0].unverified = unverified.to_vec();
+    snapshot
+}
+
+fn run(rules: &Rules, snapshot: &Snapshot) -> Assets {
+    rules.resolve(rules.catalog.resolve(snapshot)).unwrap()
+}
+
+fn state(kind: Kind, id: &str, changes: serde_json::Value, unverified: &[Field]) -> State {
+    run(&setup().1, &seen(kind, id, changes, unverified)).assets.remove(0).state
+}
+
+type Parts = (std::result::Result<Box<Profile>, Vec<Gap>>, Option<Box<Profile>>);
+fn resolved(kind: Kind, id: &str, changes: serde_json::Value, unverified: &[Field]) -> Parts {
+    match state(kind, id, changes, unverified) {
+        State::Resolved { current, potential, .. } => (current, potential),
+        other => panic!("{other:?}"),
+    }
+}
+
+const ASSUMED: Basis<u32> = Basis::Assumed { unverified: None };
+fn set(value: u32, basis: Basis<u32>) -> Setting<u32> {
+    Setting { value, basis }
+}
+fn abilities(p: &Profile) -> (Vec<&str>, Vec<(&str, AbilityGap)>) {
+    let Mechanics::Character { abilities, withheld } = &p.mechanics else { panic!() };
+    (abilities.iter().map(String::as_str).collect(), withheld.iter().map(|(s, g)| (s.as_str(), *g)).collect())
+}
+fn percent(p: &Profile) -> f64 {
+    let Mechanics::Weapon(w) = &p.mechanics else { panic!() };
+    assert_eq!(w.fixed.len(), w.bonuses.len());
+    assert_eq!(w.skill_level, p.skill_level.unwrap().value);
+    w.bonuses[0].value
+}
+
+#[test]
+fn ownership_alone_assumes_the_highest_supported_state_and_says_so() {
+    let (now, better) = resolved(Kind::Character, "a", json!({}), &[]);
+    let now = now.unwrap();
+    assert_eq!((now.uncap, now.level, now.skill_level), (set(4, ASSUMED), Some(set(80, ASSUMED)), None));
+    // An event requirement isn't proven by a level.
+    assert_eq!(abilities(&now), (vec!["a:skill:1", "a:skill:2"], vec![("a:skill:3", AbilityGap::UnlockNotProven)]));
+    assert!(better.is_none() && now.limits.is_empty());
+
+    let (now, better) = resolved(Kind::Weapon, "w", json!({}), &[]);
+    let now = now.unwrap();
+    assert_eq!((now.uncap, now.level, now.skill_level), (set(4, ASSUMED), Some(set(150, ASSUMED)), Some(set(15, ASSUMED))));
+    assert_eq!(percent(&now), 14.5);
+    assert!(better.is_none());
+
+    let (now, better) = resolved(Kind::Summon, "s", json!({}), &[]);
+    let now = now.unwrap();
+    assert_eq!((now.uncap, now.level), (set(4, ASSUMED), None));
+    assert_eq!(now.limits, [Limit::LevelNotStated]);
+    let Mechanics::Summon { atk, main, sub } = &now.mechanics else { panic!() };
+    // A text without a readable number is not "no aura".
+    assert_eq!((*atk, &main.text, main.effects[0].value, &sub.text), (2500., &AuraText::Read, 100., &AuraText::Unread));
+    assert!(better.is_none());
+    let Mechanics::Summon { main, sub, .. } = resolved(Kind::Summon, "p", json!({}), &[]).0.unwrap().mechanics else { panic!() };
+    assert_eq!((main.text, sub.text), (AuraText::ReadWithVariableText, AuraText::NotListed));
+}
+
+#[test]
+fn level_100_and_competing_abilities_stay_unproven() {
+    let now = resolved(Kind::Character, "b", json!({}), &[]).0.unwrap();
+    assert_eq!(now.level, Some(set(100, ASSUMED)));
+    assert_eq!(abilities(&now), (vec!["b:skill:1", "b:skill:2"],
+        vec![("b:skill:3", AbilityGap::UnlockNotProven), ("b:skill:4", AbilityGap::Ambiguous)]));
+}
+
+#[test]
+fn confirmed_lower_progression_stays_current_and_the_rest_is_an_upgrade() {
+    let (now, better) = resolved(Kind::Character, "b", json!({"uncap":4}), &[]);
+    let now = now.unwrap();
+    assert_eq!((now.uncap, now.level), (set(4, Basis::Confirmed), Some(set(80, ASSUMED))));
+    assert_eq!(abilities(&now).1[0], ("b:skill:2", AbilityGap::Locked(90)));
+    let better = better.unwrap();
+    assert_eq!((better.uncap, better.level), (set(5, Basis::Upgrade { from: 4 }), Some(set(100, ASSUMED))));
+    assert_eq!(abilities(&better).0, ["b:skill:1", "b:skill:2"]);
+
+    // Level alone is enough for a character, and it is respected.
+    let (now, better) = resolved(Kind::Character, "a", json!({"level":44}), &[]);
+    let now = now.unwrap();
+    assert_eq!((now.uncap, now.level), (set(4, ASSUMED), Some(set(44, Basis::Confirmed))));
+    assert_eq!(abilities(&now).1[0], ("a:skill:2", AbilityGap::Locked(45)));
+    assert_eq!(better.unwrap().level, Some(set(80, Basis::Upgrade { from: 44 })));
+    assert_eq!(abilities(&resolved(Kind::Character, "a", json!({"level":45}), &[]).0.unwrap()).0, ["a:skill:1", "a:skill:2"]);
+
+    let (now, better) = resolved(Kind::Weapon, "w", json!({"skill_level":10}), &[]);
+    let now = now.unwrap();
+    assert_eq!((now.skill_level, percent(&now)), (Some(set(10, Basis::Confirmed)), 12.));
+    let better = better.unwrap();
+    assert_eq!((better.skill_level, percent(&better)), (Some(set(15, Basis::Upgrade { from: 10 })), 14.5));
+}
+
+#[test]
+fn missing_values_are_gaps_and_never_numbers() {
+    for (kind, id, changes, gaps) in [
+        // The pack holds the highest uncap only.
+        (Kind::Weapon, "w", json!({"uncap":3}), vec![Gap::NoValuesAtUncap(3)]),
+        (Kind::Summon, "s", json!({"uncap":0}), vec![Gap::NoValuesAtUncap(0)]),
+        (Kind::Weapon, "w", json!({"uncap":4,"level":149}), vec![Gap::NoValuesAtLevel(149)]),
+        (Kind::Weapon, "w", json!({"level":100}), vec![Gap::UncapUnknownAtLevel(100)]),
+        (Kind::Summon, "s", json!({"level":150}), vec![Gap::NoValuesAtLevel(150)]),
+        // 11 lies between two documented points. "v" has a second skill, so no single curve.
+        (Kind::Weapon, "w", json!({"skill_level":11}), vec![Gap::NoValuesAtSkillLevel(11)]),
+        (Kind::Weapon, "v", json!({"skill_level":10}), vec![Gap::NoValuesAtSkillLevel(10)]),
+        (Kind::Character, "a", json!({"uncap":3}), vec![Gap::LevelCapUnknown(3)]),
+    ] {
+        let (now, better) = resolved(kind, id, changes.clone(), &[]);
+        assert_eq!(now.unwrap_err(), gaps, "{id} {changes}");
+        assert!(better.is_some(), "{id} {changes}");
+    }
+}
+
+#[test]
+fn unconfirmed_values_are_neither_used_nor_silently_replaced() {
+    use Field::*;
+    for (kind, id, changes, unverified, gap) in [
+        (Kind::Weapon, "w", json!({"uncap":3}), vec![Uncap], Uncap),
+        (Kind::Weapon, "w", json!({"skill_level":10}), vec![SkillLevel], SkillLevel),
+        (Kind::Weapon, "w", json!({"skill_level":"sp"}), vec![SkillLevel], SkillLevel),
+        (Kind::Character, "b", json!({"level":80}), vec![Level], Level),
+        (Kind::Summon, "s", json!({"level":100}), vec![Level], Level),
+    ] {
+        let (now, better) = resolved(kind, id, changes, &unverified);
+        assert_eq!(now.unwrap_err(), [Gap::Unconfirmed(gap)]);
+        assert!(!matches!(better.unwrap().uncap.basis, Basis::Confirmed | Basis::Upgrade { .. }));
+    }
+    // It agrees with the assumption, which still isn't a confirmation.
+    let now = resolved(Kind::Weapon, "w", json!({"uncap":4,"skill_level":15}), &[Uncap, SkillLevel]).0.unwrap();
+    assert_eq!(now.uncap, set(4, Basis::Assumed { unverified: Some(4) }));
+    assert_eq!(now.skill_level, Some(set(15, Basis::Assumed { unverified: Some(15) })));
+    // An old level that can't belong to the confirmed uncap is ignored.
+    let now = resolved(Kind::Character, "b", json!({"uncap":4,"level":100}), &[Level]).0.unwrap();
+    assert_eq!(now.level, Some(set(80, Basis::Assumed { unverified: Some(100) })));
+}
+
+#[test]
+fn confirmed_contradictions_resolve_to_nothing() {
+    for (kind, id, changes, field) in [
+        (Kind::Weapon, "w", json!({"uncap":3,"level":101}), Field::Level),
+        (Kind::Weapon, "w", json!({"uncap":3,"skill_level":11}), Field::SkillLevel),
+        (Kind::Weapon, "w", json!({"skill_level":16}), Field::SkillLevel),
+        (Kind::Character, "b", json!({"uncap":4,"level":81}), Field::Level),
+        (Kind::Character, "t", json!({"uncap":4,"level":130}), Field::Level),
+        (Kind::Character, "t", json!({"uncap":5,"transcendence":"none","level":101}), Field::Level),
+    ] {
+        assert!(matches!(state(kind, id, changes.clone(), &[]), State::Contradictory(f) if f == [field]), "{id} {changes}");
+    }
+}
+
+#[test]
+fn transcendence_is_never_lowered_or_read_as_absent() {
+    let t = |changes, unverified: &[Field]| state(Kind::Character, "t", changes, unverified);
+    // Begun or unknown stage: withheld in P5.1a. Finished: known, and not supported.
+    for stage in [json!("started"), json!(1), json!(4)] {
+        assert!(matches!(t(json!({"uncap":5,"transcendence":stage}), &[]), State::Withheld));
+    }
+    assert!(matches!(t(json!({"uncap":5,"transcendence":5}), &[]), State::Unsupported(w) if w == [Unsupported::Transcended]));
+    // Nothing said, or only 5 stars. It stays an open question beside the supported state.
+    for changes in [json!({}), json!({"uncap":5})] {
+        let (now, better) = resolved(Kind::Character, "t", changes, &[]);
+        assert_eq!(now.unwrap().limits, [Limit::TranscendenceNotSupported, Limit::TranscendenceUnknown]);
+        assert!(better.is_none());
+    }
+    let now = resolved(Kind::Character, "t", json!({"uncap":5,"transcendence":"none"}), &[]).0.unwrap();
+    assert_eq!(now.limits, [Limit::TranscendenceNotSupported]);
+    // Signs of transcendence: no 5 star reading and no "upgrade" that would step down.
+    for (changes, unverified, gap) in [
+        (json!({"uncap":5,"transcendence":3}), vec![Field::Transcendence], Gap::Unconfirmed(Field::Transcendence)),
+        (json!({"level":130}), vec![], Gap::NoValuesAtLevel(130)),
+        (json!({"uncap":5,"level":130}), vec![Field::Level], Gap::Unconfirmed(Field::Level)),
+    ] {
+        let (now, better) = resolved(Kind::Character, "t", changes, &unverified);
+        assert_eq!(now.unwrap_err(), [gap]);
+        assert!(better.is_none());
+    }
+    assert!(matches!(state(Kind::Weapon, "x", json!({}), &[]), State::Unsupported(w) if w == [Unsupported::OnlyTranscendedValues]));
+    assert!(matches!(state(Kind::Summon, "z", json!({"uncap":5}), &[]), State::Unsupported(w) if w == [Unsupported::OnlyTranscendedValues]));
+}
+
+#[test]
+fn selectable_skills_and_unsupported_items_stay_explicit() {
+    let (_, rules) = setup();
+    assert!(matches!(state(Kind::Weapon, "k", json!({"uncap":4}), &[]), State::Withheld));
+    let listed: Vec<_> = rules.choices("k").iter().map(|c| (c.key.as_str(), c.unlock_level)).collect();
+    assert_eq!(listed, [("a2", 120), ("a10", 0)]);
+    assert!(rules.choices("w").is_empty());
+    for (id, why) in [
+        ("o", Unsupported::Series("grand".into())), ("n", Unsupported::Element), ("u", Unsupported::UnreadSkills),
+    ] {
+        let State::Unsupported(found) = state(Kind::Weapon, id, json!({}), &[]) else { panic!("{id}") };
+        assert_eq!(found[0], why);
+    }
+    assert!(matches!(state(Kind::Character, "r", json!({}), &[]), State::Unsupported(w) if w == [Unsupported::Rarity]));
+}
+
+#[test]
+fn class_unlocks_are_never_assumed() {
+    let (_, rules) = setup();
+    let key = |s: &str| s.to_string();
+    let unlocked = BTreeSet::from([key("j:skill:0"), key("j:skill:1")]);
+    assert_eq!(rules.job("j", &[key("Sub")], &unlocked).unwrap().skills, ["Sub"]);
+    assert_eq!(rules.job("j", &[key("Sub")], &BTreeSet::from([key("j:skill:0")])).unwrap_err(), [JobGap::UnlockNotConfirmed(key("j:skill:1"))]);
+    assert_eq!(rules.job("j", &[], &BTreeSet::new()).unwrap_err(), [JobGap::UnlockNotConfirmed(key("j:skill:0"))]);
+    assert_eq!(rules.job("j", &[key("Sub"), key("Sub")], &unlocked).unwrap_err(), [JobGap::RepeatedSkill(key("Sub"))]);
+    assert_eq!(rules.job("j", &[key("Else")], &unlocked).unwrap_err(), [JobGap::NotAnOption(key("Else"))]);
+    assert_eq!(rules.job("?", &[], &unlocked).unwrap_err(), [JobGap::UnknownClass]);
+}
+
+#[test]
+fn copies_are_independent_deterministic_and_never_written_back() {
+    let (mut store, rules) = setup();
+    let rows: Vec<Owned> = (0..3).map(|n| store.add(Kind::Weapon, "w", n).unwrap().row).collect();
+    for (row, change) in rows.iter().zip([json!({"uncap":3}), json!({"skill_level":10,"plus":5})]) {
+        store.update(row.kind, row.uid, row.revision, Change::from_json(&change).unwrap()).unwrap();
+    }
+    let mut snapshot = store.snapshot().unwrap();
+    let assets = run(&rules, &snapshot);
+    assert_eq!((assets.policy, assets.inventory_revision, assets.catalog_built_at.as_str(), assets.facts_version),
+        (POLICY, snapshot.revision, "fixture", 2));
+    let got: Vec<_> = assets.assets.iter().map(|a| match &a.state {
+        State::Resolved { uid, current, potential } =>
+            (*uid, a.candidate.uid, current.as_ref().ok().map(|p| percent(p)), potential.is_some()),
+        other => panic!("{other:?}"),
+    }).collect();
+    assert_eq!(got, [(1, 1, None, true), (2, 2, Some(12.), true), (3, 3, Some(14.5), false)]);
+    let State::Resolved { current: Ok(p), .. } = &assets.assets[1].state else { panic!() };
+    assert_eq!(p.limits, [Limit::PlusMarksNotModelled]);
+    assert_eq!(store.snapshot().unwrap(), snapshot);
+
+    let text = serde_json::to_value(&assets).unwrap();
+    snapshot.copies.reverse();
+    assert_eq!(serde_json::to_value(run(&rules, &snapshot)).unwrap(), text);
+    // Neither the whole nor a single copy passes for a confirmed P4 profile.
+    assert!(serde_json::from_value::<Confirmed>(text.clone()).is_err());
+    assert!(serde_json::from_value::<Inventory>(text["assets"][2].clone()).is_err());
+}
+
+#[test]
+fn another_pack_or_stale_facts_are_refused() {
+    let (store, rules) = setup();
+    let mut resolution = rules.catalog.resolve(&store.snapshot().unwrap());
+    resolution.catalog_built_at = "other".into();
+    assert!(rules.resolve(resolution).is_err());
+    let db = game();
+    db.execute_batch("UPDATE meta SET value='later' WHERE key='built_at'").unwrap();
+    assert!(Rules::load(&db).is_err());
+}
+
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn real_pack_gives_owned_copies_the_values_the_engine_already_uses() {
+    let db = Connection::open_with_flags(std::env::var_os("SIERO_PACK").unwrap(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let rules = Rules::load(&db).unwrap();
+    let mut store = Store::temporary(Items::load(&db).unwrap()).unwrap();
+    let ids: Vec<_> = store.catalog().iter().map(|i| (i.kind, i.id.clone())).collect();
+    for (kind, id) in &ids { store.add(*kind, id, 0).unwrap(); }
+    let assets = run(&rules, &store.snapshot().unwrap());
+    let json: String = db.query_row("SELECT value FROM meta WHERE key='composition'", [], |r| r.get(0)).unwrap();
+    let (mut weapons, mut summons) = (BTreeMap::new(), BTreeMap::new());
+    for element in Element::PLAYABLE {
+        let c = Catalog::load(&db, &json, element).unwrap();
+        weapons.extend(c.weapons.into_iter().map(|(id, (stage, mut w))| {
+            in_order(&mut w);
+            (id, (stage, serde_json::to_value(w).unwrap()))
+        }));
+        summons.extend(c.summons);
+    }
+    let mut counts = BTreeMap::<_, u32>::new();
+    let mut found = (0, 0);
+    for a in &assets.assets {
+        let label = match &a.state {
+            State::Withheld => "withheld", State::Unsupported(_) => "unsupported", State::Contradictory(_) => "contradictory",
+            State::Resolved { current: Ok(_), .. } => "resolved", State::Resolved { .. } => "gap",
+        };
+        *counts.entry(format!("{:?} {label}", a.candidate.kind)).or_default() += 1;
+        let State::Resolved { current: Ok(p), .. } = &a.state else { continue };
+        match &p.mechanics {
+            Mechanics::Weapon(w) => {
+                assert_eq!(weapons[&w.id], (p.uncap.value, serde_json::to_value(w).unwrap()));
+                found.0 += 1;
+            }
+            Mechanics::Summon { atk, main, sub } => {
+                let s = &summons[&a.candidate.item_id];
+                assert_eq!((s.stage, s.atk), (p.uncap.value, *atk));
+                assert_eq!(serde_json::to_value((&s.main, &s.sub)).unwrap(), serde_json::to_value((&main.effects, &sub.effects)).unwrap());
+                found.1 += 1;
+            }
+            Mechanics::Character { .. } => {}
+        }
+    }
+    // Nothing the engine supports is lost, apart from finished transcendence it reads through stage 5.
+    assert_eq!(found.0, weapons.len());
+    let finished: i64 = db.query_row("SELECT count(*) FROM summons WHERE rarity='SSR' AND max_uncap=6 AND element<>'any'", [], |r| r.get(0)).unwrap();
+    assert_eq!(found.1 + finished as usize, summons.len());
+    println!("{counts:#?}");
+}
