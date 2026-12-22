@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import type { InventoryStorage } from "./inventory";
 
 export interface Status {
   pack_version: string | null;
@@ -6,9 +7,11 @@ export interface Status {
   weapons: number;
   summons: number;
   characters: number;
-  owned_weapons: number;
-  owned_summons: number;
-  owned_characters: number;
+  /** Registered copies. null when the Inventory storage cannot be read. */
+  owned_weapons: number | null;
+  owned_summons: number | null;
+  owned_characters: number | null;
+  storage: InventoryStorage;
 }
 
 export type Material = "mica" | "acrylic" | "vibrancy" | "none";
@@ -55,9 +58,10 @@ const EMPTY_STATUS: Status = {
   weapons: 0,
   summons: 0,
   characters: 0,
-  owned_weapons: 0,
-  owned_summons: 0,
-  owned_characters: 0,
+  owned_weapons: null,
+  owned_summons: null,
+  owned_characters: null,
+  storage: { state: "unavailable", reason: "The Inventory needs the desktop app." },
 };
 
 export async function getStatus(): Promise<Status> {
