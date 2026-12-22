@@ -1,5 +1,7 @@
 # P4.4.1 · Search qualification
 
+**Owner decision · 2026-12-22.** P4 was formally accepted as a bounded engineering milestone at `2be11a54a12e202a5ee0cd7875fe28a548715db1`. Acceptance covers the qualified engine and the deviation recorded below. Release, distribution, integration and production data promotion require separate approval.
+
 Baseline `1a46c23`. Use the [P4.4 pinned pack, profiles and replay](p44-qualification.md). This checkpoint changes selection and search caveats only. Eligibility, scoring, progression, reference separation and profile serialization are unchanged.
 
 ## Search invariant
@@ -47,11 +49,17 @@ Warm release p95 maxima in ms, 100 calls per workload on the qualification machi
 
 The five expanded rosters offered 106–122 actors, 12 weapons and eight summons. Full evaluations ranged from 402 to 36,706. The corresponding 300-copy cases ranged from 786 to 87,921. Checking more triples costs time even where fewer setups need full scoring. Recheck the 15 ms budget as content grows.
 
-## Outstanding acceptance decisions
+## Standing regression requirements
 
-- **Selectable skills.** The strict matrix remains 43/48. Six confirmed Grand copy scenarios exercise configuration and progression, but only Fire has approved Atma and Ultima Sword option mappings. Proposed owner deviation: accept five physical-copy cases for this milestone while retaining the five selectable cases as open. Do not count those as selectable support.
+Subsequent engine changes must retain the four inventory additions, directed-grant and budget controls, 45 legacy comparisons, 180 expanded comparisons, invalid-inventory checks and reference-removal checks. Require full legality and mandatory strategy feasibility agreement, zero false refusals in the boundary controls, and at least 95% best-priority agreement on paired successes. Review every strategy or encounter discrepancy. Preserve the frozen inputs and fingerprints. Record any successor results separately and explain differences.
+
+Keep the 100-call warm release benchmarks and the established 5, 15 and 50 ms p95 limits above. Continue measuring mixed progression, expanded equipment and desktop latency against the provisional budgets. Record candidate populations, exclusions and search cost alongside timing, identifying any missing diagnostics.
+
+## Accepted deviation and open work
+
+- **Selectable skills.** The strict matrix remains **43/48**. The owner accepted physical-copy configuration coverage across all six elements for P4. Only Fire has approved Atma and Ultima Sword option mappings. The five non-Fire selectable scenarios remain open until their mappings are established, approved and tested. Physical-copy checks do not count toward those five cases.
 - **Data Engineering.** The pinned catalog contains the following Atma / Ultima IDs absent from D2.2: Water 1040011400 / 1040012000, Earth 1040011500 / 1040012100, Wind 1040011600 / 1040012200, Light 1040011700 / 1040012300, Dark 1040011800 / 1040012400. Supply per-ID source evidence, element and stage, slot unlocks, option keys, replaced defaults, recipient restrictions, exact SL samples, coexistence and ambiguity dispositions. Pair each positive with a missing or conflicting option and an unavailable stage. Verify against a separately approved digest before any support change.
 - **Mechanics and diagnostics.** Retain the D1 queue dispositions and D2.1–D2.4 paired suites. The 451 demonstrated contributing IDs are a lower bound, including six Grand and one Fire Ultima above the 444 basic gate. No new family is claimed. Unmapped progression, conflicting cap channels, conditional maxima, unconfirmed variants and timed encounter success remain excluded or explicitly uncertain. Full per-family positive, negative and unresolved traceability and per-candidate pruning telemetry remain incomplete. The existing ledgers record gate failures and forced placement, not every exclusion inside a timed search.
 - **Desktop and UI/UX.** Windows qualification covers seven profiles and three strategies, Auto setup rows, copy IDs, class and active skill evidence, Atum Proven round trip and unsupported decline. The adapter tests a two-actor decline and recovery on an in-memory copy. The live pinned bundle has no insufficient profile. Verify that state visually in a separate test host, including stale-result clearing and long caveats. Preserve search limitations and distinguish unknown feasibility from missing inventory. Full visual parity remains a separate review.
 
-Keep the scope deviations open for owner review. No release or data promotion is implied.
+The owner acknowledged the outstanding traceability, pruning telemetry, visual verification and live insufficient-inventory presentation gaps. Independent gameplay effectiveness also remains unverified. None of these items is closed by milestone acceptance.

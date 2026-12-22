@@ -1,5 +1,11 @@
 # Data-to-engine handoff
 
+## Open evidence request after P4 acceptance
+
+The [P4.4.1 acceptance record](p441-search.md#accepted-deviation-and-open-work) lists the ten missing Atma and Ultima Sword IDs and the evidence needed for Water, Earth, Wind, Light and Dark. The strict matrix stays at 43/48. For each element, Data Engineering should supply source-backed stage and option mappings, exact values and paired fixtures for a legal configuration, a missing or conflicting choice and an unavailable stage. Keep unresolved fields explicit. Do not extrapolate Fire mappings.
+
+Team Build Engineering will verify the approved evidence digest, physical-copy bindings, replacement and coexistence rules, recipients and numerical contributions before counting a scenario. Keep proposed mappings separate from the accepted pack pending review.
+
 ## Baseline and scope
 
 The December 2026 development checkpoint (`e531ef2` on `codex/data-engineering`) builds schema 8 and composition facts version 2 from cached gbf.wiki data. It contains 1,030 characters, 81 classes, 2,996 weapons, 429 summons, 78 raids and 18,616 effect records. The seven reviewed desktop profiles remain the rollout boundary. The additional nine catalog raids have source facts but have not undergone profile validation.
