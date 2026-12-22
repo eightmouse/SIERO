@@ -143,10 +143,10 @@
   .eh { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 2px 0 4px; font-size: 11px; font-weight: 850; letter-spacing: .04em; color: var(--accent-text);
     background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--gold) 22%, transparent) 30%, color-mix(in srgb, var(--gold) 22%, transparent) 70%, transparent); padding: 3px 0; }
   .enh { padding: 4px 16px 2px; }
-  .er { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; min-height: 24px; }
-  .er > i { min-width: 20px; font-style: normal; font-size: 12px; font-weight: 800; }
-  .er span { display: flex; align-items: baseline; gap: 5px; font-size: 11px; font-weight: 650; color: var(--ink-2); }
-  .er span + span { padding-left: 8px; border-left: 1px solid color-mix(in srgb, var(--gold) 35%, transparent); }
+  .er { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 11px; min-height: 24px; }
+  .er > i { margin-left: -5px; font-style: normal; font-size: 12px; font-weight: 800; }
+  .er span { display: flex; align-items: baseline; gap: 4px; font-size: 11px; font-weight: 650; color: var(--ink-2); }
+  .er span .cond { margin-left: 0; }
   .er b { font-size: 12.5px; font-weight: 850; font-variant-numeric: tabular-nums; color: var(--ink); }
 
   .boosts { padding: 2px 16px 0; }
