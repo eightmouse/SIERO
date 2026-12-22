@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, String>;
 
 pub mod desktop;
+pub mod runtime;
 mod interactions;
 mod progression;
 pub use progression::Confirmed;
