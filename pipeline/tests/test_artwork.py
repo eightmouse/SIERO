@@ -4,7 +4,10 @@ import unittest
 import zlib
 from pathlib import Path
 
-from pipeline.siero_pipeline import artwork
+from unittest import mock
+import urllib.error
+
+from pipeline.siero_pipeline import artwork, artwork_manifest
 
 
 class ArtworkTests(unittest.TestCase):
@@ -42,6 +45,31 @@ class ArtworkTests(unittest.TestCase):
             artwork.recover_pending(directory, previous)
             self.assertEqual(destination.read_bytes(), data)
             self.assertEqual(artwork.inventory(directory, previous)[filename]["source_url"], entry["source_url"])
+
+    def test_manifest_urls_follow_the_hashed_original_layout(self):
+        self.assertEqual(artwork_manifest.original_url("Weapon_b_1040000000.png"),
+                         "https://gbf.wiki/images/1/1c/Weapon_b_1040000000.png")
+        self.assertEqual(artwork_manifest.source_name({"category": "weapons", "id": "7"}), "Weapon_b_7.png")
+        self.assertEqual(artwork_manifest.source_name({"category": "characters", "id": "1", "source_file": "Npc_t_1_01.png"}),
+                         "Npc_t_1_01.png")
+
+    def test_tolerant_acquisition_records_only_404_and_stops_on_other_failures(self):
+        pending = [{"filename": "a.png", "priority": 0}]
+        entry = {"filename": "a.png", "source_url": "https://example.com/a.png", "permission": "test fixture"}
+        def failing(code):
+            return urllib.error.HTTPError(entry["source_url"], code, "x", {}, None)
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(artwork.PermittedSource, "fetch", side_effect=failing(404)):
+            gone = {}
+            artwork.acquire([entry], pending, Path(root), Path(root) / "m.json", {}, gone)
+            self.assertEqual(gone["a.png"]["status"], 404)
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(artwork.PermittedSource, "fetch", side_effect=failing(403)):
+            with self.assertRaises(urllib.error.HTTPError):
+                artwork.acquire([entry], pending, Path(root), Path(root) / "m.json", {}, {})
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(artwork.PermittedSource, "fetch", return_value=b"<html>"):
+            gone = {}
+            artwork.acquire([entry], pending, Path(root), Path(root) / "m.json", {}, gone)
+            self.assertEqual(gone["a.png"]["status"], "invalid-image")
+
 
 if __name__ == "__main__":
     unittest.main()

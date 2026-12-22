@@ -98,6 +98,15 @@ class RaidInfoTest(unittest.TestCase):
         self.assertEqual(info["blue_pct"], "18.5%")
         self.assertEqual(info["blue_honors"], 288000)
 
+    def test_join_cost_written_on_the_host_line(self):
+        from pipeline.siero_pipeline.content import raid_info
+        body = ("|cost_host=100 AP, {{Itm|Galbinus Centrum,5}}|cost_join=Rank 120+, 3 EP\n|participants=30\n"
+                "|unlock=Rank 120+\n")
+        info = raid_info(body)
+        self.assertEqual(info["host"], "100 AP, 5× Galbinus Centrum")
+        self.assertEqual(info["join"], "Rank 120+, 3 EP")
+        self.assertEqual(info["players"], 30)
+
 
 class UsesAndCooldownTest(unittest.TestCase):
     def test_n_uses_limit_an_indefinite_status(self):
