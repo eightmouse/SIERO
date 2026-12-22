@@ -205,7 +205,97 @@ fn partial_stages_and_sp_do_not_become_numbers() {
     assert_eq!(c.observations.level, Unverified(150));
     assert_eq!(c.observations.skill_level, Unverified(SkillLevel::Sp));
     assert_eq!(c.observations.transcendence, Confirmed(Transcendence::Stage(2)));
-    assert_eq!(c.disposition, PendingRules { uid: 1 });
+    assert_eq!(c.disposition, Withheld(vec![IncompleteTranscendence]));
+}
+
+#[test]
+fn only_a_finished_or_absent_transcendence_waits_for_rules() {
+    let (mut store, catalog) = setup();
+    store.add(Kind::Weapon, "w", 0).unwrap();
+    let mut snapshot = store.snapshot().unwrap();
+    snapshot.copies[0].progression.uncap = Some(5);
+    let mut stages = vec![(Transcendence::None, true), (Transcendence::Started, false)];
+    stages.extend((1..=5).map(|n| (Transcendence::Stage(n), n == 5)));
+    for (stage, finished) in stages {
+        snapshot.copies[0].progression.transcendence = Some(stage);
+        snapshot.copies[0].unverified.clear();
+        let c = catalog.resolve(&snapshot).candidates.remove(0);
+        // The stage stays as observed. Withholding never lowers it to 5 stars.
+        assert_eq!(c.observations.transcendence, Confirmed(stage));
+        assert!(!c.transcendence_unresolved);
+        assert_eq!(c.disposition, if finished { PendingRules { uid: 1 } } else { Withheld(vec![IncompleteTranscendence]) });
+        // An unverified stage neither withholds the copy nor settles the question.
+        snapshot.copies[0].unverified.push(Field::Transcendence);
+        let c = catalog.resolve(&snapshot).candidates.remove(0);
+        assert_eq!(c.observations.transcendence, Unverified(stage));
+        assert!(c.transcendence_unresolved);
+        assert_eq!(c.disposition, PendingRules { uid: 1 });
+    }
+}
+
+#[test]
+fn unknown_transcendence_is_flagged_only_where_it_matters() {
+    let (mut store, catalog) = setup();
+    for (kind, id) in [(Kind::Weapon, "w"), (Kind::Summon, "s")] {
+        store.add(kind, id, 0).unwrap();
+    }
+    let mut snapshot = store.snapshot().unwrap();
+    // "w" can be transcended and "s" can't. Ownership alone raises no question.
+    for (uncap, unverified, flagged) in [(None, false, false), (Some(4), false, false), (Some(5), false, true), (Some(5), true, false)] {
+        for c in &mut snapshot.copies {
+            c.progression.uncap = uncap;
+            c.unverified = if unverified { vec![Field::Uncap] } else { vec![] };
+        }
+        let result = catalog.resolve(&snapshot);
+        assert_eq!(result.candidates.iter().map(|c| c.transcendence_unresolved).collect::<Vec<_>>(), [flagged, false]);
+        // It stays unknown and is not a reason to withhold.
+        assert!(result.candidates.iter().all(|c| c.observations.transcendence == Absent && c.disposition == PendingRules { uid: 1 }));
+    }
+}
+
+#[test]
+fn unavailable_storage_is_an_error_and_not_an_empty_inventory() {
+    let dir = std::env::temp_dir().join(format!("siero-unavailable-{}-{}", std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join(USER_FILE);
+    let db = game();
+    let read = || Store::open(&dir, Items::load(&db).unwrap()).snapshot();
+
+    std::fs::write(&path, "not a database").unwrap();
+    assert!(matches!(read(), Err(crate::inventory::Error::StorageUnavailable { .. })));
+    assert_eq!(std::fs::read(&path).unwrap(), b"not a database");
+
+    std::fs::remove_file(&path).unwrap();
+    Connection::open(&path).unwrap().execute_batch("CREATE TABLE later(x); PRAGMA user_version=99;").unwrap();
+    let newer = std::fs::read(&path).unwrap();
+    assert_eq!(read(), Err(crate::inventory::Error::NewerDatabase));
+    assert_eq!(std::fs::read(&path).unwrap(), newer);
+
+    // Only a successful read of an empty file resolves to nothing registered.
+    std::fs::remove_file(&path).unwrap();
+    assert!(RuntimeCatalog::load(&db).unwrap().resolve(&read().unwrap()).candidates.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn colliding_rows_come_out_in_one_order() {
+    let (mut store, catalog) = setup();
+    store.add(Kind::Weapon, "w", 0).unwrap();
+    let mut snapshot = store.snapshot().unwrap();
+    let mut twin = snapshot.copies[0].clone();
+    twin.revision += 1;
+    let mut other = twin.clone();
+    other.progression.uncap = Some(3);
+    snapshot.copies.extend([twin, other]);
+    let first = catalog.resolve(&snapshot);
+    assert!(first.candidates.iter().all(|c| c.disposition == Withheld(vec![DuplicateCopy])));
+    for _ in 0..3 {
+        snapshot.copies.rotate_left(1);
+        assert_eq!(catalog.resolve(&snapshot), first);
+        snapshot.copies.swap(0, 1);
+        assert_eq!(catalog.resolve(&snapshot), first);
+    }
 }
 
 #[test]

@@ -59,6 +59,7 @@ pub enum Blocker {
     NotRegisterable,
     UnsupportedCatalogMaximum,
     Conflict(Field),
+    /// Begun but not finished. The observation keeps the stage, when it is known.
     IncompleteTranscendence,
     UnsupportedSkillSp,
     /// Catalog slots only. Their unlocks and replacements still need mechanical evidence.
@@ -81,6 +82,9 @@ pub struct Candidate {
     pub source: String,
     pub catalog_max_uncap: Option<i64>,
     pub observations: Observations,
+    /// Confirmed at 5 stars on an item that can go further, without a confirmed
+    /// transcendence. An open question for later rules, never "not transcended".
+    pub transcendence_unresolved: bool,
     pub disposition: Disposition,
 }
 
@@ -139,11 +143,14 @@ impl RuntimeCatalog {
         // Keep C1 order even for a shuffled input. Reject both sides of a
         // collision rather than letting the first occurrence claim the UID.
         let mut rows: Vec<_> = snapshot.copies.iter().collect();
-        rows.sort_by_key(|c| (match c.kind {
+        let key = |c: &Owned| (match c.kind {
             Kind::Character => 0,
             Kind::Weapon => 1,
             Kind::Summon => 2,
-        }, c.uid, &c.item_id));
+        }, c.uid);
+        // Only colliding rows reach the second comparison, which covers their whole content.
+        rows.sort_by(|a, b| key(a).cmp(&key(b)).then_with(|| a.item_id.cmp(&b.item_id))
+            .then_with(|| format!("{a:?}").cmp(&format!("{b:?}"))));
         let mut candidates = Vec::with_capacity(rows.len());
         for group in rows.chunk_by(|a, b| a.kind == b.kind && a.uid == b.uid) {
             candidates.extend(group.iter().map(|row| self.candidate(row, group.len() > 1)));
@@ -180,7 +187,7 @@ impl RuntimeCatalog {
                         || matches!(stage, Transcendence::Stage(n) if !(1..=5).contains(&n))
                     {
                         reasons.push(Conflict(Field::Transcendence));
-                    } else if stage == Transcendence::Started {
+                    } else if stage != Transcendence::Stage(5) {
                         reasons.push(IncompleteTranscendence);
                     }
                 }
@@ -198,6 +205,8 @@ impl RuntimeCatalog {
                 reasons.push(UnsupportedSkillSp);
             }
         }
+        let transcendence_unresolved = entry.is_some_and(|i| i.maximum == 6)
+            && observations.uncap == Confirmed(5) && !matches!(observations.transcendence, Confirmed(_));
         let disposition = match u32::try_from(row.uid) {
             Ok(uid) if reasons.is_empty() => Disposition::PendingRules { uid },
             Ok(_) => Disposition::Withheld(reasons),
@@ -208,7 +217,8 @@ impl RuntimeCatalog {
         };
         Candidate {
             kind: row.kind, uid: row.uid, item_id: row.item_id.clone(), revision: row.revision,
-            source: row.source.clone(), catalog_max_uncap: entry.map(|i| i.maximum), observations, disposition,
+            source: row.source.clone(), catalog_max_uncap: entry.map(|i| i.maximum), observations,
+            transcendence_unresolved, disposition,
         }
     }
 }

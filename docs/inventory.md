@@ -122,12 +122,12 @@ The build accepted for 0.4.0 can still open an upgraded file. Its counts include
 
 `siero_core::inventory::Store::snapshot()` returns the active copies and the Inventory revision, read together. The revision rises by one with every committed add, update, remove and restore, so a result can tell that the Inventory changed since. That holds within one session. After a backup is put back the number can repeat with other contents, so a team saved to disk needs more than this number to prove which Inventory it used. The module imports neither `composition` nor `engine`.
 
-The adapter that turns a snapshot into engine input belongs to the team engine and does not exist yet. What it has to respect:
+The team engine reads the snapshot through `composition::runtime`, which checks each copy's identity and keeps its observations apart ([P5 contract](p5-contract.md)). The app does not call it yet, and turning its result into engine input is later work. What both have to respect:
 
 - Decide on `unverified`, not on `source`. An unverified value is not a confirmed one and must not be silently replaced by an assumed maximum.
 - Assumed progression needs its own mark in the engine's input. It cannot pass as confirmed. State the level assumed, because some skills depend on it.
 - A `uid` is a 64-bit number and the engine's is 32-bit. Convert with a check and withhold the copy if it does not fit.
-- Unknown transcendence matters only at 5 stars on an item whose catalog maximum is 6. A partial stage is withheld, never lowered to 5 stars.
+- Unknown transcendence matters only at 5 stars on an item whose catalog maximum is 6. There it is marked as an open question. A partial stage is withheld, never lowered to 5 stars.
 - Withheld (unknown or unsupported), not used (another copy of the same summon represents it) and not shortlisted are three different outcomes.
 - A level does not confirm abilities or skills, and everything at maximum does not confirm a reviewed profile.
 - Stars, level and skill level can contradict each other, because the level caps are not documented here. Withhold a copy whose confirmed values do. An unverified level or skill level that contradicts a confirmed uncap is ignored instead.

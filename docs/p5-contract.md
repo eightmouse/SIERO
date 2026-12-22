@@ -9,7 +9,11 @@ Load [RuntimeCatalog](../crates/siero-core/src/composition/runtime.rs) once from
 `Resolution` carries the pack build stamp, session-scoped Inventory revision and candidates in kind and UID order. Preserve the original signed 64-bit UID and copy revision. The physical key is the pair of kind and UID. Recheck the catalog ID and maximum independently. Each observation is absent, unverified or confirmed according to its value and field mark. Row source alone never confirms progression.
 
 - `PendingRules` supplies a checked 32-bit UID for subsequent mechanical resolution. It grants no eligibility, numeric value or unlock. This applies even to a fully populated copy.
-- `Withheld` lists identity, catalog, conflict and unsupported-state reasons. Confirmed partial transcendence and SP cannot become ordinary numeric stages or skill levels. C1 has no selectable weapon configurations. Preserve distinct catalog slot numbers as unresolved without assuming any slot is active. A missing option record does not establish mechanical support.
+- `Withheld` lists identity, catalog, conflict and unsupported-state reasons. Confirmed transcendence that is begun but not finished, with a known stage or not, and confirmed SP are withheld. The observation keeps the stage, and nothing lowers it to 5 stars. C1 has no selectable weapon configurations. Preserve distinct catalog slot numbers as unresolved without assuming any slot is active. A missing option record does not establish mechanical support.
+
+`transcendence_unresolved` marks a copy confirmed at 5 stars on an item with catalog maximum 6 whose transcendence is absent or unverified. It is an open question for P5.1b, not a reason to withhold and not "not transcended". It can accompany either outcome.
+
+Colliding rows are all withheld and ordered by their content, so the result never depends on the order of the input.
 
 P5.1b should consume this result with separately versioned rules and assumption policy. Keep projected values separate from observations. Bind downstream results to the Inventory revision, request, pack and policy identities. The build stamp alone cannot verify a pack digest. Only the existing confirmed path accepts complete P4 profiles.
 
