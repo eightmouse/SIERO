@@ -1,0 +1,593 @@
+//! The player's Inventory: what they own and what they confirmed about each copy.
+//!
+//! The contract is in `docs/inventory.md`. This module does not know the team engine
+//! and never says whether an item is supported.
+
+mod storage;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
+use serde::{Serialize, Serializer};
+use serde_json::Value;
+
+pub use storage::USER_FILE;
+
+/// Typing checks, not documented game maximums. `src/lib/inventory.ts` repeats them.
+const MAX_LEVEL: i64 = 300;
+const MAX_SKILL_LEVEL: i64 = 50;
+const MAX_PLUS: i64 = 999;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Character,
+    Weapon,
+    Summon,
+}
+
+impl Kind {
+    const ALL: [Kind; 3] = [Kind::Character, Kind::Weapon, Kind::Summon];
+
+    pub fn parse(text: &str) -> Result<Self> {
+        match text {
+            "character" => Ok(Kind::Character),
+            "weapon" => Ok(Kind::Weapon),
+            "summon" => Ok(Kind::Summon),
+            _ => Err(Error::Invalid { field: "kind" }),
+        }
+    }
+
+    /// The owned table and its item column.
+    fn table(self) -> (&'static str, &'static str) {
+        match self {
+            Kind::Character => ("owned_characters", "character_id"),
+            Kind::Weapon => ("owned_weapons", "weapon_id"),
+            Kind::Summon => ("owned_summons", "summon_id"),
+        }
+    }
+}
+
+/// An item the player can register.
+#[derive(Debug, Clone, Serialize)]
+pub struct CatalogItem {
+    pub kind: Kind,
+    pub id: String,
+    pub name: String,
+    pub title: Option<String>,
+    pub rarity: String,
+    pub element: String,
+    /// What the item can reach, not what a copy has. 6 means it can be transcended.
+    pub max_uncap: i64,
+    pub race: Vec<String>,
+    pub specialty: Vec<String>,
+    pub weapon_type: Option<String>,
+    pub series: Option<String>,
+}
+
+/// The game catalog as the Inventory needs it.
+#[derive(Default)]
+pub struct Items {
+    list: Vec<CatalogItem>,
+    index: HashMap<(Kind, String), usize>,
+    /// In the catalog, but not something to register: N items and upgrade materials.
+    refused: HashSet<(Kind, String)>,
+}
+
+impl Items {
+    pub fn load(game: &Connection) -> rusqlite::Result<Self> {
+        let mut items = Items::default();
+        for (kind, sql) in [
+            (Kind::Character, "SELECT id, name, title, rarity, element, max_uncap, race, specialty, NULL, NULL FROM characters"),
+            (Kind::Weapon, "SELECT id, name, NULL, rarity, element, max_uncap, NULL, NULL, weapon_type, series FROM weapons"),
+            (Kind::Summon, "SELECT id, name, NULL, rarity, element, max_uncap, NULL, NULL, NULL, series FROM summons"),
+        ] {
+            let mut stmt = game.prepare(&format!(
+                "{sql} ORDER BY CASE rarity WHEN 'SSR' THEN 0 WHEN 'SR' THEN 1 ELSE 2 END,
+                 instr('fire water earth wind light dark any', element), name COLLATE NOCASE, id"
+            ))?;
+            let mut rows = stmt.query([])?;
+            while let Some(r) = rows.next()? {
+                let item = CatalogItem {
+                    kind,
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    title: r.get::<_, Option<String>>(2)?.filter(|t| !t.is_empty()),
+                    rarity: r.get(3)?,
+                    element: r.get(4)?,
+                    max_uncap: r.get(5)?,
+                    race: list_of(r.get(6)?),
+                    specialty: list_of(r.get(7)?),
+                    weapon_type: r.get(8)?,
+                    series: r.get::<_, Option<String>>(9)?.filter(|s| !s.is_empty()),
+                };
+                let key = (kind, item.id.clone());
+                if !matches!(item.rarity.as_str(), "R" | "SR" | "SSR") || item.weapon_type.as_deref() == Some("boost") {
+                    items.refused.insert(key);
+                } else {
+                    items.index.insert(key, items.list.len());
+                    items.list.push(item);
+                }
+            }
+        }
+        Ok(items)
+    }
+
+    fn find(&self, kind: Kind, id: &str) -> Result<&CatalogItem> {
+        let key = (kind, id.to_string());
+        match self.index.get(&key) {
+            Some(i) => Ok(&self.list[*i]),
+            None if self.refused.contains(&key) => Err(Error::NotRegisterable),
+            None => Err(Error::NotInCatalog),
+        }
+    }
+
+    fn has(&self, kind: Kind, id: &str) -> bool {
+        !matches!(self.find(kind, id), Err(Error::NotInCatalog))
+    }
+}
+
+/// "Human,erune" as ["Human", "Erune"]: the source is not consistent about case.
+fn list_of(text: Option<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for part in text.iter().flat_map(|t| t.split(',')).map(str::trim).filter(|p| !p.is_empty()) {
+        let mut chars = part.chars();
+        let word = chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default();
+        if !out.contains(&word) {
+            out.push(word);
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transcendence {
+    None,
+    /// Begun, at a stage nobody recorded.
+    Started,
+    /// Stage 1 to 5.
+    Stage(u8),
+}
+
+impl Transcendence {
+    fn to_text(self) -> String {
+        match self {
+            Transcendence::None => "none".into(),
+            Transcendence::Started => "started".into(),
+            Transcendence::Stage(n) => n.to_string(),
+        }
+    }
+
+    fn from_text(text: &str) -> Option<Self> {
+        match text {
+            "none" => Some(Transcendence::None),
+            "started" => Some(Transcendence::Started),
+            _ => text.parse().ok().filter(|n| (1..=5).contains(n)).map(Transcendence::Stage),
+        }
+    }
+}
+
+impl Serialize for Transcendence {
+    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            Transcendence::Stage(n) => s.serialize_u8(*n),
+            other => s.serialize_str(&other.to_text()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkillLevel {
+    Level(i64),
+    /// The game shows "SP" in place of a number.
+    Sp,
+}
+
+impl Serialize for SkillLevel {
+    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            SkillLevel::Level(n) => s.serialize_i64(*n),
+            SkillLevel::Sp => s.serialize_str("sp"),
+        }
+    }
+}
+
+/// What the player confirmed about one copy. `None` is unknown, never 0 or "none".
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Progression {
+    /// Filled stars, 0 to 5.
+    pub uncap: Option<i64>,
+    pub transcendence: Option<Transcendence>,
+    pub level: Option<i64>,
+    /// Weapons only.
+    pub skill_level: Option<SkillLevel>,
+    pub plus: Option<i64>,
+}
+
+impl Progression {
+    /// Reads what the interface sent. A field left out is an error, not "unknown", so
+    /// a caller can never clear a value by accident.
+    pub fn from_json(value: &Value) -> Result<Self> {
+        fn number(value: &Value, field: &'static str, max: i64, min: i64) -> Result<Option<i64>> {
+            match value.get(field) {
+                Some(Value::Null) => Ok(None),
+                Some(v) => v.as_i64().filter(|n| (min..=max).contains(n)).map(Some).ok_or(Error::Invalid { field }),
+                None => Err(Error::Invalid { field }),
+            }
+        }
+        let transcendence = match value.get("transcendence") {
+            Some(Value::Null) => None,
+            Some(Value::String(s)) if s == "none" => Some(Transcendence::None),
+            Some(Value::String(s)) if s == "started" => Some(Transcendence::Started),
+            Some(_) => number(value, "transcendence", 5, 1)?.map(|n| Transcendence::Stage(n as u8)),
+            None => return Err(Error::Invalid { field: "transcendence" }),
+        };
+        let skill_level = match value.get("skill_level") {
+            Some(Value::String(s)) if s == "sp" => Some(SkillLevel::Sp),
+            _ => number(value, "skill_level", MAX_SKILL_LEVEL, 1)?.map(SkillLevel::Level),
+        };
+        Ok(Progression {
+            uncap: number(value, "uncap", 5, 0)?,
+            transcendence,
+            level: number(value, "level", MAX_LEVEL, 1)?,
+            skill_level,
+            plus: number(value, "plus", MAX_PLUS, 0)?,
+        })
+    }
+
+    /// Checks the values against each other and against what this item can reach.
+    fn check(&self, item: &CatalogItem) -> Result<()> {
+        if self.uncap.is_some_and(|n| n > item.max_uncap) {
+            return Err(Error::Invalid { field: "uncap" });
+        }
+        let started = !matches!(self.transcendence, None | Some(Transcendence::None));
+        if started && (item.max_uncap < 6 || self.uncap != Some(5)) {
+            return Err(Error::Invalid { field: "transcendence" });
+        }
+        if self.skill_level.is_some() && item.kind != Kind::Weapon {
+            return Err(Error::Invalid { field: "skill_level" });
+        }
+        Ok(())
+    }
+}
+
+/// One physical copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Copy {
+    pub kind: Kind,
+    /// Unique within its kind, never changed and never reused.
+    pub uid: i64,
+    pub item_id: String,
+    pub item_name: Option<String>,
+    pub in_catalog: bool,
+    pub revision: i64,
+    /// "manual", "import" or "v1". A v1 row holds values the player never confirmed here.
+    pub source: String,
+    pub progression: Progression,
+    /// Carried over from version 1, unverified and not editable.
+    pub awakening: Option<String>,
+    pub awakening_level: Option<i64>,
+    pub extras_json: Option<String>,
+}
+
+/// Every active copy at one moment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Snapshot {
+    /// Rises by one with every committed edit. Comparable within one session.
+    pub revision: i64,
+    pub copies: Vec<Copy>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Ready,
+    /// Edits work and are gone on close.
+    Temporary,
+    Unavailable,
+    NewerDatabase,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Storage {
+    pub state: State,
+    pub reason: Option<String>,
+}
+
+/// `revision` and `copies` are missing when the storage cannot be read.
+#[derive(Debug, Clone, Serialize)]
+pub struct Listing {
+    pub storage: Storage,
+    pub revision: Option<i64>,
+    pub copies: Option<Vec<Copy>>,
+}
+
+/// What the copy of this item removed last looked like. Offered, never applied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Previous {
+    pub uid: i64,
+    pub removed_at: String,
+    pub progression: Progression,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Added {
+    pub row: Copy,
+    pub previous: Option<Previous>,
+}
+
+/// Registered copies of each kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counts {
+    pub characters: u32,
+    pub weapons: u32,
+    pub summons: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
+#[serde(tag = "code", rename_all = "snake_case")]
+pub enum Error {
+    #[error("no such item in the catalog")]
+    NotInCatalog,
+    #[error("this item cannot be registered")]
+    NotRegisterable,
+    #[error("this character is registered already")]
+    AlreadyOwned,
+    /// Not what the caller saw. `rows` are the item's active copies now.
+    #[error("the Inventory changed")]
+    Changed { rows: Vec<Copy> },
+    #[error("invalid {field}")]
+    Invalid { field: &'static str },
+    /// This edit failed and nothing changed.
+    #[error("not saved: {reason}")]
+    NotSaved { reason: String },
+    #[error("storage unavailable: {reason}")]
+    StorageUnavailable { reason: String },
+    #[error("the player file comes from a newer SIERO")]
+    NewerDatabase,
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Inside an edit, any database error means it was not saved.
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        Error::NotSaved { reason: storage::plain(&e) }
+    }
+}
+
+/// The open player file.
+pub struct Store {
+    items: Items,
+    /// Missing when the file cannot be used in this session.
+    conn: Option<Connection>,
+    storage: Storage,
+    /// The player's data folder. Missing for a temporary Inventory.
+    dir: Option<PathBuf>,
+    backed_up: bool,
+}
+
+impl Store {
+    pub fn storage(&self) -> &Storage {
+        &self.storage
+    }
+
+    pub fn catalog(&self) -> &[CatalogItem] {
+        &self.items.list
+    }
+
+    fn conn(&self) -> Result<&Connection> {
+        self.conn.as_ref().ok_or_else(|| match self.storage.state {
+            State::NewerDatabase => Error::NewerDatabase,
+            _ => Error::StorageUnavailable { reason: self.storage.reason.clone().unwrap_or_default() },
+        })
+    }
+
+    /// Every active copy and the revision, read together.
+    pub fn snapshot(&self) -> Result<Snapshot> {
+        let conn = self.conn()?;
+        let read = || -> rusqlite::Result<Snapshot> {
+            let tx = conn.unchecked_transaction()?;
+            let revision = tx.query_row("SELECT revision FROM inventory_state", [], |r| r.get(0))?;
+            let mut copies = Vec::new();
+            for kind in Kind::ALL {
+                copies.extend(self.copies(&tx, kind, "removed_at IS NULL ORDER BY uid", [])?);
+            }
+            Ok(Snapshot { revision, copies })
+        };
+        read().map_err(|e| Error::StorageUnavailable { reason: storage::plain(&e) })
+    }
+
+    pub fn list(&self) -> Listing {
+        match self.snapshot() {
+            Ok(s) => Listing { storage: self.storage.clone(), revision: Some(s.revision), copies: Some(s.copies) },
+            Err(Error::StorageUnavailable { reason }) => Listing {
+                storage: Storage { state: State::Unavailable, reason: Some(reason) },
+                revision: None,
+                copies: None,
+            },
+            Err(_) => Listing { storage: self.storage.clone(), revision: None, copies: None },
+        }
+    }
+
+    /// Nothing, rather than zeros, when the storage cannot be read.
+    pub fn counts(&self) -> Option<Counts> {
+        let conn = self.conn.as_ref()?;
+        let count = |kind: Kind| {
+            conn.query_row(&format!("SELECT COUNT(*) FROM {} WHERE removed_at IS NULL", kind.table().0), [], |r| r.get(0)).ok()
+        };
+        Some(Counts { characters: count(Kind::Character)?, weapons: count(Kind::Weapon)?, summons: count(Kind::Summon)? })
+    }
+
+    /// Registers one copy with everything unknown.
+    pub fn add(&mut self, kind: Kind, item_id: &str, expected_copies: u32) -> Result<Added> {
+        let name = self.items.find(kind, item_id)?.name.clone();
+        self.write(|store, tx| {
+            let rows = store.active(tx, kind, item_id)?;
+            if rows.len() != expected_copies as usize {
+                return Err(Error::Changed { rows });
+            }
+            if kind == Kind::Character && !rows.is_empty() {
+                return Err(Error::AlreadyOwned);
+            }
+            let previous = store.previous(tx, kind, item_id)?;
+            let (table, column) = kind.table();
+            tx.execute(&format!("INSERT INTO {table} ({column}, item_name, source) VALUES (?1, ?2, 'manual')"), [item_id, &name])?;
+            Ok(Added { row: store.one(tx, kind, tx.last_insert_rowid())?, previous })
+        })
+    }
+
+    /// Replaces the progression of one copy. Saving confirms every value in it.
+    pub fn update(&mut self, kind: Kind, uid: i64, revision: i64, to: Progression) -> Result<Copy> {
+        self.write(|store, tx| {
+            let now = store.expect(tx, kind, uid, revision)?;
+            to.check(store.items.find(kind, &now.item_id)?)?;
+            let table = kind.table().0;
+            tx.execute(
+                &format!("UPDATE {table} SET uncap = ?2, transcendence = ?3, level = ?4, plus = ?5, source = 'manual',
+                          revision = revision + 1, updated_at = datetime('now') WHERE uid = ?1"),
+                (uid, to.uncap, to.transcendence.map(Transcendence::to_text), to.level, to.plus),
+            )?;
+            if kind == Kind::Weapon {
+                let (number, sp) = match to.skill_level {
+                    Some(SkillLevel::Level(n)) => (Some(n), false),
+                    Some(SkillLevel::Sp) => (None, true),
+                    None => (None, false),
+                };
+                tx.execute("UPDATE owned_weapons SET skill_level = ?2, skill_sp = ?3 WHERE uid = ?1", (uid, number, sp))?;
+            }
+            store.one(tx, kind, uid)
+        })
+    }
+
+    /// Removes that one copy. Its row stays, so the removal can be undone.
+    pub fn remove(&mut self, kind: Kind, uid: i64, revision: i64) -> Result<Copy> {
+        self.write(|store, tx| {
+            store.expect(tx, kind, uid, revision)?;
+            store.mark(tx, kind, uid, "strftime('%Y-%m-%d %H:%M:%f', 'now')")
+        })
+    }
+
+    /// Undoes a removal: same uid, same values.
+    pub fn restore(&mut self, kind: Kind, uid: i64) -> Result<Copy> {
+        self.write(|store, tx| {
+            let (table, column) = kind.table();
+            let row: Option<(String, bool)> = tx
+                .query_row(&format!("SELECT {column}, removed_at IS NOT NULL FROM {table} WHERE uid = ?1"), [uid], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            let Some((item_id, removed)) = row else { return Err(Error::Changed { rows: Vec::new() }) };
+            let rows = store.active(tx, kind, &item_id)?;
+            if !removed {
+                return Err(Error::Changed { rows });
+            }
+            if kind == Kind::Character && !rows.is_empty() {
+                return Err(Error::AlreadyOwned);
+            }
+            store.mark(tx, kind, uid, "NULL")
+        })
+    }
+
+    /// Runs one edit completely or not at all, after this session's backup.
+    fn write<T>(&mut self, edit: impl FnOnce(&Self, &Transaction) -> Result<T>) -> Result<T> {
+        self.conn()?;
+        self.back_up_once()?;
+        let store = &*self;
+        let tx = Transaction::new_unchecked(store.conn()?, TransactionBehavior::Immediate)?;
+        storage::point("edit begun");
+        let done = edit(store, &tx)?;
+        storage::point("edit written");
+        tx.execute("UPDATE inventory_state SET revision = revision + 1", [])?;
+        storage::point("edit counted");
+        // A failed commit rolls back when the transaction is dropped.
+        tx.commit()?;
+        Ok(done)
+    }
+
+    fn mark(&self, tx: &Transaction, kind: Kind, uid: i64, removed_at: &str) -> Result<Copy> {
+        let table = kind.table().0;
+        tx.execute(
+            &format!("UPDATE {table} SET removed_at = {removed_at}, revision = revision + 1, updated_at = datetime('now') WHERE uid = ?1"),
+            [uid],
+        )?;
+        self.one(tx, kind, uid)
+    }
+
+    /// The active copy the caller saw, or what is there instead.
+    fn expect(&self, tx: &Transaction, kind: Kind, uid: i64, revision: i64) -> Result<Copy> {
+        let (table, column) = kind.table();
+        let item: Option<String> =
+            tx.query_row(&format!("SELECT {column} FROM {table} WHERE uid = ?1"), [uid], |r| r.get(0)).optional()?;
+        let mut rows = match item {
+            Some(id) => self.active(tx, kind, &id)?,
+            None => Vec::new(),
+        };
+        match rows.iter().position(|c| c.uid == uid && c.revision == revision) {
+            Some(i) => Ok(rows.swap_remove(i)),
+            None => Err(Error::Changed { rows }),
+        }
+    }
+
+    fn active(&self, tx: &Connection, kind: Kind, item_id: &str) -> Result<Vec<Copy>> {
+        let filter = format!("{} = ?1 AND removed_at IS NULL ORDER BY uid", kind.table().1);
+        Ok(self.copies(tx, kind, &filter, [item_id])?)
+    }
+
+    fn one(&self, tx: &Connection, kind: Kind, uid: i64) -> Result<Copy> {
+        Ok(self.copies(tx, kind, "uid = ?1", [uid])?.pop().ok_or(rusqlite::Error::QueryReturnedNoRows)?)
+    }
+
+    fn previous(&self, tx: &Connection, kind: Kind, item_id: &str) -> Result<Option<Previous>> {
+        let (table, column) = kind.table();
+        let last: Option<(i64, String)> = tx
+            .query_row(
+                &format!("SELECT uid, removed_at FROM {table} WHERE {column} = ?1 AND removed_at IS NOT NULL ORDER BY removed_at DESC, uid DESC LIMIT 1"),
+                [item_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((uid, removed_at)) = last else { return Ok(None) };
+        let progression = self.one(tx, kind, uid)?.progression;
+        Ok((progression != Progression::default()).then_some(Previous { uid, removed_at, progression }))
+    }
+
+    fn copies<P: rusqlite::Params>(&self, conn: &Connection, kind: Kind, filter: &str, params: P) -> rusqlite::Result<Vec<Copy>> {
+        let (table, column) = kind.table();
+        let extra = match kind {
+            Kind::Character => "awakening, NULL, extras_json, NULL, 0",
+            Kind::Weapon => "awakening, awakening_level, NULL, skill_level, skill_sp",
+            Kind::Summon => "NULL, NULL, NULL, NULL, 0",
+        };
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT uid, {column}, item_name, revision, source, uncap, transcendence, level, plus, {extra} FROM {table} WHERE {filter}"
+        ))?;
+        let rows = stmt.query_map(params, |r| self.copy(kind, r))?;
+        rows.collect()
+    }
+
+    fn copy(&self, kind: Kind, r: &Row) -> rusqlite::Result<Copy> {
+        let item_id: String = r.get(1)?;
+        let skill_level = if r.get(13)? { Some(SkillLevel::Sp) } else { r.get::<_, Option<i64>>(12)?.map(SkillLevel::Level) };
+        Ok(Copy {
+            kind,
+            uid: r.get(0)?,
+            in_catalog: self.items.has(kind, &item_id),
+            item_id,
+            item_name: r.get(2)?,
+            revision: r.get(3)?,
+            source: r.get(4)?,
+            progression: Progression {
+                uncap: r.get(5)?,
+                transcendence: r.get::<_, Option<String>>(6)?.as_deref().and_then(Transcendence::from_text),
+                level: r.get(7)?,
+                skill_level,
+                plus: r.get(8)?,
+            },
+            awakening: r.get(9)?,
+            awakening_level: r.get(10)?,
+            extras_json: r.get(11)?,
+        })
+    }
+}

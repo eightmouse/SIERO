@@ -1,7 +1,5 @@
-//! Storage: one SQLite file for the game data pack, one for the player's data.
-//!
-//! The pack is replaced wholesale when a newer one is downloaded. The user
-//! database is never replaced; it is migrated in place.
+//! The game data pack. It is replaced wholesale when a newer one is downloaded.
+//! The player's own data is in `inventory`.
 
 use std::path::Path;
 
@@ -15,15 +13,10 @@ pub const GAME_SCHEMA_VERSION: u32 = 8;
 
 const GAME_SCHEMA: &str = include_str!("../schema/game.sql");
 
-/// User migrations, applied in order. Index + 1 = the `user_version` it brings the file to.
-const USER_MIGRATIONS: &[&str] = &[include_str!("../schema/user_v1.sql")];
-
 pub const GAME_FILE: &str = "game.sqlite";
-pub const USER_FILE: &str = "user.sqlite";
 
 pub struct Database {
     game: Connection,
-    user: Connection,
 }
 
 /// One character or summon the player can pick (favourites, collection).
@@ -50,9 +43,11 @@ pub struct Status {
     pub weapons: u32,
     pub summons: u32,
     pub characters: u32,
-    pub owned_weapons: u32,
-    pub owned_summons: u32,
-    pub owned_characters: u32,
+    /// Registered copies. Missing when the Inventory storage cannot be read.
+    pub owned_weapons: Option<u32>,
+    pub owned_summons: Option<u32>,
+    pub owned_characters: Option<u32>,
+    pub storage: crate::inventory::Storage,
 }
 
 /// A raid as the fight picker shows it.
@@ -102,39 +97,30 @@ pub struct ConditionalSkill {
 }
 
 impl Database {
-    /// Opens (or creates) both databases inside `dir`.
+    /// Opens (or creates) the pack inside `dir`.
     pub fn open(dir: &Path) -> Result<Self> {
         std::fs::create_dir_all(dir)?;
-        let game = Connection::open(dir.join(GAME_FILE))?;
-        let user = Connection::open(dir.join(USER_FILE))?;
-        Self::init(game, user)
+        Self::init(Connection::open(dir.join(GAME_FILE))?)
     }
 
-    /// Both databases in memory; for tests and previews.
+    /// An empty pack in memory; for tests and previews.
     pub fn open_in_memory() -> Result<Self> {
-        Self::init(Connection::open_in_memory()?, Connection::open_in_memory()?)
+        Self::init(Connection::open_in_memory()?)
     }
 
-    /// Qualification never installs a pack or opens the player's database.
+    /// Qualification never installs a pack.
     pub fn preview(pack: &Path) -> Result<Self> {
         let game = Connection::open_with_flags(pack, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        Self::init(game, Connection::open_in_memory()?)
+        Self::init(game)
     }
 
-    fn init(game: Connection, user: Connection) -> Result<Self> {
-        user.pragma_update(None, "journal_mode", "WAL")?;
-        user.pragma_update(None, "foreign_keys", "ON")?;
+    fn init(game: Connection) -> Result<Self> {
         prepare_game(&game)?;
-        migrate_user(&user)?;
-        Ok(Self { game, user })
+        Ok(Self { game })
     }
 
     pub fn game(&self) -> &Connection {
         &self.game
-    }
-
-    pub fn user(&self) -> &Connection {
-        &self.user
     }
 
     /// Every raid in the pack, in the order the wiki lists them (easiest group first).
@@ -234,16 +220,18 @@ impl Database {
         Ok(out)
     }
 
-    pub fn status(&self) -> Result<Status> {
+    pub fn status(&self, inventory: &crate::inventory::Store) -> Result<Status> {
+        let owned = inventory.counts();
         Ok(Status {
             pack_version: meta(&self.game, "pack_version")?,
             pack_built_at: meta(&self.game, "built_at")?,
             weapons: count(&self.game, "weapons")?,
             summons: count(&self.game, "summons")?,
             characters: count(&self.game, "characters")?,
-            owned_weapons: count(&self.user, "owned_weapons")?,
-            owned_summons: count(&self.user, "owned_summons")?,
-            owned_characters: count(&self.user, "owned_characters")?,
+            owned_weapons: owned.map(|o| o.weapons),
+            owned_summons: owned.map(|o| o.summons),
+            owned_characters: owned.map(|o| o.characters),
+            storage: inventory.storage().clone(),
         })
     }
 }
@@ -277,17 +265,6 @@ fn prepare_game(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn migrate_user(conn: &Connection) -> Result<()> {
-    let current: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    for (i, sql) in USER_MIGRATIONS.iter().enumerate().skip(current as usize) {
-        let tx = conn.unchecked_transaction()?;
-        tx.execute_batch(sql)?;
-        tx.pragma_update(None, "user_version", (i + 1) as u32)?;
-        tx.commit()?;
-    }
-    Ok(())
-}
-
 fn meta(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn
         .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
@@ -302,20 +279,16 @@ fn count(conn: &Connection, table: &str) -> Result<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inventory::{Items, Kind, State, Store};
 
     #[test]
-    fn fresh_databases_are_empty_and_current() {
+    fn a_fresh_pack_is_empty() {
         let db = Database::open_in_memory().unwrap();
-        let s = db.status().unwrap();
+        let s = db.status(&Store::temporary(Items::default()).unwrap()).unwrap();
         assert_eq!(s.weapons, 0);
-        assert_eq!(s.owned_weapons, 0);
+        assert_eq!(s.owned_weapons, Some(0));
+        assert_eq!(s.storage.state, State::Temporary);
         assert_eq!(s.pack_version, None);
-
-        let v: u32 = db
-            .user()
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .unwrap();
-        assert_eq!(v, USER_MIGRATIONS.len() as u32);
     }
 
     #[test]
@@ -347,32 +320,13 @@ mod tests {
                  VALUES ('1040000000', 'Dainsleif', 'SSR', 'fire', 'sabre');",
             )
             .unwrap();
-        db.user()
-            .execute(
-                "INSERT INTO owned_weapons (weapon_id, uncap) VALUES ('1040000000', 4)",
-                [],
-            )
-            .unwrap();
+        let mut inventory = Store::temporary(Items::load(db.game()).unwrap()).unwrap();
+        inventory.add(Kind::Weapon, "1040000000", 0).unwrap();
 
-        let s = db.status().unwrap();
+        let s = db.status(&inventory).unwrap();
         assert_eq!(s.pack_version.as_deref(), Some("2026.12.13"));
         assert_eq!(s.weapons, 1);
-        assert_eq!(s.owned_weapons, 1);
-    }
-
-    #[test]
-    fn reopening_keeps_data_and_skips_applied_migrations() {
-        let dir = std::env::temp_dir().join(format!("siero-test-{}", std::process::id()));
-        {
-            let db = Database::open(&dir).unwrap();
-            db.user()
-                .execute("INSERT INTO owned_summons (summon_id) VALUES ('2040000000')", [])
-                .unwrap();
-        }
-        let db = Database::open(&dir).unwrap();
-        assert_eq!(db.status().unwrap().owned_summons, 1);
-        drop(db);
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(s.owned_weapons, Some(1));
     }
 
     #[test]
@@ -383,9 +337,7 @@ mod tests {
              INSERT INTO meta VALUES ('schema_version', '999');",
         )
         .unwrap();
-        let err = Database::init(game, Connection::open_in_memory().unwrap())
-            .err()
-            .unwrap();
+        let err = Database::init(game).err().unwrap();
         assert!(matches!(err, Error::PackSchemaMismatch { found: 999, .. }));
     }
 }

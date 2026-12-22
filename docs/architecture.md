@@ -18,7 +18,7 @@ docs/                This documentation
 ## Data
 
 - **Game data pack** (`game.sqlite`): weapons, weapon skills, summons, characters and effects. Built by the pipeline, versioned in its `meta` table, and refused by the app if its `schema_version` does not match.
-- **User database** (`user.sqlite`): owned items and saved teams. Item IDs are the game's IDs, so a new pack never breaks a collection. Migrations run in order using SQLite's `user_version`.
+- **User database** (`user.sqlite`): owned items and saved teams. Item IDs are the game's IDs, so a new pack never breaks a collection. Migrations run in order using SQLite's `user_version`, after a checked backup. See [Inventory](inventory.md).
 
 ## Effects
 

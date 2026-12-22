@@ -8,6 +8,7 @@ pub mod composition;
 pub mod db;
 pub mod engine;
 pub mod error;
+pub mod inventory;
 pub mod model;
 pub mod party;
 pub mod proven;

@@ -1,7 +1,10 @@
+mod inventory;
+
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use siero_core::inventory::{Items, Store};
 use siero_core::{Database, ItemInfo, Raid, Status};
 use siero_core::composition::{desktop, Plan};
 use tauri::http::{Request, Response, StatusCode};
@@ -10,6 +13,8 @@ use tauri::{Manager, State, UriSchemeContext, WebviewWindow};
 struct AppState {
     preview: Option<Vec<serde_json::Value>>,
     db: Mutex<Database>,
+    /// Apart from the pack, so an edit never waits for a team being built.
+    inventory: Mutex<Store>,
     mechanics: Option<String>,
     /// Weapon pictures filed under another number than their catalog ID.
     pictures: std::collections::BTreeMap<String, String>,
@@ -47,7 +52,8 @@ async fn build_team(state: State<'_, AppState>, raid: String, plan: Plan) -> Res
 #[tauri::command]
 fn status(state: State<'_, AppState>) -> Result<Status, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.status().map_err(|e| e.to_string())
+    let inventory = state.inventory.lock().map_err(|e| e.to_string())?;
+    db.status(&inventory).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -397,7 +403,6 @@ mod tests {
         let dir = PathBuf::from(std::env::var_os("SIERO_QUALIFICATION_DIR").unwrap());
         let (db, bundle) = qualification(&dir).unwrap();
         assert!(db.game().is_readonly("main").unwrap());
-        assert!(db.user().path().unwrap_or_default().is_empty());
         let facts: String = db.game().query_row("SELECT value FROM meta WHERE key='composition'", [],
             |row| row.get(0)).unwrap();
         let profiles = desktop::profiles(db.game(), &facts).unwrap();
@@ -432,12 +437,19 @@ pub fn run() {
     tauri::Builder::default()
         .register_uri_scheme_protocol("art", serve_art)
         .setup(|app| {
-            let (db, preview) = match std::env::var_os("SIERO_QUALIFICATION_DIR") {
+            // The pack comes first: if it cannot be opened, the player file is not touched.
+            let (db, preview, inventory) = match std::env::var_os("SIERO_QUALIFICATION_DIR") {
                 Some(dir) => {
                     let (db, profiles) = qualification(Path::new(&dir))?;
-                    (db, Some(profiles))
+                    let inventory = Store::temporary(Items::load(db.game())?)?;
+                    (db, Some(profiles), inventory)
                 }
-                None => (installed(&app.path().app_data_dir()?)?, None),
+                None => {
+                    let dir = app.path().app_data_dir()?;
+                    let db = installed(&dir)?;
+                    let inventory = Store::open(&dir, Items::load(db.game())?);
+                    (db, None, inventory)
+                }
             };
 
             let window = app
@@ -461,6 +473,7 @@ pub fn run() {
                 review,
                 mechanics,
                 db: Mutex::new(db),
+                inventory: Mutex::new(inventory),
                 material,
             });
 
@@ -468,7 +481,9 @@ pub fn run() {
             window.show()?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status, raids, review, item_info, enmity_skills, catalog, proven_teams, team_needs, encounter_profiles, build_team, window_material, window_tint, open_link])
+        .invoke_handler(tauri::generate_handler![status, raids, review, item_info, enmity_skills, catalog, proven_teams, team_needs, encounter_profiles, build_team, window_material, window_tint, open_link,
+            inventory::inventory_catalog, inventory::inventory_list, inventory::inventory_add,
+            inventory::inventory_update, inventory::inventory_remove, inventory::inventory_restore])
         .run(tauri::generate_context!())
         .expect("error while running SIERO");
 }
