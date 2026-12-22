@@ -7,7 +7,7 @@ The Details window on Team shows the numbers of the selected build, in the infor
 - **Estimated damage, damage to the weak element and max HP** matter to every build but are not calculated yet. They keep their places and show `—`.
 - **Weapon skill enhancements** appear when the engine reports contributors: main and friend auras, weapons, the raid's family boost and reserve passives. They are listed side by side and never added up, because the engine does not report the total.
 - **Weapon skill boosts** lists the modifiers that count for this build. A zero, or a bare base rate (DA 6.5%, TA 3%), means nothing was counted at full HP and is left out. The interface never says a zero means the build lacks the skill.
-- **Enmity** counts nothing at full HP, so its total cannot say whether it is relevant. It appears when an equipped weapon's own pack record applies to the build's element (`Database::enmity_skills`), as "0% at full HP" with the weapon named. Configured copies are excluded, because the engine reports their confirmed skills.
+- **Enmity** counts nothing at full HP, so its total cannot say whether it is relevant. It appears when an equipped weapon's own pack record applies to the build's element (`Database::enmity_skills`), as "0% at full HP" with the weapon named, or "not reported" on Proven teams, whose summary leaves enmity out. Configured copies are excluded, because the engine reports their confirmed skills.
 - **Per-piece bonuses outside every total** (sabre-only ATK and HP, chain cap, a sub aura's advantage) keep a place, with the recipients in the hover text.
 - An evaluated value and an unavailable one always look different: `null` shows `—`.
 

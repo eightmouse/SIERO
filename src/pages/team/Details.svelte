@@ -90,7 +90,7 @@
 
   <div class="boosts">
     <span class="eh">Weapon skill boosts</span>
-    {#if cells.length}
+    {#if cells.length || enmity.length}
       <div class="grid">
         {#each cells as c (c.key)}
           <div class="cell {c.family}" title={c.full + (c.condition ? ` · Conditional: ${c.condition}` : "") + (c.missing ? " · not calculated" : "")}>
@@ -103,11 +103,12 @@
           <div class="cell wide" title={enmitySource}>
             <StatIcon id="enmity" family="atk" size={16} />
             <span class="lb">Enmity <small>{enmityFrom}</small></span>
-            {#if enmityRow}<b>{enmityRow.value === null ? "—" : "0%"} <small>at full HP</small></b>{:else}<b class="na">—</b>{/if}
+            {#if enmityRow}<b>{enmityRow.value === null ? "—" : "0%"} <small>at full HP</small></b>{:else}<b class="na"><small>not reported</small></b>{/if}
           </div>
         {/if}
       </div>
-    {:else}
+    {/if}
+    {#if !cells.length}
       <p class="empty">{generated ? "No weapon skill boosts counted at full HP." : "This recorded setup could not be evaluated, so its boosts are unknown."}</p>
     {/if}
   </div>
