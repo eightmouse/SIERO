@@ -61,7 +61,8 @@ def merge(db, pages: dict, audit: dict) -> dict:
             outcome = compare(name, pack_value, rendered)
             value = pack_value if outcome in ("agreed", "conflict", "pack_only") else rendered
             entry["fields"][name] = {"value": value, "state": outcome,
-                                     **({"alternate": rendered} if outcome in ("conflict", "rendered_refines") else {})}
+                                     **({"alternate": rendered} if outcome == "conflict" else {}),
+                                     **({"alternate": pack_value} if outcome == "rendered_refines" else {})}
         derived = (audit.get(rid, {}).get("state") or {}).get("blue_pct") == "derived"
         if entry["fields"]["blue_pct"]["state"] == "unavailable" and derived:
             entry["blue_pct_derived"] = audit[rid]["values"]["blue_pct"]
@@ -108,10 +109,12 @@ def contract_rows(merged: dict, snapshots: Path, audit: dict, titles: dict) -> d
                            "source_locator": locator if state in ("rendered_fill", "rendered_refines") or not has else f"pack:raid_info/{rid}",
                            "snapshot_digest": digest if state in ("rendered_fill", "rendered_refines") or not has else None})
             if state in ("conflict", "rendered_refines"):
-                observations.append({"raid_id": rid, "field": COLUMN[name], "value": field["value"],
+                stored, page_value = ((field["alternate"], field["value"]) if state == "rendered_refines"
+                                      else (field["value"], field["alternate"]))
+                observations.append({"raid_id": rid, "field": COLUMN[name], "value": stored,
                                      "source_kind": "pack_snapshot", "source_locator": f"pack:raid_info/{rid}",
                                      "snapshot_digest": None, "observed_at": None})
-                observations.append({"raid_id": rid, "field": COLUMN[name], "value": field["alternate"],
+                observations.append({"raid_id": rid, "field": COLUMN[name], "value": page_value,
                                      "source_kind": "rendered_page", "source_locator": locator,
                                      "snapshot_digest": digest, "observed_at": observed})
         if entry.get("blue_pct_derived"):
@@ -127,7 +130,7 @@ def apply(db, merged: dict) -> int:
         for name, column in FIELDS:
             field = entry["fields"][name]
             if field["state"] in ("rendered_fill", "rendered_refines"):
-                value = field["value"] if field["state"] == "rendered_fill" else field["alternate"]
+                value = field["value"]
                 db.execute(f"UPDATE raid_info SET {column}=? WHERE raid_id=?", (value, rid))
                 changed += 1
     return changed

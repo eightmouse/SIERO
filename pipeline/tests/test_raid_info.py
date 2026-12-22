@@ -75,6 +75,21 @@ class RaidInfoTests(unittest.TestCase):
         self.assertEqual(fields[("a", "players")]["availability"], "unpublished")
         self.assertEqual(fields[("z", "players")]["availability"], "not_acquired")
 
+    def test_refinement_keeps_the_superseded_pack_text(self):
+        import sqlite3
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE raid_info(raid_id, host_cost, join_cost, players, blue_pct, blue_honors)")
+        old, new = "100 AP, 3x Odious Unique Item", "100 AP, 3x Doomfire Missile"
+        db.execute("INSERT INTO raid_info VALUES ('a', ?, NULL, NULL, NULL, NULL)", (old,))
+        merged = validate.merge(db, {"a": {"host": new}}, {})
+        field = merged["a"]["fields"]["host"]
+        self.assertEqual((field["value"], field["alternate"]), (new, old))
+        _, observations = self._contract(merged)
+        self.assertEqual([(o["source_kind"], o["value"]) for o in observations],
+                         [("pack_snapshot", old), ("rendered_page", new)])
+        validate.apply(db, merged)
+        self.assertEqual(db.execute("SELECT host_cost FROM raid_info").fetchone()[0], new)
+
 
 if __name__ == "__main__":
     unittest.main()
