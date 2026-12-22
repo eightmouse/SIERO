@@ -15,7 +15,7 @@ use std::collections::HashMap;
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.1c-1";
+pub const POLICY: &str = "p5.1c-2";
 
 /// The highest stage any reviewed rule covers. A finished transcendence counts as 6 in the pack.
 const HIGHEST_STAGE: i64 = 5;
@@ -242,7 +242,7 @@ fn level_cap(kind: Kind, stars: u32) -> Option<u32> {
 }
 
 /// A level that is certainly too high for an uncap. Weaker than the cap, so it only refutes.
-fn level_bound(kind: Kind, stars: u32) -> Option<u32> {
+pub(super) fn level_bound(kind: Kind, stars: u32) -> Option<u32> {
     match (kind, stars) {
         (Kind::Weapon, 0..=2) => Some(100),
         (Kind::Character, 0..=3) => Some([40, 50, 60, 80][stars as usize]),

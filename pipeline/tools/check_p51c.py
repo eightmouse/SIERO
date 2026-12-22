@@ -17,6 +17,7 @@ import sqlite3
 import subprocess
 import tempfile
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ..siero_pipeline import d21
@@ -145,7 +146,10 @@ def main():
         removed = other.execute("DELETE FROM reference_teams").rowcount
         other.commit()
         other.close()
-        again = run(args.folder / "recommend", bare, cases)
+        # Nothing is timed here, so four processes share it.
+        with ThreadPoolExecutor(4) as pool:
+            parts = list(pool.map(lambda n: run(args.folder / "recommend", bare, cases[n::4]), range(4)))
+        again = [parts[n % 4][n // 4] for n in range(len(cases))]
     assert [a["answer"] for a in answers] == [a["answer"] for a in again], "Recorded teams change the result, or it isn't deterministic"
 
     tally, reasons, standing, slow = Counter(), Counter(), Counter(), defaultdict(list)
@@ -186,6 +190,8 @@ def main():
                 assert not low or sel["standing"] == "upgrade", where
                 profile = state["potential"] or state["current"]["Ok"]
             assert mine["changes"].get("transcendence") in (None, "none"), where
+            if items[c["kind"]][mine["id"]][3] == 6 and mine["changes"].get("transcendence") != "none":
+                assert sel["standing"] != "confirmed", where
             if c["kind"] == "character":
                 levels[mine["id"]] = profile["level"]["value"]
         s = build["selections"]

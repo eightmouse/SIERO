@@ -483,3 +483,318 @@ fn reported_summon_effects_are_withheld_and_sound_ones_beside_them_are_kept() {
     assert_eq!(aura("2040171000", 0), ["hp normal 10", "atk elemental 90"]);
     assert_eq!(aura("2040158000", 0), ["atk elemental 50", "damage_cap other 25"]);
 }
+
+/// The fixture with other base skills: one list per character, "S1" and so on.
+fn setup_with(n: usize, skills: &[(&str, Value)], weapons: &str) -> (Store, Rules) {
+    let db = game(n);
+    for i in 1..=7 {
+        let id = format!("c{i}");
+        let effect = skills.iter().find(|(c, _)| *c == id).map(|(_, e)| e.clone());
+        let list: Vec<Value> = effect.into_iter().map(|mut e| {
+            e["source"] = json!(format!("{id}:skill:1"));
+            e["name"] = json!("S1");
+            e
+        }).collect();
+        db.execute("INSERT OR IGNORE INTO character_skills(character_id,kind,ix,name,obtain) VALUES (?1,'skill',1,'S1','Lvl 1')", [&id]).unwrap();
+        db.execute("UPDATE meta SET value=json_set(value,?1,json(?2)) WHERE key='composition'",
+            [format!("$.actors.{id}.skills"), json!(list).to_string()]).unwrap();
+    }
+    // Out of reach, so that no team works through skill hits alone.
+    db.execute("UPDATE meta SET value=json_set(value,?1,999) WHERE key='composition'", [format!("$.raids.{}.hits", ELEMENTS[n].2)]).unwrap();
+    db.execute_batch(weapons).unwrap();
+    (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap())
+}
+
+const ONE_CHARGE_USER: fn() -> [(&'static str, Value); 3] = || [
+    ("c1", json!({"instant": true, "bar": 20})), ("c2", json!({"protect": true})), ("c3", json!({"debuffs": ["blind"]})),
+];
+/// A second skill for w6, the weapon with the least ATK.
+fn w6(stat: &str, value: f64) -> String {
+    format!("INSERT INTO weapon_skills(weapon_id,slot,name,icon) VALUES ('w6',2,'Second','i');
+        INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,certainty) VALUES ('weapon_skill','w6:2:0','{stat}','normal',
+        '{{\"unit\":\"%\",\"levels\":[1,10,15],\"values\":[{value},{value},{value}]}}','documented')")
+}
+
+#[test]
+fn a_reserve_never_keeps_anyone_out_of_the_front() {
+    // Whoever has the fewest abilities, the three that work together must stay available.
+    for quiet in [["c4", "c5"], ["c5", "c6"], ["c4", "c6"]] {
+        let mut skills = ONE_CHARGE_USER().to_vec();
+        skills[0].1["ca_up"] = json!(true);
+        for id in quiet { skills.push((id, json!({"debuffs": ["blind"], "hits": 1}))); }
+        let (mut store, rules) = setup_with(1, &skills, "");
+        enough(&mut store);
+        let extra = ["c4", "c5", "c6"].into_iter().find(|id| !quiet.contains(id)).unwrap();
+        let row = store.snapshot().unwrap().copies.into_iter().find(|c| c.item_id == extra).unwrap();
+        store.remove(row.kind, row.uid, row.revision).unwrap();
+        // Exactly five characters: the front takes c1 and c2, and only they protect or charge.
+        let r = run(&rules, &store, &ask(1)).unwrap();
+        check(&r, &store.snapshot().unwrap());
+        let front = ids(&r.build.selections.characters[..3]);
+        assert!(front.contains(&"c1") && !r.pruned.reserves, "{front:?}");
+    }
+}
+
+#[test]
+fn reserve_passives_are_used_when_free_and_reported_when_left_out() {
+    // More passives than the search compares, on the characters the front needs too.
+    let mut skills = ONE_CHARGE_USER().to_vec();
+    skills[0].1["ca_up"] = json!(true);
+    for (n, s) in skills.iter_mut().enumerate() { s.1["starting_bar"] = json!(30 - n); }
+    skills.push(("c4", json!({"starting_bar": 5})));
+    let (mut store, rules) = setup_with(1, &skills, "");
+    enough(&mut store);
+    let r = run(&rules, &store, &ask(1)).unwrap();
+    assert!(r.pruned.reserves && r.build.limits.iter().any(|l| l.contains("reserve passives")));
+    assert!(ids(&r.build.selections.characters[..3]).contains(&"c1"));
+    // With only c4's passive there is nothing to leave out, and c4 is in reserve for it.
+    for s in &mut skills[..3] { s.1.as_object_mut().unwrap().remove("starting_bar"); }
+    let (mut store, rules) = setup_with(1, &skills, "");
+    enough(&mut store);
+    let r = run(&rules, &store, &ask(1)).unwrap();
+    assert!(!r.pruned.reserves && ids(&r.build.selections.characters[3..]).contains(&"c4"));
+    assert!(r.build.reasons.iter().any(|l| l.contains("5% starting charge from reserve")));
+}
+
+/// Nine locked copies, and five hands of which w6 has the least ATK.
+fn locked(store: &mut Store) -> Request {
+    for i in 1..=6 { own(store, Kind::Character, &format!("c{i}"), json!({})); }
+    for i in 1..=7 { own(store, Kind::Summon, &format!("s{i}"), json!({})); }
+    let locks = (0..9).map(|i| own(store, Kind::Weapon, &format!("w{}", i / 2 + 1), json!({})).uid as u32).collect();
+    for i in [1, 2, 3, 4, 6] { own(store, Kind::Weapon, &format!("w{i}"), json!({})); }
+    Request { required_weapons: locks, ..ask(1) }
+}
+
+#[test]
+fn the_only_hand_that_makes_a_route_possible_is_recovered() {
+    let (mut store, rules) = setup_with(1, &ONE_CHARGE_USER(), &w6("ougi_damage", 7.5));
+    let request = locked(&mut store);
+    let r = run(&rules, &store, &request).unwrap();
+    check(&r, &store.snapshot().unwrap());
+    assert_eq!((r.build.selections.weapons[0].id.as_str(), r.build.strategy.as_str()), ("w6", "Charge Attack"));
+    assert_eq!(r.pruned, Pruned { reserves: false, equipment: true, frontline: false });
+    // Without the locks the grid finds room for it.
+    let r = run(&rules, &store, &ask(1)).unwrap();
+    assert!(ids(&r.build.selections.weapons).contains(&"w6"));
+}
+
+#[test]
+fn a_limited_search_and_a_missing_item_are_told_apart() {
+    // Hands were left out here too, but none of them could help.
+    let (mut store, rules) = setup_with(1, &ONE_CHARGE_USER(), "");
+    let request = locked(&mut store);
+    let Reason::NoTeam(why) = refused(&rules, &store, &request) else { panic!() };
+    assert!(!why[0].1.contains("limited"), "{}", why[0].1);
+    // A weapon that looks like it could help and doesn't: nothing is shown to be missing.
+    let echo = [("c1", json!({"echo": true})), ("c2", json!({"protect": true})), ("c3", json!({"heal": true}))];
+    let (mut store, rules) = setup_with(1, &echo, &w6("double_attack_rate", 0.));
+    let request = Request { plan: Plan::Normal, ..locked(&mut store) };
+    assert!(matches!(refused(&rules, &store, &request), Reason::SearchLimited(why) if why[0].1.contains("limited")));
+    // And one that does.
+    let (mut store, rules) = setup_with(1, &echo, &w6("double_attack_rate", 5.));
+    let request = Request { plan: Plan::Normal, ..locked(&mut store) };
+    assert_eq!(run(&rules, &store, &request).unwrap().build.selections.weapons[0].id, "w6");
+}
+
+#[test]
+fn unknown_transcendence_is_never_confirmed() {
+    let (mut store, rules) = setup(0);
+    enough(&mut store);
+    let c7 = own(&mut store, Kind::Character, "c7", json!({"uncap": 5, "level": 100}));
+    let c1 = store.snapshot().unwrap().copies.into_iter().find(|c| c.item_id == "c1").unwrap();
+    store.update(c1.kind, c1.uid, c1.revision, Change::from_json(&json!({"uncap": 4, "level": 80})).unwrap()).unwrap();
+    for progression in [Progression::Current, Progression::Obtainable] {
+        let request = Request { progression, ..ask(0) };
+        let standing = |r: &Recommendation, uid| match outcome(&r.assets, Kind::Character, uid) {
+            Outcome::Selected { standing, .. } => standing,
+            other => panic!("{other:?}"),
+        };
+        let r = run(&rules, &store, &request).unwrap();
+        // Still used at 5 stars, with the open question stated.
+        assert_eq!(standing(&r, c7.uid), Standing::Assumed);
+        assert!(r.build.limits.iter().any(|l| l.contains("transcended: c7")));
+        // It can't transcend, so nothing is open.
+        assert_eq!(standing(&r, c1.uid), Standing::Confirmed);
+        let asset = &r.assets.iter().find(|a| a.asset.candidate.item_id == "c7").unwrap().asset;
+        assert_eq!(asset.candidate.observations.transcendence, crate::composition::runtime::Observation::Absent);
+    }
+    let row = store.snapshot().unwrap().copies.into_iter().find(|c| c.item_id == "c7").unwrap();
+    let change = json!({"uncap": 5, "transcendence": "none", "level": 100});
+    store.update(row.kind, row.uid, row.revision, Change::from_json(&change).unwrap()).unwrap();
+    let r = run(&rules, &store, &ask(0)).unwrap();
+    assert!(matches!(outcome(&r.assets, Kind::Character, c7.uid), Outcome::Selected { standing: Standing::Confirmed, .. }));
+    assert!(!r.build.limits.iter().any(|l| l.contains("transcended:")));
+}
+
+#[test]
+fn equal_copies_are_ranked_by_what_they_certainly_still_need() {
+    let (mut store, rules) = setup(1);
+    let changes = [
+        json!({"uncap": 3, "level": 1, "skill_level": 1}),    // 0
+        json!({"uncap": 3, "level": 100, "skill_level": 1}),  // 1: incomparable with 2
+        json!({"uncap": 3, "level": 1, "skill_level": 10}),   // 2
+        json!({"uncap": 3}),                                  // 3: unknown level, at most 100
+        json!({"uncap": 3, "level": 100, "skill_level": 10}), // 4: no more than any of the above
+        json!({}),                                            // 5
+        json!({"uncap": 4, "level": 150, "skill_level": 15}), // 6
+    ];
+    let uids: Vec<_> = changes.into_iter().map(|c| own(&mut store, Kind::Weapon, "w1", c).uid).collect();
+    let assets = rules.resolve(rules.catalog.resolve(&store.snapshot().unwrap())).unwrap();
+    let mut left: Vec<Ready<i64>> = assets.assets.iter().map(|a| {
+        let (p, standing) = usable(&a.state, Progression::Obtainable).unwrap();
+        (needs(Kind::Weapon, p), standing, a.candidate.uid)
+    }).collect();
+    let pick = |mut left: Vec<Ready<i64>>| {
+        let mut order = vec![];
+        while let Some(i) = readiest(&left) {
+            let uid = left.remove(i).2;
+            order.push(uids.iter().position(|u| *u == uid).unwrap());
+        }
+        order
+    };
+    assert_eq!(pick(left.clone()), [6, 5, 4, 1, 2, 0, 3]);
+    left.reverse();
+    assert_eq!(pick(left), [6, 5, 4, 1, 2, 0, 3]);
+}
+
+#[test]
+fn the_grid_and_the_summons_take_the_copies_that_need_least() {
+    let (mut store, rules) = setup(1);
+    for i in 1..=6 { own(&mut store, Kind::Character, &format!("c{i}"), json!({})); }
+    let far = own(&mut store, Kind::Summon, "s7", json!({"uncap": 1})).uid;
+    let near = own(&mut store, Kind::Summon, "s7", json!({"uncap": 3})).uid;
+    for i in 1..=6 { own(&mut store, Kind::Summon, &format!("s{i}"), json!({})); }
+    let poor: Vec<_> = (0..2).map(|_| own(&mut store, Kind::Weapon, "w1", json!({"uncap": 3, "level": 1, "skill_level": 1})).uid).collect();
+    for _ in 0..10 { own(&mut store, Kind::Weapon, "w1", json!({"uncap": 3, "level": 100, "skill_level": 10})); }
+    let r = run(&rules, &store, &ask(1)).unwrap();
+    check(&r, &store.snapshot().unwrap());
+    for uid in &poor { assert_eq!(outcome(&r.assets, Kind::Weapon, *uid), Outcome::NotChosen); }
+    assert_eq!(outcome(&r.assets, Kind::Summon, far), Outcome::SpareSummon);
+    assert!(matches!(outcome(&r.assets, Kind::Summon, near), Outcome::Selected { .. }));
+    // A lock wins over readiness. The other poor copy still stays out, and the values are the same.
+    let locked = Request { required_weapons: vec![poor[1] as u32], ..ask(1) };
+    let l = run(&rules, &store, &locked).unwrap();
+    check(&l, &store.snapshot().unwrap());
+    assert!(matches!(outcome(&l.assets, Kind::Weapon, poor[1]), Outcome::Selected { .. }));
+    assert_eq!(outcome(&l.assets, Kind::Weapon, poor[0]), Outcome::NotChosen);
+    assert_eq!(l.build.priority, r.build.priority);
+}
+
+/// Real water Inventories for Atum: characters with their changes, and weapons in order.
+fn water(db: &Connection, characters: &[(&str, Value)], weapons: &[&str]) -> Store {
+    let mut store = Store::temporary(Items::load(db).unwrap()).unwrap();
+    for (id, changes) in characters { own(&mut store, Kind::Character, id, changes.clone()); }
+    for id in weapons { own(&mut store, Kind::Weapon, id, json!({})); }
+    let mut query = db.prepare("SELECT id FROM summons WHERE rarity='SSR' AND element='water' AND max_uncap<6 ORDER BY atk_max DESC LIMIT 8").unwrap();
+    for id in query.query_map([], |r| r.get::<_, String>(0)).unwrap() { own(&mut store, Kind::Summon, &id.unwrap(), json!({})); }
+    store
+}
+fn atum(rules: &Rules, db: &Connection, class: &str, skills: &[&str]) -> Request {
+    let facts = rules.scoped_facts("atum-impossible", [class].into_iter(), &BTreeMap::new());
+    let c = &facts.classes[class];
+    Request {
+        raid: "atum-impossible".into(), plan: Plan::Auto, progression: Progression::Current,
+        jobs: vec![Job { id: class.into(), skills: skills.iter().map(|s| s.to_string()).collect() }],
+        unlocked: c.own.iter().chain(skills.iter().map(|s| &c.options[*s])).map(|s| s.source.clone()).collect(),
+        sub_aura_slots: true, required_weapons: vec![],
+        support: Some(Support { id: db.query_row("SELECT id FROM summons WHERE name='Europa' AND rarity='SSR' AND element='water'", [], |r| r.get(0)).unwrap(), uncap: 4 }),
+    }
+}
+/// The same Inventory with every hand and free slot compared. Needs seven locks.
+fn exact(rules: &Rules, store: &Store, request: &Request) -> bool {
+    let assets = rules.resolve(rules.catalog.resolve(&store.snapshot().unwrap())).unwrap();
+    let mut pool = collect(rules, &assets, Element::Water, request.progression);
+    let Ok(mut p) = prepare(rules, &mut pool, Element::Water, request) else { panic!() };
+    p.inventory.jobs = p.jobs.clone();
+    match p.catalog.build_for(&p.inventory, &request.raid, request.plan != Plan::Normal, Search::Exhaustive, request.plan) {
+        Ok(_) => true,
+        Err(why) => { assert!(!why.contains("limit"), "{why}"); false }
+    }
+}
+
+/// Plain water weapons with ATK, none for a charge attack or double attack.
+const PLAIN: [&str; 9] = ["1040912300", "1040518600", "1040916600", "1040415600", "1040814200", "1040905700", "1040423400", "1040319800", "1040311000"];
+
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn alba_learning_an_ability_never_costs_the_team() {
+    let db = pack();
+    let rules = Rules::load(&db).unwrap();
+    // Olivier, Rosetta, Andira, Charlotta. Jeanne, Yatima, Joel, Rosetta. Vikala, Izmir, Olivier, Andira.
+    for others in [["3040657000", "3040301000", "3040330000", "3040010000"], ["3040420000", "3040566000", "3040614000", "3040301000"],
+                   ["3040488000", "3040100000", "3040657000", "3040330000"]] {
+        for level in [44, 45] {
+            let mut party: Vec<_> = others.iter().map(|id| (*id, json!({}))).collect();
+            party.push(("3040679000", json!({"level": level})));
+            let hands = ["1040023200", "1040016000"];
+            let store = water(&db, &party, &[&PLAIN[..], &hands].concat());
+            let mut request = atum(&rules, &db, "100301_sw", &["Armor Break II", "Rage IV", "Dispel"]);
+            let other = atum(&rules, &db, "150301_sw", &["Unpredictable", "Bleak Disorder", "Dispel"]);
+            request.jobs.extend(other.jobs);
+            request.unlocked.extend(other.unlocked);
+            let r = run(&rules, &store, &request).unwrap_or_else(|e| panic!("{others:?} {level} {:?}", e.reason));
+            check(&r, &store.snapshot().unwrap());
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn gottfried_and_frostbite_enable_the_team_in_flexible_and_locked_grids() {
+    let db = pack();
+    let rules = Rules::load(&db).unwrap();
+    // Lancelot charges alone, so a charge attack weapon has to be in the grid.
+    let party = ["3040374000", "3040686000", "3040526000", "3040406000", "3040119000"].map(|id| (id, json!({})));
+    // Three stronger hands for a Sentinel: Blue Lightning, Arvess Demiclone, Mystique.
+    let hands = ["1040023200", "1040215900", "1040217800"];
+    for key in ["1040016000", "1040012500"] {
+        for locks in [0u32, 8, 9] {
+            let request = Request { required_weapons: (1..=locks).collect(), ..atum(&rules, &db, "110101_sw", &[]) };
+            let store = water(&db, &party, &[&PLAIN[..], &hands, &[key]].concat());
+            let r = run(&rules, &store, &request).unwrap_or_else(|e| panic!("{key} {locks} {:?}", e.reason));
+            check(&r, &store.snapshot().unwrap());
+            assert!(ids(&r.build.selections.weapons).contains(&key));
+            // Without it nothing is left to find, and that is a fact about the Inventory.
+            let store = water(&db, &party, &[&PLAIN[..], &hands].concat());
+            assert!(matches!(refused(&rules, &store, &request), Reason::NoTeam(_)), "{key} {locks}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn refusals_agree_with_an_exact_search() {
+    let db = pack();
+    let rules = Rules::load(&db).unwrap();
+    let ids: Vec<String> = db.prepare("SELECT id FROM characters WHERE rarity='SSR' AND element='water' ORDER BY id").unwrap()
+        .query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+    let hands = ["1040023200", "1040215900", "1040121900", "1040115100", "1040217800", "1040018700", "1040012500", "1040122100"];
+    let mut seed = 7usize;
+    let mut next = |n: usize| { seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) & 0x7fff_ffff; (seed >> 8) % n };
+    let (mut found, mut none, mut open) = (0, 0, 0);
+    for round in 0..60 {
+        let mut party: BTreeSet<&str> = BTreeSet::new();
+        while party.len() < 6 { party.insert(&ids[next(ids.len())]); }
+        let party: Vec<_> = party.into_iter().map(|id| (id, json!({}))).collect();
+        let hands: Vec<_> = hands.iter().copied().filter(|_| next(3) > 0).collect();
+        if hands.len() < 2 { continue; }
+        let store = water(&db, &party, &[&PLAIN[..], &hands].concat());
+        let class = ["110101_sw", "150301_sw", "100301_sw"][round % 3];
+        for plan in [Plan::Auto, Plan::Charge, Plan::Normal] {
+            for locks in [8, 9] {
+                let request = Request { plan, required_weapons: (1..=locks).collect(), ..atum(&rules, &db, class, &[]) };
+                let answer = run(&rules, &store, &request).map(|_| ()).map_err(|e| e.reason);
+                if matches!(answer, Err(Reason::TooFew { .. })) { continue; }
+                let truth = exact(&rules, &store, &request);
+                match answer {
+                    Ok(()) => { assert!(truth); found += 1 }
+                    Err(Reason::NoTeam(why)) => { assert!(!truth, "{party:?} {hands:?} {locks} {why:?}"); none += 1 }
+                    Err(Reason::SearchLimited(_)) => open += 1,
+                    Err(other) => panic!("{other:?}"),
+                }
+            }
+        }
+    }
+    println!("exact search agrees with {found} teams and {none} refusals, {open} left open");
+    assert!(found > 20 && none > 20);
+}

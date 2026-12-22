@@ -4,7 +4,7 @@
 //! resolved copies reach the search: there is no sample collection and no catalog maximum to
 //! fall back on. What the Inventory doesn't record comes with the request. See docs/p5-contract.md.
 
-use super::assumptions::{Asset, Assets, Basis, JobGap, Mechanics, Profile, Rules, State, Unsupported};
+use super::assumptions::{Asset, Assets, Basis, JobGap, Limit, Mechanics, Profile, Rules, Setting, State, Unsupported};
 use super::aura::Aura;
 use super::*;
 use crate::inventory::{Kind, Snapshot};
@@ -70,7 +70,8 @@ pub struct Identity {
 #[serde(rename_all = "snake_case")]
 pub enum Standing {
     Confirmed,
-    /// The player's state as assumed. At least one value isn't confirmed.
+    /// The player's state as assumed. At least one value isn't confirmed, which includes whether
+    /// the copy is transcended.
     Assumed,
     /// The current state couldn't be established. This is no evidence that an upgrade is needed.
     Unresolved,
@@ -116,6 +117,8 @@ pub struct Recommendation {
     pub element: Element,
     pub build: Build,
     pub support: Borrowed,
+    /// What the search for this class package left out. Another team could be better.
+    pub pruned: Pruned,
     /// Every registered copy, in kind and UID order.
     pub assets: Vec<Reviewed>,
     /// Packages that weren't compared, and why.
@@ -139,10 +142,15 @@ pub enum Reason {
     SupportAura,
     /// This copy isn't usable, isn't owned or is listed twice.
     RequiredWeapon(u32),
+    /// Characters count once per name, because two versions can't be in one party.
     TooFew { kind: Kind, usable: usize, needed: usize },
     NoMainSummon,
-    /// The search ran and explains itself, per class package.
+    /// Nothing the player owns works for any class package, whatever the search left out. The
+    /// texts explain it per package.
     NoTeam(Vec<(String, String)>),
+    /// No team was found, but the search left options out that could have worked. This doesn't
+    /// show that anything is missing from the Inventory.
+    SearchLimited(Vec<(String, String)>),
 }
 
 /// No team, and why. Nothing is filled in to reach one.
@@ -187,7 +195,7 @@ fn usable(state: &State, progression: Progression) -> Option<(&Profile, Standing
     }
     let p = current.as_ref().ok()?;
     let confirmed = [Some(p.uncap), p.level, p.skill_level].into_iter().flatten()
-        .all(|s| s.basis == Basis::Confirmed);
+        .all(|s| s.basis == Basis::Confirmed) && !p.limits.contains(&Limit::TranscendenceUnknown);
     Some((p, if confirmed { Standing::Confirmed } else { Standing::Assumed }))
 }
 
@@ -203,14 +211,14 @@ struct Pool {
 
 fn collect(rules: &Rules, assets: &Assets, element: Element, progression: Progression) -> Pool {
     let mut pool = Pool::default();
-    // All supported copies of a summon have the same values, so take the one that is most ready.
-    let mut ready: BTreeMap<&str, (Standing, i64)> = BTreeMap::new();
+    // All supported copies of a summon have the same values, so take the readiest one.
+    let mut copies: BTreeMap<&str, Vec<Ready<i64>>> = BTreeMap::new();
     for c in assets.assets.iter().filter(|a| a.candidate.kind == Kind::Summon) {
-        if let Some((_, standing)) = usable(&c.state, progression) {
-            let copy = (standing, c.candidate.uid);
-            ready.entry(&c.candidate.item_id).and_modify(|old| *old = copy.min(*old)).or_insert(copy);
+        if let Some((p, standing)) = usable(&c.state, progression) {
+            copies.entry(&c.candidate.item_id).or_default().push((needs(Kind::Summon, p), standing, c.candidate.uid));
         }
     }
+    let ready: BTreeMap<&str, i64> = copies.iter().filter_map(|(id, list)| Some((*id, list[readiest(list)?].2))).collect();
     for a in &assets.assets {
         let c = &a.candidate;
         let outcome = match (&a.state, usable(&a.state, progression)) {
@@ -226,7 +234,7 @@ fn collect(rules: &Rules, assets: &Assets, element: Element, progression: Progre
                     pool.weapons.insert(*uid, (copy, w.clone()));
                     Outcome::NotChosen
                 }
-                Mechanics::Summon { .. } if ready[c.item_id.as_str()].1 != c.uid => Outcome::SpareSummon,
+                Mechanics::Summon { .. } if ready[c.item_id.as_str()] != c.uid => Outcome::SpareSummon,
                 Mechanics::Summon { atk, main, sub } => {
                     let name = rules.summon_name(&c.item_id).unwrap_or_default().to_string();
                     pool.summons.insert(c.item_id.clone(), Summon {
@@ -282,21 +290,16 @@ fn shortlist(pool: &Pool, element: Element, aura_slots: bool) -> std::result::Re
     Ok([mains, stat_subs, auras])
 }
 
-/// Two reserves by their passives and two that the front line needs least.
-fn bench(actors: &BTreeMap<String, Actor>, element: Element) -> BTreeMap<String, u32> {
+/// Reserves worth asking for: the strongest passives, three at most. Everyone else can only fill
+/// a place, which is decided per front line. The flag says whether a passive was left out.
+fn bench(actors: &BTreeMap<String, Actor>, element: Element) -> (BTreeMap<String, u32>, bool) {
     let passive = |a: &Actor| a.skills.iter().map(|s| {
         s.starting_bar + if Some(s.family.as_str()) == engine::omega_family(element) { s.family_passive } else { 0 }
     }).max().unwrap_or(0);
-    let (mut picked, mut names) = (BTreeMap::new(), BTreeSet::new());
     let mut order: Vec<_> = actors.iter().filter(|(_, a)| passive(a) > 0).collect();
     order.sort_by_key(|(id, a)| (Reverse(passive(a)), a.skills.len(), id.as_str()));
-    order.truncate(2);
-    let mut spare: Vec<_> = actors.iter().collect();
-    spare.sort_by_key(|(id, a)| (a.skills.len(), id.as_str()));
-    for (id, a) in order.into_iter().chain(spare) {
-        if picked.len() < 4 && !picked.contains_key(id) && names.insert(a.name.as_str()) { picked.insert(id.clone(), a.uncap); }
-    }
-    picked
+    let left_out = order.len() > 3;
+    (order.into_iter().take(3).map(|(id, a)| (id.clone(), a.uncap)).collect(), left_out)
 }
 
 fn borrow(rules: &Rules, wanted: Option<&Support>, element: Element) -> std::result::Result<(Borrowed, Summon), Reason> {
@@ -319,6 +322,7 @@ struct Prepared {
     support: Borrowed,
     jobs: Vec<Job>,
     refused: Vec<(String, Vec<JobGap>)>,
+    reserves_pruned: bool,
 }
 
 fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request) -> std::result::Result<Prepared, Reason> {
@@ -338,7 +342,9 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request) 
             return Err(Reason::RequiredWeapon(*uid));
         }
     }
-    for (kind, usable, needed) in [(Kind::Character, pool.actors.len(), 5), (Kind::Weapon, pool.weapons.len(), 10)] {
+    let names = rules.scoped_facts(&request.raid, std::iter::empty(), &pool.actors).actors
+        .into_values().map(|a| a.name).collect::<BTreeSet<_>>().len();
+    for (kind, usable, needed) in [(Kind::Character, names, 5), (Kind::Weapon, pool.weapons.len(), 10)] {
         if usable < needed { return Err(Reason::TooFew { kind, usable, needed }); }
     }
     let [mains, fixed_subs, sub_options] = shortlist(pool, element, request.sub_aura_slots)?;
@@ -346,9 +352,10 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request) 
     // Scope the facts to what the profiles grant. The stage check then compares the player's
     // stage with itself, and no ability beyond the profile is left to find.
     let facts = rules.scoped_facts(&request.raid, jobs.iter().map(|j| j.id.as_str()), &pool.actors);
+    let (reserves, reserves_pruned) = bench(&facts.actors, element);
     let inventory = Inventory {
         front: facts.actors.iter().map(|(id, a)| (id.clone(), a.uncap)).collect(),
-        reserves: bench(&facts.actors, element),
+        reserves,
         jobs: vec![],
         weapons: pool.weapons.values().map(|(copy, _)| copy.clone()).collect(),
         locked_subs: request.required_weapons.clone(),
@@ -368,30 +375,61 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request) 
         sabre: BTreeSet::new(),
         personal: true,
     };
-    Ok(Prepared { catalog, inventory, support, jobs, refused })
+    Ok(Prepared { catalog, inventory, support, jobs, refused, reserves_pruned })
 }
 
-/// Copies of a weapon in the same state are worth the same to the search. Use the ready ones.
+/// What a copy still needs in one respect: at least and at most this many levels or stars.
+type Need = (u32, u32);
+
+/// Outstanding uncap, level and skill level of a profile. A value nobody confirmed stays a range,
+/// narrowed by the highest level its confirmed uncap allows.
+fn needs(kind: Kind, p: &Profile) -> [Need; 3] {
+    let stars = match p.uncap.basis { Basis::Upgrade { from } => Some(from), _ => None };
+    let of = |s: Option<Setting<u32>>, most: Option<u32>| s.map_or((0, 0), |s| match s.basis {
+        Basis::Confirmed => (0, 0),
+        Basis::Upgrade { from } => (s.value - from.min(s.value), s.value - from.min(s.value)),
+        Basis::Assumed { .. } => (s.value - most.unwrap_or(s.value).min(s.value), s.value),
+    });
+    [
+        of(Some(p.uncap), None),
+        of(p.level, stars.and_then(|n| assumptions::level_bound(kind, n))),
+        of(p.skill_level, stars.map(engine::skill_level_for_uncap)),
+    ]
+}
+
+/// A copy among others that are worth the same to the search.
+type Ready<Id> = ([Need; 3], Standing, Id);
+
+/// The first copy to use: one that no other certainly undercuts. Stars, levels and skill levels
+/// aren't weighed against each other. Between copies that can't be compared, standing and then
+/// the UID decide.
+fn readiest<Id: Copy + Ord>(copies: &[Ready<Id>]) -> Option<usize> {
+    let undercuts = |a: &Ready<Id>, b: &Ready<Id>| a.0 != b.0
+        && a.0.iter().zip(&b.0).all(|(x, y)| x == y || x.1 <= y.0);
+    (0..copies.len()).filter(|&i| !copies.iter().any(|other| undercuts(other, &copies[i])))
+        .min_by_key(|&i| (copies[i].1, copies[i].2))
+}
+
+/// Copies of a weapon in the same state are worth the same to the search. Use the readiest ones.
 fn prefer_ready(build: &mut Build, assets: &Assets, element: Element, rules: &Rules, request: &Request) {
-    let copies: BTreeMap<u32, (&str, u32, u32, Standing)> = assets.assets.iter().filter_map(|a| {
-        let State::Resolved { uid, .. } = a.state else { return None };
-        let (p, standing) = usable(&a.state, request.progression)?;
-        let c = &a.candidate;
-        (c.kind == Kind::Weapon && rules.element(c.kind, &c.item_id) == Some(element))
-            .then_some((uid, (c.item_id.as_str(), p.uncap.value, p.skill_level?.value, standing)))
-    }).collect();
-    let mut used: BTreeSet<u32> = build.selections.weapons.iter().filter_map(|w| w.copy_uid).collect();
+    let mut groups: BTreeMap<(&str, u32, u32), Vec<Ready<u32>>> = BTreeMap::new();
+    let mut group_of = BTreeMap::new();
+    for a in &assets.assets {
+        let (State::Resolved { uid, .. }, c) = (&a.state, &a.candidate) else { continue };
+        if c.kind != Kind::Weapon || rules.element(c.kind, &c.item_id) != Some(element) || request.required_weapons.contains(uid) { continue; }
+        let Some((p, standing)) = usable(&a.state, request.progression) else { continue };
+        let Some(skill) = p.skill_level else { continue };
+        let key = (c.item_id.as_str(), p.uncap.value, skill.value);
+        groups.entry(key).or_default().push((needs(c.kind, p), standing, *uid));
+        group_of.insert(*uid, key);
+    }
     for (pick, label) in build.selections.weapons.iter_mut().zip(&mut build.weapons) {
-        let Some(uid) = pick.copy_uid.filter(|uid| !request.required_weapons.contains(uid)) else { continue };
-        let Some(&(id, uncap, skill, standing)) = copies.get(&uid) else { continue };
-        let better = copies.iter().filter(|(other, c)| (c.0, c.1, c.2) == (id, uncap, skill) && c.3 < standing && !used.contains(other))
-            .min_by_key(|(other, c)| (c.3, **other)).map(|(other, _)| *other);
-        if let Some(better) = better {
-            used.remove(&uid);
-            used.insert(better);
-            pick.copy_uid = Some(better);
-            *label = format!("{} [{id} #{better}]", pick.name);
-        }
+        // A required copy is in no group, so it stays where it is.
+        let Some(group) = pick.copy_uid.and_then(|uid| group_of.get(&uid)).and_then(|key| groups.get_mut(key)) else { continue };
+        let Some(best) = readiest(group) else { continue };
+        let uid = group.remove(best).2;
+        pick.copy_uid = Some(uid);
+        *label = format!("{} [{} #{uid}]", pick.name, pick.id);
     }
 }
 
@@ -409,19 +447,22 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
         return Ok(Err(Box::new(Refusal { identity, reason: Reason::UnsupportedEncounter, assets: vec![] })));
     };
     let mut pool = collect(rules, &assets, element, request.progression);
-    let Prepared { catalog, mut inventory, support, jobs, refused } = match prepare(rules, &mut pool, element, request) {
+    let Prepared { catalog, mut inventory, support, jobs, refused, reserves_pruned } = match prepare(rules, &mut pool, element, request) {
         Ok(p) => p,
         Err(reason) => return Ok(Err(Box::new(Refusal { identity, reason, assets: reviewed(assets, pool.outcomes) }))),
     };
     // One search per package keeps each within its own budget. Priorities are comparable.
-    let (mut chosen, mut failed): (Option<Build>, _) = (None, Vec::new());
+    let (mut chosen, mut failed, mut open): (Option<(Build, Pruned)>, _, _) = (None, Vec::new(), false);
     for job in jobs {
         let id = job.id.clone();
         inventory.jobs = vec![job];
-        match catalog.build_for(&inventory, &request.raid, request.plan != Plan::Normal, Search::Bounded, request.plan) {
-            Ok(b) if chosen.as_ref().is_none_or(|old| b.priority > old.priority) => chosen = Some(b),
+        match catalog.build_or_recover(&inventory, &request.raid, request.plan != Plan::Normal, request.plan) {
+            Ok(b) if chosen.as_ref().is_none_or(|old| b.0.priority > old.0.priority) => chosen = Some(b),
             Ok(_) => {}
-            Err(why) => failed.push((id, why)),
+            Err(miss) => {
+                open |= miss.open;
+                failed.push((id, miss.reason));
+            }
         }
     }
     let listed: BTreeSet<&String> = inventory.mains.iter().chain(&inventory.fixed_subs).chain(&inventory.sub_options).collect();
@@ -430,13 +471,15 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
             *outcome = Outcome::NotShortlisted;
         }
     }
-    let Some(mut build) = chosen else {
-        return Ok(Err(Box::new(Refusal { identity, reason: Reason::NoTeam(failed), assets: reviewed(assets, pool.outcomes) })));
+    let Some((mut build, pruned)) = chosen else {
+        let reason = if open { Reason::SearchLimited(failed) } else { Reason::NoTeam(failed) };
+        return Ok(Err(Box::new(Refusal { identity, reason, assets: reviewed(assets, pool.outcomes) })));
     };
 
+    let pruned = Pruned { reserves: reserves_pruned, ..pruned };
     prefer_ready(&mut build, &assets, element, rules, request);
     let picks = &build.selections;
-    let mut unclear = BTreeSet::new();
+    let (mut unclear, mut unknown) = (BTreeSet::new(), Vec::new());
     if !support.aura.withheld.is_empty() { unclear.insert(support.name.as_str()); }
     for (a, outcome) in assets.assets.iter().zip(&mut pool.outcomes) {
         if *outcome != Outcome::NotChosen { continue; }
@@ -449,6 +492,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
         };
         if let (Some(position), Some((profile, standing))) = (position, usable(&a.state, request.progression)) {
             *outcome = Outcome::Selected { position, standing };
+            if profile.limits.contains(&Limit::TranscendenceUnknown) { unknown.push(picks.characters[position].name.as_str()); }
             if let Mechanics::Summon { main, sub, .. } = &profile.mechanics {
                 let aura = if position == 0 { main } else { sub };
                 if !aura.withheld.is_empty() { unclear.insert(picks.summons[position].name.as_str()); }
@@ -458,8 +502,12 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     let mut limits = vec![
         format!("Needs a friend with {} at {} stars.", support.name, support.support.uncap),
         "Characters count with their base abilities. Later enhancements are left out.".to_string(),
-        "Reserves and summons are shortlisted, with one copy of each summon. Other choices may work.".to_string(),
+        "Summons are shortlisted, with one copy of each. Other choices may work.".to_string(),
     ];
+    if pruned.reserves { limits.push("Only the three strongest reserve passives were compared.".into()); }
+    if !unknown.is_empty() {
+        limits.push(format!("Counted at 5 stars, because it isn't recorded whether they are transcended: {}.", unknown.join(", ")));
+    }
     if !unclear.is_empty() {
         limits.push(format!("Some aura effects are left out because their conditions are unclear: {}.", unclear.into_iter().collect::<Vec<_>>().join(", ")));
     }
@@ -468,5 +516,5 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
         limits.push(format!("{empty} sub aura {} empty.", if empty == 1 { "slot is" } else { "slots are" }));
     }
     build.limits.extend(limits);
-    Ok(Ok(Box::new(Recommendation { identity, element, build, support, assets: reviewed(assets, pool.outcomes), refused_jobs: refused })))
+    Ok(Ok(Box::new(Recommendation { identity, element, build, support, pruned, assets: reviewed(assets, pool.outcomes), refused_jobs: refused })))
 }

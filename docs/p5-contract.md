@@ -31,7 +31,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.1c-1`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.1c-2`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -118,6 +118,10 @@ The Inventory doesn't record everything, so the request states the rest. Nothing
 
 The search compares a character's stage with the one in the facts. The personal path gives it facts made for this player: only owned characters, at their resolved uncap, with only the abilities the profile grants. The comparison itself is unchanged, so no other ability can return. This is how the 15 SSR characters that can transcend are used at 5 stars. The seven unproven level 100 abilities stay out here, also at a confirmed level 100.
 
+### Reserves
+
+Reserves are chosen after the front line, so they never keep anyone out of it. The search compares up to three characters with a reserve passive, plus open places. Open places go to whoever the front leaves over, fewest abilities first. Any front line therefore has legal reserves when the player owns five characters with different names. The pack has at most two reserve passives per element, so none is left out today.
+
 ### Summon effects
 
 The pack reads numbers out of aura texts and can lose what limits them. "Skill damage cap" becomes a general cap, "Cinderella girls' ATK" becomes everyone's, and "for each weapon group" disappears. [aura.rs](../crates/siero-core/src/composition/aura.rs) credits an effect only if one complete clause states the same number, kind and recipients with nothing attached. Anything in brackets, after a heading ending in a colon, or followed by a bracket doesn't qualify. Neither does a clause that doesn't say who gets the boost, or which kind of ATK it raises.
@@ -131,13 +135,19 @@ Verified sub auras count only where the search uses them: HP and damage cap, the
 - `Identity` holds the Inventory revision, a fingerprint of the copies, the policy, pack stamp, facts version and request. Compare it with `personal::identity` to see whether a result is out of date. The fingerprint covers a restored backup that repeats a revision.
 - Every registered copy has an outcome: selected, not chosen, not shortlisted, spare summon, other element, no current profile, or unusable. Its state carries the evidence.
 - A selected copy is `Confirmed`, `Assumed`, `Upgrade` or `Unresolved`. `Upgrade` means a confirmed value would have to rise. It doesn't say the team needs that. `Unresolved` means the current state is unknown, which is no evidence for an upgrade.
-- Between copies with the same values, the ready one is used.
-- A `Refusal` has a specific reason and the same outcomes. A search that finds no team explains it per class. Nothing is filled in.
+- A character that can transcend is `Confirmed` only if the player confirmed that it isn't transcended. Otherwise it still counts at 5 stars, as `Assumed`, and the result names it.
+- Between copies with the same values, one is preferred if it certainly needs no more stars, levels and skill levels than the other. These three aren't weighed against each other. An unknown value stays a range. Copies that can't be compared fall back to standing, then UID. Required copies stay, and the choice never changes the team's values.
+- `pruned` says separately whether reserves, equipment or front lines were left out.
+- A `Refusal` has a specific reason and the same outcomes. Nothing is filled in. `NoTeam` means no class package works with anything the player owns. `SearchLimited` means the search left out something that could have worked, so it shows nothing about the Inventory.
+
+### Recovery
+
+The grid search keeps three hands and favors ATK. That can drop the only weapon that makes a route possible, for example Frostbite as the one charge attack hand beside nine locked weapons. If no team is found, the search checks whether any three characters would work with a charge attack skill or double attack that the player's weapons can offer. If not, the answer is `NoTeam`. If so, it compares four grids per kind of hand, aimed at each route. This runs once, and only after a failed search.
 
 ### Bounds
 
-- Two main summons, four stat subs by ATK, three aura candidates and four reserves reach the search. One copy of each summon is used. Another choice could be better, and results say so.
-- Five characters, ten weapons and five summons are the minimum.
+- Two main summons, four stat subs by ATK, three aura candidates and three reserve passives reach the search. One copy of each summon is used. Another choice could be better, and results say so.
+- Five characters with different names, ten weapons and five summons are the minimum.
 - Characters use base abilities only. Reviewed enhancements, interactions, Grand and Ultima profiles remain on the confirmed path.
 
 ### Reproduce the checks
@@ -151,7 +161,9 @@ python -B -m pipeline.tools.check_p51c target/release/examples $root pipeline/ou
 
 It also compares all 222 credited summon effects with the clauses D2.3 separated using its own parser. D2.3 read 163 the same way. It left 59 open, such as those naming two elements, and those are complete clauses in its text too. None had a condition.
 
-With every SSR item owned (5,088 copies) and two classes, p95 was 45 to 108 ms per encounter over 100 answers, from snapshot to team. The ceiling for expanded Inventories is 250 ms.
+With every SSR item owned (5,088 copies) and two classes, p95 was 33 to 47 ms per encounter over 60 answers, from snapshot to team. The ceiling for expanded Inventories is 250 ms. Mixed Inventories had a p95 of 20 ms, with a ceiling of 100 ms.
+
+A test also compares refusals with an exact search on small water Inventories with eight or nine locked weapons. All 360 answers agree: 99 teams and 261 refusals.
 
 These are targeted checks of legality and evidence. The 72 Inventory scenarios and 120 search comparisons under Qualification have not been run, and nothing here measures how good a team is.
 
