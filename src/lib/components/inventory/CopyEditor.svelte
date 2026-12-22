@@ -119,7 +119,7 @@
     <div class="msg bad" role="alert" {@attach (el) => el.scrollIntoView({ block: "nearest" })}>{failed.text}{#if failed.retry}<button class="again" onclick={save}>Try again</button>{/if}</div>
   {/if}
   <div class="foot">
-    <span class="state" aria-live="polite">{phase === "saving" ? "Saving…" : phase === "saved" ? "✓ Saved" : ""}</span>
+    <span class="state" aria-live="polite">{phase === "saving" ? "Saving…" : phase === "saved" && !Object.keys(wrong).length ? "✓ Saved" : ""}</span>
     <button class="remove" disabled={removing} onclick={onremove}>{item.kind === "character" ? "Remove from Inventory" : "Remove this copy"}</button>
   </div>
 </div>
@@ -131,7 +131,7 @@
   .opt { height: 28px; min-width: 28px; padding: 0 8px; border-radius: 8px; font-size: 11px; font-weight: 750; color: var(--ink-2); background: var(--card-2); border: 1px solid var(--edge-2); box-shadow: inset 0 1px 0 var(--hi); transition: background .2s, border-color .2s; }
   .opt.n { padding: 0 6px; font-variant-numeric: tabular-nums; }
   .opt i { font-style: normal; font-size: 9px; margin-left: 1px; }
-  .opt:enabled:hover { border-color: var(--gold); color: var(--ink); }
+  .opt:enabled:not(.on):hover { border-color: var(--gold); color: var(--ink); }
   .opt.on { background: var(--btn); color: var(--btn-ink); border-color: var(--btn-edge); text-shadow: 0 1px 0 var(--btn-edge); }
   .opt:disabled { opacity: .4; cursor: default; }
   .hint { display: block; margin-top: 4px; font-size: 10.5px; font-weight: 600; color: var(--ink-3); }
