@@ -14,6 +14,6 @@ while ($stalled -lt 8) {
     $code = $LASTEXITCODE
     $stalled = if ((Get-Progress) -eq $before) { $stalled + 1 } else { 0 }
     Add-Content "$Report/acquire.log" -Encoding utf8 ("{0} exit {1} stalled {2}`n{3}" -f (Get-Date -Format s), $code, $stalled, ($out.Substring([Math]::Max(0, $out.Length - 1500))))
-    if ($code -eq 0 -or $out -notmatch "TimeoutError|timed out|URLError|ConnectionError|RemoteDisconnected") { break }
+    if ($code -eq 0 -or $out -notmatch "TimeoutError|timed out|URLError|ConnectionError|ConnectionResetError|ConnectionAbortedError|RemoteDisconnected") { break }
     Start-Sleep -Seconds 60
 }
