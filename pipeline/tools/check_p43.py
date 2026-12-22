@@ -123,13 +123,23 @@ def selection(inventory, build, decline, compile_request):
     assert any("complement each other" in s.get("message", "") for s in base["evidence"])
     r["actors"][yuel]["enhanced"] = ["skill:1"]
     enhanced = build(r)
+    # Keep the former shortlisted winner as a legal comparison on the same setup.
+    restricted = copy.deepcopy(r)
+    actors = compile_request(r)["actors"]
+    restricted["inventory"]["front"] = {
+        i: stage for i, stage in r["inventory"]["front"].items()
+        if actors[i]["name"] in {"Yuel", "Ms. Miranda", "Cain"}
+    }
+    previous = build(restricted)
+    assert frontline(previous) == ["Yuel", "Ms. Miranda", "Cain"]
+    assert enhanced["priority"] >= previous["priority"]
     r["actors"][yuel]["enhanced"].extend(["skill:2", "ougi:2"])
     r["context"] = dict(raid=r["raid"], foe_has_foxflame=True)
     active = build(r)
     r["context"]["foe_has_foxflame"] = False
     assert frontline(build(r)) == frontline(enhanced)
     assert "Yuel" not in frontline(base) and "Yuel" in frontline(enhanced)
-    assert frontline(enhanced) == ["Yuel", "Ms. Miranda", "Cain"]
+    assert frontline(enhanced) == ["Yuel", "Ms. Miranda", "Elmott"]
     assert frontline(active) == ["Yuel", "Ms. Miranda", "Naoise"]
     assert frontline(enhanced) != frontline(active)
     for result, n in [(enhanced, 1), (active, 2)]:

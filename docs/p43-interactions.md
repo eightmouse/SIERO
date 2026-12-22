@@ -14,7 +14,7 @@ Pass `equipment.load(root)` and `interactions.load(root)` as the final arguments
 
 ## Evaluation boundary
 
-The engine binds directed grants before forming the summary. It favors complementary tools on distinct actors including the MC within equal encounter and assisted-route priorities. The v3 fourth priority is twice the assisted flag plus one for a compatible pair. A pair supplies no numerical stacking or timing guarantee. Gear scoring and search budgets are unchanged. A shortlist can still miss teams.
+The engine binds directed grants before forming the summary. It favors complementary tools on distinct actors including the MC within equal encounter and assisted-route priorities. The v3 fourth priority is twice the assisted flag plus one for a compatible pair. A pair supplies no numerical stacking or timing guarantee. See [P4.4.1](p441-search.md) for the current search bounds.
 
 Details uses existing conditional Stat rows. Encounter rows distinguish listed tools, source targets and unavailable verified outcomes. Skill evidence retains owner and source slot. A skill hit, activation, successful application and skill use are distinct. No inferred resistance, damage, uptime, cooldown sequence or one-turn success. Five targeted review cases receive no party credit. The three alternate forms remain unresolved. Reviewed source-specific clauses cover a subset of D2.4. Preserve form source, raw slot including suffix, enhancement branch, independent mastery track, activation source and recipient when extending the producer. Agree on persistent variant IDs before changing production serialization.
 
@@ -27,7 +27,7 @@ cargo build --locked --release -p siero-core --example composition
 python -B -m pipeline.tools.check_p43 target/release/examples/composition.exe $root $controls --pack $pack
 ```
 
-The runner checks 17 producer cases across 52 contexts including exclusions and unresolved cases. In the locked Fire control, confirmed Guren selects Yuel with Ms. Miranda and Cain. Confirmed Foxflame changes Cain to Naoise with eight listed Eye of the Sparrow hits from two activations. The restricted Dark control declines until Certus Motus on Veight enables Veight, Ferry and Orologia with Chaos Ruler. Three removal skills remain unverified within the requested turn.
+The runner checks 17 producer cases across 52 contexts including exclusions and unresolved cases. In the locked Fire control, confirmed Guren selects Yuel with Ms. Miranda and Elmott. The original Cain team remains a separate comparison. Confirmed Foxflame changes Elmott to Naoise with eight listed Eye of the Sparrow hits from two activations. The restricted Dark control declines until Certus Motus on Veight enables Veight, Ferry and Orologia with Chaos Ruler. Three removal skills remain unverified within the requested turn.
 
 Unlocked grid controls measured 100 warm release calls each, excluding preparation and UI. Evaluation counts matched P4.2.
 

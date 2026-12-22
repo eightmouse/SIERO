@@ -126,6 +126,26 @@ async function walkthrough(matrix) {
       }
       await tab("Reasoning");
       check($(".tabpane.on .evidence") && $(".checks") && $(".caveats"), key + " reasoning");
+      const actors = [team.class_id, ...team.selections.characters.slice(0, 3).map(c => c.id)];
+      for (const [i, actor] of actors.entries()) {
+        const piece = $(".pieces .pc:nth-child(" + (i + 1) + ")");
+        piece.click();
+        await until(".pieces .pc:nth-child(" + (i + 1) + ").lit");
+        check($(".evidence .pnh b").title === piece.title, key + " contribution selection");
+        const skills = team.evidence.filter(e => e.kind === "skill" && e.actor_id === actor);
+        if (!skills.length) {
+          check(!$(".reasons button"), key + " unexpected skill");
+          continue;
+        }
+        $(".reasons button").click();
+        const dialog = await until("dialog[open]");
+        const rows = [...dialog.querySelectorAll("[data-kind=skill] small")].map(s => s.textContent);
+        check(rows.length === skills.length && skills.every(e =>
+          rows.some(row => row.includes(e.skill + " · " + e.source) && row.includes(e.effects.join(", ")))),
+          key + " skill evidence " + actor);
+        dialog.querySelector("header button").click();
+        await delay(50);
+      }
       $(".caveats").click();
       await delay(100);
       const limits = [...document.querySelectorAll("dialog[open] .limits li")].map(li => li.textContent);

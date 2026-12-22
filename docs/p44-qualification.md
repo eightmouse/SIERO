@@ -27,7 +27,7 @@ Two independent replays reproduced both candidate digests. The development snaps
 
 ## Replay on Windows
 
-Use [development prerequisites](development.md), installed dependencies, Node 24 and an unused output directory for each run. Tested with Python 3.13.6, SQLite 3.50.4 and Rust 1.100.1. Run from the repository root. Set `$root` to the local evidence directory containing d1, d21-final, d22-validated, d23-checkpoint, d24-checkpoint and public snapshots. Set `$frozen` to an existing verified P4.0 controls directory. If bootstrapping, generate those controls with check_p40 against a retained pinned pack first.
+Use [development prerequisites](development.md), installed dependencies, Node 24 and an unused output directory for each run. Tested with Python 3.13.6, SQLite 3.50.4 and Rust 1.100.1. Run from the repository root. Set `$root` to the local evidence directory containing d1, d21-final, d22-validated, d23-checkpoint, d24-checkpoint and public snapshots. Set `$frozen` to an existing verified P4.0 controls directory. For bootstrapping use the original engine and check_p40 at `1a46c23` with a retained pinned pack. [P4.4.1](p441-search.md) verifies successor outputs separately.
 
 ```powershell
 $bin = 'target/release/examples/composition.exe'
@@ -36,11 +36,12 @@ $out = 'pipeline/out/rc1-controls'
 $pack = "$rc/game.sqlite"
 python -B -m pipeline.tools.prepare_p44 $root $frozen $rc
 cargo build --locked --release -p siero-core --example composition
-python -B -m pipeline.tools.check_p40 $bin "$root/d1" $out --pack $pack
-python -B -m pipeline.tools.check_p41 $bin "$root/d21-final" $out --pack $pack
-python -B -m pipeline.tools.check_p42 $bin $root $out --pack $pack
-python -B -m pipeline.tools.check_p43 $bin $root $out --pack $pack
-python -B -m pipeline.tools.check_p44 $bin $root $out $rc --results "$rc/desktop.json"
+python -B -m pipeline.tools.check_p40 $bin "$root/d1" $out --pack $pack --baseline $frozen
+python -B -m pipeline.tools.check_p41 $bin "$root/d21-final" $frozen --pack $pack
+python -B -m pipeline.tools.check_p42 $bin $root $frozen --pack $pack
+python -B -m pipeline.tools.check_p43 $bin $root $frozen --pack $pack
+python -B -m pipeline.tools.check_p44 $bin $root $frozen $rc --results "$rc/desktop.json"
+python -B -m pipeline.tools.check_p441 $bin $rc
 python -B -m pipeline.tools.check_composition $bin "$rc/water" --pack $pack --seed 509221
 python -B -m pipeline.tools.check_scaling $bin "$rc/scaling" --pack $pack
 python -B -m unittest discover -s pipeline/tests -t .
@@ -64,7 +65,7 @@ node scripts/check-desktop.mjs "$rc/desktop.json"
 
 Close the test window and session afterward. With the variable set, startup verifies both inputs before opening the pack read-only and the user database in memory. A mismatch fails startup. Without it, normal pack installation and wiki sample behavior apply. Use the [legacy desktop walkthrough](composition-pilot.md) separately without a results argument. Do not run the standalone pack rebuild for this replay.
 
-## Results and handoff
+## Original P4.4 results and handoff
 
 - All 21 raid/strategy combinations built and matched the reference-free replay. The Windows walkthrough compared selected class, skills and characters for every combination, Auto Details and equipment across all seven, Atum Proven round trip and a clean unsupported decline.
 - Three deterministic 18-actor samples per element vary progression without selecting by performance. The unchanged legacy inventory path declined all 18 at the actor eligibility gate. V3 produced 16 complete teams. Fire lacked an attack route in one sample and Wind lacked protection or recovery in one. All 18 matched exhaustive priority or refusal under the same evaluator. Duplicate UIDs and insufficient active pools declined in every element. This measures eligibility and search agreement, with no claim about actual clear rates or global optimality.

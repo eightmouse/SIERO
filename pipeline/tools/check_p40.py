@@ -27,6 +27,17 @@ FROZEN = {
 }
 
 
+# Successor response fingerprints only. FROZEN remains the input to P4.1 through P4.4.
+SEARCH_441 = {
+    "dark": "2c766f9269da6a4602a72c65826f1470d949532b52de99825634d74782f3b118",
+    "earth": "3bcc077cab70631d224a2b5338283d383c7106b7b0156f25bc2f871bc060e608",
+    "fire": "637c90d6a6e642fa7d75731f9f87928f725ac460c7a06209ee60979aedaef4e9",
+    "light": "5c7327d802e86025dec27d4ad82289533ef600dbcfd0a44812ff11b6b68cef36",
+    "water": "9c5908b620d4b3c89296fed9b3c5b2e53f54ff3aa554323a48931cf8a193dffe",
+    "wind": "5def099bf2d8a9aee7b9f2cd9da552f4b00717d18d66b4369dd66cf734b2af04",
+}
+
+
 def fingerprint(data):
     # Modifier summation order can change the last binary digits between processes.
     # Retain raw values in the report and keep zero distinct from tiny contributions.
@@ -194,6 +205,7 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--pack", type=Path, default=Path("pipeline/out/game.sqlite"))
     parser.add_argument("--runs", type=int, default=100)
+    parser.add_argument("--baseline", type=Path, help="Compare P4.4.1 against the original P4.0 controls directory")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
@@ -217,7 +229,22 @@ def main():
                     grand_review_first=grand, elements=results)
     (args.out / "controls.json").write_text(json.dumps(controls, indent=2, sort_keys=True), encoding="utf-8")
     actual = {el: data["digest"] for el, data in results.items()}
-    assert actual == FROZEN, [el for el in actual if actual[el] != FROZEN.get(el)]
+    if args.baseline:
+        previous = json.loads((args.baseline / "controls.json").read_bytes())["elements"]
+        for el, digest in FROZEN.items():
+            old, new = previous[el], results[el]
+            assert fingerprint({k: old[k] for k in ("raid", "inputs", "results", "locked_probe")}) == digest
+            for key in ("raid", "inputs", "locked_probe"):
+                assert new[key] == old[key], (el, key)
+            for name, answer in old["results"].items():
+                candidate = new["results"][name]
+                if "Ok" in answer:
+                    assert candidate["Ok"]["priority"] >= answer["Ok"]["priority"], (el, name)
+                    assert not any("Search limit reached" in s for s in candidate["Ok"]["limits"])
+                else:
+                    assert candidate == answer, (el, name)
+    expected = SEARCH_441 if args.baseline else FROZEN
+    assert actual == expected, [el for el in actual if actual[el] != expected.get(el)]
 
 
 if __name__ == "__main__":

@@ -155,8 +155,7 @@ def validate(binary, pack, facts, db, element, runs, stress_runs):
             print(element, name, len(inv["front"]), len(inv["weapons"]), len(inv["summons"]),
                   b["evaluated"], len(times), times[(len(times) - 1) // 2], p95)
             out[name + "_us"] = times
-    # These are frozen regression pools. Bounded search has no universal
-    # monotonicity guarantee when more characters compete for the shortlist.
+    # Frozen regressions within the work budget and the original equipment limits.
     for name in ("roster", "large"):
         assert out[name]["Ok"]["priority"] >= out["small"]["Ok"]["priority"], (element, name)
     if element == "fire":

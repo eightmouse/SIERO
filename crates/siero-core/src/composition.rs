@@ -123,6 +123,30 @@ struct Encounter {
 }
 
 impl Encounter {
+    fn coverage(&self, hits: u16, dispels: u16, debuffs: usize, normal: bool) -> [i64; 3] {
+        let hit_goal = self.hits.unwrap_or(0);
+        let window_depth = match &self.window {
+            Some(w) => {
+                // A capped proxy for relevant tools, never a success flag.
+                // Alternative channels have no common unit to add together.
+                let cap = w.target.unwrap_or(0);
+                match w.focus {
+                    Focus::SkillDamage => hits.min(cap) as i64,
+                    Focus::Debuff => debuffs.min(cap as usize) as i64,
+                    Focus::Dispel => dispels.min(cap) as i64,
+                    Focus::NormalOrSkill => i64::from(normal),
+                    _ => 0,
+                }
+            }
+            None => 0,
+        };
+        let debuff_goal = self.debuffs.unwrap_or(0);
+        // A charge source alone is no evidence for a damage threshold.
+        let useful_routes =
+            (hit_goal > 0 && hits >= hit_goal) as i64 + (debuff_goal > 0 && debuffs >= debuff_goal) as i64;
+        [useful_routes, hits.min(hit_goal) as i64, (debuffs.min(debuff_goal) as i64).max(window_depth)]
+    }
+
     fn supports(&self, element: Element) -> bool {
         if element.advantage() != Some(self.foe) {
             return false;
@@ -385,6 +409,31 @@ impl Tools {
         }
         t
     }
+    // An upper bound on the first seven coordinates, before binding. Current
+    // grants can add charge or triples, never hits, statuses, safety, bar or echo.
+    // Allow every route with its possible assistance and all three contributors.
+    fn ceiling(self, raid: &Encounter, normal_only: bool, ca: bool, interactions: bool, channel: bool) -> [i64; 7] {
+        let [routes, hits, checks] = raid.coverage(self.hits, self.dispels, self.debuffs.count_ones() as usize, true);
+        let assisted = self.echo || self.triple_echo
+            || (!normal_only && ((ca && self.bar > 0) || raid.hits.is_some()));
+        let support = if interactions { 2 * assisted as i64 + 1 } else { assisted as i64 };
+        [routes, hits, checks, support, 3, channel as i64, (self.protect && self.heal) as i64]
+    }
+
+    fn bound_tools(self, other: Self) -> Self {
+        Self {
+            hits: self.hits.saturating_add(other.hits),
+            dispels: self.dispels.saturating_add(other.dispels),
+            debuffs: self.debuffs | other.debuffs,
+            protect: self.protect || other.protect,
+            heal: self.heal || other.heal,
+            bar: self.bar.max(other.bar),
+            echo: self.echo || other.echo,
+            triple_echo: self.triple_echo || other.triple_echo,
+            ..Self::default()
+        }
+    }
+
     fn relevant(self, ca: bool) -> bool {
         self.hits > 0
             || self.debuffs > 0
@@ -412,11 +461,67 @@ struct Gear<'a> {
     advantage: f64,
     dominion: Option<(f64, f64)>,
 }
+impl Gear<'_> {
+    // The equipment-dependent coordinates of Summary::evaluate_for, in rank order.
+    fn priority(&self, strategy: Strategy) -> [i64; 4] {
+        let g = &self.grid;
+        let channel = match strategy {
+            Strategy::Charge => self.ca_weapon,
+            Strategy::Normal => g.double_attack > 6.5 || g.triple_attack > 3.0 || g.echo > 0.,
+            Strategy::Mixed => g.damage_cap > 0.,
+        };
+        // Compare like-for-like availability, then the equipment contribution.
+        // raw_per_hit here has unit DEF and no actor ATK. It is not damage.
+        let equipment = g.raw_per_hit
+            * if strategy == Strategy::Normal {
+                g.expected_hits
+            } else {
+                1.
+            };
+        [
+            channel as i64,
+            if strategy == Strategy::Charge { self.starting_bar as i64 } else { 0 },
+            (equipment * 100.).round() as i64,
+            (g.hp * 100.).round() as i64,
+        ]
+    }
+}
+
 struct Loadout<'a> {
     class: &'a Class,
     job: &'a Job,
     mc: Tools,
     gear: Vec<Gear<'a>>,
+}
+
+impl Loadout<'_> {
+    // Within each group all frontlines have identical reserve legality, attack
+    // routes and Auto strategy. Keep the winner for every possible strategy
+    // and Sabre recipient count. Strict improvement preserves original tie order.
+    fn retain_competitive(&mut self, pool: &[Pick]) {
+        let names: BTreeSet<_> = pool.iter().map(|p| p.actor.name.as_str()).collect();
+        let mut winners = BTreeMap::new();
+        for (index, gear) in self.gear.iter().enumerate() {
+            let conflicts = gear.reserve_names.map(|name| names.get(name).copied());
+            let group = (conflicts, gear.ca_weapon, gear.grid.double_attack > 6.5);
+            for strategy in [Strategy::Charge, Strategy::Normal, Strategy::Mixed] {
+                let [channel, start, atk, hp] = gear.priority(strategy);
+                for count in 0..=4 {
+                    let score = (channel, start, gear.adjust(atk, hp, count));
+                    let best = winners.entry((group, strategy, count)).or_insert((score, index));
+                    if score > best.0 {
+                        *best = (score, index);
+                    }
+                }
+            }
+        }
+        let mut keep = vec![false; self.gear.len()];
+        for (_, index) in winners.into_values() {
+            keep[index] = true;
+        }
+        let mut flags = keep.into_iter();
+        self.gear.retain(|_| flags.next().unwrap());
+    }
 }
 
 fn pairs<T: Copy>(items: &[T]) -> impl Iterator<Item = [T; 2]> + '_ {
@@ -439,7 +544,7 @@ impl Catalog {
             .filter(|a| a.uncap == stage && a.element == self.element)
     }
 
-    fn equipment<'a>(&'a self, inv: &'a Inventory, raid: &Encounter, search: Search) -> Result<Vec<Loadout<'a>>> {
+    fn equipment<'a>(&'a self, inv: &'a Inventory, raid: &Encounter, search: Search) -> Result<(Vec<Loadout<'a>>, bool)> {
         let mut copies = BTreeMap::new();
         for w in &inv.weapons {
             if copies.insert(w.uid, w).is_some() {
@@ -508,6 +613,7 @@ impl Catalog {
         }
         let mut result = Vec::new();
         let mut remaining = 4096usize;
+        let mut grid_limited = false;
         for job in &inv.jobs {
             let Some(class) = self.facts.classes.get(&job.id) else {
                 continue;
@@ -539,6 +645,7 @@ impl Catalog {
                 let mut seen = BTreeSet::new();
                 hands.retain(|(copy, item)| seen.insert((&copy.id, copy.uncap, copy.skill_level, item.atk.to_bits(),
                     self.configured.contains_key(&copy.uid).then_some(copy.uid))));
+                grid_limited |= hands.len() > 3;
                 hands.truncate(3);
             }
             let mut gear = Vec::new();
@@ -571,6 +678,7 @@ impl Catalog {
                     free.sort_by_key(|(_, w)| {
                         std::cmp::Reverse((w.bonuses.iter().any(|b| b.stat == "atk"), w.atk as i64))
                     });
+                    grid_limited |= base.len() < 8 || free.len() > 8;
                     while base.len() < 8 {
                         base.push(free.remove(0));
                     }
@@ -761,9 +869,12 @@ impl Catalog {
             }
         }
         if result.is_empty() {
+            if grid_limited {
+                return Err("No legal setup found within the equipment search limit. Narrow the choices and retry.".into());
+            }
             return Err("No legal class, hand, grid and summon configuration".into());
         }
-        Ok(result)
+        Ok((result, grid_limited))
     }
 }
 
@@ -775,7 +886,7 @@ struct Pick<'a> {
     actor: &'a Actor,
     tools: Tools,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Strategy {
     Charge,
     Normal,
@@ -910,51 +1021,22 @@ impl Summary {
         } else {
             return None;
         };
-        let hit_goal = raid.hits.unwrap_or(0);
-        let window_depth = match &raid.window {
-            Some(w) => {
-                self.window_tool(w.focus, strategy)?;
-                // A capped proxy for relevant tools, never a success flag.
-                // Alternative channels have no common unit to add together.
-                let cap = w.target.unwrap_or(0);
-                match w.focus {
-                    Focus::SkillDamage => self.hits.min(cap) as i64,
-                    Focus::Debuff => self.debuffs.min(cap as usize) as i64,
-                    Focus::Dispel => self.dispels.min(cap) as i64,
-                    Focus::NormalOrSkill => i64::from(strategy == Strategy::Normal && specialist_na),
-                    _ => 0,
-                }
-            }
-            None => 0,
-        };
-        let debuff_goal = raid.debuffs.unwrap_or(0);
-        // A charge source alone is no evidence for a damage threshold.
-        let useful_routes =
-            (hit_goal > 0 && self.hits >= hit_goal) as i64 + (debuff_goal > 0 && self.debuffs >= debuff_goal) as i64;
+        if let Some(w) = &raid.window {
+            self.window_tool(w.focus, strategy)?;
+        }
+        let [useful_routes, hits, checks] = raid.coverage(self.hits, self.dispels, self.debuffs, strategy == Strategy::Normal && specialist_na);
         let assisted = match strategy {
             Strategy::Charge => self.bar > 0,
             Strategy::Normal => {
                 (self.echo && (self.multi || self.triples > 0)) || (self.triple_echo && self.triples >= 2)
             }
-            Strategy::Mixed => self.hits >= hit_goal && self.debuffs >= debuff_goal,
+            Strategy::Mixed => self.hits >= raid.hits.unwrap_or(0) && self.debuffs >= raid.debuffs.unwrap_or(0),
         };
         let contributors = self.contributors(raid, strategy);
         if raid.skill_reduction.is_some() && contributors < 2 {
             return None;
         }
-        let channel = match strategy {
-            Strategy::Charge => gear.ca_weapon,
-            Strategy::Normal => g.double_attack > 6.5 || g.triple_attack > 3.0 || g.echo > 0.,
-            Strategy::Mixed => g.damage_cap > 0.,
-        };
-        // Compare like-for-like availability, then the equipment contribution.
-        // raw_per_hit here has unit DEF and no actor ATK. It is not damage.
-        let equipment = g.raw_per_hit
-            * if strategy == Strategy::Normal {
-                g.expected_hits
-            } else {
-                1.
-            };
+        let [channel, start, equipment, hp] = gear.priority(strategy);
         let depth = match strategy {
             Strategy::Charge => self.charge_users as i64 + self.charge_buff as i64,
             Strategy::Normal => self.triples as i64 + self.multi as i64 + (self.triple_echo && self.triples > 0) as i64,
@@ -964,22 +1046,22 @@ impl Summary {
             strategy,
             [
                 useful_routes,
-                self.hits.min(hit_goal) as i64,
-                (self.debuffs.min(debuff_goal) as i64).max(window_depth),
+                hits,
+                checks,
                 assisted as i64,
                 contributors as i64,
-                channel as i64,
+                channel,
                 (self.protection && self.heal) as i64,
                 depth,
                 if strategy == Strategy::Normal {
                     self.split as i64
                 } else if strategy == Strategy::Charge {
-                    self.bar as i64 + gear.starting_bar as i64
+                    self.bar as i64 + start
                 } else {
                     0
                 },
-                (equipment * 100.).round() as i64,
-                (g.hp * 100.).round() as i64,
+                equipment,
+                hp,
             ],
         ))
     }
@@ -1015,7 +1097,7 @@ impl Catalog {
             return Err("Exact search is limited to small controls".into());
         }
         let dispel_check = raid.window.as_ref().is_some_and(|w| w.focus == Focus::Dispel);
-        let mut pool: Vec<_> = inv
+        let pool: Vec<_> = inv
             .front
             .iter()
             .filter_map(|(id, &stage)| {
@@ -1029,77 +1111,61 @@ impl Catalog {
         if pool.len() < 3 {
             return Err("Fewer than three eligible characters with relevant verified tools".into());
         }
-        let shortened = search != Search::Exhaustive && pool.len() > 16;
-        if shortened {
-            // Keep complementary tools. A single sorted top-N discards scarce enablers.
-            let mut ids = BTreeSet::new();
-            if self.facts.interactions {
-                for p in &pool {
-                    for grant in p.actor.skills.iter().filter_map(|s| s.grant.as_ref()) {
-                        ids.insert(p.id);
-                        ids.insert(grant.target.as_str());
-                    }
-                }
+        let (mut jobs, grid_limited) = self.equipment(inv, raid, search)?;
+        let prune = search != Search::Exhaustive && pool.len() > 16;
+        if prune {
+            for job in &mut jobs {
+                job.retain_competitive(&pool);
             }
-            for key in 0..8 {
-                let mut ranked = pool.clone();
-                let value = |p: &Pick| {
-                    let t = p.tools;
-                    match key {
-                        0 => t.hits,
-                        1 if dispel_check => t.dispels,
-                        1 => t.debuffs.count_ones() as u16,
-                        2 => {
-                            if ca {
-                                t.bar
-                            } else {
-                                0
-                            }
-                        }
-                        3 => t.echo as u16,
-                        4 => t.multi as u16 + t.triple as u16 + t.split,
-                        5 => t.protect as u16 + t.heal as u16,
-                        6 => {
-                            if ca {
-                                t.ca_self as u16 + t.instant as u16 + t.ca_up as u16
-                            } else {
-                                0
-                            }
-                        }
-                        // Preserve actors who combine party safety with a check.
-                        _ => {
-                            if t.protect || t.heal {
-                                t.debuffs.count_ones() as u16 + t.hits.min(raid.hits.unwrap_or(0))
-                            } else {
-                                0
-                            }
-                        }
-                    }
-                };
-                ranked.sort_by_key(|p| std::cmp::Reverse(value(p)));
-                for p in ranked.iter().take(2).filter(|p| value(p) > 0) {
-                    ids.insert(p.id);
-                }
-            }
-            for p in &pool {
-                if ids.len() < 16 {
-                    ids.insert(p.id);
-                }
-            }
-            pool.retain(|p| ids.contains(p.id));
         }
-        let jobs = self.equipment(inv, raid, search)?;
+        // Bound work even for oversized custom pools and conflicting reserve names.
+        // Count invalid triples too. Never diagnose an incomplete scan as infeasible.
+        let mut remaining = 2_000_000usize;
+        let mut limited = false;
         let mut evaluated = 0;
         let mut best = None;
-        for job in &jobs {
+        let mut floor = [0; 7];
+        // Only specialist Normal can attain the optimistic window point here.
+        // All other strategies lose on coverage before assistance or gear matters.
+        let normal_only = raid.window.as_ref().is_some_and(|w| w.focus == Focus::NormalOrSkill)
+            && raid.debuffs.unwrap_or(0) == 0;
+        'scan: for job in &jobs {
+            let channel = job.gear.iter().any(|g| {
+                g.priority(Strategy::Normal)[0] > 0 ||
+                    (!normal_only && (g.ca_weapon || g.grid.damage_cap > 0.))
+            });
             for i in 0..pool.len() {
                 for j in i + 1..pool.len() {
+                    let pair_tools = job.mc.bound_tools(pool[i].tools).bound_tools(pool[j].tools);
                     for &third in &pool[j + 1..] {
+                        if search != Search::Exhaustive {
+                            let Some(left) = remaining.checked_sub(1) else {
+                                limited = true;
+                                break 'scan;
+                            };
+                            remaining = left;
+                        }
+                        if prune {
+                            let tools = pair_tools.bound_tools(third.tools);
+                            if (raid.party_pressure && !tools.protect && !tools.heal)
+                                || tools.ceiling(raid, normal_only, ca, self.facts.interactions, channel) < floor
+                            {
+                                continue;
+                            }
+                        }
+                        if search != Search::Exhaustive {
+                            let Some(left) = remaining.checked_sub(job.gear.len()) else {
+                                limited = true;
+                                break 'scan;
+                            };
+                            remaining = left;
+                        }
                         let mut front = [pool[i], pool[j], third];
                         if self.facts.interactions && !interactions::bind(&mut front) {
                             continue;
                         }
-                        if !distinct(front.iter().map(|p| p.actor.name.as_str())) {
+                        let [a, b, c] = front.map(|p| p.actor.name.as_str());
+                        if a == b || b == c || a == c {
                             continue;
                         }
                         let summary = Summary::new(front, job.mc);
@@ -1127,12 +1193,14 @@ impl Catalog {
                                 rank[3] = rank[3] * 2 + i64::from(pair);
                             }
                             if gear.dominion.is_some() || gear.advantage > 0. {
-                                self.adjust(&mut rank, gear, job.class, &front);
+                                let count = self.recipients(job.class, &front);
+                                (rank[9], rank[10]) = gear.adjust(rank[9], rank[10], count);
                             }
                             if best
                                 .as_ref()
                                 .map_or(true, |(old, ..): &([i64; 11], _, _, _, _, _)| rank > *old)
                             {
+                                floor.copy_from_slice(&rank[..7]);
                                 best = Some((rank, strategy, front, job, gear, summary));
                             }
                         }
@@ -1141,6 +1209,9 @@ impl Catalog {
             }
         }
         let Some((rank, strategy, front, job, gear, t)) = best else {
+            if limited {
+                return Err("Search limit reached before finding a team. Feasibility is unknown. Narrow the choices and retry.".into());
+            }
             let mut reason = String::from("No supported build found.");
             if raid.party_pressure
                 && !pool.iter().any(|p| p.tools.protect || p.tools.heal)
@@ -1160,11 +1231,11 @@ impl Catalog {
             if let Some(w) = &raid.window {
                 reason.push_str(&format!(" Required tool check: {} (timing unverified).", w.clause));
             }
-            if shortened {
-                reason.push_str(" Search was limited to a shortlist.");
-            }
             if plan != Plan::Auto {
                 reason = "No supported team for this strategy and encounter in the available inventory. Try Auto.".into();
+            }
+            if grid_limited {
+                reason.push_str(" Equipment search was limited. Other configurations may work.");
             }
             return Err(reason);
         };
@@ -1219,10 +1290,13 @@ impl Catalog {
                 ));
             }
         }
-        if shortened {
-            limits.push("Only a shortlist of complementary character tools was searched.".into());
+        if limited {
+            limits.push("Search limit reached. Some frontline combinations were not compared.".into());
         }
-        if inv.front.len() > pool.len() && !shortened {
+        if grid_limited {
+            limits.push("Equipment search was limited. Other hand or grid configurations may work.".into());
+        }
+        if inv.front.len() > pool.len() {
             limits
                 .push("Some candidates lack a verified stage or relevant supported skills for these settings.".into());
         }

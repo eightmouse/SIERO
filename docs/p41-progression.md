@@ -21,6 +21,8 @@ Request fields are `version` (1), `element`, `raid`, `ca`, the existing `invento
 
 Use the primary pack SHA-256 `f640e22c1f27bcd5615b0e94ffffbe148922bd4da8b576cceb17cd621c88f9e6`. Set `$D1` and `$D21` to the matching local artifact directories. Use fresh output and Python assertions.
 
+The original control generator requires the engine at `1a46c23`. For current search verification use the [P4.4.1 replay](p441-search.md) with those frozen inputs.
+
 ```powershell
 cargo build --locked --release -p siero-core --example composition
 python -B -m pipeline.tools.check_p40 target/release/examples/composition.exe $D1 pipeline/out/p41-replay

@@ -214,20 +214,9 @@ impl Catalog {
         Ok(())
     }
 
-    fn recipients(&self, class: &Class, front: &[Pick; 3]) -> usize {
+    pub(super) fn recipients(&self, class: &Class, front: &[Pick; 3]) -> usize {
         usize::from(class.weapons.iter().any(|s| s == "sabre"))
             + front.iter().filter(|p| self.sabre.contains(p.id)).count()
-    }
-
-    pub(super) fn adjust(&self, rank: &mut [i64; 11], gear: &Gear, class: &Class, front: &[Pick; 3]) {
-        // Average only the ranking proxy. Never report an averaged buff on individual actors.
-        let mut factor = 1. + gear.advantage / 100.;
-        if let Some((atk, hp)) = gear.dominion {
-            let share = self.recipients(class, front) as f64 / 4.;
-            factor *= 1. + share * atk / (100. + gear.grid.ex);
-            rank[10] += (share * hp * 100.).round() as i64;
-        }
-        rank[9] = (rank[9] as f64 * factor).round() as i64;
     }
 
     pub(super) fn explain_configured(&self, gear: &Gear, class: &Class, front: &[Pick; 3],
@@ -252,5 +241,18 @@ impl Catalog {
                     value: Some(*value), unit: "%", condition: Some(condition) });
             }
         }
+    }
+}
+
+impl Gear<'_> {
+    pub(super) fn adjust(&self, raw: i64, mut health: i64, recipients: usize) -> (i64, i64) {
+        // Average only the ranking proxy. Never report an averaged buff on individual actors.
+        let mut factor = 1. + self.advantage / 100.;
+        if let Some((atk, hp)) = self.dominion {
+            let share = recipients as f64 / 4.;
+            factor *= 1. + share * atk / (100. + self.grid.ex);
+            health += (share * hp * 100.).round() as i64;
+        }
+        ((raw as f64 * factor).round() as i64, health)
     }
 }

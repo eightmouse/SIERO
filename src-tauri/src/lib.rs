@@ -358,6 +358,18 @@ mod tests {
         }
         assert!(desktop::preview(db.game(), &bundle, "tiamat-impossible", Plan::Auto).is_err());
         assert!(desktop::preview(db.game(), &[], "atum-impossible", Plan::Auto).is_err());
+        // Exercise the actual command adapter with an in-memory copy only.
+        let raid = "atum-impossible";
+        let mut sparse = bundle.iter().find(|v| v["request"]["raid"] == raid
+            && v["request"]["ca"] == true).unwrap().clone();
+        let front = sparse["request"]["inventory"]["front"].as_object_mut().unwrap();
+        while front.len() > 2 {
+            let id = front.keys().next().unwrap().clone();
+            front.remove(&id);
+        }
+        let decline = desktop::preview(db.game(), &[sparse], raid, Plan::Auto);
+        assert!(matches!(decline, Err(message) if message.contains("Fewer than three")));
+        assert!(desktop::preview(db.game(), &bundle, raid, Plan::Auto).is_ok());
     }
 }
 
