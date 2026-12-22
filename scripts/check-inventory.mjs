@@ -1,0 +1,211 @@
+// Checks the Inventory in a private review build, through the app's own commands:
+//   node scripts/check-inventory.mjs "standalone/review/SIERO Review.exe"
+// It starts and stops that build itself. The review build has its own data folder, never the
+// player's; what is in there is set aside first and put back at the end.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+const exe = resolve(process.argv[2]);
+assert(existsSync(join(dirname(exe), "review.json")), "Not a review build");
+const data = join(process.env.APPDATA, "app.siero.desktop.review"), file = join(data, "user.sqlite");
+const temp = mkdtempSync(join(tmpdir(), "siero-check-"));
+const aside = join(temp, "aside");
+const MINE = ["user.sqlite", "user.sqlite-wal", "user.sqlite-shm", "backups"];
+const hash = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** One running copy of the app, driven through its own page. */
+async function start(port) {
+  const app = spawn(exe, [], { stdio: "ignore", env: { ...process.env, SIERO_QUALIFICATION_DIR: undefined,
+    WEBVIEW2_USER_DATA_FOLDER: join(temp, `web${port}`), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } });
+  let page;
+  for (let i = 0; i < 150 && !page; i++) {
+    await wait(200);
+    page = await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json()).then((l) => l.find((p) => p.type === "page" && p.url.startsWith("http://tauri.localhost")), () => null);
+  }
+  assert(page, "The window did not open");
+  const socket = new WebSocket(page.webSocketDebuggerUrl);
+  await once(socket, "open");
+  const waiting = new Map(), errors = [];
+  let id = 0;
+  socket.addEventListener("message", (e) => {
+    const m = JSON.parse(e.data);
+    if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.text);
+    waiting.get(m.id)?.(m);
+  });
+  const send = (method, params = {}) => new Promise((done) => { waiting.set(++id, done); socket.send(JSON.stringify({ id, method, params })); });
+  await send("Runtime.enable");
+  const run = async (expression) => {
+    const { result } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    assert(!result.exceptionDetails, result.exceptionDetails?.exception?.description ?? result.exceptionDetails?.text);
+    return result.result.value;
+  };
+  for (let i = 0; i < 50 && !(await run("!!window.__TAURI_INTERNALS__ && !!document.querySelector('.nav button')")); i++) await wait(100);
+  /** The answer, or { code } for a refusal. */
+  const call = (name, args = {}) => run(`__TAURI_INTERNALS__.invoke(${JSON.stringify("inventory_" + name)}, ${JSON.stringify(args)}).catch(e => e)`);
+  const exited = once(app, "exit");
+  const stop = async (kill) => {
+    if (kill) app.kill();
+    else await run("__TAURI_INTERNALS__.invoke('plugin:window|close', { label: 'main' }).catch(() => {}), 0").catch(() => {});
+    if (!(await Promise.race([exited.then(() => true), wait(5000)]))) { app.kill(); await exited; }
+    socket.close();
+  };
+  return { call, run, stop, errors, status: () => run("__TAURI_INTERNALS__.invoke('status')") };
+}
+
+const clear = () => { for (const n of MINE) rmSync(join(data, n), { recursive: true, force: true }); };
+const passed = (text) => console.log("ok  " + text);
+const none = { uncap: null, transcendence: null, level: null, skill_level: null, plus: null };
+
+/** A version 1 file: 1,500 weapons, 300 summons and 700 characters from the real catalog. */
+function populate(schema) {
+  const game = new DatabaseSync(join(dirname(exe), "game.sqlite"), { readOnly: true });
+  const ids = (t, more = "") => game.prepare(`SELECT id, max_uncap AS top FROM ${t} WHERE rarity <> 'N' ${more} ORDER BY id`).all();
+  const [weapons, summons, characters] = [ids("weapons", "AND weapon_type <> 'boost'"), ids("summons"), ids("characters")];
+  game.close();
+  registerable = weapons.length + summons.length + characters.length;
+  const db = new DatabaseSync(file);
+  db.exec(schema + "BEGIN;");
+  const w = db.prepare("INSERT INTO owned_weapons (weapon_id, uncap, skill_level, plus) VALUES (?, ?, ?, ?)");
+  const s = db.prepare("INSERT INTO owned_summons (summon_id, uncap) VALUES (?, ?)");
+  const c = db.prepare("INSERT INTO owned_characters (character_id, uncap) VALUES (?, ?)");
+  // Leaves a few of every rarity unregistered.
+  const some = (list) => list.filter((_, i) => i % 10);
+  // Every fifth weapon has a second copy.
+  for (let i = 0; i < 1500; i++) { const x = weapons[((i % 1200) * 7) % weapons.length]; w.run(x.id, i % (x.top + 1), 1 + (i % 15), (i % 4) * 33); }
+  for (let i = 0; i < 300; i++) { const x = some(summons)[i]; s.run(x.id, i % (x.top + 1)); }
+  for (let i = 0; i < 700; i++) { const x = some(characters)[i]; c.run(x.id, i % (x.top + 1)); }
+  db.exec("INSERT INTO saved_teams (name, team_json) VALUES ('光', '{}'); PRAGMA user_version = 1; COMMIT;");
+  const rows = db.prepare("SELECT uid, weapon_id AS id, uncap, skill_level, plus FROM owned_weapons ORDER BY uid").all();
+  db.close();
+  return rows;
+}
+
+mkdirSync(data, { recursive: true });
+mkdirSync(aside);
+let app, other, saved = false, registerable;
+try {
+  for (const n of MINE) if (existsSync(join(data, n))) copyTree(join(data, n), join(aside, n));
+  saved = true;
+  clear();
+  const schema = readFileSync(new URL("../crates/siero-core/schema/user_v1.sql", import.meta.url), "utf8");
+
+  // 1. Upgrade of a populated file
+  const old = populate(schema);
+  app = await start(9611);
+  let status = await app.status();
+  assert.deepEqual([status.owned_weapons, status.owned_summons, status.owned_characters, status.storage.state], [1500, 300, 700, "ready"]);
+  let list = await app.call("list");
+  const weapons = list.copies.filter((c) => c.kind === "weapon");
+  assert.deepEqual(weapons.map((c) => [c.uid, c.item_id, c.progression]), old.map((o) => [o.uid, o.id, { uncap: o.uncap === 0 ? null : Math.min(5, o.uncap),
+    transcendence: o.uncap === 6 ? "started" : null, level: null, skill_level: o.skill_level === 1 ? null : o.skill_level, plus: o.plus || null }]));
+  assert(list.copies.every((c) => c.in_catalog && c.source === "v1"));
+  assert.equal(readdirSync(join(data, "backups")).length, 1);
+  passed("a populated version 1 file is upgraded with every copy, and a backup");
+
+  // 2. Every kind and rarity through the commands
+  const catalog = await app.call("catalog");
+  assert.equal(catalog.length, registerable);
+  const count = (kind, id) => list.copies.filter((c) => c.kind === kind && c.item_id === id).length;
+  const kept = [];
+  for (const kind of ["character", "weapon", "summon"]) for (const rarity of ["R", "SR", "SSR"]) {
+    const item = catalog.find((i) => i.kind === kind && i.rarity === rarity && !count(kind, i.id));
+    const { row, previous } = await app.call("add", { kind, itemId: item.id, expectedCopies: 0 });
+    assert.deepEqual([row.progression, previous], [none, null]);
+    assert.equal((await app.call("add", { kind, itemId: item.id, expectedCopies: 0 })).code, "changed");
+    const progression = { uncap: 1, transcendence: "none", level: 40, skill_level: kind === "weapon" ? "sp" : null, plus: 0 };
+    const edited = await app.call("update", { kind, uid: row.uid, revision: row.revision, progression });
+    assert.deepEqual(edited.progression, progression);
+    const removed = await app.call("remove", { kind, uid: row.uid, revision: edited.revision });
+    const back = await app.call("restore", { kind, uid: row.uid });
+    assert.deepEqual([back.uid, back.progression], [row.uid, progression]);
+    kept.push(back);
+    assert(removed.revision < back.revision);
+  }
+  passed("add, edit, remove and undo work for R, SR and SSR of every kind; a double click adds one");
+
+  // 3. Refusals
+  const lone = kept[0], bad = (progression) => app.call("update", { kind: lone.kind, uid: lone.uid, revision: lone.revision, progression: { ...lone.progression, ...progression } });
+  const code = async (answer) => { const a = await answer; return a.field ? `${a.code} ${a.field}` : a.code; };
+  const add = (kind, itemId) => code(app.call("add", { kind, itemId, expectedCopies: 0 }));
+  assert.deepEqual([await add("weapon", "1040008000"), await add("weapon", "1039900000"), await add("weapon", "x"), await add("thing", "x")],
+    ["not_in_catalog", "not_registerable", "not_in_catalog", "invalid kind"]);
+  assert.deepEqual([await code(bad({ uncap: 5 })), await code(bad({ uncap: "2" })), await code(bad({ transcendence: 2 })), await code(bad({ level: -4 })), await code(bad({ skill_level: 3 })), await code(bad({ plus: undefined }))],
+    ["invalid uncap", "invalid uncap", "invalid transcendence", "invalid level", "invalid skill_level", "invalid plus"]);
+  passed("picture numbers, upgrade materials and impossible values are refused with their code");
+
+  // 4. A second window
+  other = await start(9612);
+  const seen = (await other.call("list")).copies.find((c) => c.kind === lone.kind && c.uid === lone.uid);
+  const newer = await app.call("update", { kind: seen.kind, uid: seen.uid, revision: seen.revision, progression: none });
+  const stale = await other.call("remove", { kind: seen.kind, uid: seen.uid, revision: seen.revision });
+  assert.deepEqual([stale.code, stale.rows], ["changed", [newer]]);
+  await other.stop();
+  other = null;
+  passed("a second window cannot overwrite a newer edit");
+
+  // 5. A kill right after a save, then a normal close
+  list = await app.call("list");
+  const last = await app.call("add", { kind: "weapon", itemId: weapons[0].item_id, expectedCopies: count("weapon", weapons[0].item_id) });
+  await app.stop(true);
+  app = await start(9613);
+  let again = await app.call("list");
+  assert.deepEqual(again.copies.filter((c) => c.kind === "weapon" && c.uid === last.row.uid), [last.row]);
+  assert.equal(again.copies.length, list.copies.length + 1);
+  await app.stop();
+  app = await start(9614);
+  assert.deepEqual(await app.call("list"), again);
+  passed("everything is there after a kill and after a restart");
+
+  // 6. Generated teams still come from the test inventory
+  const profiles = await app.run("__TAURI_INTERNALS__.invoke('encounter_profiles')");
+  const raid = Object.keys(profiles).sort()[0];
+  const team = () => app.run(`__TAURI_INTERNALS__.invoke('build_team', { raid: ${JSON.stringify(raid)}, plan: 'auto' })`);
+  const full = await team();
+  await app.stop();
+  clear();
+  app = await start(9615);
+  assert.deepEqual((await app.call("list")).copies, []);
+  const empty = await team();
+  for (const t of [full, empty]) delete t.evaluated;
+  assert.deepEqual(empty, full);
+  passed(`the generated team for ${raid} is the same with a full and an empty Inventory`);
+  await app.stop();
+
+  // 7. Files the app cannot use
+  for (const [name, state, make] of [["damaged", "unavailable", () => writeFileSync(file, "not a database ".repeat(400))],
+    ["newer", "newer_database", () => { const db = new DatabaseSync(file); db.exec("CREATE TABLE future (x); PRAGMA user_version = 9;"); db.close(); }]]) {
+    clear();
+    make();
+    const before = hash(file);
+    app = await start(name === "newer" ? 9616 : 9617);
+    status = await app.status();
+    assert.deepEqual([status.storage.state, status.owned_weapons, (await app.call("list")).copies], [state, null, null]);
+    assert.equal((await app.call("add", { kind: "weapon", itemId: weapons[0].item_id, expectedCopies: 0 })).code, name === "newer" ? "newer_database" : "storage_unavailable");
+    await app.stop();
+    assert.equal(hash(file), before);
+    passed(`a ${name} file is reported, the app opens and the file is unchanged`);
+  }
+  app = null;
+} finally {
+  await other?.stop(true);
+  await app?.stop(true).catch(() => {});
+  if (saved) {
+    clear();
+    for (const n of readdirSync(aside)) copyTree(join(aside, n), join(data, n));
+  }
+  await wait(500);
+  try { rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { console.log("left behind: " + temp); }
+}
+
+function copyTree(from, to) {
+  if (!from.endsWith("backups")) return copyFileSync(from, to);
+  mkdirSync(to, { recursive: true });
+  for (const n of readdirSync(from)) copyFileSync(join(from, n), join(to, n));
+}

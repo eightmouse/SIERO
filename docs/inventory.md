@@ -104,3 +104,8 @@ The adapter that turns a snapshot into engine input belongs to the team engine a
 ## Screenshot import later
 
 An import will use the same add and update rules, as one batch, after the player confirms it. `expected_copies` and `revision` keep an old review from overwriting newer edits. Nothing in the Inventory depends on it.
+
+## Checks
+
+- `cargo test -p siero-core inventory` covers storage: upgrades of empty, populated and odd files, stops at every step, full disk, locked and damaged files, copies, undo and refusals. With `SIERO_PACK` set to a game pack, `cargo test -p siero-core real_catalog -- --ignored` registers every item in it.
+- `node scripts/check-inventory.mjs "standalone/review/SIERO Review.exe"` runs a private review build with a populated file: restarts, a kill, a second window, unusable files and an unchanged generated team. It needs Node.js 24 and uses the review build's own data folder.
