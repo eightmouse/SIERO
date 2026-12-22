@@ -37,7 +37,7 @@ The 2,957 new files passed format validation, all have manifest records, none du
 
 For most of them the saved list pages show a smaller image (`Weapon_m`, `Summon_m`) under the same ID. Seven sampled item pages referenced no large image under any other name. This is consistent with the large version never having been uploaded, but it was not checked for every item. No replacement name was guessed.
 
-Cosmic weapons: the pack holds ten IDs (for example `1040019500`, Cosmic Sword) whose large images do not exist. The saved weapon lists show the same ten names under different IDs (for example `1040008000`), and all ten large images exist there (640x554). They are stored apart in `pipeline/out/artwork/cosmic-listed/` and are not mapped to the pack IDs. Which ID is correct needs a decision; the pack is unchanged.
+Cosmic weapons: the large images for the ten pack IDs (for example `1040019500`, Cosmic Sword) do not exist. The saved weapon lists show the same ten weapons with image files numbered differently (for example `1040008000`). For all ten, the list row links the pack's weapon page and states the same maximum ATK and HP as the pack record, so the pictures belong to those catalog items. All ten large images exist (640x554) and are stored apart in `pipeline/out/artwork/cosmic-listed/`. They are not yet linked to the pack IDs: the art lookup is by catalog ID, so linking them needs an explicit alias. Catalog IDs are unchanged.
 
 ## Recognition pilot
 
@@ -58,7 +58,7 @@ Cosmic weapons: the pack holds ten IDs (for example `1040019500`, Cosmic Sword) 
 
 ## Remaining decisions and work
 
-1. Cosmic weapon ID choice.
+1. An image alias for the ten Cosmic weapons.
 2. Whether to compile the 13 encounters, which needs a rendered-page extractor or their source text.
 3. New effect stat names and the `raid_info` schema revision (owner approval needed).
 4. Artwork redistribution rights are not established. No artwork may be distributed.
