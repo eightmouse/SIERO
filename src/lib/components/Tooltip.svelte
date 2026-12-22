@@ -11,6 +11,8 @@
   let info: ItemInfo | null = $state(null);
   let pos = $state({ x: 0, y: 0, below: true });
   let shown = $state(false);
+  /** Only for items whose name repeats with nothing else to tell them apart. */
+  let note = $state("");
   let el: HTMLDivElement | undefined = $state();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let current: Element | null = null;
@@ -67,6 +69,7 @@
         const got = await itemInfo(kind, id);
         if (current !== target || !got) return;
         info = got;
+        note = target.getAttribute("data-tip-id") ?? "";
         await tick();
         if (current !== target || !target.isConnected) return;
         place(target);
@@ -93,7 +96,7 @@
       <b>{info.name}</b>
       {#if info.rarity}<em>{info.rarity}</em>{/if}
     </div>
-    <p class="kind">{KIND[info.kind]}{info.detail ? ` · ${title(info.detail)}` : ""}</p>
+    <p class="kind">{KIND[info.kind]}{info.detail ? ` · ${title(info.detail)}` : ""}{note ? ` · ID ${note}` : ""}</p>
     <div class="ob">
       <span>Where to get it</span>
       <p>{info.obtain ?? "Not listed yet"}</p>

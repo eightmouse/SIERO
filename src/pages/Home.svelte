@@ -1,7 +1,8 @@
 <script lang="ts">
   import { art } from "../lib/art";
-  import { ui, useSample, toast } from "../lib/state.svelte";
-  import { COLLECTION_BY_ELEMENT, summonArt } from "../lib/sample";
+  import { ui, go, useSample, toast } from "../lib/state.svelte";
+  import { summonArt } from "../lib/sample";
+  import { allItems, copiesOf, loadInventory, owned, storageText } from "../lib/owned.svelte";
   import { portrait } from "../lib/fit";
   import { profile, saveProfile, move, toggle, charOf, mcOf, summonOf, catalog, SLOTS, ELEMENTS, BACKGROUNDS } from "../lib/profile.svelte";
   import ElementMark from "../lib/components/ElementMark.svelte";
@@ -38,10 +39,22 @@
   const shownSummons = $derived(catalog.summons.filter((s) => (query ? match(s.name) : s.el === pickEl)).slice(0, 120));
   let bgOpen = $state(false);
 
-  // collection totals
-  const totals = COLLECTION_BY_ELEMENT.reduce((t, e) => ({ chars: t.chars + e.chars, weapons: t.weapons + e.weapons }), { chars: 0, weapons: 0 });
-  const maxW = Math.max(...COLLECTION_BY_ELEMENT.map((e) => e.weapons));
-  const maxC = Math.max(...COLLECTION_BY_ELEMENT.map((e) => e.chars));
+  // What the player registered. null while it can't be read: never shown as 0.
+  $effect(() => { if (ui.screen === "home") loadInventory(); });
+  const mine = $derived.by(() => {
+    if (!owned.copies) return null;
+    const rows = ELEMENTS.map((el) => ({ el, name: cap(el), chars: 0, weapons: 0 }));
+    const total = { chars: 0, weapons: 0, summons: 0 };
+    for (const i of allItems()) {
+      const n = copiesOf(i).length;
+      if (!n) continue;
+      const key = i.kind === "character" ? "chars" : i.kind === "weapon" ? "weapons" : "summons";
+      total[key] += n;
+      const row = rows.find((r) => r.el === i.element);
+      if (row && key !== "summons") row[key] += n;
+    }
+    return { rows, total, any: total.chars + total.weapons + total.summons > 0, maxC: Math.max(1, ...rows.map((r) => r.chars)), maxW: Math.max(1, ...rows.map((r) => r.weapons)) };
+  });
 
   let copied = $state(false);
   async function copyId() {
@@ -59,7 +72,7 @@
     <h1>Hi Captain, I'm SIERO.</h1>
     <p>Show me what you own, pick a raid, and I'll put together the best team you can make.</p>
     <div class="steps3">
-      <div class="st card"><div class="n">01</div><b>Add your collection</b>
+      <div class="st card"><div class="n">01</div><b>Fill your Inventory</b>
         <p>Screenshot your characters, weapons and summons in the game and drop them here. Skins are fine. Nothing leaves your computer.</p>
         <div class="row"><button class="btn dark" onclick={soon}>Import screenshots</button><button class="btn" onclick={soon}>Add by hand</button></div></div>
       <div class="st card dim"><div class="n">02</div><b>Pick a raid</b><p>Every raid, sorted by difficulty, from everyday Omegas to endgame.</p><small>After step 1</small></div>
@@ -67,7 +80,7 @@
     </div>
     <div class="just">Just looking? <button onclick={() => useSample(true)}>Look around first</button></div>
   </div>
-  <div class="siero"><img src={art("siero_chibi.png")} alt="" /><div class="say">Hi! Start by showing me your collection, or <b>look around</b> first.</div></div>
+  <div class="siero"><img src={art("siero_chibi.png")} alt="" /><div class="say">Hi! Start by showing me what you own, or <b>look around</b> first.</div></div>
 </section>
 
 <!-- returning: the player's profile -->
@@ -157,24 +170,29 @@
 
   <div class="side">
     <div class="panel coll">
-      <div class="pnh"><b>Collection</b><span class="legend"><span><i></i>characters</span><span><i class="w"></i>weapons</span></span></div>
+      <div class="pnh"><b>Inventory</b><span class="legend"><span><i></i>characters</span><span><i class="w"></i>weapons</span></span></div>
       <div class="tot">
-        <div><i aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4.5 4.5-6.5 8-6.5s6.5 2 8 6.5" /></svg></i><b>{totals.chars}</b><span>characters</span></div>
-        <div><i aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14.5 3.5 20.5 3.5 20.5 9.5 9 21 3 15z" /><path d="M7 13l4 4" /></svg></i><b>{totals.weapons}</b><span>weapons</span></div>
-        <div><i aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5 20 8l-3 11H7L4 8z" /><path d="M12 2.5 9 8h6zM4 8h16" /></svg></i><b>{status?.owned_summons || "–"}</b><span>summons</span></div>
+        <div><i aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4.5 4.5-6.5 8-6.5s6.5 2 8 6.5" /></svg></i><b>{mine?.total.chars ?? "–"}</b><span>characters</span></div>
+        <div><i aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14.5 3.5 20.5 3.5 20.5 9.5 9 21 3 15z" /><path d="M7 13l4 4" /></svg></i><b>{mine?.total.weapons ?? "–"}</b><span>weapons</span></div>
+        <div><i aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5 20 8l-3 11H7L4 8z" /><path d="M12 2.5 9 8h6zM4 8h16" /></svg></i><b>{mine?.total.summons ?? "–"}</b><span>summons</span></div>
       </div>
+      {#if !mine || !mine.any}
+        <div class="nothing"><p>{mine ? "Nothing registered yet." : owned.loading ? "Loading…" : storageText(owned.storage) || "Your Inventory could not be loaded."}</p>
+          <button class="btn" onclick={() => go("collection")}>Open Inventory</button></div>
+      {:else}
       <div class="rows">
-        {#each COLLECTION_BY_ELEMENT as e}
+        {#each mine.rows as e}
           <div class="er" style:--c="var(--{e.el})">
             <span class="en"><ElementMark el={e.el} size={18} />{e.name}</span>
             <span class="bars">
-              <span class="gbar thin" title="{e.chars} characters" style:--w="{(e.chars / maxC) * 100}%"><i style:--fill="var(--{e.el})"></i></span>
-              <span class="gbar thin w" title="{e.weapons} weapons" style:--w="{(e.weapons / maxW) * 100}%"><i style:--fill="var(--{e.el})"></i></span>
+              <span class="gbar thin" title="{e.chars} characters" style:--w="{(e.chars / mine.maxC) * 100}%"><i style:--fill="var(--{e.el})"></i></span>
+              <span class="gbar thin w" title="{e.weapons} weapons" style:--w="{(e.weapons / mine.maxW) * 100}%"><i style:--fill="var(--{e.el})"></i></span>
             </span>
             <span class="num"><b>{e.chars}</b><small>{e.weapons}</small></span>
           </div>
         {/each}
       </div>
+      {/if}
     </div>
 
     <div class="panel prof">
@@ -378,6 +396,7 @@
   .legend { display: flex; gap: 10px; letter-spacing: .06em !important; }
   .legend span { display: flex; align-items: center; gap: 5px; }
   .legend i { width: 14px; height: 5px; border-radius: 2px; background: var(--ink-2); } .legend i.w { opacity: .45; }
+  .nothing { flex: 1; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 0 28px; text-align: center; font-weight: 600; line-height: 1.45; color: var(--ink-2); }
   .rows { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-evenly; padding: 0 16px 8px; }
   .er { display: grid; grid-template-columns: 78px 1fr 46px; align-items: center; gap: 10px; padding: 2px 6px; border-radius: 10px; transition: background .2s; }
   .er:hover { background: color-mix(in srgb, var(--c) 10%, transparent); }

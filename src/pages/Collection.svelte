@@ -1,21 +1,317 @@
 <script lang="ts">
-  import { art } from "../lib/art";
+  /**
+   * Inventory: the whole catalog, with what the player registered on top. Clicking an item that
+   * isn't registered registers it; clicking a registered one only opens it.
+   */
+  import { tick, untrack } from "svelte";
+  import type { Kind, Previous, Rarity } from "../lib/inventory";
+  import { addCopy, allItems, canEdit, copiesOf, keyOf, loadInventory, owned, storageText, undoRemoval, type Failure, type Item } from "../lib/owned.svelte";
+  import { ELEMENTS } from "../lib/profile.svelte";
   import { ui } from "../lib/state.svelte";
+  import { art } from "../lib/art";
+  import ElementMark from "../lib/components/ElementMark.svelte";
+  import ScrollRail from "../lib/components/ScrollRail.svelte";
+  import ItemPanel from "../lib/components/inventory/ItemPanel.svelte";
+  import Picture from "../lib/components/inventory/Picture.svelte";
+  import Stars from "../lib/components/inventory/Stars.svelte";
+
+  const KINDS: [Kind, string][] = [["character", "Characters"], ["weapon", "Weapons"], ["summon", "Summons"]];
+  const RARITIES: Rarity[] = ["SSR", "SR", "R"];
+  const HELD = [["all", "All"], ["yes", "Owned"], ["no", "Not Owned"]] as const;
+  const TYPES = ["Sabre", "Dagger", "Spear", "Axe", "Staff", "Gun", "Melee", "Bow", "Harp", "Katana"];
+  const RACES = ["Human", "Erune", "Draph", "Harvin", "Primal", "Other"];
+  /** The extra filters, and which kind each belongs to. */
+  const MORE: { key: "race" | "specialty" | "type" | "max"; label: string; kinds: Kind[]; values: string[]; note?: string }[] = [
+    { key: "specialty", label: "Specialty", kinds: ["character"], values: TYPES },
+    { key: "race", label: "Race", kinds: ["character"], values: RACES },
+    { key: "type", label: "Weapon type", kinds: ["weapon"], values: TYPES },
+    { key: "max", label: "Highest uncap in the game", kinds: ["character", "weapon", "summon"], values: ["3", "4", "5", "6"], note: "What the item can reach, not your copy." },
+  ];
+
+  let kind = $state<Kind>("character");
+  let query = $state("");
+  let elements = $state<string[]>([]), rarities = $state<Rarity[]>([]);
+  let held = $state<"all" | "yes" | "no">("all");
+  let more = $state<Record<"race" | "specialty" | "type" | "max", string[]>>({ race: [], specialty: [], type: [], max: [] });
+  let moreOpen = $state(false);
+  let picked = $state<string | null>(null);
+
+  const shownMore = $derived(MORE.filter((m) => m.kinds.includes(kind)));
+  const moreCount = $derived(shownMore.reduce((n, m) => n + more[m.key].length, 0));
+  const filtered = $derived(!!query.trim() || elements.length > 0 || rarities.length > 0 || held !== "all" || moreCount > 0);
+  const flip = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+  function reset() { query = ""; elements = []; rarities = []; held = "all"; more = { race: [], specialty: [], type: [], max: [] }; }
+
+  const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  /** One-off races are listed under Other. */
+  const raceOf = (r: string) => RACES.find((x) => x.toLowerCase() === r.toLowerCase()) ?? "Other";
+  const top = (i: Item) => [`${Math.max(3, i.max_uncap)}`];
+  const has = (chosen: string[], values: string[]) => !chosen.length || values.some((v) => chosen.some((c) => c.toLowerCase() === v.toLowerCase()));
+
+  const list = $derived.by(() => {
+    const words = plain(query).split(/\s+/).filter(Boolean);
+    return allItems().filter((i) => {
+      if (i.kind !== kind) return false;
+      if (words.length) { const text = plain(`${i.name} ${i.title ?? ""}`); if (!words.every((w) => text.includes(w))) return false; }
+      if (elements.length && !elements.includes(i.element)) return false;
+      if (rarities.length && (i.gone || !rarities.includes(i.rarity))) return false;
+      // The open item stays in view when registering or removing it changes which side it is on.
+      if (held !== "all" && owned.copies && keyOf(i.kind, i.id) !== picked && (copiesOf(i).length > 0) !== (held === "yes")) return false;
+      if (kind === "character") return has(more.specialty, i.specialty) && has(more.race, i.race.map(raceOf)) && has(more.max, top(i));
+      if (kind === "weapon") return has(more.type, i.weapon_type ? [i.weapon_type] : []) && has(more.max, top(i));
+      return has(more.max, top(i));
+    });
+  });
+  const item = $derived(allItems().find((i) => keyOf(i.kind, i.id) === picked) ?? null);
+  const count = $derived.by(() => {
+    if (!owned.copies) return null;
+    const n = { character: 0, weapon: 0, summon: 0 };
+    for (const rows of Object.values(owned.copies)) for (const c of rows) n[c.kind]++;
+    return n;
+  });
+  /** Names that repeat with nothing else to tell them apart get their ID in the tooltip. */
+  const twins = $derived.by(() => {
+    const n = new Map<string, number>(), key = (i: Item) => `${i.kind}|${i.name}|${i.title}|${i.element}|${i.rarity}`;
+    for (const i of allItems()) n.set(key(i), (n.get(key(i)) ?? 0) + 1);
+    return (i: Item) => (n.get(key(i)) ?? 0) > 1;
+  });
+
+  // Tiles are added in batches while scrolling: the largest category has almost 3,000.
+  const BATCH = 120;
+  let limit = $state(BATCH);
+  let scroller = $state<HTMLDivElement>(), more_ = $state<HTMLDivElement>();
+  $effect(() => {
+    kind; query; elements; rarities; held; more;
+    untrack(() => { limit = BATCH; if (scroller) scroller.scrollTop = 0; });
+  });
+  $effect(() => {
+    if (!more_ || !scroller) return;
+    const watch = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) limit += BATCH; }, { root: scroller, rootMargin: "700px" });
+    limit;
+    watch.observe(more_);
+    return () => watch.disconnect();
+  });
+  $effect(() => { if (ui.screen === "collection") untrack(loadInventory); });
+
+  // registering
+  let busy = $state(false);
+  let offer = $state<{ uid: number; previous: Previous } | null>(null);
+  let failed = $state<Failure | null>(null);
+  async function register(i: Item) {
+    if (busy) return;
+    busy = true;
+    const { ok, failure } = await addCopy(i);
+    busy = false;
+    if (picked !== keyOf(i.kind, i.id)) return;
+    failed = failure ?? null;
+    offer = ok?.previous ? { uid: ok.row.uid, previous: ok.previous } : null;
+  }
+  function press(i: Item) {
+    const key = keyOf(i.kind, i.id), same = picked === key;
+    if (!same) { offer = null; failed = null; }
+    picked = key;
+    if (!copiesOf(i).length && canEdit() && !i.gone) register(i);
+    else if (same) tick().then(() => side?.querySelector<HTMLElement>(".copy button, .body button")?.focus());
+  }
+
+  // One Tab stop for the grid; arrow keys move inside it.
+  let side = $state<HTMLElement>();
+  const stop = $derived(list.slice(0, limit).some((i) => keyOf(i.kind, i.id) === picked) ? picked : list[0] ? keyOf(list[0].kind, list[0].id) : null);
+  function arrows(e: KeyboardEvent) {
+    const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 0, ArrowUp: 0, Home: 0, End: 0 }[e.key];
+    const tiles = [...(scroller?.querySelectorAll<HTMLElement>(".tile") ?? [])], at = tiles.indexOf(document.activeElement as HTMLElement);
+    if (step === undefined || at < 0) return;
+    e.preventDefault();
+    const columns = tiles.findIndex((t) => t.offsetTop > tiles[0].offsetTop), row = columns < 0 ? tiles.length : columns;
+    const to = e.key === "Home" ? 0 : e.key === "End" ? tiles.length - 1 : at + (e.key === "ArrowDown" ? row : e.key === "ArrowUp" ? -row : step);
+    tiles[Math.max(0, Math.min(tiles.length - 1, to))]?.focus();
+  }
+  function escape(e: KeyboardEvent) {
+    if (e.key !== "Escape") return;
+    if (moreOpen) moreOpen = false;
+    else if (side?.contains(document.activeElement)) scroller?.querySelector<HTMLElement>(".tile.sel")?.focus();
+  }
+
+  // The undo message waits while it is pointed at or focused.
+  let undoing = $state(false), hold = $state(false), undoFailed = $state("");
+  const last = $derived(owned.removed[owned.removed.length - 1]);
+  $effect(() => {
+    if (!last || hold || undoing) return;
+    const timer = setTimeout(() => { owned.removed = []; undoFailed = ""; }, 10000);
+    return () => clearTimeout(timer);
+  });
+  async function undo() {
+    if (undoing || !last) return;
+    undoing = true;
+    const { ok, failure } = await undoRemoval();
+    undoing = false;
+    undoFailed = failure?.text ?? "";
+    if (ok) { hold = false; kind = ok.kind; picked = keyOf(ok.kind, ok.item_id); offer = null; failed = null; }
+    else if (failure && !failure.retry) { picked = picked ?? null; failed = failure; }
+  }
+
+  function label(i: Item) {
+    const n = copiesOf(i).length, uncap = copiesOf(i)[0]?.progression.uncap;
+    const mine = !owned.copies ? "" : !n ? ", not owned" : i.kind === "character" ? `, owned${uncap === null ? ", uncap not set" : ""}` : `, ${n} owned`;
+    return `${i.name}${i.title ? `, ${i.title}` : ""}, ${i.gone ? "" : `${i.rarity} `}${i.element}${mine}`;
+  }
 </script>
 
+<svelte:window onclick={() => (moreOpen = false)} onkeydown={(e) => ui.screen === "collection" && escape(e)} />
+
 <section class="screen" class:on={ui.screen === "collection"}>
-  <div class="panel soon">
-    <div class="pnh"><b>Collection</b><span>next up</span></div>
-    <div class="pnb">
-      <h2>Your characters, weapons and summons will live here.</h2>
-      <p>Import from screenshots or add pieces by hand, browse by element, and see what each piece is good for.</p>
+  <div class="head">
+    <div><h2 class="ptitle">Inventory</h2><p>{owned.copies || !owned.ready ? "Click an item to register it. Click it again to edit it." : "You can browse, but nothing can be registered right now."} <b>Generated teams don't use your Inventory yet.</b></p></div>
+    <div class="kinds" role="group" aria-label="Category">
+      {#each KINDS as [k, text]}
+        <button class="chip" class:on={kind === k} aria-pressed={kind === k} onclick={() => { if (kind !== k) { kind = k; moreOpen = false; } }}>{text}{#if count}<small>{count[k].toLocaleString("en-US")}</small>{/if}</button>
+      {/each}
     </div>
   </div>
-  <div class="siero"><img src={art("siero_chibi.png")} alt="" /><div class="say">I'm still setting up the shelves. <b>Soon!</b></div></div>
+
+  <div class="panel shelf">
+    <div class="tools">
+      <label class="find"><span aria-hidden="true">⌕</span><input bind:value={query} placeholder="Search {KINDS.find(([k]) => k === kind)![1].toLowerCase()} by name…" aria-label="Search by name" />
+        {#if query}<button aria-label="Clear the search" onclick={() => (query = "")}>×</button>{/if}</label>
+      <div class="set" role="group" aria-label="Element">
+        {#each ELEMENTS as e}<button class="el" class:on={elements.includes(e)} aria-pressed={elements.includes(e)} aria-label={e[0].toUpperCase() + e.slice(1)} onclick={() => (elements = flip(elements, e))}><ElementMark el={e} size={20} dim={elements.length > 0 && !elements.includes(e)} /></button>{/each}
+      </div>
+      <div class="set seg" role="group" aria-label="Rarity">
+        {#each RARITIES as r}<button class:on={rarities.includes(r)} aria-pressed={rarities.includes(r)} onclick={() => (rarities = flip(rarities, r))}>{r}</button>{/each}
+      </div>
+      <div class="set seg" role="group" aria-label="Ownership">
+        {#each HELD as [v, text]}<button class:on={held === v} aria-pressed={held === v} disabled={!owned.copies && v !== "all"} onclick={() => (held = v)}>{text}</button>{/each}
+      </div>
+      <button class="filter" class:on={moreCount > 0} aria-expanded={moreOpen} onclick={(e) => { e.stopPropagation(); moreOpen = !moreOpen; }}>Filter{#if moreCount}<i>{moreCount}</i>{/if}</button>
+      {#if moreOpen}
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <div class="pop card" onclick={(e) => e.stopPropagation()}>
+          {#each shownMore as m}
+            <div class="grp" role="group" aria-label={m.label}><b>{m.label}</b>{#if m.note}<small>{m.note}</small>{/if}
+              <div>{#each m.values as v}<button class:on={more[m.key].includes(v)} aria-pressed={more[m.key].includes(v)} onclick={() => (more[m.key] = flip(more[m.key], v))}>{m.key !== "max" ? v : v === "6" ? "Transcendence" : v === "3" ? "Up to 3★" : `${v}★`}</button>{/each}</div></div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+    {#if owned.storage && owned.storage.state !== "ready"}<div class="state" role="status">{storageText(owned.storage)}</div>{/if}
+    <div class="lwrap">
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="grid" class:unread={!owned.copies} bind:this={scroller} onkeydown={arrows}>
+        {#each list.slice(0, limit) as i (keyOf(i.kind, i.id))}
+          {@const key = keyOf(i.kind, i.id)}
+          {@const copies = copiesOf(i)}
+          {@const p = copies[0]?.progression}
+          {@const unset = copies.filter((c) => c.progression.uncap === null).length}
+          <button class="tile {i.kind}" class:mine={copies.length > 0} class:sel={picked === key} tabindex={stop === key ? 0 : -1} aria-label={label(i)} data-tip={i.gone ? undefined : `${i.kind}:${i.id}`} data-tip-id={twins(i) ? i.id : undefined}
+            style:--c={i.element && i.element !== "any" ? `var(--${i.element})` : "var(--gold)"} onclick={() => press(i)}>
+            <span class="pic"><Picture item={i} />
+              {#if i.element && i.element !== "any"}<span class="em"><ElementMark el={i.element} size={16} /></span>{/if}
+              {#if !i.gone}<em class="rar">{i.rarity}</em>{/if}
+              {#if copies.length > 1}<em class="many">×{copies.length}</em>{/if}
+            </span>
+            <span class="nm">{i.name}</span>
+            <!-- What matters most about the item right now: the player's own values, else its version. -->
+            {#if copies.length > 1}<small>{unset ? `${unset} uncap${unset > 1 ? "s" : ""} not set` : `${copies.length} copies`}</small>
+            {:else if p}<small>{#if i.gone}Not in game data{:else if p.uncap === null}Uncap not set{:else}<Stars kind={i.kind} uncap={p.uncap} max={i.max_uncap} transcendence={p.transcendence} size={11} />{/if}</small>
+            {:else}<small>{i.title ?? (i.weapon_type ? i.weapon_type[0].toUpperCase() + i.weapon_type.slice(1) : "")}</small>{/if}
+          </button>
+        {:else}
+          <div class="none">
+            {#if owned.failed}<b>The Inventory could not be loaded.</b><button class="btn" onclick={loadInventory}>Try again</button>
+            {:else if !owned.ready}<b>Loading…</b>
+            {:else if held === "yes" && count && !count[kind]}<b>Nothing registered here yet.</b><button class="btn" onclick={reset}>Show everything</button>
+            {:else}<b>Nothing matches.</b><button class="btn" onclick={reset}>Clear search and filters</button>{/if}
+          </div>
+        {/each}
+        {#if limit < list.length}<div class="more" bind:this={more_}></div>{/if}
+      </div>
+      <ScrollRail target={scroller} right={3} />
+    </div>
+    <div class="foot"><span>{list.length.toLocaleString("en-US")} shown</span>{#if filtered}<button onclick={reset}>Clear search and filters</button>{/if}</div>
+  </div>
+
+  <aside class="panel side" bind:this={side} aria-label="Selected item">
+    {#if item}
+      {#key picked}<ItemPanel {item} {busy} bind:offer bind:failed onregister={() => register(item)} />{/key}
+    {:else}
+      <div class="hello"><img src={art("siero_chibi.png")} alt="" />
+        {#if owned.copies || !owned.ready}<b>Pick something you own.</b><p>One click registers it. Then tell me what you know about it, like its uncap. Anything you skip stays "not set".</p>
+        {:else}<b>I can't read your Inventory.</b><p>You can still look around.</p>{/if}
+      </div>
+    {/if}
+  </aside>
+
+  {#if last}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="undo card" onpointerenter={() => (hold = true)} onpointerleave={() => (hold = false)} onfocusin={() => (hold = true)} onfocusout={() => (hold = false)}>
+      <span role="status">{undoFailed || `Removed ${last.name}.`}{owned.removed.length > 1 && !undoFailed ? ` ${owned.removed.length} removals can be undone.` : ""}</span>
+      <button class="btn dark" disabled={undoing} onclick={undo}>{undoFailed ? "Try again" : "Undo"}</button>
+      <button class="x" aria-label="Dismiss" onclick={() => { owned.removed = []; undoFailed = ""; hold = false; }}>×</button>
+    </div>
+  {/if}
 </section>
 
 <style>
-  .soon { left: 50%; top: 150px; width: 520px; transform: translateX(-50%); }
-  h2 { font-size: 20px; font-weight: 850; letter-spacing: -.02em; margin: 4px 0 6px; }
-  p { color: var(--ink-2); line-height: 1.5; font-size: 13px; }
+  .head { position: absolute; left: 40px; right: 40px; top: 20px; display: flex; align-items: flex-end; }
+  .head h2 { font-size: 30px; font-weight: 850; letter-spacing: -.03em; }
+  .head p { color: var(--ink-2); margin-top: 3px; font-weight: 550; } .head p b { font-weight: 750; color: var(--ink); }
+  .kinds { margin: 0 0 9px auto; display: flex; gap: 6px; }
+  .chip { display: flex; align-items: center; gap: 7px; white-space: nowrap; padding: 8px 15px; border-radius: 999px; font-weight: 750; background: var(--card); border: 1px solid var(--edge); color: var(--ink-2); transition: .25s; box-shadow: inset 0 1px 0 var(--hi), 0 3px 10px var(--shadow); }
+  .chip small { font-size: 10.5px; font-weight: 750; opacity: .85; font-variant-numeric: tabular-nums; }
+  .chip:not(.on):hover { color: var(--ink); border-color: color-mix(in srgb, var(--gold) 70%, var(--edge)); }
+  .chip.on, .seg button.on, .grp button.on { background: var(--btn); color: var(--btn-ink); border-color: var(--btn-edge); text-shadow: 0 1px 0 var(--btn-edge); }
+
+  .shelf { left: 40px; top: 92px; width: 884px; bottom: 24px; display: flex; flex-direction: column; }
+  .tools { position: relative; z-index: 4; flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-bottom: 1px solid var(--edge-2); }
+  .find { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: 999px; background: var(--card-2); border: 1px solid var(--edge-2); color: var(--ink-3); }
+  .find:focus-within { border-color: var(--gold); box-shadow: 0 0 0 2px #e0ad4a44; }
+  .find input { flex: 1; min-width: 0; font: inherit; font-weight: 650; color: var(--ink); background: none; border: 0; outline: none; } .find input::placeholder { color: var(--ink-3); opacity: 1; }
+  .find button { font-size: 15px; line-height: 1; padding: 2px 4px; color: var(--ink-2); }
+  .set { display: flex; }
+  .el { padding: 3px; border-radius: 50%; border: 1.5px solid transparent; } .el.on { border-color: var(--gold); }
+  .seg { padding: 2px; gap: 2px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--edge-2); }
+  .seg button { height: 26px; padding: 0 9px; border-radius: 8px; border: 1px solid transparent; font-size: 11px; font-weight: 750; color: var(--ink-2); white-space: nowrap; }
+  .seg button:enabled:not(.on):hover { color: var(--ink); background: var(--card); } .seg button:disabled { opacity: .4; cursor: default; }
+  .filter { position: relative; height: 32px; padding: 0 13px; border-radius: 10px; font-weight: 750; font-size: 11px; color: var(--ink-2); background: var(--card-2); border: 1px solid var(--edge-2); }
+  .filter:hover, .filter.on { border-color: var(--gold); color: var(--ink); }
+  .filter i { position: absolute; right: -6px; top: -6px; min-width: 17px; height: 17px; display: grid; place-items: center; border-radius: 9px; font-style: normal; font-size: 10px; font-weight: 850; color: #4a2f04; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
+  .pop { position: absolute; right: 18px; top: 50px; width: 372px; padding: 14px 16px; background: var(--overlay); box-shadow: 0 18px 44px #0005, inset 0 1px 0 var(--hi); display: grid; gap: 13px; }
+  .grp b { font-size: 11px; font-weight: 850; } .grp small { margin-left: 7px; font-size: 10.5px; font-weight: 600; color: var(--ink-3); }
+  .grp div { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+  .grp button { padding: 5px 10px; border-radius: 8px; font-size: 11px; font-weight: 700; color: var(--ink-2); background: var(--card-2); border: 1px solid var(--edge-2); } .grp button:not(.on):hover { border-color: var(--gold); color: var(--ink); }
+  .state { flex: none; padding: 8px 20px; font-weight: 650; line-height: 1.4; background: color-mix(in srgb, var(--warn) 18%, transparent); box-shadow: inset 3px 0 0 var(--warn); }
+
+  .lwrap { position: relative; flex: 1; min-height: 0; }
+  .grid { position: absolute; inset: 0; overflow-y: auto; scrollbar-width: none; padding: 14px 20px 18px; display: grid; grid-template-columns: repeat(8, 1fr); gap: 14px 11px; align-content: start; }
+  .tile { position: relative; min-width: 0; text-align: left; }
+  .pic { position: relative; display: block; height: 84px; border-radius: 12px; overflow: hidden; border: 2px solid var(--edge); box-shadow: 0 4px 10px var(--shadow); background: radial-gradient(75% 90% at 50% 60%, color-mix(in srgb, var(--c) 26%, transparent), transparent 80%), var(--tile); transition: border-color .2s, box-shadow .2s; }
+  .character .pic { height: 104px; }
+  .em { position: absolute; left: 4px; bottom: 4px; line-height: 0; }
+  em { font-style: normal; font-weight: 850; }
+  .rar { position: absolute; right: 4px; top: 4px; padding: 1px 5px; border-radius: 5px; font-size: 9px; color: #fff; background: #1b2747b8; }
+  .many { position: absolute; right: 4px; bottom: 4px; padding: 1px 6px; border-radius: 6px; font-size: 11px; color: #4a2f04; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
+  .nm { display: block; margin-top: 5px; font-size: 11px; font-weight: 750; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile small { display: block; height: 14px; font-size: 10px; font-weight: 650; line-height: 14px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Not registered: grey and faint, words still readable. Registered: full colour in a gold frame. */
+  .grid:not(.unread) .tile:not(.mine) .pic > :global(:first-child) { filter: grayscale(1); opacity: .42; }
+  .grid:not(.unread) .tile:not(.mine) .pic { background: var(--card-2); box-shadow: none; }
+  .grid:not(.unread) .tile:not(.mine) .em { opacity: .75; }
+  .grid:not(.unread) .tile:not(.mine) .nm { color: var(--ink-2); font-weight: 650; }
+  .mine .pic { border-color: var(--gold); box-shadow: 0 0 0 1px #e0ad4a66, 0 4px 10px var(--shadow); }
+  .tile:hover .pic { border-color: var(--gold-2); box-shadow: 0 0 0 2px #e0ad4a66, 0 6px 14px var(--shadow); }
+  .tile.sel .pic { border-color: #fff; box-shadow: 0 0 0 2px var(--gold), 0 0 14px #e0ad4a99; }
+  .more { grid-column: 1 / -1; height: 1px; }
+  .none { grid-column: 1 / -1; display: grid; justify-items: center; gap: 12px; padding-top: 120px; font-size: 13px; }
+  .foot { flex: none; display: flex; align-items: center; gap: 14px; height: 34px; padding: 0 20px; border-top: 1px solid var(--edge-2); font-size: 11px; font-weight: 650; color: var(--ink-2); }
+  .foot button { font-weight: 750; text-decoration: underline; color: var(--accent-text); }
+
+  .side { right: 40px; top: 92px; width: 296px; bottom: 24px; border-radius: 24px; overflow: hidden; display: flex; flex-direction: column; }
+  .hello { margin: auto; padding: 0 28px 20px; display: grid; justify-items: center; gap: 7px; text-align: center; } .hello img { width: 104px; filter: drop-shadow(0 8px 10px #0004); }
+  .hello b { font-size: 14px; font-weight: 850; } .hello p { font-weight: 550; line-height: 1.5; color: var(--ink-2); }
+
+  .undo { position: absolute; left: 482px; bottom: 44px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 12px; max-width: 620px; padding: 8px 8px 8px 18px; border-radius: 18px; font-weight: 700; background: var(--overlay); border-color: color-mix(in srgb, var(--gold) 55%, var(--edge)); box-shadow: 0 16px 40px #0005, inset 0 1px 0 var(--hi); animation: up .25s var(--ease); }
+  .undo .btn { padding: 7px 16px; } .undo .x { width: 26px; height: 26px; font-size: 16px; color: var(--ink-2); }
+  @keyframes up { from { opacity: 0; transform: translate(-50%, 10px); } }
+  button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { .undo { animation: none; } }
 </style>

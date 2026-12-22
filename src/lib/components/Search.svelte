@@ -5,7 +5,7 @@
   import { raids, loadRaids, groupLabel, raidThumb } from "../raids.svelte";
 
   type Hit = { kind: "screen"; label: string; screen: Screen } | { kind: "raid"; label: string; id: string; sub: string; image: string | null };
-  const SCREENS: [Screen, string][] = [["home", "Home"], ["raids", "Raids"], ["team", "Team"], ["collection", "Collection"]];
+  const SCREENS: [Screen, string][] = [["home", "Home"], ["raids", "Raids"], ["team", "Team"], ["collection", "Inventory"]];
 
   let query = $state("");
   let active = $state(0);

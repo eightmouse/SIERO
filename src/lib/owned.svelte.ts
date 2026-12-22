@@ -1,0 +1,143 @@
+/** What the interface knows of the player's Inventory: the catalog, the registered copies and the edits. */
+import { inventoryAdd, inventoryCatalog, inventoryList, inventoryRemove, inventoryRestore, inventoryUpdate,
+  type CatalogItem, type Copy, type InventoryError, type InventoryStorage, type Kind, type Previous, type Progression } from "./inventory";
+
+/** `gone` marks an item that is registered but no longer in the game data. */
+export interface Item extends CatalogItem { gone?: boolean }
+export interface Removal { copy: Copy; name: string }
+
+export const owned = $state({
+  loading: false,
+  ready: false,
+  /** The game catalog itself could not be read. */
+  failed: false,
+  storage: null as InventoryStorage | null,
+  /** Copies by item, oldest first. null when the storage cannot be read: not the same as owning nothing. */
+  copies: null as Record<string, Copy[]> | null,
+  /** Removals that can still be undone, latest last. */
+  removed: [] as Removal[],
+});
+/** Set once per session. Raw: thousands of plain rows need no deep tracking. */
+let items = $state.raw<Item[]>([]);
+export const allItems = () => items;
+
+export const keyOf = (kind: Kind, id: string) => `${kind}:${id}`;
+export const copiesOf = (item: { kind: Kind; id: string }): Copy[] => owned.copies?.[keyOf(item.kind, item.id)] ?? [];
+/** Edits are possible: the storage is open, for keeps or for this session only. */
+export const canEdit = () => owned.storage?.state === "ready" || owned.storage?.state === "temporary";
+
+function put(kind: Kind, id: string, rows: Copy[]) {
+  if (!owned.copies) return;
+  const key = keyOf(kind, id);
+  if (rows.length) owned.copies[key] = [...rows].sort((a, b) => a.uid - b.uid);
+  else delete owned.copies[key];
+}
+const putRow = (row: Copy) => put(row.kind, row.item_id, [...copiesOf({ kind: row.kind, id: row.item_id }).filter((c) => c.uid !== row.uid), row]);
+
+export async function loadInventory() {
+  if (owned.loading || owned.ready) return;
+  owned.loading = true;
+  owned.failed = false;
+  try {
+    const [found, list] = await Promise.all([inventoryCatalog(), inventoryList()]);
+    const grouped: Record<string, Copy[]> = {};
+    for (const copy of list.copies ?? []) (grouped[keyOf(copy.kind, copy.item_id)] ??= []).push(copy);
+    for (const rows of Object.values(grouped)) rows.sort((a, b) => a.uid - b.uid);
+    // A copy outlives the catalog entry it was registered from. Keep it reachable.
+    const gone: Item[] = Object.values(grouped).filter((rows) => !rows[0].in_catalog).map(([c]) => ({ kind: c.kind, id: c.item_id, name: c.item_name ?? "Unknown item",
+      title: null, rarity: "SSR", element: "", max_uncap: 0, race: [], specialty: [], weapon_type: null, series: null, gone: true }));
+    items = [...gone, ...found];
+    owned.copies = list.copies && grouped;
+    owned.storage = list.storage;
+    owned.ready = true;
+  } catch (e) {
+    const error = asError(e);
+    // The browser preview without a stand-in, or a storage that failed to report itself.
+    if (error?.code === "storage_unavailable") owned.storage = { state: "unavailable", reason: error.reason };
+    owned.failed = true;
+  } finally {
+    owned.loading = false;
+  }
+}
+
+const asError = (e: unknown): InventoryError | null => (e && typeof e === "object" && "code" in e ? (e as InventoryError) : null);
+const FIELD: Record<string, string> = { uncap: "uncap", transcendence: "transcendence", level: "level", skill_level: "skill level", plus: "plus marks" };
+/** Reasons come from the storage; make sure they end like a sentence. */
+const sentence = (s: string) => (s && !/[.!?]$/.test(s) ? `${s}.` : s);
+
+/** A failure in the player's words. `retry` says whether trying the same thing again makes sense. */
+export interface Failure { text: string; retry: boolean; field?: string }
+function failure(e: unknown, item: { kind: Kind; id: string }): Failure {
+  const error = asError(e);
+  switch (error?.code) {
+    case "changed":
+      put(item.kind, item.id, error.rows);
+      return { text: "This changed somewhere else, for example in another SIERO window. Showing what is saved now.", retry: false };
+    case "invalid": return { text: `That ${FIELD[error.field] ?? "value"} isn't possible for this item. Nothing was saved.`, retry: false, field: error.field };
+    case "not_saved": return { text: `Not saved. ${sentence(error.reason)} Nothing was changed.`, retry: true };
+    case "already_owned": return { text: "This character is already in your Inventory.", retry: false };
+    case "not_in_catalog": return { text: "This item isn't in the current game data, so it can't be edited.", retry: false };
+    case "not_registerable": return { text: "This item can't be registered.", retry: false };
+    case "storage_unavailable": owned.storage = { state: "unavailable", reason: error.reason }; owned.copies = null; return { text: "Your Inventory can't be opened. Nothing was changed.", retry: false };
+    case "newer_database": owned.storage = { state: "newer_database", reason: null }; owned.copies = null; return { text: "Your Inventory needs a newer SIERO. Nothing was changed.", retry: false };
+    default: return { text: "Something went wrong and the edit was not confirmed. Restart SIERO to see what is saved.", retry: false };
+  }
+}
+
+type Result<T> = { ok: T; failure?: undefined } | { ok?: undefined; failure: Failure };
+async function run<T>(item: { kind: Kind; id: string }, work: () => Promise<T>): Promise<Result<T>> {
+  try { return { ok: await work() }; } catch (e) { return { failure: failure(e, item) }; }
+}
+
+/** Registers one copy with everything unknown. `previous` is only an offer. */
+export const addCopy = (item: Item): Promise<Result<{ row: Copy; previous: Previous | null }>> => run(item, async () => {
+  const added = await inventoryAdd(item.kind, item.id, copiesOf(item).length);
+  putRow(added.row);
+  // A character is owned once, so its earlier removal has nothing left to undo.
+  if (item.kind === "character") owned.removed = owned.removed.filter((r) => r.copy.kind !== "character" || r.copy.item_id !== item.id);
+  return added;
+});
+
+export const saveCopy = (item: Item, copy: Copy, progression: Progression): Promise<Result<Copy>> => run(item, async () => {
+  const row = await inventoryUpdate(copy.kind, copy.uid, copy.revision, $state.snapshot(progression) as Progression);
+  putRow(row);
+  return row;
+});
+
+export const removeCopy = (item: Item, copy: Copy): Promise<Result<Copy>> => run(item, async () => {
+  const row = await inventoryRemove(copy.kind, copy.uid, copy.revision);
+  put(item.kind, item.id, copiesOf(item).filter((c) => c.uid !== copy.uid));
+  owned.removed.push({ copy: row, name: item.name });
+  return row;
+});
+
+/** Undoes the latest removal: the same copy with the same values. */
+export async function undoRemoval(): Promise<Result<Copy>> {
+  const last = owned.removed[owned.removed.length - 1];
+  const result = await run({ kind: last.copy.kind, id: last.copy.item_id }, async () => {
+    const row = await inventoryRestore(last.copy.kind, last.copy.uid);
+    putRow(row);
+    return row;
+  });
+  // Kept when it can be tried again.
+  if (!result.failure?.retry) owned.removed = owned.removed.filter((r) => r.copy.uid !== last.copy.uid || r.copy.kind !== last.copy.kind);
+  return result;
+}
+
+export const storageText = (s: InventoryStorage | null): string =>
+  s?.state === "newer_database" ? "Your Inventory was last opened by a newer SIERO. Update SIERO to use it. The file was left as it is."
+  : s?.state === "temporary" ? "Test session: what you register here is gone when SIERO closes."
+  : s?.state === "unavailable" ? `Your Inventory can't be opened. ${sentence(s.reason ?? "")} The file was left as it is.`
+  : "";
+
+/** One copy in a line, naming only what is known. `all` also names confirmed zeros, for values about to be saved. */
+export function summary(p: Progression, all = false): string {
+  const parts = [
+    p.uncap === null ? "Uncap not set" : `${p.uncap}★`,
+    p.transcendence === null || (p.transcendence === "none" && !all) ? "" : p.transcendence === "none" ? "Not transcended" : p.transcendence === "started" ? "Transcended" : `Transcendence ${p.transcendence}`,
+    p.level === null ? "" : `Lvl ${p.level}`,
+    p.skill_level === null ? "" : `Skill ${p.skill_level === "sp" ? "SP" : p.skill_level}`,
+    p.plus || (all && p.plus === 0) ? `+${p.plus}` : "",
+  ];
+  return parts.filter(Boolean).join(" · ");
+}

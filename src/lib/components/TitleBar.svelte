@@ -11,7 +11,7 @@
   /** Set once a newer release is found on GitHub (checked from 1.0 on, when releases exist). */
   const updateAvailable = false;
 
-  const NAV: [Screen, string][] = [["home", "Home"], ["raids", "Raids"], ["team", "Team"], ["collection", "Collection"]];
+  const NAV: [Screen, string][] = [["home", "Home"], ["raids", "Raids"], ["team", "Team"], ["collection", "Inventory"]];
   /** Each look as a tiny preview: window, panel, button, accent. Glass ones sit over a colourful
    *  backdrop so they read as see-through. */
   const LOOKS: { look: Look; label: string; win: string; panel: string; line: string }[] = [
