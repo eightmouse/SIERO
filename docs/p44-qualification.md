@@ -25,6 +25,8 @@ Use the original local wiki cache and [D1](d1-coverage.md) through [D2.4](d24-ch
 
 Two independent replays reproduced both candidate digests. The development snapshot dated 2026-12-21T08:58:54+00:00 differed only in meta.pack_version, meta.built_at and the embedded facts stamp in a table-by-table comparison. The primary file was left intact. The generated coverage report records the input manifest. Timings and binary hashes are machine dependent.
 
+The pinned pack can only be regenerated with the pipeline as it was before the December 2026 data integration, for example at `1a46c23`. Later builds fill more raid values and store evidence in metadata, so `prepare_p44` stops at its digest check. To replay with later code, skip `prepare_p44` and copy the pinned `game.sqlite` and `profiles.json` into a fresh folder. Never add new metadata to the pinned pack, and never run the `check_p4*` tools on a development pack.
+
 ## Replay on Windows
 
 Use [development prerequisites](development.md), installed dependencies, Node 24 and an unused output directory for each run. Tested with Python 3.13.6, SQLite 3.50.4 and Rust 1.100.1. Run from the repository root. Set `$root` to the local evidence directory containing d1, d21-final, d22-validated, d23-checkpoint, d24-checkpoint and public snapshots. Set `$frozen` to an existing verified P4.0 controls directory. For bootstrapping use the original engine and check_p40 at `1a46c23` with a retained pinned pack. [P4.4.1](p441-search.md) verifies successor outputs separately.

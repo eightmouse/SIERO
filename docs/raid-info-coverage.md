@@ -6,27 +6,24 @@ Handoff from UI/UX to Data Engineering, December 2026. Audited against `main` at
 
 The Raids encounter panel reads `raid_info.host_cost`, `join_cost`, `players`, `blue_pct` and `blue_honors` through the `raids` command. Every raid shows a Host, Join and blue chest row. A missing value is never zero and never "none required".
 
-A private review build also carries per-field states for its exact pack (`review.json`, read by the `review` command). With them the panel tells these cases apart:
+Each raid also carries `states`, read from the evidence stored in the pack ([storage](raid-info-validation.md#storage-in-the-pack)). With them the panel tells these cases apart:
 
 | Shown | Meaning |
 | --- | --- |
 | a value | recorded in the pack |
-| "not recorded" | the pack has no value and no state is known; standard builds always use this wording |
+| "not recorded" | the pack has no value and nothing is known about why, including a pack without the evidence |
 | "not published" | the checked page gives no figure, at that snapshot only |
 | "Sources disagree" | every source's value, each with its source; none is preferred |
 | "minimum" and "recommended" honors | independent figures, always named, never one in place of the other |
 | "works out to 8% of the fight" | derived from a formula, not stated by the source |
 
-Status, 22 December 2026: these requirements went to Data Engineering, which produced a candidate pack on `engineering/data-completeness` (see its `docs/raid-info-validation.md`). Only `raid_info` values change. Host and Join are filled for all 78 raids; 47 raids still have no chest figure because the source publishes none. The interface needed no change to show it. The pack is not promoted: the primary `pipeline/out/game.sqlite` and the pinned P4 candidate keep the older values.
+Status, 22 December 2026: integrated on `main`. The development pack fills Host and Join for all 78 raids; 47 raids have no chest share because the source publishes none. Standard and review builds show the same states. The pinned P4 pack keeps the older values and has no states.
 
-Open items from that work:
-- `loot_blue_contribution_rec` is a "recommended" figure, lower than the near-sure minimum in some raids. It is kept in the sidecar, not in `blue_honors`. Showing it needs a separate field, for example `blue_honors_rec`, labelled "recommended".
-- The six Ennead raids (Rank 121+ and 18 players in the cache, Rank 120+ and 30 on the rendered page) and Leviathan Malice's player count conflict between sources. The pack keeps its values until resolved.
-- Data Engineering proposes a per-field state so "unpublished at source" can differ from "not recorded". Agree on it with the Team Building Engineer before changing the schema.
+Seven join costs and six player counts disagree between the older snapshot and the page checked in December 2026: Leviathan Malice and the six Ennead raids (Horus's player count agrees). The pack keeps the older value and the panel shows both, each with its source. Neither is established as current.
 
 ## Agreed direction (Team Building Engineer, 22 December 2026)
 
-Not yet applied: no schema change or pack promotion has happened, and the P4 candidate stays as it is. Until the revision is approved and promoted, standard builds read neither the candidate pack nor the sidecar. The owner authorized one exception on 22 December 2026: a private review build, labelled in its title bar, that overlays only the cells Data Engineering filled or refined from a checked page (105 values against the current pack) on the checkout's own pack. Everything else in that pack must stay identical, and the states are dropped unless they match the pack's digest.
+The rows below are the agreed shape. Until the owner approves them as tables, the pack stores them as metadata and the schema stays at version 8.
 
 - `blue_honors` keeps its meaning: the `_min` HP-based figure for a near-sure blue chest. A new nullable `blue_honors_rec` will carry the "recommended" figure. The two are independent: no assumed order, never one in place of the other, every present/absent combination handled. Label them distinctly ("minimum", "recommended") and never merge them.
 - An additive table `raid_info_field(raid_id, field, availability, agreement, derived, …)` will give per-field state:

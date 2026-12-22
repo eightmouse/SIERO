@@ -20,7 +20,7 @@ from pathlib import Path
 from .wiki import Wiki
 from .build_util import ELEMENTS, clean, element, integer, last, text, insert_record  # noqa: F401 (re-exported for tests)
 from . import abilities, roles, strategy, character_effects, class_effects, content, effects, raid_threats, references, sources
-from . import coverage
+from . import art_aliases, coverage, raid_info_validate
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "crates" / "siero-core" / "schema" / "game.sql"
@@ -45,7 +45,7 @@ SUMMON_FIELDS = [
 
 
 def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permission: str | None = None,
-          snapshot_time: dt.datetime | None = None) -> dict[str, int]:
+          snapshot_time: dt.datetime | None = None, raid_pages: Path | None = None) -> dict[str, int]:
     started = time.monotonic()
     if snapshot_time is not None and (not wiki.offline or snapshot_time.utcoffset() != dt.timedelta(0)):
         raise ValueError("Snapshot replay requires offline inputs and a UTC build time")
@@ -134,6 +134,10 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
             ("changes", "Wiki pages and tables parsed and restructured into SQLite; skill text turned into numeric effects"),
         ],
     )
+    # The reviewed raid pages: fill what the templates lack and keep the evidence for every value.
+    raid_report = raid_info_validate.embed(db, wiki.cache_dir, raid_pages or wiki.cache_dir / "raid-pages",
+                                           now.isoformat(timespec="seconds"))
+    art_aliases.write(db)
     from .composition import compile_facts
     db.execute("INSERT INTO meta VALUES (?, ?)",
                ("composition", json.dumps(compile_facts(db, raid_raw), ensure_ascii=False, sort_keys=True)))
@@ -148,6 +152,7 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
     counts["selectable skills read"] = f"{option_rows}/{db.execute('SELECT COUNT(*) FROM weapon_skill_options').fetchone()[0]}"
     counts["class skills read"] = f"{class_counts['skills']} skills, {class_counts['effects']} effects ({class_counts['classes']} classes)"
     counts["character effects modelled"] = f"{char_effects['modelled']}/{char_effects['effects']} ({char_effects['characters']} characters)"
+    counts["raid values from pages"] = f"{raid_report['updated']} ({len(raid_report['conflicts'])} conflicts kept)"
     db.execute("VACUUM")
     coverage.validate(db)
     report = {"built_at": now.isoformat(timespec="seconds"), "catalogs": coverage.reconcile(db, wiki),
@@ -155,7 +160,7 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
               "network_permission": network_permission,
               "conflicts": db.conflicts, "extraction": coverage.extraction(db),
               "artwork": coverage.primary_art(db, art_dir) if art_dir is not None else None,
-              "integrity": "ok", "source_manifest": wiki.manifest}
+              "raid_info": raid_report, "integrity": "ok", "source_manifest": wiki.manifest}
     db.close()
     tmp.replace(out)
     report["build_seconds"] = round(time.monotonic() - started, 3)
@@ -168,6 +173,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, default=OUT_DIR / "game.sqlite")
     parser.add_argument("--cache", type=Path, default=CACHE_DIR)
+    parser.add_argument("--raid-pages", type=Path, help="rendered raid pages with their index.json (default: raid-pages in the cache)")
     parser.add_argument("--art", type=Path, default=ROOT / "design" / "art")
     parser.add_argument("--refresh", action="store_true", help="ignore cached wiki responses (requires source permission)")
     parser.add_argument("--network-permission", help="documented permission from the wiki operators for API acquisition")
@@ -175,7 +181,7 @@ def main() -> None:
     if args.refresh and not args.network_permission:
         parser.error("The wiki disallows automated API requests; refresh requires documented operator permission")
     counts = build(args.out, Wiki(args.cache, use_cache=not args.refresh, offline=not bool(args.network_permission)),
-                   art_dir=args.art, network_permission=args.network_permission)
+                   art_dir=args.art, network_permission=args.network_permission, raid_pages=args.raid_pages)
     print(f"Wrote {args.out}")
     for table, n in counts.items():
         print(f"  {table:<20} {n:>10}")

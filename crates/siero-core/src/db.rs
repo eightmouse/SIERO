@@ -73,6 +73,9 @@ pub struct Raid {
     /// Blue chest: contribution share needed, and the honors it works out to.
     pub blue_pct: Option<String>,
     pub blue_honors: Option<i64>,
+    /// How the values above are known, where that is more than "recorded".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub states: Option<crate::raid_states::RaidStates>,
 }
 
 /// What a tooltip shows about one weapon, summon or character.
@@ -136,14 +139,17 @@ impl Database {
 
     /// Every raid in the pack, in the order the wiki lists them (easiest group first).
     pub fn raids(&self) -> Result<Vec<Raid>> {
+        let mut states = crate::raid_states::load(&self.game);
         let mut stmt = self.game.prepare(
             "SELECT r.id, r.name, r.category, r.level, r.element, r.hp, r.image,
                     i.host_cost, i.join_cost, i.unlock, i.players, i.blue_pct, i.blue_honors
              FROM raids r LEFT JOIN raid_info i ON i.raid_id = r.id ORDER BY r.sort_order",
         )?;
         let rows = stmt.query_map([], |r| {
+            let id: String = r.get(0)?;
             Ok(Raid {
-                id: r.get(0)?,
+                states: states.remove(&id),
+                id,
                 name: r.get(1)?,
                 category: r.get(2)?,
                 level: r.get(3)?,

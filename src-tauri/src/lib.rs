@@ -11,7 +11,9 @@ struct AppState {
     preview: Option<Vec<serde_json::Value>>,
     db: Mutex<Database>,
     mechanics: Option<String>,
-    /// Set only when a private review build's `review.json` describes the pack in use.
+    /// Weapon pictures filed under another number than their catalog ID.
+    pictures: std::collections::BTreeMap<String, String>,
+    /// Set only in a private review build.
     review: Option<serde_json::Value>,
     /// Which OS material sits behind the window: "mica", "acrylic", "vibrancy" or "none".
     material: &'static str,
@@ -54,7 +56,7 @@ fn raids(state: State<'_, AppState>) -> Result<Vec<Raid>, String> {
     db.raids().map_err(|e| e.to_string())
 }
 
-/// What a private review build carries: its source, data state and raid value states.
+/// What a private review build carries: its source, data state and artwork.
 #[tauri::command]
 fn review(state: State<'_, AppState>) -> Option<serde_json::Value> {
     state.review.clone()
@@ -282,6 +284,12 @@ fn mime_for(name: &str) -> &'static str {
     }
 }
 
+/// The file an item's weapon art is under when the source numbers the picture differently.
+fn aliased(name: &str, pictures: &std::collections::BTreeMap<String, String>) -> Option<String> {
+    let id = name.strip_prefix("weapon_b_")?.strip_suffix(".png")?;
+    Some(format!("weapon_b_{}.png", pictures.get(id)?))
+}
+
 /// Serves `art://<file>` from the art folders. Only plain file names are
 /// accepted, so a request can never reach outside those folders.
 fn serve_art<R: tauri::Runtime>(
@@ -297,8 +305,11 @@ fn serve_art<R: tauri::Runtime>(
         && !name.contains("..");
     if safe {
         let data_dir = ctx.app_handle().path().app_data_dir().ok();
-        for dir in art_dirs(data_dir) {
-            if let Ok(bytes) = std::fs::read(dir.join(&name)) {
+        // A picture under the item's own ID wins; the alias only fills a gap.
+        let other = ctx.app_handle().try_state::<AppState>().and_then(|state| aliased(&name, &state.pictures));
+        let dirs = art_dirs(data_dir);
+        for file in std::iter::once(&name).chain(&other).flat_map(|file| dirs.iter().map(move |dir| dir.join(file))) {
+            if let Ok(bytes) = std::fs::read(file) {
                 return Response::builder()
                     .header("Content-Type", mime_for(&name))
                     .header("Cache-Control", "max-age=31536000, immutable")
@@ -332,17 +343,11 @@ fn qualification(dir: &Path) -> Result<(Database, Vec<serde_json::Value>), Box<d
     Ok((Database::preview(&pack)?, serde_json::from_slice(&profiles)?))
 }
 
-/// Reads `review.json` beside a private review build. Its raid states describe one exact
-/// pack, so they are dropped unless that pack is beside the executable and in use.
+/// Reads `review.json` beside a private review build, which says what the build carries.
 fn review_of(dir: &Path, pinned: bool) -> Option<serde_json::Value> {
     let mut info: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("review.json")).ok()?).ok()?;
-    let fields = info.as_object_mut()?;
-    let digest = fields.get("pack_sha256").and_then(|d| d.as_str()).unwrap_or_default().to_owned();
     if pinned {
-        fields.insert("data".into(), "pinned P4 qualification pack".into());
-    }
-    if pinned || verified(&dir.join(siero_core::db::GAME_FILE), &digest).is_err() {
-        fields.remove("raids");
+        info.as_object_mut()?.insert("data".into(), "pinned P4 qualification pack".into());
     }
     Some(info)
 }
@@ -362,20 +367,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn review_states_need_their_exact_pack() {
+    fn review_note_names_the_pack_in_use() {
         let dir = std::env::temp_dir().join(format!("siero-review-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert!(review_of(&dir, false).is_none());
-        std::fs::write(dir.join("game.sqlite"), b"abc").unwrap();
-        let write = |digest: &str| std::fs::write(dir.join("review.json"),
-            format!(r#"{{"label":"x","data":"candidate","pack_sha256":"{digest}","raids":{{"a":{{}}}}}}"#)).unwrap();
-        write("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-        assert!(review_of(&dir, false).unwrap().get("raids").is_some());
-        let pinned = review_of(&dir, true).unwrap();
-        assert!(pinned.get("raids").is_none() && pinned["data"] != "candidate");
-        write("wrong");
-        assert!(review_of(&dir, false).unwrap().get("raids").is_none());
+        std::fs::write(dir.join("review.json"), r#"{"label":"x","data":"development"}"#).unwrap();
+        assert_eq!(review_of(&dir, false).unwrap()["data"], "development");
+        assert_eq!(review_of(&dir, true).unwrap()["data"], "pinned P4 qualification pack");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_weapon_art_follows_a_picture_alias() {
+        let pictures = [("1040019500".to_string(), "1040008000".to_string())].into();
+        assert_eq!(aliased("weapon_b_1040019500.png", &pictures).as_deref(), Some("weapon_b_1040008000.png"));
+        assert_eq!(aliased("weapon_b_1040008000.png", &pictures), None);
+        assert_eq!(aliased("summon_b_1040019500.png", &pictures), None);
     }
 
     #[test]
@@ -446,9 +453,11 @@ pub fn run() {
             #[cfg(debug_assertions)]
             let mechanics = mechanics.or_else(|| std::fs::read_to_string(
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("../pipeline/out/composition.json")).ok());
+            let pictures = siero_core::raid_states::weapon_pictures(db.game());
             let review = exe_dir().and_then(|dir| review_of(&dir, preview.is_some()));
             app.manage(AppState {
                 preview,
+                pictures,
                 review,
                 mechanics,
                 db: Mutex::new(db),

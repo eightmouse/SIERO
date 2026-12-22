@@ -12,6 +12,8 @@ python -B -m pipeline.siero_pipeline.build_pack --cache pipeline/.cache --out pi
 
 After operator permission is obtained, use a fresh, ignored snapshot directory and pass `--network-permission` with a reference to that permission. The same directory can be reused after an interrupted run. `--refresh` deliberately bypasses existing cached responses. Keep the prior snapshot for reproducibility. Future revision requests record revision IDs and timestamps; legacy responses have unknown acquisition and revision dates. Source manifests identify each response by its request parameters and SHA-256 digest.
 
+The cache also holds `raid-pages/`, the saved public raid pages with their `index.json`. The build needs them and stops without them. See [raid evidence](raid-info-validation.md#storage-in-the-pack).
+
 The build produces `game.coverage.json` beside the pack. It contains:
 
 - Cached catalog inventory reconciliation and excluded source records.
@@ -88,6 +90,10 @@ Check that the permitted source provides the actual primary art used by SIERO. T
 Acquisition requires a JSON list of eligible assets with `filename`, `source_url`, and `permission` (an evidence reference). A verified `sha256` can be included if one is available. `local_file` optionally imports an already supplied asset. The `filename` must appear in the missing inventory. Pass the JSON file with `--acquire` after obtaining source and acquisition permission.
 
 The downloader checks the source robots policy, observes request spacing, stops on HTTP failures or redirects for review, verifies the image format and optional expected digest, and records the actual digest and source evidence after each completed file. Repeat the same manifest to resume. Keep art, manifests and downloaded data in the ignored directories. Artwork reuse and distribution require the applicable Cygames rights; see [data licence](data-license.md).
+
+### Pictures under another number
+
+The source files the ten Cosmic weapons' pictures under other numbers. `pipeline/siero_pipeline/art_aliases.py` lists each catalog ID, picture number and name, and the build checks them against the catalog before writing them to `meta` as `art_aliases`. The files keep their published names. The app asks for the catalog ID first and follows the alias only when that file is missing. Aliases are for display: a picture number is never an item, and nothing else reads them.
 
 ### Acquisition sources and provenance review
 

@@ -84,6 +84,8 @@ export interface Raid {
   players?: number | null;
   blue_pct?: string | null;
   blue_honors?: number | null;
+  /** How the values above are known, where that is more than "recorded". */
+  states?: RaidStates;
 }
 
 /** Every raid in the data pack. In a browser preview, a local export stands in. */
@@ -96,12 +98,12 @@ export async function getRaids(): Promise<Raid[]> {
   }
 }
 
-/** What Data Engineering knows about one raid value beyond the value itself. */
+/** What the data pack knows about one raid value beyond the value itself. */
 export interface FieldState {
   /** The checked page gives no figure. That page and snapshot only, never "none required". */
   unpublished?: boolean;
   /** Sources that disagree, each with its own value. */
-  conflict?: { value: string | number; source: string }[];
+  conflict?: { value: string | number; source: string; observed_at: string | null }[];
   /** Worked out from a formula rather than stated. */
   derived?: string;
 }
@@ -110,10 +112,9 @@ export interface RaidStates {
   /** A separate "should be enough" figure. Never a substitute for the minimum. */
   honors_rec?: number;
 }
-/** A private review build says so, and may carry candidate data. Absent in standard builds. */
+/** A private review build says so. Absent in standard builds. */
 export interface Review {
   label: string; branch: string; commit: string; data: string; art: string;
-  raids?: Record<string, RaidStates>;
 }
 export const getReview = () => (inApp ? invoke<Review | null>("review").catch(() => null) : Promise.resolve(null));
 

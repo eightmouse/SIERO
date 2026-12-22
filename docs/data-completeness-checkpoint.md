@@ -1,6 +1,6 @@
 # Data completeness, final acquisition status, 22 December 2026
 
-The artwork run, filename follow-ups, encounter source retrieval and the 61-image recognition pilot have finished. All artwork, packs, page snapshots and sidecars are local and git-ignored. Nothing is promoted to the primary checkout.
+The artwork run, filename follow-ups, encounter source retrieval and the 61-image recognition pilot have finished. All artwork, packs, page snapshots and sidecars are local and git-ignored. The branch, artwork, raid values and Cosmic picture aliases were integrated on `main` the same day; the sections below describe the state before that.
 
 ## Artwork coverage (primary art, against the validated pack)
 
@@ -47,7 +47,7 @@ Cosmic weapons: the large images for the ten pack IDs (for example `1040019500`,
 
 - All 13 outstanding sources in `data-pipeline.md` were retrieved as rendered pages into `pipeline/out/encounter-pages/`. The four Test links serve one shared "Primarch Trials" page. The nine templates give host, join, unlock and participant values.
 - They are not compiled. The compiler reads wiki source text, not rendered pages, so the pack still has 78 encounters.
-- Hosting, joining and blue-chest data: see `raid-info-validation.md` (candidate pack and sidecar only; six join and six player-count conflicts retained).
+- Hosting, joining and blue-chest data: see `raid-info-validation.md` (candidate pack and sidecar only; seven join and six player-count conflicts retained).
 
 ## Mechanical data
 
@@ -58,8 +58,8 @@ Cosmic weapons: the large images for the ten pack IDs (for example `1040019500`,
 
 ## Remaining decisions and work
 
-1. An image alias for the ten Cosmic weapons.
+1. Done: an image alias for the ten Cosmic weapons ([aliases](data-pipeline.md#pictures-under-another-number)).
 2. Whether to compile the 13 encounters, which needs a rendered-page extractor or their source text.
 3. New effect stat names and the `raid_info` schema revision (owner approval needed).
 4. Artwork redistribution rights are not established. No artwork may be distributed.
-5. The branch is pushed and not merged. Merging pipeline changes that alter pack contents is a promotion.
+5. Done: the branch is merged.

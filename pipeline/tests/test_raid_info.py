@@ -90,6 +90,58 @@ class RaidInfoTests(unittest.TestCase):
         validate.apply(db, merged)
         self.assertEqual(db.execute("SELECT host_cost FROM raid_info").fetchone()[0], new)
 
+    def test_cached_recommended_honors_name_the_template_not_the_pack(self):
+        raids = {"a": self._entry()}
+        raids["a"]["honors_rec"], raids["a"]["honors_rec_source"] = 456000, "cached_template"
+        fields, _ = self._contract(raids)
+        row = fields[("a", "blue_honors_rec")]
+        self.assertEqual((row["source_kind"], row["source_locator"]), ("cached_template", "cache:Raids:a"))
+
+    def _pack(self, root, join, page=RENDERED):
+        import hashlib, json, sqlite3
+        from pathlib import Path
+        db = sqlite3.connect(":memory:")
+        db.executescript("CREATE TABLE meta(key PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE raids(id, page);"
+                         "CREATE TABLE raid_info(raid_id, host_cost, join_cost, players, blue_pct, blue_honors, boss_def)")
+        db.execute("INSERT INTO raids VALUES ('a', 'Raids:A')")
+        db.execute("INSERT INTO raid_info VALUES ('a', NULL, ?, NULL, NULL, NULL, 13)", (join,))
+        (Path(root) / "a.html").write_text(page, encoding="utf-8")
+        digest = hashlib.sha256((Path(root) / "a.html").read_bytes()).hexdigest()
+        (Path(root) / "index.json").write_text(json.dumps(
+            {"a": {"title": "Raids:A", "sha256": digest, "observed_at": "2026-12-21T16:08:34+00:00"}}), encoding="utf-8")
+        return db
+
+    def test_embed_keeps_the_conflict_and_its_evidence_in_the_pack(self):
+        import json, tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as root:
+            db = self._pack(root, "Rank 151+, 5 EP")
+            result = validate.embed(db, Path(root) / "none", Path(root), "2026-12-22T00:00:00+00:00")
+        self.assertEqual(result["conflicts"], ["a.join_cost"])
+        self.assertEqual(db.execute("SELECT join_cost, players, blue_honors, boss_def FROM raid_info").fetchone(),
+                         ("Rank 151+, 5 EP", 18, 1055495, 13))
+        contract = json.loads(db.execute("SELECT value FROM meta WHERE key='raid_info_contract'").fetchone()[0])
+        self.assertEqual((contract["version"], contract["built_at"]), (1, "2026-12-22T00:00:00+00:00"))
+        self.assertEqual(contract["blue_honors_rec"], {"a": 1249895})
+        seen = [(o["value"], o["observed_at"]) for o in contract["raid_info_observation"] if o["field"] == "join_cost"]
+        self.assertEqual(seen, [("Rank 151+, 5 EP", None), ("Rank 151+, 3 EP", "2026-12-21T16:08:34+00:00")])
+
+    def test_embed_refuses_a_missing_or_changed_page(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as root:
+            db = self._pack(root, None)
+            (Path(root) / "a.html").write_text("other", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "recorded digest"):
+                validate.embed(db, Path(root) / "none", Path(root), "now")
+            db.execute("INSERT INTO raid_info VALUES ('b', NULL, NULL, NULL, NULL, NULL, 10)")
+            (Path(root) / "a.html").write_text(RENDERED, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "raid b"):
+                validate.embed(db, Path(root) / "none", Path(root), "now")
+            (Path(root) / "index.json").unlink()
+            with self.assertRaisesRegex(FileNotFoundError, "data-pipeline"):
+                validate.embed(db, Path(root) / "none", Path(root), "now")
+
 
 if __name__ == "__main__":
     unittest.main()

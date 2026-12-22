@@ -17,7 +17,7 @@
   const profiles = $derived(encounters.profiles);
   const message = $derived(encounters.message);
   import { BOSS_ART, BEATS, READY_TEXT, type El } from "../lib/sample";
-  import { raids, loadRaids, raidById, groups, groupLabel, readiness, raidThumb, encounters, review, loadProfiles, PLAN_LABEL as planLabel } from "../lib/raids.svelte";
+  import { raids, loadRaids, raidById, groups, groupLabel, readiness, raidThumb, encounters, loadProfiles, PLAN_LABEL as planLabel } from "../lib/raids.svelte";
 
   const FILTERS: [string, string][] = [["all", "All"], ["fire", "Fire"], ["water", "Water"], ["earth", "Earth"], ["wind", "Wind"], ["light", "Light"], ["dark", "Dark"], ["ready", inApp ? "Builder" : "Ready for me"]];
   let filter = $state("all");
@@ -45,13 +45,18 @@
   // Each raid opens at the top.
   $effect(() => { ui.pick; if (scroller) scroller.scrollTop = 0; });
 
+  /** Where and when a disagreeing value was seen, in player terms. */
+  const sourceName = (o: { source: string; observed_at: string | null }) =>
+    o.source === "pack_snapshot" ? "Earlier snapshot" : o.observed_at
+      ? `Page checked ${new Date(o.observed_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : "Checked page";
   /** Joining terms: one line, or one per source when the sources disagree. */
   function joining(r: Raid, st: RaidStates | undefined): { text: string; source?: string }[] {
     const line = (cost: string | number | null | undefined, players: string | number | null | undefined) =>
       [cost, players ? `up to ${players}` : ""].filter(Boolean).join(" · ");
     const cost = st?.join_cost?.conflict, players = st?.players?.conflict;
     if (!cost && !players) return r.join_cost || r.players ? [{ text: line(r.join_cost, r.players) }] : [];
-    return [...new Set([...(cost ?? []), ...(players ?? [])].map((o) => o.source))].map((source) => ({ source,
+    const all = [...(cost ?? []), ...(players ?? [])];
+    return [...new Set(all.map((o) => o.source))].map((source) => ({ source: sourceName(all.find((o) => o.source === source)!),
       text: line(cost ? cost.find((o) => o.source === source)?.value : r.join_cost, players ? players.find((o) => o.source === source)?.value : r.players) }));
   }
   const boss = $derived(raidById(ui.pick) ?? raids.list[0]);
@@ -111,7 +116,7 @@
     {@const honors = boss.blue_honors}
     {@const share = boss.blue_pct}
     {@const host = shortCost(boss.host_cost)}
-    {@const st = review.info?.raids?.[boss.id]}
+    {@const st = boss.states}
     {@const rec = st?.honors_rec}
     {@const worked = share ? "" : st?.blue_pct?.derived ?? ""}
     {@const join = joining(boss, st)}

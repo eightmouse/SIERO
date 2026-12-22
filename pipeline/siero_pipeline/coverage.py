@@ -7,6 +7,7 @@ import json
 import sqlite3
 from pathlib import Path
 
+from . import art_aliases
 from .build_util import ELEMENTS, integer, text
 
 
@@ -92,13 +93,14 @@ def extraction(db) -> dict:
 
 def primary_art(db, directory: Path) -> dict:
     files = {path.name.casefold() for path in directory.iterdir() if path.is_file()} if directory.is_dir() else set()
-    report = {}
+    aliases, report = art_aliases.load(db), {}
     for table in CATALOGS:
         rarity = "rarity" if table in {"characters", "weapons", "summons"} else "NULL"
         image = "image" if table != "classes" else "NULL"
         missing, present = [], []
         for identifier, name, tier, source_file in db.execute(f"SELECT id,name,{rarity},{image} FROM {table} ORDER BY id"):
-            filename = {"characters": f"npc_t_{identifier}.png", "weapons": f"weapon_b_{identifier}.png",
+            picture = aliases.get(table, {}).get(identifier, identifier)
+            filename = {"characters": f"npc_t_{identifier}.png", "weapons": f"weapon_b_{picture}.png",
                         "summons": f"summon_b_{identifier}.png", "classes": f"class_{name.lower().replace(' ', '_')}.png",
                         "raids": (source_file or "").lower()}[table]
             entry = {"id": identifier, "name": name, "rarity": tier, "filename": filename, "source_file": source_file}
