@@ -52,7 +52,7 @@ Unknown is stored as empty (`NULL`) and sent as `null`. It is never 0, and no fi
 - The database enforces ranges and combinations. The item's own maximum is checked before writing, because the player file cannot see the catalog.
 - Level stops at 300, skill level at 50 and plus marks at 999. These limits catch typing mistakes. They are not documented game maximums.
 - `uid` and every revision are 64-bit numbers. JavaScript rounds numbers above 2^53, so they cross into the interface and back as decimal text. Only the exact text SIERO sent is accepted.
-- A value becomes unverified in two ways: it came from version 1, or it is a level or skill level and the uncap or transcendence was changed without sending it. It is kept either way.
+- A value is kept but becomes unverified when it came from version 1, when it is a level or skill level and the uncap or transcendence changed without sending it, or when it is a transcendence and the uncap changed to 5 without sending it.
 - Selected weapon skills change what some weapons do: two Ultima copies with different keys behave differently. The Inventory has never recorded them, and the team engine will need them for those weapons.
 - Not recorded, and so unknown rather than "none": observed ATK, selected weapon skills, enhanced abilities, character form, class setup, aura-only summon slots.
 - A copy whose item left the catalog can be removed and restored, but not edited, because its maximum is not known.

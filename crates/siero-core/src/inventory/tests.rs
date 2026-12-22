@@ -402,6 +402,10 @@ fn a_level_from_another_uncap_is_kept_but_not_confirmed() {
     assert!(seen.unverified.is_empty());
     let both = save(&seen, json!({ "uncap": 4, "level": 150 }));
     assert_eq!(both.unverified, [Field::SkillLevel]);
+    // Not transcended at 4 stars is not the same as not transcended at 5.
+    let four = save(&both, json!({ "transcendence": "none", "level": null, "skill_level": null }));
+    let five = save(&four, json!({ "uncap": 5 }));
+    assert_eq!((five.progression.transcendence, five.unverified), (Some(Transcendence::None), vec![Field::Transcendence]));
 }
 
 /// The first review build wrote version 2, where one edit marked every value of the row as manual.

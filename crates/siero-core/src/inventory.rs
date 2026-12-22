@@ -356,7 +356,7 @@ pub struct Copy {
     pub source: String,
     pub progression: Progression,
     /// Values nobody confirmed for the copy as it is now: carried over from version 1, or a
-    /// level from before its uncap changed.
+    /// level or transcendence from before its uncap changed.
     pub unverified: Vec<Field>,
     /// Carried over from version 1, unverified and not editable.
     pub awakening: Option<String>,
@@ -550,6 +550,8 @@ impl Store {
             let moved = (to.uncap, to.transcendence) != (now.progression.uncap, now.progression.transcendence);
             let unverified: Vec<_> = Field::ALL.into_iter().filter(|f| match f {
                 _ if change.has(*f) => false,
+                // "None" at 4 stars says nothing about the same copy at 5.
+                Field::Transcendence if to.uncap == Some(5) && now.progression.uncap != Some(5) && to.transcendence.is_some() => true,
                 Field::Level if moved && to.level.is_some() => true,
                 Field::SkillLevel if moved && to.skill_level.is_some() => true,
                 _ => now.unverified.contains(f),
