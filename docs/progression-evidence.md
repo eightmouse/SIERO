@@ -24,7 +24,7 @@ No level or level-cap field exists for weapons or summons. The usual caps (100, 
 
 The pack has 86 active skills and 4 support entries whose unlock text starts "Lvl 100". None of those texts mentions a Fate Episode. The source does state the requirement explicitly elsewhere, for level 100 enhancements ("Complete a Fate Episode to unlock"). Silence is therefore suggestive but not proof that no episode is needed.
 
-The engine owner's count from the D2.1 candidate bundle is 90 skill rows (94 candidates; `3040164000:skill:0` has four and `3040198000:skill:0` two) and 6 support rows. The difference from the pack counts is not yet explained; the bundle includes source candidates the pack does not keep.
+The earlier figure of 94 counted source candidates: the 86 pack rows plus 8 sub-ability candidates at skill slot 0 (`3040032000`, `3040063000`, `3040105000` one each, `3040164000` four, `3040198000` one). None of them names a Fate Episode before its enhancement text. The pack keeps one ability per slot: Yellow Grenade and Caim's Beatdown, Life Gain, Extra Turn and Delay Act are absent from `character_skills` and appear only among the recorded conflicts in `game.coverage.json`. Whether the engine needs them is unchecked.
 
 Seven unlocks feed current composition facts and should be verified first, all skill index 4: `3040006000`, `3040008000`, `3040041000`, `3040060000`, `3040141000`, `3040159000`, `3040298000`. In the pack each has unlock text exactly "Lvl 100" and no other entry of those characters mentions a Fate Episode. Status: unverified.
 
