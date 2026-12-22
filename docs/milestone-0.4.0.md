@@ -48,3 +48,7 @@ I did not rebuild the app for the new number. The accepted app still shows 0.2.0
 | Presentation | Refining contextual information where it helps |
 
 None of this is started by the 0.4.0 checkpoint.
+
+## Since this checkpoint
+
+- **Inventory.** Manual registration of characters, weapons and summons is accepted and on `main`. See [Inventory](inventory.md). Screenshot import and using the Inventory in the builder are still open.

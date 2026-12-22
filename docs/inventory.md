@@ -4,6 +4,8 @@ The Inventory is the record of what the player owns: characters, weapons and sum
 
 It records ownership and what was observed about each copy. It says nothing about whether the team engine supports an item, and registered items do not affect generated or proven teams yet: those still use the labelled test inventory.
 
+I tested and accepted it on 22 December 2026, in the review build from `3caec01`. This page is the contract for every part of SIERO that reads or writes it.
+
 ## What registering means
 
 SIERO builds teams. It is not an account tracker, so the ordinary Inventory asks for little:
@@ -114,7 +116,7 @@ Upgrade backups (`user-before-v3-…sqlite`) are never deleted by SIERO. Before 
 
 **Going back:** close SIERO, move `user.sqlite`, `user.sqlite-wal` and `user.sqlite-shm` aside, and copy the backup in as `user.sqlite`. Edits made since the backup are not in it.
 
-SIERO 0.4.0 can still open an upgraded file. Its counts include removed copies.
+The build accepted for 0.4.0 can still open an upgraded file. Its counts include removed copies.
 
 ## Reading it from the engine
 
