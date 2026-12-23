@@ -207,11 +207,11 @@
         <p class="hint">Select an entry to see what it contributes to this team.</p>
       </div>
     {:else if real}
-      <div class="pnh"><b>What changed from the wiki's grid</b><span>{changes.length ? `${changes.length} piece${changes.length === 1 ? "" : "s"}` : "nothing"}</span></div>
+      <div class="pnh"><b>What changed from the recorded grid</b><span>{changes.length ? `${changes.length} piece${changes.length === 1 ? "" : "s"}` : "nothing"}</span></div>
       <div class="pnb chg">
         {#each changes as c}
           <div class="cg">{#if c.how === "Swapped"}<p><span class="was">{c.wiki}</span> → <b>{c.name}</b></p><span>{c.why}</span>{:else if c.how === "Open"}<p><b>{c.wiki}</b></p><span>Nothing you own fits this slot.</span>{/if}</div>
-        {:else}<p class="same">You own the whole grid and summons as the wiki ran them.</p>{/each}
+        {:else}<p class="same">You own the whole grid and summons as recorded.</p>{/each}
       </div>
     {:else}
     <div class="pnh"><b>What the grid adds</b><span>vs. cap</span></div>
@@ -247,7 +247,7 @@
     <div id="equip-pop" class="epop" class:above={popAt.above} role="dialog" tabindex="-1" aria-label="{chosen.name}: contribution" bind:this={popEl}
       style:left="{popAt.x}px" style:top="{popAt.y}px" onclick={(e) => e.stopPropagation()}>
       <strong>{chosen.name}{chosenGroup.length > 1 ? ` ×${chosenGroup.length}` : ""}<span>{chosen.kind === "weapon" ? positions(chosenGroup) : chosen.role === "Support" ? "Friend support" : chosen.role}</span></strong>
-      <b class="lbl">Evaluated in this build</b>
+      <b class="lbl">Counted in this build</b>
       {#each explanation.shared as message}<p>{message}</p>{/each}
       {#each explanation.copies as copy}
         <p class="copy"><b>{copy.label}</b> {copy.text}{#if copy.values.length}<span>{" · " + copy.values.join(" · ")}</span>{/if}</p>
@@ -256,9 +256,9 @@
         <p class="quiet">The other {chosenGroup.length - explanation.copies.length === 1 ? "copy has" : "copies have"} no configured skills reported.</p>
       {/if}
       {#if !explanation.shared.length && !explanation.copies.length}
-        <p class="quiet">{chosen.kind === "weapon" ? "No contribution of its own reported. Grid-wide totals are in Details." : "No separate contribution reported."}</p>
+        <p class="quiet">{chosen.kind === "weapon" ? "Nothing listed for this weapon on its own. The totals of the grid are in Details." : "Nothing listed for this summon yet."}</p>
       {/if}
-      <p class="why">Chosen as part of the whole-team search. The engine reports no separate reason for this piece.</p>
+      <p class="why">SIERO compares whole teams. Why this piece was chosen isn't reported yet.</p>
     </div>
   {/if}
 </div>

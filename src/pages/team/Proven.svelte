@@ -47,7 +47,7 @@
     cleanse: "Cleanse", veil: "Veil", debuff_res: "Debuff res. up", dispel_guard: "Dispel protection", dispel: "Dispel",
     heal: "Heal", regen: "Regen", shield: "Shield", damage_cut: "DMG cut", dodge: "Dodge", cover: "Cover", def_buff: "DEF up",
     delay: "Delay", def_down: "DEF down", atk_down: "ATK down", multiattack_down: "DA/TA down", debuff_res_down: "Debuff res. down",
-    atk_buff: "ATK up", multiattack_buff: "DA/TA up", echo_buff: "Echo", cap_buff: "DMG cap up", ca_buff: "C.A. up",
+    atk_buff: "ATK up", multiattack_buff: "DA/TA up", echo_buff: "Bonus DMG up", cap_buff: "DMG cap up", ca_buff: "C.A. up",
     charge_bar: "Charge bar", charge_gain: "Charge gain", supplemental: "Supplemental", amplify: "Amplify", crit_buff: "Crit up",
     double_strike: "Double strike", cooldown: "Cooldowns", ca_reactivation: "C.A. reactivation", drain: "Drain", armored: "Armored",
   };
@@ -59,7 +59,7 @@
 
 <div class="tabpane" class:on={ui.teamTab === 3}>
   {#if loading}
-    <div class="empty"><p>Reading the wiki's teams…</p></div>
+    <div class="empty"><p>Reading the recorded teams…</p></div>
   {:else if !team}
     <div class="empty panel">
       <b>{current.error ? "Couldn't build this raid's team" : `No recorded teams for ${boss?.name ?? "this raid"} yet`}</b>{#if current.error}<p class="err">{current.error}</p>{/if}
@@ -129,9 +129,9 @@
         <div class="pnh"><b>{shown ? nameOf(shown.slot) : "Why this piece"}</b><span>{shown?.kind ?? ""}</span></div>
         <div class="pnb">
           {#if !shown}
-            <p class="all">You own every piece of this team as the wiki ran it.</p>
+            <p class="all">You own every piece of this team as recorded.</p>
           {:else if shown.slot.how === "Kept"}
-            <p><b>{shown.slot.name}</b> is the wiki's own pick, and you own it.</p>
+            <p><b>{shown.slot.name}</b> is in the recorded team, and you own it.</p>
           {:else if shown.slot.how === "Swapped"}
             <p class="sw"><span class="was">{shown.slot.wiki}</span><span class="arrow">→</span><b>{shown.slot.name}</b></p>
             <p class="reason">{shown.slot.why.charAt(0).toUpperCase() + shown.slot.why.slice(1)}.</p>
@@ -151,7 +151,7 @@
         </div>
       </div>
       <div class="panel needs">
-        <div class="pnh"><b>What this raid needs</b><span>from its wiki teams</span></div>
+        <div class="pnh"><b>What this raid needs</b><span>from its recorded teams</span></div>
         <div class="pnb">
           {#if team.covered.length + team.missing.length === 0}
             <p class="all">Coverage is unknown for this setup.</p>
@@ -164,7 +164,7 @@
         </div>
       </div>
       <div class="panel notes">
-        <div class="pnh"><b>Wiki notes</b><span>{team.rotation ? "and rotation" : ""}</span></div>
+        <div class="pnh"><b>Notes</b><span>{team.rotation ? "and rotation" : ""}</span></div>
         <div class="pnb scroll">
           {#if team.comments}<p class="cm">{team.comments}</p>{/if}
           {#if team.rotation}

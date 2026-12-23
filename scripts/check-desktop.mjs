@@ -8,7 +8,7 @@ const expected = process.argv[2] ? JSON.parse(readFileSync(process.argv[2], "utf
 // What Details must show of each response: the interface's own label registry decides which rows
 // belong there, the engine's response supplies every value.
 for (const { Ok: team } of Object.values(expected ?? {})) {
-  const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+  const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
   team.cells = team.details.filter(d => kindOf(d.label) && isActive(d.value, kindOf(d.label))).map(d => [d.label,
     d.value === null ? "—" : (kindOf(d.label).qualifier ?? "") + number.format(d.value) + (d.unit === "%" ? "%" : d.unit ? ` ${d.unit}` : "")]);
   team.boosts = team.details.map(contributor).filter(Boolean).map(c => c.from + number.format(c.value) + "%");
@@ -113,7 +113,7 @@ async function walkthrough(matrix) {
       const cells = [...document.querySelectorAll(".details .cell:not(.wide)")];
       check(cells.length === team.cells.length, key + " detail count " + cells.length + " for " + team.cells.length);
       for (const [label, value] of team.cells) {
-        check(cells.some(c => c.title.split(" · Conditional: ")[0].replace(/ · not calculated$/, "") === label &&
+        check(cells.some(c => c.title.split(" · Conditional: ")[0].replace(/ · not calculated yet$/, "") === label &&
           c.querySelector("b").textContent === value), key + " stat " + label);
       }
       const boosts = [...document.querySelectorAll(".details .er > span:has(> b)")].map(b => b.textContent.replace("◆", ""));
@@ -161,7 +161,7 @@ async function walkthrough(matrix) {
       $(".caveats").click();
       await delay(100);
       const limits = [...document.querySelectorAll("dialog[open] .limits li")].map(li => li.textContent);
-      check(limits.includes(team.limits[0]) && limits.length === team.limits.length + 1, key + " caveats");
+      check(limits.every(Boolean) && !limits.some(l => l.includes("{")) && limits.length === team.limits.length + 1, key + " caveats");
       $("dialog[open] header button").click();
       if (raid === "atum-impossible") {
         await tab("Proven teams");
@@ -214,7 +214,7 @@ async function walkthrough(matrix) {
     check(slot.ariaPressed === "true" && entry?.textContent.includes(slot.ariaLabel.split(" · ").slice(1).join(" · ")), "Mismatched equipment");
     entry.click();
     await delay(40);
-    check($("#equip-pop")?.textContent.includes("Evaluated in this build"), "Missing contribution");
+    check($("#equip-pop")?.textContent.includes("Counted in this build"), "Missing contribution");
   }
   slots[0].click();
 
@@ -227,7 +227,7 @@ async function walkthrough(matrix) {
   check(content.includes("What Yuel brings") && content.includes("Multiattack") && !content.includes("Starlit Sky"), "Expected effects first");
   check($(".substitutes").innerText.includes("Others you could use for Yuel") &&
     !$(".substitutes img") && !$(".plan").innerText.includes("%"), "Unevaluated claims");
-  check($(".checks").innerText.includes("20 hits") && $(".checks").innerText.includes("Unverified") &&
+  check($(".checks").innerText.includes("20 hits") && $(".checks").innerText.includes("Not checked") &&
     $(".foot").innerText.includes("Cassius"), "Missing warnings");
   const need = $(".checks button");
   need.focus();

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { art } from "../lib/art";
-  import { inApp } from "../lib/api";
+  import { inApp, type Reference } from "../lib/api";
   import { ui, go } from "../lib/state.svelte";
   import { BOSSES, bossThumb, BUILD_STATS } from "../lib/sample";
   import Party from "./team/Party.svelte";
@@ -35,6 +35,9 @@
   const declined = $derived(isCurrent() && !!builder.decline);
   const supported = $derived(!!picked && !!encounters.profiles[picked.id]);
   const buildHere = () => picked && generate(picked.id);
+  /** What the numbers in Details stand for, as the engine reports it. */
+  const basis = (r: Reference | undefined) => !r ? "Generated" :
+    [`At ${r.hp}% HP`, r.elemental_advantage && "with elemental superiority", !r.charge_attacks && "charge attacks off"].filter(Boolean).join(", ");
 </script>
 
 <section class="screen" class:result={builder.show} class:on={ui.screen === "team"}>
@@ -50,7 +53,7 @@
       {#if (builder.result || builder.decline || inApp) && (!builder.show || ui.teamTab === 3)}
         <button class="btn" onclick={() => { builder.show = true; ui.teamTab = 0; }}>{builder.result && isCurrent() ? "Back to build" : "Back to builder"}</button>
       {:else if builder.show}
-        <span class="inventory">{build?.inventory_label ?? (build ? "Wiki test inventory" : "Test inventory")}</span>
+        <span class="inventory">{build?.inventory_label ?? "Test inventory"}</span>
       {/if}
     </div>
     {#if details || reference || !builder.show}
@@ -65,7 +68,7 @@
   {#if statsOpen && (details || reference || !builder.show)}
     <Details rows={details ?? stats.map((s) => ({ group: s.group, label: s.label, value: s.value }))} generated={!!details} weapons={listed}
       element={(details ? build?.element : reference?.element) ?? (real ? "" : "fire")}
-      caption={details ? "Generated · " + (build?.inventory_label ?? "wiki test inventory") : real ? "Proven · pack levels, keys excluded" : "what the grid and summons add up to"} />
+      caption={details ? basis(build?.evaluation?.reference) : real ? "Proven · pack levels, keys excluded" : "what the grid and summons add up to"} />
   {/if}
   {#if builder.show && !build}
     <div class="tabpane decline" class:on={ui.teamTab !== 3}>

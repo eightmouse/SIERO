@@ -90,7 +90,12 @@ for (const file of files) {
   }
 }
 assert(!files.length || results > 0, "The given files hold no results");
-const pending = [FIELDS, ...Object.values(CODES)].flatMap(Object.values).filter((d) => d === "pending").length;
+const everything = [FIELDS, LABELS, ...Object.values(CODES)].flatMap(Object.values).concat(NAMED_LABELS.map(([, d]) => d));
+const pending = everything.filter((d) => d === "pending").length;
+const planned = everything.filter((d) => d.planned).length;
+for (const [group, codes] of Object.entries(CODES)) for (const [code, d] of Object.entries(codes)) {
+  if (d !== "pending" && !d.hidden && !d.words) problems.add(`${group}.${code} has a place and no words`);
+}
 if (args.includes("--decided") && pending) problems.add(`${pending} entries are still pending`);
 assert.equal(problems.size, 0, [...problems].join("\n"));
-console.log(`Every field, code and label has a disposition. ${pending} are pending. ${results} results checked.`);
+console.log(`Every field, code and label has a disposition. ${pending} are pending, ${planned} not on a screen yet. ${results} results checked.`);

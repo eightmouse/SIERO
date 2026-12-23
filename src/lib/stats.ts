@@ -28,31 +28,31 @@ export const STAT_KINDS: StatKind[] = [
   { id: "omega", short: "Ω ATK", family: "atk", labels: ["Omega ATK", "Ω ATK"] },
   { id: "ex", short: "EX ATK", family: "atk", labels: ["EX ATK"] },
   { id: "odious", short: "Od ATK", family: "atk", labels: ["Odious ATK"] },
-  { id: "elemental", short: "Elemental", family: "atk", labels: ["Elemental ATK", "Elemental"] },
+  { id: "elemental", short: "Elemental ATK", family: "atk", labels: ["Elemental ATK", "Elemental"] },
   { id: "stamina", short: "Stamina", family: "atk", labels: ["Stamina"] },
   { id: "enmity", short: "Enmity", family: "atk", labels: ["Enmity (estimate)"], qualifier: "≈" },
   { id: "crit", short: "Critical", family: "atk", labels: ["Expected critical bonus", "Critical"], qualifier: "≈" },
   { id: "da", short: "DA rate", family: "hits", labels: ["Double attack rate incl. base", "Double attack"], base: 6.5 },
   { id: "ta", short: "TA rate", family: "hits", labels: ["Triple attack rate incl. base", "Triple attack"], base: 3 },
   { id: "hp", short: "HP", family: "hp", labels: ["Max HP modifier", "HP"] },
-  { id: "defign", short: "DEF ignore", family: "def", labels: ["DEF ignored"] },
+  { id: "defign", short: "DEF ignored", family: "def", labels: ["DEF ignored"] },
   { id: "cap", short: "DMG cap", family: "cap", labels: ["Damage cap (estimate)", "DMG cap"], qualifier: "≈" },
-  { id: "amplify", short: "Amplify", family: "cap", labels: ["Amplification", "Amplify"] },
-  { id: "echo", short: "Echo", family: "cap", labels: ["Bonus damage (upper bound)", "Echo"], qualifier: "≤" },
-  { id: "supp", short: "DMG supp.", family: "cap", labels: ["Supplemental damage", "Supplemental"] },
+  { id: "amplify", short: "DMG amplified", family: "cap", labels: ["Amplification", "Amplify"] },
+  { id: "echo", short: "Bonus DMG", family: "cap", labels: ["Bonus damage (upper bound)", "Echo"], qualifier: "≤" },
+  { id: "supp", short: "Supplemental DMG", family: "cap", labels: ["Supplemental damage", "Supplemental"] },
   { id: "equip", short: "Equip. ATK", family: "other", labels: ["Equipment ATK"] },
 ];
 
 /**
  * Modifiers reported per piece that no grid total includes, so they would otherwise be
- * lost: bonuses for one weapon specialty, the chain burst cap and a sub aura's advantage.
+ * lost: bonuses for one weapon specialty, the chain burst cap and a sub aura's bonus with elemental superiority.
  * Their conditions say who receives them.
  */
 const SEPARATE: [RegExp, StatKind][] = [
   [/ · sabre atk$/, { id: "atk", short: "Sabre ATK", family: "atk", labels: [] }],
   [/ · sabre hp$/, { id: "hp", short: "Sabre HP", family: "hp", labels: [] }],
-  [/ · chain cap$/, { id: "cap", short: "Chain cap", family: "cap", labels: [] }],
-  [/^Sub · .+ · advantage$/, { id: "elemental", short: "Advantage", family: "atk", labels: [] }],
+  [/ · chain cap$/, { id: "cap", short: "Chain burst DMG cap", family: "cap", labels: [] }],
+  [/^Sub · .+ · advantage$/, { id: "elemental", short: "Superior element DMG", family: "atk", labels: [] }],
 ];
 
 const byLabel = new Map(STAT_KINDS.flatMap((k) => k.labels.map((l) => [l, k] as const)));
@@ -78,7 +78,7 @@ export function isActive(value: number | string | null, kind?: StatKind): boolea
 /** A reported contributor to an element's weapon skill enhancement. */
 export interface Contributor { group: "normal" | "omega"; from: string; value: number; condition: string }
 
-/** Main and support auras, weapons, the raid's family boost and reserve passives. Listed as
+/** Main and support auras, weapons, the raid's family boost and sub ally passives. Listed as
  *  reported, never added up: the engine does not report the total. */
 export function contributor(row: { label: string; value: number | string | null; condition?: string | null }): Contributor | undefined {
   if (typeof row.value !== "number" || !isActive(row.value)) return undefined;
@@ -88,7 +88,7 @@ export function contributor(row: { label: string; value: number | string | null;
   const aura = row.label.match(/^(Main|Support) · .+ · (normal|omega) weapon skill boost$/);
   if (aura) return { group: aura[2] as Contributor["group"], from: aura[1] === "Main" ? "Main" : "Friend", value, condition };
   if (row.label === "Encounter boost") return { group: "omega", from: "Raid", value, condition };
-  if (row.label === "Reserve boost") return { group: "omega", from: "Reserve", value, condition };
+  if (row.label === "Reserve boost") return { group: "omega", from: "Sub ally", value, condition };
   return undefined;
 }
 

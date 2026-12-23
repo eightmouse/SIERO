@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import type { CODES } from "./presentation";
 import type { InventoryStorage } from "./inventory";
 
 export interface Status {
@@ -34,6 +35,7 @@ export type Evidence =
   | { kind: "encounter" | "strategy" | "synergy" | "equipment"; message: string }
   | { kind: "skill"; actor_id: string; actor: string; source: string; skill: string; effects: string[] }
   | { kind: "summon"; id: string; slot: number; message: string };
+export interface Reference { hp: number; elemental_advantage: boolean; charge_attacks: boolean }
 export interface Generated {
   inventory_label?: string;
   raid_id: string;
@@ -46,6 +48,11 @@ export interface Generated {
   evidence: Evidence[];
   details: SetupStat[];
   limits: string[];
+  /** What the numbers stand for, and `limits` as codes in the same order. See evaluation.contract.ts. */
+  evaluation?: {
+    reference: Reference;
+    notices: { code: keyof typeof CODES.NoticeCode; subjects: { kind: string; position: number | null }[]; value: number | null }[];
+  } | null;
   evaluated: number;
 }
 

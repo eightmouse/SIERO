@@ -50,7 +50,7 @@ export const PARTY: Member[] = [
   { code: "MC", name: "Kengo", role: "Katana master", img: "t_kengo.png", line: "mc" },
   { code: "C1 · LEAD", name: "Zeta", role: "Attack lead", img: "t_zeta.png", awk: "Attack", id: "3040028000", line: "zeta" },
   { code: "C2", name: "Shiva", role: "Burst + dispel", img: "t_shiva.png", awk: "Multiattack", id: "3040196000", line: "shiva" },
-  { code: "C3", name: "Michael", role: "Echo damage", img: "t_michael.png", awk: "Attack", id: "3040440000", line: "michael" },
+  { code: "C3", name: "Michael", role: "Bonus DMG", img: "t_michael.png", awk: "Attack", id: "3040440000", line: "michael" },
   { code: "S1", name: "Percival", role: "Backup tank", img: "t_percival.png", awk: "Defense", id: "3040050000", sub: true },
   { code: "S2", name: "Yuel", role: "Revive buffs", img: "t_yuel.png", awk: "Defense", id: "3040006000", sub: true },
 ];
@@ -119,7 +119,7 @@ export const SLIP: SlipLine[] = [
   { id: "mc", k: "CLASS Kengo", v: "katana bonus", target: "mc" },
   { id: "zeta", k: "ZETA", v: "+20% ATK", target: "zeta" },
   { id: "shiva", k: "SHIVA", v: "dispel + burst", target: "shiva" },
-  { id: "michael", k: "MICHAEL", v: "+30% echo", target: "michael" },
+  { id: "michael", k: "MICHAEL", v: "+30% Bonus DMG", target: "michael" },
   { id: "grid", k: "GRID Omega ×3", v: "ATK cap 96%", target: "grid" },
   { id: "sum", k: "SUMMON Colossus Ω", v: "140% Omega", target: "sum" },
   { id: "slot", k: "SLOT 9", v: "open", target: "grid", na: true },
@@ -151,8 +151,8 @@ export const WHY: Record<string, Why> = {
   shiva: { why: "Tiamat buffs her own attack. Shiva removes it and bursts right after.", name: "Shiva",
     brings: [["Dispel", "Removes her ATK up"], ["+40%", "Burst after the dispel"], ["27%", "Share of team damage"]],
     alts: [["yuel", "−8%"], ["metera", "−11%"], ["wilnas", "no"]] },
-  michael: { why: "Echo damage adds an extra hit to every attack, and nothing else in your team gives it.", name: "Michael",
-    brings: [["+30%", "Echo damage"], ["?", "Skill 3 not calculated yet"], ["22%", "Share of team damage"]],
+  michael: { why: "Bonus DMG adds an extra hit to every attack, and nothing else in your team gives it.", name: "Michael",
+    brings: [["+30%", "Bonus DMG"], ["?", "Skill 3 not calculated yet"], ["22%", "Share of team damage"]],
     alts: [["percival", "−14%"], ["metera", "−10%"], ["wilnas", "no"]] },
 };
 

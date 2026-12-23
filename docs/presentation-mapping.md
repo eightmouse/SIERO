@@ -1,0 +1,141 @@
+# P5 presentation mapping
+
+Where everything the [evaluation contract](p5-contract.md#p52-evaluation-evidence) reports belongs on screen, and how it reads. I approved it on 23 December 2026. Step 1 of the [order of work](#order-of-work) is implemented. The other steps are not, so the sections below describe the target and not today's screens.
+
+[presentation.ts](../src/lib/presentation.ts) holds the decision for every entry, with its words or the reason it stays hidden. This document explains the rules behind them. The numbers come from the 42 results the app could produce at `ec6f83c`: seven encounters, three strategies, the desktop sample and the confirmed P4 test inventories.
+
+## What the results contain
+
+- A team has 52 to 78 effects, and about two in five are never evaluated or not supported. Listing them all would bury the useful ones.
+- 13 to 22 skills and auras per team have no known mechanic, so no total is ever known to be complete.
+- The limitations are 6 to 15 sentences. Many repeat what the raid's needs already say, and qualification builds show raw item ids.
+- With the rules below, Details has 6 to 9 statistics, up to 4 names under "not calculated yet", and 3 to 5 limitations. One line about unevaluated skills and auras is added to those.
+
+## Where things go
+
+| Place | Answers |
+| --- | --- |
+| **Details** | What are this team's numbers? |
+| **Reasoning** | Why this team, and what does each member bring? |
+| **Context** | What exactly does this skill, weapon or aura do here? Opens from a statistic, a piece or a need |
+| **Limitations** | What could make this result wrong or incomplete? |
+| **Internal** | Not displayed. Each has its reason in `presentation.ts` |
+
+Each fact has one home. A raid need that SIERO can't check says so on the need, and not again in the limitations.
+
+## How a value reads
+
+| Kind | Looks like | Words |
+| --- | --- | --- |
+| Calculated | 194.4% | No mark |
+| Estimate | ≈3% | "estimate" |
+| Upper bound | ≤40% | "at most" |
+| Conditional | ◆ after the name | "depends on the battle" |
+| Partial | ◐ after the name (new) | "only part is counted" |
+| Unavailable | — | "not calculated yet" |
+
+- `null` is always "—", never 0. An evaluated 0 is hidden only if nothing else about it is open: a skill that gives 0% at full HP, or a total with an effect left out, stays visible.
+- A statistic has one mark. ◐ comes before ◆, and the opened statistic shows both where they belong. ≈ and ≤ are part of the number.
+- One decimal at most. Estimates and upper bounds are whole numbers.
+- Nothing is called complete, met, guaranteed or safe. `no_known_gaps` has no mark and no praise.
+- Counts of effects are never shown as a score, and there are no percentages of coverage.
+- "SIERO counts one of these" is about SIERO. Only `stronger_same_kind` may be worded as a rule of the game.
+- An abbreviation or a mark always has its full words for hover, keyboard focus and screen readers.
+
+## Hierarchy and interaction
+
+Three steps, each optional: the page, one click for the explanation, one more for the limitations. No new screens, panels or windows.
+
+### Details
+
+1. **Estimated DMG, damage to the weak element, Max HP.** They stay "—".
+2. **Weapon skill enhancements.** The Ω and normal totals first, then who contributes. The engine now reports the total, so the contributors no longer stand alone.
+3. **Weapon skill boosts.** The same grid. A statistic is a button that opens its sources in place, below its row. Equal copies are one line with "×3" and the value of each. Nothing is added up by the interface.
+4. **On this team, not calculated yet.** Names only, such as C.A. DMG cap, so a weapon's skill doesn't vanish without a word.
+5. **One line about unevaluated skills and auras**, which opens the limitations.
+
+The caption says what the numbers stand for: 100% HP, elemental superiority, and charge attacks if they are off.
+
+### Reasoning
+
+The slip, the pieces, the stamp and the thread stay as they are.
+
+- **What this raid needs** comes from `checks`. It names what is in the kit and what the raid asks for. The header says that it counts the whole kit and not one turn. Raid effects look different from needs.
+- **What a member brings** comes from their effects. Skills that aren't counted are one line that opens the explanation.
+- **How SIERO judged it** replaces "Weights unavailable" with two rows: what the team needed, and what was weighed. This is about whole mechanics. It never ranks pieces and never says that one decided the choice.
+- **Weaknesses of the team**, such as nobody filling the charge bars of all allies, belong here and not in the limitations. So does what the player has to arrange: a friend's summon or an empty sub aura slot.
+
+### Context
+
+The panel that opens from a weapon, summon or character has the same groups everywhere: **Counted**, **Depends on the battle**, **Not counted**. Each entry names the skill, then the effect, the value, and a reason if it counts less. Everything unread is one line of names.
+
+### Limitations
+
+Three groups: on this team, other teams may be better, never part of a result. The last one is the same for every team and is a single paragraph.
+
+## Wording
+
+The 15,376 English skill, aura and class texts in the pack settle most terms. SIERO uses its own word only where no text gives a short name.
+
+- "Echo" becomes **Bonus DMG**. The texts use "bonus DMG" and "bonus damage" hundreds of times, and "echo" four times.
+- "Party" becomes **all allies**, and "reserve" becomes **sub ally**.
+- "Advantage" becomes **elemental superiority**.
+
+The texts are transcribed, not read from the game. None of these terms is confirmed against the English client yet.
+
+## Stays hidden
+
+Counts per status, overall coverage, credit, ids, positions, the contract version, influence on a single effect, and notes for reviewers. The overall coverage is "partial" for every team today, so it would tell a player nothing. Influence on one effect repeats its mechanic and would look like the worth of a weapon.
+
+Three existing choices would change too, once the new evidence replaces them:
+
+- `limits` and the parsed sentences in `appraisal.ts` give way to `notices` and `checks`.
+- "Expected critical bonus" moves into the opened critical hit rate, which is the number players know.
+- "Wiki test inventory" becomes "Test inventory".
+
+## Equipment HP and combined ATK modifier
+
+Both arrive with P5.3. The engine doesn't report them yet, so neither has an entry in `presentation.ts`.
+
+- **Equipment HP** goes in Details beside Equip. ATK, as "Equip. HP". It has to cover the same pieces as Equip. ATK. Its explanation says "HP of the weapons and summons. Not the character's Max HP." Max HP keeps its own place and stays "—" until it is calculated.
+- **Combined ATK modifier** appears only in the explanation that opens from an ATK total. It is never in the Details list and never called a multiplier of damage. The explanation says:
+  - "Normal, Ω, EX, Odious and elemental ATK multiplied together."
+  - "Critical hits, damage caps, the foe's DEF and the character's own ATK aren't included. This isn't a damage estimate."
+  - "Only part of this is counted", with ◐, if any of the five totals is partial. If one isn't calculated, neither is this.
+
+The names of the pieces and of the excluded mechanics have to match what the engine finally multiplies. I check that when the rows arrive.
+
+## What it needs from the engine
+
+| Milestone | Dependency | Until then |
+| --- | --- | --- |
+| Open | Strategy, synergy and equipment reasons are still sentences ("3 of 3 active allies supply a strategy tool"). They need codes with members and values | Team fit names what was needed, from `influence`. The old sentences stay in the dialog |
+| Open | Raid effects in `clause` are free text ("Heavy", "buff loss") | Shown as written |
+| Open | Reasons in Proven teams name the source of the teams ("wiki teams use them for the same slot", `proven.rs`) | Shown as written |
+| P5.3 | New or changed weapon and summon mechanics, and battle conditions from skill texts | A mechanic that becomes calculated moves from "not calculated yet" into the grid. New condition kinds need a sentence each |
+| P5.3 | More statistics from supported inputs | Each takes a place that exists, or the "—" it fills |
+| P5.4 | What one piece is worth, why it was chosen, alternatives and needed upgrades | "Why this piece was chosen isn't reported yet" and "Alternatives not evaluated" |
+| P5.5 | Encounter needs with timing, more skills read, raid effects as codes | Needs keep "whole kit, not one turn". `reference.moment` can name another moment later |
+| P5.6 | Results from the player's Inventory, which have more fields around the team | `standing` has its wording here and the look of the Inventory, but no place in the app yet |
+
+None of these contracts is assumed. The places above work with version 3 as it is.
+
+## Order of work
+
+Each step can be reviewed and shipped on its own. The first four don't wait for P5.3.
+
+1. **Words and places.** Done. Every code has its place and words in `presentation.ts`, and today's screens use the approved terms. Limitations are written from `notices`. A limitation whose place is on a raid need keeps the engine's sentence until step 3, so nothing disappears.
+2. **Details.** Totals, marks, opened statistics and what isn't calculated yet.
+3. **Raid needs and limitations.** From `checks` and `notices`. The sentence parsing goes away.
+4. **Explanations** for weapons, summons and characters, and "How SIERO judged it".
+5. **After each P5.3 checkpoint:** places for new codes, and the 42 results again.
+6. **P5.4 and P5.5:** reasons, alternatives and encounter needs, when their contracts are accepted.
+7. **P5.6:** Inventory results. `check-presentation.mjs --decided` has to pass.
+
+A step is done when the script passes on all 42 results, every value matches the engine's, and all four looks hold at 960×540 and 1280×720 with mouse and keyboard.
+
+## Keeping it current
+
+The engine adds codes as `pending`. Whoever decides one writes its place and words, or the reason it stays hidden. In `FIELDS`, `planned` means that the place is approved and no screen shows it yet. When a step puts it on screen, it becomes the place itself.
+
+`node scripts/check-presentation.mjs` reports both numbers. It counts fields, codes and Details labels. With `--decided`, it fails while anything is `pending`.

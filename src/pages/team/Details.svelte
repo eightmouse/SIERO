@@ -22,7 +22,7 @@
   const WEAK: Record<string, string> = { fire: "wind", water: "fire", earth: "water", wind: "earth", light: "dark", dark: "light" };
   const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
   const foe = $derived(WEAK[element] ?? "");
-  const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+  const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 
   type Cell = { key: string; order: number; short: string; icon: string; family: StatFamily; text: string; missing: boolean; condition: string; full: string };
   const cells = $derived.by(() => {
@@ -43,9 +43,9 @@
   // What enhances this element's weapon skills, by skill group. The engine reports the
   // contributors but not their total.
   const enhancements = $derived.by(() => {
-    const order = ["Main", "Friend", "Weapons", "Raid", "Reserve"];
+    const order = ["Main", "Friend", "Weapons", "Raid", "Sub ally"];
     const found = rows.map(contributor).filter((c) => !!c).sort((a, b) => order.indexOf(a.from) - order.indexOf(b.from));
-    return ([["normal", "Normal", "boostn"], ["omega", "Ω", "boosto"]] as const)
+    return ([["normal", "Normal skills", "boostn"], ["omega", "Ω skills", "boosto"]] as const)
       .map(([group, name, icon]) => ({ name, icon, from: found.filter((c) => c.group === group) })).filter((g) => g.from.length);
   });
 
@@ -74,7 +74,7 @@
   <div class="hero">
     <div class="hl"><StatIcon id="dmg" family="atk" size={18} /><span>Estimated DMG</span><b class="na" title="Not calculated yet">—</b></div>
     <div class="hl"><StatIcon id="foe" family="atk" size={18} /><span>Estimated DMG to {#if foe}<em style:color="var(--{foe})">{cap(foe)}</em>{:else}weak-element{/if} foes</span><b class="na" title="Not calculated yet">—</b></div>
-    <div class="hl"><StatIcon id="maxhp" family="hp" size={18} /><span>Max HP</span><b class="na" title="Absolute HP is not calculated yet. The HP boost is below.">—</b></div>
+    <div class="hl"><StatIcon id="maxhp" family="hp" size={18} /><span>Max HP</span><b class="na" title="Not calculated yet. The HP boost below is only a modifier.">—</b></div>
   </div>
 
   {#if enhancements.length}
@@ -93,7 +93,7 @@
     {#if cells.length || enmity.length}
       <div class="grid">
         {#each cells as c (c.key)}
-          <div class="cell {c.family}" title={c.full + (c.condition ? ` · Conditional: ${c.condition}` : "") + (c.missing ? " · not calculated" : "")}>
+          <div class="cell {c.family}" title={c.full + (c.condition ? ` · Conditional: ${c.condition}` : "") + (c.missing ? " · not calculated yet" : "")}>
             <StatIcon id={c.icon} family={c.family} size={16} />
             <span class="lb">{c.short}{#if c.condition}<i class="cond" aria-label="conditional">◆</i>{/if}</span>
             <b class:na={c.missing}>{c.text}</b>
@@ -116,7 +116,7 @@
   <div class="foot">
     {#if cells.some((c) => c.condition) || enhancements.some((g) => g.from.some((c) => c.condition))}<span><i class="cond">◆</i> conditional</span>{/if}
     {#if cells.some((c) => c.text.startsWith("≈"))}<span>≈ estimate</span>{/if}
-    {#if cells.some((c) => c.text.startsWith("≤"))}<span>≤ upper bound</span>{/if}
+    {#if cells.some((c) => c.text.startsWith("≤"))}<span>≤ at most</span>{/if}
     <span>— not calculated yet</span>
   </div>
   </div>

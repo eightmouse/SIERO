@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { available, generated, referenceTeam, team } from "../../lib/current.svelte";
-  import { appraisal, brief, preview } from "./appraisal";
+  import { appraisal, brief, limitations, preview } from "./appraisal";
   import { raidById } from "../../lib/raids.svelte";
   import { art } from "../../lib/art";
   import { portrait, blade } from "../../lib/fit";
@@ -90,12 +90,12 @@
   const NEED: Record<string, string> = { cleanse: "Cleanse", veil: "Veil", debuff_res: "Debuff resistance", dispel_guard: "Dispel protection", dispel: "Dispel",
     heal: "Healing", regen: "Regen", shield: "Shield", damage_cut: "DMG cut", dodge: "Dodge", cover: "Cover", def_buff: "DEF up", delay: "Delay",
     def_down: "DEF down", atk_down: "ATK down", multiattack_down: "DA/TA down", debuff_res_down: "Debuff res. down", supplemental: "Supplemental",
-    charge_bar: "Charge bar", charge_gain: "Charge gain", echo_buff: "Echo", cap_buff: "DMG cap up", ca_buff: "C.A. up", multiattack_buff: "DA/TA up" };
+    charge_bar: "Charge bar", charge_gain: "Charge gain", echo_buff: "Bonus DMG up", cap_buff: "DMG cap up", ca_buff: "C.A. up", multiattack_buff: "DA/TA up" };
   const needName = (a: string) => NEED[a.split("/")[0]] ?? a.split("/")[0].replace(/_/g, " ");
   const KEYS = $derived(loadout ? ["mc", ...loadout.slots.slice(0, 3).map((_, i) => `c${i}`)] : ["mc", "zeta", "shiva", "michael"]);
   const S = $derived(report ? report.rows : real ? [
     { id: "mc", k: `CLASS ${real.class}`, v: real.mc_skills[0] ?? "", target: "mc" },
-    ...real.slots.map((x, i) => ({ id: i < 3 ? `c${i}` : `s${i}`, k: nmOf(x).toUpperCase(), v: ((real.roles[sidOf(x)] ?? [""])[0] || "pick") + (i >= 3 ? " · back" : ""), target: i < 3 ? `c${i}` : "", na: x.how === "Open" })),
+    ...real.slots.map((x, i) => ({ id: i < 3 ? `c${i}` : `s${i}`, k: nmOf(x).toUpperCase(), v: ((real.roles[sidOf(x)] ?? [""])[0] || "pick") + (i >= 3 ? " · sub" : ""), target: i < 3 ? `c${i}` : "", na: x.how === "Open" })),
     { id: "grid", k: `GRID ${nmOf(real.weapons[0])}`, v: real.grid_stats.length ? "fixed effects only" : "unverified", target: "grid" },
     { id: "sum", k: `SUMMON ${nmOf(real.summons[0])}`, v: "main", target: "sum" },
     ...real.missing.map((m, i) => ({ id: `miss${i}`, k: `NEED ${needName(m)}`, v: "not covered", target: "", na: true })),
@@ -144,7 +144,7 @@
       </button>
       {#if build && ui.whyLine === l.id && selected}
         {@const first = selected.evidence[0]}
-        <div class="whyl">{first?.kind === "skill" ? first.skill + " · " + selected.v : first ? preview(first).join(" · ") : "No individual contribution reported."}</div>
+        <div class="whyl">{first?.kind === "skill" ? first.skill + " · " + selected.full : first ? preview(first).join(" · ") : "Nothing counted for this piece yet."}</div>
       {:else if ui.whyLine === l.id}
         <div class="whyl">{why ? why.why : "Hover a character line to see what they bring and what happens if you swap them."}</div>
       {/if}
@@ -155,7 +155,7 @@
       <div class="fit">{report.plan.find(e => e.kind === "synergy")?.message ?? report.plan[0]?.message ?? "No synergy reported."}</div>
       <div class="foot">
         <button class="caveats" aria-haspopup="dialog" onclick={() => openReport("limits")}>◆ Appraisal limitations · {build.limits.length} ›</button>
-        <div>Timing and clear unverified.</div>
+        <div>Timing and clear not checked.</div>
         {#each report.warnings as warning}<div>{warning}</div>{/each}
       </div>
     {:else if real}<div class="tot"><span>RAID NEEDS</span><span>{real.covered.length + real.missing.length ? `${real.covered.length}/${real.covered.length + real.missing.length} covered` : "Unverified"}</span></div>
@@ -164,16 +164,16 @@
     <div class="stamp" class:hidden={stamp === "waiting"} class:down={stamp === "down"}><div><small>APPRAISED</small>{#if build}SIERO<small>◆</small>{:else}FULL<br />AUTO<small>OK</small>{/if}</div></div>
   </div>
 
-  <div class="panel rn"><div class="pnh"><b>What this raid needs</b><span>{build ? "Coverage unverified" : real ? "" : "Tiamat Omega"}</span></div>
+  <div class="panel rn"><div class="pnh"><b>What this raid needs</b><span>{build ? "Whole kit, not one turn" : real ? "" : "Tiamat Omega"}</span></div>
     {#if report}
       <div class="needs checks">
         {#each report.needs as need, i}
-          {@const missing = need.status === "Tools fall short" || need.status === "C.A. disabled"}
-          <button class="nd" class:warn={need.status === "Unverified"} class:missing data-kind="encounter"
+          {@const missing = need.status === "Tools fall short" || need.status === "Charge attacks off"}
+          <button class="nd" class:warn={need.status === "Not checked"} class:missing data-kind="encounter"
             aria-describedby={"need-" + i} aria-haspopup="dialog"
             onmouseenter={() => hint = i} onmouseleave={() => hint = null}
             onfocus={() => hint = i} onblur={() => hint = null} onclick={() => openReport("plan")}>
-            <i aria-hidden="true">{missing ? "!" : need.status === "Unverified" ? "?" : "◆"}</i>
+            <i aria-hidden="true">{missing ? "!" : need.status === "Not checked" ? "?" : "◆"}</i>
             <span><b>{need.label}</b>{need.status}</span>
           </button>
         {:else}No encounter checks reported.{/each}
@@ -220,7 +220,7 @@
             <button class="br" aria-haspopup="dialog" onclick={() => openReport("effects", i)}>
               <b>{badge}</b><span>{label}</span>
             </button>
-          {:else}<p>No individual contribution reported for this slot.</p>{/each}
+          {:else}<p>Nothing counted for this piece yet.</p>{/each}
           {#if entries.length > 3}
             <button class="more" aria-haspopup="dialog" onclick={() => openReport("effects", 2)}>+{entries.length - 2} more contributions ›</button>
           {/if}
@@ -259,13 +259,13 @@
         {:else}
           <b>{raidById(build.raid_id)?.name} · {build.strategy}</b>
           {#if section === "limits"}
-            <ul class="limits">{#each build.limits as limit}<li>{limit}</li>{/each}</ul>
+            <ul class="limits">{#each limitations(build) as text}<li>{text}</li>{/each}</ul>
           {:else}
             <p>These are evaluation criteria. Individual scores and weights are unavailable.</p>
             <h3>Raid requirements</h3>
             {#each report.needs as need}<p>{need.message}</p>{/each}
             {#each build.details.filter((d) => d.group === "Encounter") as d}
-              <p>{d.label}: <b>{d.value === null ? "unverified" : `${d.value} ${d.unit}`}</b>{d.condition ? `. ${d.condition}` : ""}</p>
+              <p>{d.label}: <b>{d.value === null ? "not checked" : `${d.value} ${d.unit}`}</b>{d.condition ? `. ${d.condition}` : ""}</p>
             {/each}
           {/if}
           <h3>Strategy & team fit</h3>
