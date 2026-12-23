@@ -482,6 +482,7 @@ A main aura without anything established leaves the grid totals empty, as an unr
 - Others depend on turns, the front line, weapon groups or a mode. They need rules, not data.
 - The confirmed path and the app's sample teams still search with the pack's aura numbers and compare them with the text afterwards. No main aura or stat of the 21 sample results counts without support. Using the new reader there would drop the withheld effects from the evidence and change accepted P4.0 results, so I left it.
 - Selectable skills of a recorded team aren't evaluated in the app.
+- Stamina and Enmity of an Odious skill are added to Normal ATK instead of Odious ATK. Four weapons have such a skill, and only Proven teams and the comparison tool use them. Not fixed yet. New rows of this kind stay out of the pack until it is.
 
 ### Verified
 
@@ -497,7 +498,7 @@ A main aura without anything established leaves the grid totals empty, as an unr
 - Two uses of the summon evidence go beyond what its approval names, and need mine: ATK of an owned copy at an exact confirmed level, and keeping the values with the engine instead of the pack.
 - The Inventory can't record a sword's skills, so only a request can state them. The interface has no input for it.
 
-Yngwie's charge attack depends on Tough Guy mode. The condition comes from a marker in the ability data, never from a rule for one character in the engine. The corrected ability data is integrated with the character mechanics in P5.5.
+Yngwie's charge attack depends on Tough Guy mode. The condition comes from a marker in the ability data, never from a rule for one character in the engine. The corrected ability data (`609c8c8` on `engineering/ability-normalization`) is integrated with the character mechanics in P5.5. P5.5 also has to make `party.rs` read conditions on charge attack values, which it ignores today, and assess whether other characters have charge attacks of a mode stored without it. Only Yngwie was checked.
 
 Not part of P5.3: what one piece of equipment is worth (P5.4), character and encounter mechanics (P5.5), the missing ability rows, catalog promotion and interface work.
 
