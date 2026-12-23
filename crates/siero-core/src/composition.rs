@@ -937,6 +937,73 @@ impl Catalog {
         reserve
     }
 
+    /// A copy with its resolved values, if the catalog has them for its state.
+    fn piece<'a>(&'a self, w: &'a CopyState) -> Option<Piece<'a>> {
+        if let Some(item) = self.resolved.get(&w.uid) {
+            return Some((w, item));
+        }
+        let (stage, item) = self.weapons.get(&w.id)?;
+        (*stage == w.uncap && item.skill_level == w.skill_level).then_some((w, item))
+    }
+
+    /// The same setup with other weapons, or `None` if they don't go together or give no ATK.
+    fn with_weapons<'a>(&'a self, inv: &'a Inventory, raid: &Encounter, class: &Class, gear: &Gear<'a>, grid: Vec<Piece<'a>>) -> Option<Gear<'a>> {
+        let mut keys = grid.iter().filter_map(|(c, _)| self.configured.get(&c.uid)).filter_map(|c| c.dominion());
+        let dominion = keys.next();
+        if keys.next().is_some() { return None; }
+        let weapons: Vec<_> = grid.iter().map(|x| x.1).collect();
+        let family_count = self.family_count(raid, &weapons);
+        let reserve_boost = self.reserve_boost(gear.reserve.into_iter(), &weapons);
+        let mut auras = self.summons.get(gear.summons[0])?.main.clone();
+        auras.extend(self.borrowed.as_ref().or_else(|| self.summons.get(&inv.support))?.main.iter().cloned());
+        auras.extend(self.shared_auras(raid, gear.sub_cap, gear.sub_boosts, family_count, reserve_boost));
+        let ctx = self.context(raid, class, self.summon_atk(&gear.summons), auras);
+        let mut g = engine::evaluate(&weapons, &ctx);
+        g.hp += self.extra_hp(&ctx.auras, gear.sub_hp);
+        if !g.raw_per_hit.is_finite() || !has_attack(&g) { return None; }
+        let ca_weapon = self.any_supports_ca(&weapons);
+        Some(Gear { hand_and_subs: grid, grid: g, ca_weapon, family_count, reserve_boost, dominion, ..gear.clone() })
+    }
+
+    /// Fills the slots that the search seeded by weapon ATK again, now by what each weapon does for
+    /// this team. Takes the best single swap until none ranks higher. Required weapons, the main
+    /// weapon and everything else stay, so a grid that needs two swaps at once can still be missed.
+    #[allow(clippy::too_many_arguments)]
+    fn swap_weapons<'a>(&'a self, inv: &'a Inventory, raid: &Encounter, job: &Loadout<'a>, front: &[Pick; 3], summary: &Summary,
+        found: ([i64; 11], Strategy, Gear<'a>), ca: bool, plan: Plan) -> ([i64; 11], Strategy, Gear<'a>)
+    {
+        let paired = self.paired(front, job.mc, ca);
+        // Copies in the same state are worth the same.
+        let mut free: BTreeMap<_, Vec<Piece>> = BTreeMap::new();
+        for piece in inv.weapons.iter().filter(|w| !inv.locked_subs.contains(&w.uid)).filter_map(|w| self.piece(w)) {
+            let (w, item) = piece;
+            let stated = self.configured.contains_key(&w.uid).then_some(w.uid);
+            free.entry((&w.id, w.uncap, w.skill_level, item.atk.to_bits(), stated)).or_default().push(piece);
+        }
+        let mut best = found;
+        for _ in 0..10 {
+            let from = best.2.clone();
+            let used: BTreeSet<_> = from.hand_and_subs.iter().map(|(w, _)| w.uid).collect();
+            let spare: Vec<Piece> = free.values().filter_map(|copies| copies.iter().find(|(w, _)| !used.contains(&w.uid)).copied()).collect();
+            let mut better = false;
+            for slot in 1..from.hand_and_subs.len() {
+                if inv.locked_subs.contains(&from.hand_and_subs[slot].0.uid) { continue; }
+                for &piece in &spare {
+                    let mut grid = from.hand_and_subs.clone();
+                    grid[slot] = piece;
+                    let Some(gear) = self.with_weapons(inv, raid, job.class, &from, grid) else { continue };
+                    let Some((strategy, rank)) = self.rank(raid, job.class, front, summary, paired, &gear, ca, plan) else { continue };
+                    if rank > best.0 {
+                        best = (rank, strategy, gear);
+                        better = true;
+                    }
+                }
+            }
+            if !better { break; }
+        }
+        best
+    }
+
     /// `routes` compares grids for each attack route instead of the ones with the most ATK.
     fn equipment<'a>(&'a self, inv: &'a Inventory, raid: &Encounter, search: Search, routes: bool)
         -> std::result::Result<(Vec<Loadout<'a>>, bool), Miss>
@@ -949,13 +1016,7 @@ impl Catalog {
         }
         let eligible: Vec<Piece> = copies
             .values()
-            .filter_map(|&w| {
-                if let Some(item) = self.resolved.get(&w.uid) {
-                    return Some((w, item));
-                }
-                let (stage, item) = self.weapons.get(&w.id)?;
-                (*stage == w.uncap && item.skill_level == w.skill_level).then_some((w, item))
-            })
+            .filter_map(|&w| self.piece(w))
             .collect();
         let fixed: Vec<_> = eligible
             .iter()
@@ -1668,6 +1729,11 @@ impl Catalog {
             }
             return Err(Miss { reason, open });
         };
+        let mut found = (rank, strategy, gear.clone());
+        if self.personal && search == Search::Bounded && grid_limited {
+            found = self.swap_weapons(inv, raid, job, &front, &t, found, ca, plan);
+        }
+        let (rank, strategy, gear) = (found.0, found.1, &found.2);
         let reserve = if self.personal { self.fill_reserves(inv, &front, gear.reserve) } else { gear.reserve };
         let mut decisions = Vec::new();
         let mut details = report::setup(gear, raid);

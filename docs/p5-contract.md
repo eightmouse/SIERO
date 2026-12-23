@@ -44,7 +44,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-5`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-6`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -337,7 +337,7 @@ New codes: the reasons `side_not_published` and `stacking_not_evaluated`, and th
 
 ## P5.3 equipment and progression
 
-Seven checkpoints, each committed and reviewable on its own. P5.3 is done when all seven pass and the permanent controls still hold. A result that changes on purpose is listed with its reason.
+Eight checkpoints, each committed and reviewable on its own. P5.3 is done when all eight pass and the permanent controls still hold. A result that changes on purpose is listed with its reason.
 
 | Checkpoint | Scope | Accepted when |
 | --- | --- | --- |
@@ -348,6 +348,7 @@ Seven checkpoints, each committed and reviewable on its own. P5.3 is done when a
 | E. Proven teams | The aura and text rules of generated teams for Proven teams and the comparison tool | No listed effect counts where its text doesn't allow it. Recorded teams keep their pieces and order |
 | F. Stamina and Enmity | Each counts for its own kind, with the published values | Values match the published formulas. An unknown kind counts nowhere. Generated and Proven teams share the rule |
 | G. Stamina and Enmity formula | Both multiply with ATK instead of adding to it | Independent sources agree per kind. Multipliers that others published come out the same. What no source states isn't counted |
+| H. Weapon search | Every open sub slot is judged by what a weapon does for the team, not by its ATK | No team ranks lower. Required weapons stay. Speed limits hold |
 
 ### A. Weapon skills
 
@@ -573,14 +574,41 @@ Skills of one stat and one kind still add up, each with its aura: `sum × (1 + a
 - How Odious Stamina and Enmity stack. Four weapons have one: three with Stamina, one with Enmity.
 - motocal's value for Small Stamina is slightly higher than the wiki's above level 10. SIERO keeps the wiki's, which is newer.
 - Stamina and Enmity from characters, rings and awakenings are further factors. SIERO doesn't calculate character ATK, so they aren't part of this.
-- The search can miss a much stronger grid. It fills eight of the ten weapon slots by weapon ATK, after preferring weapons with an ATK skill, and compares skills only for the last two. In a scratch build that also tries single swaps on the finished team, everything ranked before damage stays equal and estimated damage rises. With every SSR the median gain is 89% (up to 138%), with half of them 35% (135%) and with mixed Inventories 28% (76%). In the 121 teams of the stored requests, 44 improve, by up to 13%. With the same weapons required, this checkpoint's engine reaches the same rank or a higher one in all 83 teams of the first three groups. All 83 results already report that not every grid was compared. The gap is older than this checkpoint. It needs its own correction.
+
+### H. Weapon search
+
+The search filled eight of the ten weapon slots by weapon ATK, after preferring weapons with an ATK skill, and compared skills only for the last two. A weapon with a little less ATK and far better skills was often never tried. The values were right, and the search didn't reach the better grid. This is older than P5.3.
+
+**Rule.** After the search has its best team, it tries every spare weapon in every open sub slot, takes the best swap and repeats until none ranks higher, ten times at most. The rank is the same one that chose the team, so encounter needs still come before damage. Required weapons, the main weapon, summons, class and characters stay.
+
+This applies to personal results. The app's sample teams and the P4 replays keep the accepted search, which fills slots the same way. How much they miss isn't measured.
+
+**What changed on purpose**
+
+| Compared with checkpoint G | Result |
+| --- | --- |
+| 21 personal requests with every SSR | All 21 teams improve, by a median of 89% and up to 138% estimated damage |
+| 21 with half of them | All 20 teams improve, by a median of 35% and up to 135%. The refusal is the same |
+| 42 with mixed Inventories | 41 teams improve, by a median of 28% and up to 76% |
+| 840 stored personal requests | The 719 refusals are the same. 44 of 121 teams improve, by a median of 6% and up to 13%. Two others tie with another class and use it |
+| All of these | No team ranks lower, and everything ranked before damage is equal |
+| P4.0 to P4.4.1 | Pass without new digests |
+
+The damage is SIERO's estimate before damage caps, so real gains can be smaller.
+
+**Controls.** `a_weapon_with_little_atk_and_strong_skills_takes_every_slot_it_improves` and `a_better_weapon_never_replaces_a_required_one` fail without the swaps. The engine of checkpoint G, given the new grids as required weapons, reaches the same rank or a higher one in all 83 teams of the first three rows, so the gains come from the weapons and not from the new code. In the 121 teams of the stored requests, requiring one more spare weapon never gives a better team. In checkpoint G it did in 38.
+
+**Still open**
+
+- Grids that need two swaps at once, or another main weapon, can still be missed. Of those 83 teams, 24 rank higher when their new weapons are required, because the search then compares other main weapons and summons too. Results keep saying that not every grid was compared.
 - An earlier version of these notes gave up to 55% for Celeste. That test replaced the request's nine required weapons instead of adding to them, so the number was wrong.
 
 ### Verified
 
-- All 170 core tests, including the ones that need the pack. The P4.0 to P4.4.1 replays pass on the pinned pack.
+- All 172 core tests, including the ones that need the pack. The P4.0 to P4.4.1 replays pass on the pinned pack.
 - `check_p51c` on 315 personal requests, with ownership, legality and both new rows checked against the pack.
 - [`check_p53`](../pipeline/tools/check_p53.py) on the seven encounters with hand-written numbers: two copies of a Grand weapon at different skill levels, a sword with stated skills, at most one sword, and an Omega summon owned at 4 stars and borrowed at 3.
+- After H, p95 with every SSR item is 106 ms and with mixed Inventories 33 ms, next to 60 and 22 ms for G in the same run. With nearly every core busy, H stayed at 215 and 60 ms or less in two paired runs.
 - After G, p95 with every SSR item was 84 ms and with mixed Inventories 30 ms, while other tests ran.
 - After F, p95 with every SSR item was 55 ms and with mixed Inventories 18 ms.
 - Before E, p95 with every SSR item was 38 to 75 ms, next to 39 to 59 ms for the accepted P5.2 build in the same run. The limit is 250 ms. Mixed Inventories had 26 ms, with a limit of 100 ms. Nine locked weapons had 26 to 36 ms.

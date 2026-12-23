@@ -807,6 +807,49 @@ fn equal_copies_are_ranked_by_what_they_certainly_still_need() {
     assert_eq!(pick(left), [6, 5, 4, 1, 2, 0, 3]);
 }
 
+/// w6 has the least ATK and by far the best skills. Four copies, beside two each of w1 to w5.
+fn strong_and_light() -> (Store, Rules) {
+    let db = game(1);
+    db.execute_batch(&w6("atk", 40.).replace("'normal'", "'ex'")).unwrap();
+    let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+    enough(&mut store);
+    for _ in 0..4 { own(&mut store, Kind::Weapon, "w6", json!({})); }
+    (store, rules)
+}
+
+#[test]
+fn a_weapon_with_little_atk_and_strong_skills_takes_every_slot_it_improves() {
+    let (store, rules) = strong_and_light();
+    let r = run(&rules, &store, &ask(1)).unwrap();
+    check(&r, &store.snapshot().unwrap());
+    // Two flexible slots alone would leave two of the four copies out.
+    let grid = ids(&r.build.selections.weapons);
+    assert_eq!(grid.iter().filter(|id| **id == "w6").count(), 4, "{grid:?}");
+    // Requiring them changes nothing, and swapped weapons are still not a full comparison.
+    let all = (11..=14).collect();
+    let l = run(&rules, &store, &Request { required_weapons: all, ..ask(1) }).unwrap();
+    assert_eq!(l.build.priority, r.build.priority);
+    assert!(r.pruned.equipment);
+}
+
+#[test]
+fn a_better_weapon_never_replaces_a_required_one() {
+    let (store, rules) = strong_and_light();
+    let free = run(&rules, &store, &ask(1)).unwrap();
+    // The five weakest of the rest, and then as many as leave a single slot.
+    for locks in [vec![6, 7, 8, 9, 10], (3..=10).collect::<Vec<u32>>()] {
+        let r = run(&rules, &store, &Request { required_weapons: locks.clone(), ..ask(1) }).unwrap();
+        check(&r, &store.snapshot().unwrap());
+        for uid in &locks {
+            assert!(r.build.selections.weapons[1..].iter().any(|w| w.copy_uid == Some(*uid)), "{uid}");
+        }
+        let taken = ids(&r.build.selections.weapons).iter().filter(|id| **id == "w6").count();
+        // The main weapon can be one of them too.
+        assert_eq!(taken, 4.min(10 - locks.len()), "{locks:?}");
+        assert!(r.build.priority <= free.build.priority);
+    }
+}
+
 #[test]
 fn the_grid_and_the_summons_take_the_copies_that_need_least() {
     let (mut store, rules) = setup(1);
