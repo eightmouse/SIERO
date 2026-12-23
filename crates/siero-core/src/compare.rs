@@ -475,6 +475,39 @@ mod tests {
         }
     }
 
+    /// Every Stamina and Enmity skill of the pack states its kind, and each counts in that ATK total.
+    #[test]
+    #[ignore = "needs SIERO_PACK"]
+    fn stamina_and_enmity_of_the_pack_count_in_their_own_total() {
+        let db = pack();
+        let icons: std::collections::HashMap<String, String> = db.game().prepare("SELECT e.source_id,s.icon FROM effects e JOIN weapon_skills s
+            ON e.source_kind='weapon_skill' AND e.source_id=s.weapon_id||':'||s.slot||':'||s.unlock_level WHERE e.stat IN('stamina','enmity')").unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect();
+        let mut query = db.game().prepare("SELECT source_id,modifier_group FROM effects WHERE stat IN('stamina','enmity')").unwrap();
+        for row in query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).unwrap() {
+            let (id, group) = row.unwrap();
+            assert!(crate::engine::attack(&group).is_some(), "{id}: {group}");
+            // The game's own icon names the kind too: _m_ for Omega and _k_ for Odious.
+            if let Some(icon) = icons.get(&id) {
+                let kind = if icon.contains("_m_") { "omega" } else if icon.contains("_k_") { "odious" } else { "normal" };
+                assert_eq!(group, kind, "{id}: {icon}");
+            }
+        }
+        // The Odious ones by name. (100 / 38)^2.9 + 2.1 for the two Big skills at level 15, and Small for the harp.
+        for (id, element, hp, value) in [("1040221100", Element::Light, 1., 18.64), ("1040319900", Element::Wind, 1., 18.64),
+            ("1040818600", Element::Water, 1., 6.70), ("1040029800", Element::Fire, 0.5, 8.4)] {
+            let weapons = load_weapons_for(db.game(), element, false).unwrap();
+            let mut w = weapons.iter().find(|w| w.id == id).unwrap().clone();
+            w.bonuses.retain(|b| b.stat == "stamina" || b.stat == "enmity");
+            assert_eq!((w.bonuses.len(), w.skill_level), (1, 15), "{id}");
+            let ctx = Context { element, foe: None, base_atk: 9_000., summon_atk: 6_000., hp, auras: vec![], main_types: vec![],
+                enemy_def: 10., survival_weight: 0., party_specialties: vec![], threats: load_threats(db.game(), "atum-impossible") };
+            let b = evaluate(&[&w], &ctx);
+            assert!((b.odious - value).abs() < 0.006, "{id}: {}", b.odious);
+            assert_eq!((b.normal, b.omega, b.ex), (0., 0., 0.), "{id}");
+        }
+    }
+
     /// Proven teams count of an aura what personal teams count.
     #[test]
     #[ignore = "needs SIERO_PACK"]

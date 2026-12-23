@@ -502,15 +502,42 @@ fn mark_fixed(b: &mut Bonus) {
     }
 }
 
-/// Stamina strength per the wiki: (HP% / (coefficient - SL))^2.9 + 2.1, for SL ≤ 15.
+/// The ATK total that ATK, Stamina and Enmity of a group belong to. gbf.wiki lists Stamina
+/// and Enmity as Normal, Omega, Odious and EX skills of their own (Template:Weapon
+/// Skills/Stamina and /Enmity, Damage Formula). `None` if the group says nothing about it.
+pub(crate) fn attack(group: &str) -> Option<Total> {
+    Some(match group {
+        "normal" => Total::NormalAtk,
+        "omega" => Total::OmegaAtk,
+        "odious" => Total::OdiousAtk,
+        "ex" => Total::ExAtk,
+        _ => return None,
+    })
+}
+
+/// Stamina strength: (HP% / (coefficient - SL))^2.9 + 2.1, and nothing below 25% HP
+/// (gbf.wiki, Template:Weapon Skills/Stamina).
 fn stamina(coef: f64, sl: u32, hp: f64) -> f64 {
-    let hp_pct = (hp * 100.0).clamp(25.0, 100.0);
-    let slv = match sl {
-        0..=15 => sl as f64,
-        16..=20 => 15.0 + 0.4 * (sl as f64 - 15.0),
-        _ => 17.0 + 0.34 * (sl as f64 - 20.0),
+    if hp < 0.25 { return 0.0; }
+    let sl = sl as f64;
+    // Small skills (85.0, and 79.1 for Odious; the next one is 65.0) grow twice as fast from
+    // skill level 11 on. They have no values above 15, so the last one stays.
+    let small = coef > 75.0;
+    let divisor = coef - match sl {
+        _ if small && sl > 10.0 => 10.0 + 2.0 * (sl.min(15.0) - 10.0),
+        _ if sl <= 15.0 => sl,
+        _ if sl <= 20.0 => 15.0 + 0.4 * (sl - 15.0),
+        _ => 17.0 + 0.34 * (sl - 20.0),
     };
-    (hp_pct / (coef - slv)).powf(2.9) + 2.1
+    let divisor = if !small && sl > 20.0 && sl < 25.0 { divisor.floor() } else { divisor };
+    (hp.min(1.0) * 100.0 / divisor).powf(2.9) + 2.1
+}
+
+/// Share of an Enmity skill's value that counts: (1 + 2 × missing HP) × missing HP
+/// (gbf.wiki, Template:Weapon Skills/Enmity).
+fn enmity(hp: f64) -> f64 {
+    let missing = 1.0 - hp.clamp(0.0, 1.0);
+    (1.0 + 2.0 * missing) * missing
 }
 
 /// Normal attacks: damage beyond each threshold is reduced (wiki, Damage Cap).
@@ -741,8 +768,9 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
                 "omega" => 1.0 + omega_boost,
                 _ => 1.0,
             };
-            let mut v = match bonus.formula.as_deref() {
-                Some("stamina") => stamina(bonus.value, w.skill_level, ctx.hp),
+            let mut v = match (bonus.stat.as_str(), bonus.formula.as_deref()) {
+                (_, Some("stamina")) => stamina(bonus.value, w.skill_level, ctx.hp),
+                ("enmity", _) => bonus.value * enmity(ctx.hp),
                 _ => bonus.value,
             } * mult;
             if let Some(types) = bonus.condition.as_deref().and_then(|c| c.split(';').find_map(|p| p.strip_prefix("specialty:"))) {
@@ -756,20 +784,22 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
                 report(Applied::Added(total, v));
             };
             match (bonus.stat.as_str(), bonus.group.as_str()) {
-                ("atk", "normal") => add(Total::NormalAtk, &mut normal, v),
-                ("atk", "omega") => add(Total::OmegaAtk, &mut omega, v),
-                ("atk", "odious") => add(Total::OdiousAtk, &mut odious, v),
-                ("atk", "ex") => add(Total::ExAtk, &mut ex, v),
-                ("stamina", g) => {
-                    b.stamina += v;
-                    if g == "omega" { add(Total::OmegaAtk, &mut omega, v) } else { add(Total::NormalAtk, &mut normal, v) }
-                }
-                ("enmity", g) => {
-                    let e = v * (1.0 - ctx.hp); // proportional to missing HP (estimate)
-                    b.enmity += e;
-                    let (total, sum) = if g == "omega" { (Total::OmegaAtk, &mut omega) } else { (Total::NormalAtk, &mut normal) };
-                    *sum += e;
-                    report(if ctx.hp < 1.0 { Applied::Added(total, e) } else { Applied::Off(Off::FullHp) });
+                (stat @ ("atk" | "stamina" | "enmity"), group) => {
+                    // A Stamina number without its formula is only known at full HP.
+                    let known = stat != "stamina" || bonus.formula.is_some() || ctx.hp >= 1.0;
+                    let Some(total) = attack(group).filter(|_| known) else { report(Applied::NoRule); continue };
+                    match stat {
+                        "stamina" => b.stamina += v,
+                        "enmity" => b.enmity += v,
+                        _ => {}
+                    }
+                    if stat == "enmity" && ctx.hp >= 1.0 { report(Applied::Off(Off::FullHp)); continue; }
+                    add(total, match total {
+                        Total::NormalAtk => &mut normal,
+                        Total::OmegaAtk => &mut omega,
+                        Total::OdiousAtk => &mut odious,
+                        _ => &mut ex,
+                    }, v)
                 }
                 ("double_attack_rate", _) => add(Total::DoubleAttack, &mut da, v),
                 ("triple_attack_rate", _) => add(Total::TripleAttack, &mut ta, v),
@@ -1254,8 +1284,64 @@ mod tests {
         assert!(count(&normal_grid, "normal") > count(&normal_grid, "omega"));
     }
 
+    /// The expected numbers are worked out from the formulas of gbf.wiki's Stamina and Enmity templates.
     #[test]
-    fn stamina_is_strongest_at_full_hp() {
-        assert!(stamina(65.0, 15, 1.0) > stamina(65.0, 15, 0.5));
+    fn stamina_and_enmity_follow_their_published_curves() {
+        for (coefficient, level, hp, expected) in [
+            (85.0, 10, 1.0, 4.40), (85.0, 15, 1.0, 5.59), (79.1, 15, 1.0, 6.70), // Small has its own steps from level 11
+            (65.0, 15, 1.0, 9.56), (65.0, 20, 1.0, 10.50), (50.4, 15, 1.0, 22.42), (53.0, 15, 1.0, 18.64),
+            (56.4, 23, 1.0, 18.64), (56.4, 25, 1.0, 19.03), (56.4, 15, 0.5, 3.83), (56.4, 15, 0.24, 0.0),
+            (85.0, 20, 1.0, 5.59), // not published, so the last known value stays
+        ] {
+            let got = stamina(coefficient, level, hp);
+            assert!((got - expected).abs() < 0.006, "{coefficient} at level {level} and {hp}: {got}");
+        }
+        // Both examples of the Enmity template, with its 7% skill.
+        for (hp, expected) in [(1.0, 0.0), (0.5, 7.0), (0.1, 17.64)] {
+            assert!((7.0 * enmity(hp) - expected).abs() < 1e-9, "{hp}");
+        }
+    }
+
+    /// Each kind counts in its own ATK total, and only Normal and Omega get the boosts to weapon skills.
+    #[test]
+    fn stamina_and_enmity_count_in_the_total_of_their_kind() {
+        #[derive(Default)]
+        struct Seen(Vec<Applied>);
+        impl Trace for Seen {
+            fn weapon(&mut self, _: usize, _: usize, what: Applied) { self.0.push(what); }
+        }
+        let run = |stat: &str, group: &str, hp: f64| {
+            let mut w = weapon("w", group, stat, if stat == "stamina" { 65.0 } else { 10.0 });
+            w.skill_level = 15;
+            if stat == "stamina" { w.bonuses[0].formula = Some("stamina".into()); }
+            let mut c = ctx(vec![aura("normal", 100.0), aura("omega", 50.0)]);
+            c.hp = hp;
+            let mut seen = Seen::default();
+            let b = trace(&[&w], &c, &mut seen);
+            ([b.normal, b.omega, b.odious, b.ex], b.stamina + b.enmity, seen.0.remove(0))
+        };
+        let near = |got: [f64; 4], expected: [f64; 4]| got.iter().zip(expected).all(|(g, e)| (g - e).abs() < 0.02);
+        // 65.0 at level 15 is 9.564 at full HP. 10% Enmity at half HP is 10%.
+        for (stat, hp, value) in [("stamina", 1.0, 9.564), ("enmity", 0.5, 10.0)] {
+            for (n, (group, total, boost)) in [("normal", Total::NormalAtk, 2.0), ("omega", Total::OmegaAtk, 1.5),
+                ("odious", Total::OdiousAtk, 1.0), ("ex", Total::ExAtk, 1.0)].into_iter().enumerate() {
+                let (totals, shown, what) = run(stat, group, hp);
+                let mut expected = [0.0; 4];
+                expected[n] = value * boost;
+                assert!(near(totals, expected), "{stat} {group}: {totals:?}");
+                assert_eq!(what, Applied::Added(total, totals[n]));
+                assert_eq!(shown, totals[n]);
+            }
+            // A kind nobody stated is not Normal.
+            assert_eq!(run(stat, "other", hp), ([0.0; 4], 0.0, Applied::NoRule));
+        }
+        assert_eq!(run("enmity", "odious", 1.0), ([0.0; 4], 0.0, Applied::Off(Off::FullHp)));
+        // Stated for full HP only, as for Plenum: no guess at another HP.
+        let mut plenum = weapon("p", "ex", "stamina", 17.79);
+        plenum.skill_level = 15;
+        let mut c = ctx(vec![]);
+        assert_eq!(evaluate(&[&plenum], &c).ex, 17.79);
+        c.hp = 0.9;
+        assert_eq!(evaluate(&[&plenum], &c).ex, 0.0);
     }
 }

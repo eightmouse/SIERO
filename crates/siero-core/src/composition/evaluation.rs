@@ -480,11 +480,9 @@ fn domain(total: Total) -> Domain {
 /// Where a stat of the pack belongs. Used for naming only, never to decide whether it counts.
 fn named(stat: &str, group: &str) -> Domain {
     match (stat, group) {
-        ("atk" | "stamina" | "enmity", "omega") => Domain::OmegaAtk,
-        ("atk" | "atk_per_type", "ex") => Domain::ExAtk,
-        ("atk", "odious") => Domain::OdiousAtk,
         ("atk", "elemental") => Domain::ElementalAtk,
-        ("atk" | "stamina" | "enmity", _) => Domain::NormalAtk,
+        ("atk_per_type", "ex") => Domain::ExAtk,
+        ("atk" | "stamina" | "enmity", _) => engine::attack(group).map_or(Domain::Other, domain),
         ("hp" | "hp_per_type", _) => Domain::Hp,
         ("double_attack_rate" | "da_per_type", _) => Domain::DoubleAttackRate,
         ("triple_attack_rate" | "ta_per_type", _) => Domain::TripleAttackRate,
