@@ -125,11 +125,14 @@ def team_abilities(db, characters: list[str], mc_skills: list[str]) -> set[str]:
 
 def requirements(db) -> int:
     """Fills raid_requirements from the wiki teams. Returns rows written."""
+    # A team doesn't establish which style it used of a character that has two, so such a
+    # character's abilities are not counted here (reference_team_forms keeps what each team names).
+    styled = {r[0] for r in db.execute("SELECT character_id FROM character_forms")}
     teams = []
     for raid, setup_tags, chars, skills, el in db.execute("SELECT raid_id, setup_tags, characters, mc_skills, element FROM reference_teams"):
         tags = set(json.loads(setup_tags or "[]"))
         kind = "speed" if "blue" in tags and "fa" not in tags else "steady"
-        ids = [c["id"] for c in json.loads(chars or "[]") if c.get("id")]
+        ids = [c["id"] for c in json.loads(chars or "[]") if c.get("id") and c["id"] not in styled]
         teams.append((raid, kind, team_abilities(db, ids, json.loads(skills or "[]")), el))
     # The baseline is teams of the same element in OTHER raids: what that element's
     # characters bring anyway, so only what this boss adds stands out.

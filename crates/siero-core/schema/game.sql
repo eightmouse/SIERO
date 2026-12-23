@@ -92,6 +92,44 @@ CREATE TABLE IF NOT EXISTS character_skills (
     PRIMARY KEY (character_id, kind, ix, variant)
 );
 
+-- Styles of a character that has more than one (docs/ability-variants.md).
+CREATE TABLE IF NOT EXISTS character_forms (
+    character_id  TEXT NOT NULL REFERENCES characters(id),
+    style_id      INTEGER NOT NULL,        -- 1 is the default style
+    style_name    TEXT,
+    page          TEXT NOT NULL,
+    unlock_text   TEXT,
+    source_sha256 TEXT NOT NULL,
+    PRIMARY KEY (character_id, style_id)
+);
+
+-- Effects of each style of a character that has more than one. `effects` holds the default style only.
+CREATE TABLE IF NOT EXISTS character_form_effects (
+    id             INTEGER PRIMARY KEY,
+    character_id   TEXT NOT NULL REFERENCES characters(id),
+    style_id       INTEGER NOT NULL,
+    kind           TEXT NOT NULL,
+    ix             INTEGER NOT NULL,
+    stat           TEXT NOT NULL,
+    modifier_group TEXT NOT NULL,
+    value_json     TEXT NOT NULL,
+    condition      TEXT,
+    duration       INTEGER,
+    certainty      TEXT NOT NULL,
+    note           TEXT
+);
+
+-- Which style a recorded team names, for characters that have more than one.
+CREATE TABLE IF NOT EXISTS reference_team_forms (
+    team_id      INTEGER NOT NULL,
+    place        TEXT NOT NULL,            -- character:<slot> or swap:<swap>:<pick>
+    character_id TEXT NOT NULL,
+    written_name TEXT,
+    style_id     INTEGER,                  -- NULL when the name doesn't show it
+    state        TEXT NOT NULL,            -- style_named | default_page_named | not_established
+    PRIMARY KEY (team_id, place)
+);
+
 CREATE TABLE IF NOT EXISTS classes (
     id          TEXT PRIMARY KEY,
     name        TEXT NOT NULL,
