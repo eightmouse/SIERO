@@ -51,3 +51,7 @@ These belong to the team builder and aren't implemented:
 1. Treat a team as unresolved when `reference_team_forms` doesn't say `style_named`, and use `character_form_effects` when it does. Until then, ally tags of the three styled characters are the default style's.
 2. List `character_ability_variants` beside `character_skills`, and still open a pack without the table. After that, the 28 slot 0 rows can leave `character_skills`.
 3. New evaluation codes for alternate sets, agreed with the interface first.
+
+## To assess in P5.5
+
+Other characters may have the same charge attack problem: a page lists one charge attack per mode, and the effect stored is the last one listed, without the mode it needs. Only Yngwie's has been checked. Which other characters are affected isn't known.
