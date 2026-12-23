@@ -85,7 +85,8 @@ export const FIELDS: Record<Contract["fields"][number], Disposition> = {
   "evaluation.effects[].conditions[].unit": "pending",
   "evaluation.effects[].counted": "pending",
   "evaluation.effects[].credit": "pending",
-  "evaluation.effects[].detail": "pending",
+  "evaluation.effects[].detail.kind": "pending",
+  "evaluation.effects[].detail.value": "pending",
   "evaluation.effects[].domain": "pending",
   "evaluation.effects[].id": "pending",
   "evaluation.effects[].influence": "pending",
@@ -125,7 +126,7 @@ export const FIELDS: Record<Contract["fields"][number], Disposition> = {
   "evidence[].slot": "team",
   "evidence[].source": INTERNAL,
   "front[]": REPEATED,
-  "inventory_label": { hidden: "The raid page shows the same label before a team is built." },
+  "inventory_label": "team",
   "limits[]": "reasoning",
   "priority[]": INTERNAL,
   "raid_id": "reasoning",
@@ -217,6 +218,7 @@ export const CODES: { [K in keyof Codes]: Record<Codes[K][number], Disposition> 
     raid_effect: "pending",
   },
   ConditionKind: {
+    level: "pending",
     element: "pending", elemental_advantage: "pending", hp: "pending", skill_boost: "pending", weapon_type: "pending",
     skill_family: "pending", same_skill_once: "pending", not_boosted: "pending", specialty: "pending",
     skill_use: "pending", text: "pending",
@@ -229,6 +231,9 @@ export const CODES: { [K in keyof Codes]: Record<Codes[K][number], Disposition> 
   },
   Credit: {
     amount: "pending", presence: "pending", reported: "pending",
+  },
+  DetailKind: {
+    stat: "pending", element: "pending", status: "pending", option: "pending",
   },
   Domain: {
     normal_atk: "pending", omega_atk: "pending", ex_atk: "pending", odious_atk: "pending", elemental_atk: "pending",

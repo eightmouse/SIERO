@@ -237,6 +237,7 @@ It changes no choice. It follows the evaluator and has no rules of its own:
 - `stated` is the number in the source. `counted` is what it added after boosts, thresholds and stacking, before a limit on the total. A 14.5% ATK skill can count 33.35%. A `null` is never a zero.
 - `credit` says how it was used: with its `amount`, only as `presence` (charge attack damage skills, party buffs), or `reported` without being part of any comparison.
 - `conditions` have a kind, a subject or a threshold with operator and unit, and a state: `met`, `not_met`, `assumed` (full HP) or `unverified` (using a skill). Only the kind `text` holds prose, from the source or the confirmed input.
+- `detail` says which one it is where a mechanic has several, and its kind says what the value names. Every `stat` and `element` is in the contract file. `status` and `option` are text from the source or the confirmed input: show them as they are, or not at all. The same goes for the `subject` of a condition, apart from elements.
 - `recipients` have a scope and the members it stands for.
 - `id` is the effect's place in the list and only valid within the result. `outranked_by` lists the effects that count instead of this one.
 - `certainty` separates stated numbers from estimates, upper bounds and numbers whose application isn't verified.

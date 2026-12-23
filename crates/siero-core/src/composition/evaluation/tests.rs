@@ -24,6 +24,14 @@ fn audit(build: &Build) -> Seen {
         }
         assert_eq!(e.credit == Some(Credit::Amount), e.counted.is_some() && e.reason != Some(Reason::FullHp) && e.status != Status::Inactive, "{e:?}");
         assert!(std::ptr::eq(&v.effects[e.id], e));
+        if let Some(d) = &e.detail {
+            assert!(match d.kind {
+                DetailKind::Stat => DETAIL_STATS.contains(&d.value.as_str()),
+                DetailKind::Element => Element::PLAYABLE.iter().any(|x| element_code(*x).as_ref() == Some(&d.value)),
+                DetailKind::Status => e.domain == Some(Domain::Debuffs),
+                DetailKind::Option => e.domain == Some(Domain::ConfirmedDetail),
+            }, "{e:?}");
+        }
         // Whatever lost names what counts instead.
         let lost = matches!(e.reason, Some(Reason::StrongerSameKind | Reason::StackingNotEstablished | Reason::SameStatusCountedOnce));
         assert_eq!(lost, !e.outranked_by.is_empty(), "{e:?}");
@@ -124,7 +132,7 @@ fn unsupported_stated_and_effective_values_stay_apart() {
     let front = r.build.selections.characters.iter().position(|c| c.id == "c1").unwrap() < 3;
     let bar = find(&r.build, if front { SourceKind::Character } else { SourceKind::Reserve }, Domain::StartingChargeBar);
     assert_eq!((bar[0].status == Status::Unsupported, bar[0].counted.is_none()), (front, front));
-    assert!(find(&r.build, SourceKind::Character, Domain::Debuffs).iter().all(|e| match e.detail.as_deref() {
+    assert!(find(&r.build, SourceKind::Character, Domain::Debuffs).iter().all(|e| match e.detail.as_ref().map(|d| d.value.as_str()) {
         Some("slow") => e.reason == Some(Reason::NoRule), _ => e.status == Status::Conditional,
     }));
     // The same tools with charge attacks off: evaluated, and nothing.
@@ -160,7 +168,9 @@ fn locked_abilities_and_unclear_auras_say_so() {
     let (r, _) = answer(&rules, &other, &Request { progression: Progression::Current, ..ask(1) });
     let v = r.build.evaluation.as_ref().unwrap();
     let locked = v.effects.iter().find(|e| e.source.id == "c2" && e.reason == Some(Reason::NotUnlocked)).expect("a locked skill");
-    assert_eq!((locked.status, locked.detail.as_deref(), locked.counted), (Status::Inactive, Some("45"), None));
+    assert_eq!((locked.status, &locked.detail, locked.counted), (Status::Inactive, &None, None));
+    let [level] = &locked.conditions[..] else { panic!() };
+    assert_eq!((level.kind, level.operator, level.threshold, level.state), (ConditionKind::Level, Some(Operator::AtLeast), Some(45.), ConditionState::NotMet));
     // Only seven summons, so x fills a sub slot. Its text is about another damage cap.
     let extra = store.snapshot().unwrap().copies.into_iter().find(|c| c.item_id == "s7").unwrap();
     store.remove(extra.kind, extra.uid, extra.revision).unwrap();

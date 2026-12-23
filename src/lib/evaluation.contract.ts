@@ -49,6 +49,7 @@ export default {
       "not_boosted",
       "specialty",
       "skill_use",
+      "level",
       "text"
     ],
     "ConditionState": [
@@ -66,6 +67,12 @@ export default {
       "amount",
       "presence",
       "reported"
+    ],
+    "DetailKind": [
+      "stat",
+      "element",
+      "status",
+      "option"
     ],
     "Domain": [
       "normal_atk",
@@ -311,7 +318,8 @@ export default {
     "evaluation.effects[].conditions[].unit",
     "evaluation.effects[].counted",
     "evaluation.effects[].credit",
-    "evaluation.effects[].detail",
+    "evaluation.effects[].detail.kind",
+    "evaluation.effects[].detail.value",
     "evaluation.effects[].domain",
     "evaluation.effects[].id",
     "evaluation.effects[].influence",
@@ -423,5 +431,19 @@ export default {
     "Name #1 SL15 · chain cap",
     "Name · Skill · Listed hits"
   ],
-  "version": 1
+  "values": {
+    "element": [
+      "fire",
+      "water",
+      "earth",
+      "wind",
+      "light",
+      "dark"
+    ],
+    "stat": [
+      "stamina",
+      "enmity"
+    ]
+  },
+  "version": 2
 } as const;

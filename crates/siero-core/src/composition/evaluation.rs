@@ -16,7 +16,7 @@ mod tests;
 pub use contract::contract;
 
 /// Raise this when a field or code changes meaning, is renamed or is removed.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// Enums with a list of all their codes, so the contract file can't miss one.
 macro_rules! codes {
@@ -117,6 +117,8 @@ codes! {
         /// Auras and weapons that boost weapon skills don't raise this one.
         NotBoosted,
         Specialty, SkillUse,
+        /// The copy's own level.
+        Level,
         /// As worded in the source or the confirmed input.
         Text,
     }
@@ -151,6 +153,17 @@ codes! {
         None,
     }
     Operator { Is, AtLeast, Below }
+    /// What a `detail` names.
+    DetailKind {
+        /// A stat of the pack. The contract lists the ones in use.
+        Stat,
+        /// The contract lists them.
+        Element,
+        /// A status effect, as the source writes it.
+        Status,
+        /// A confirmed skill detail, as the input writes it.
+        Option,
+    }
     /// The moment a status and its numbers stand for.
     Moment {
         /// Everything the kit lists, with no particular turn.
@@ -222,6 +235,12 @@ pub struct Recipients {
     pub members: Vec<Subject>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Detail {
+    pub kind: DetailKind,
+    pub value: String,
+}
+
 /// A piece of the result.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Subject {
@@ -270,8 +289,8 @@ pub struct Effect {
     pub source: Source,
     /// `None` if nothing about it was read.
     pub domain: Option<Domain>,
-    /// Which status, element or number this is, where the domain has several.
-    pub detail: Option<String>,
+    /// Which one this is, where the domain has several.
+    pub detail: Option<Detail>,
     pub status: Status,
     pub reason: Option<Reason>,
     /// The effects that count in place of this one.
@@ -548,6 +567,18 @@ fn condition(kind: ConditionKind, detail: &str, state: ConditionState) -> Condit
     Condition { kind, subject, operator, threshold: None, unit: None, state }
 }
 
+fn detail(kind: DetailKind, value: &str) -> Option<Detail> {
+    Some(Detail { kind, value: value.into() })
+}
+fn element_code(element: Element) -> Option<String> {
+    serde_json::to_value(element).ok()?.as_str().map(str::to_string)
+}
+fn element_detail(element: Element) -> Option<Detail> {
+    detail(DetailKind::Element, &element_code(element)?)
+}
+/// The stats a `detail` can name. A new one has to be added here, or a test fails.
+const DETAIL_STATS: [&str; 2] = ["stamina", "enmity"];
+
 fn threshold(kind: ConditionKind, operator: Operator, threshold: f64, state: ConditionState) -> Condition {
     Condition { kind, subject: None, operator: Some(operator), threshold: Some(threshold), unit: Some(Unit::Percent), state }
 }
@@ -614,7 +645,7 @@ fn passive(source: Source, b: &Bonus, element: Element, gate: Option<&Gate>, wha
     let own = named(&b.stat, &b.group);
     let d = match what { Some(Applied::Added(total, _)) => domain(total), _ => own };
     let mut e = effect(source, Some(d), format!("{}:{}", b.stat, b.group));
-    if d == Domain::Other || matches!(b.stat.as_str(), "stamina" | "enmity") { e.detail = Some(b.stat.clone()); }
+    if d == Domain::Other || matches!(b.stat.as_str(), "stamina" | "enmity") { e.detail = detail(DetailKind::Stat, &b.stat); }
     e.stated = Some(stated(b));
     e.recipients = recipients(RecipientKind::ElementAllies);
     e.conditions = conditions(b, element, gate, off);
@@ -971,17 +1002,17 @@ impl Catalog {
         }
         if read.protect {
             let mut e = usable(new(Domain::Protection, RecipientKind::Party), None);
-            if !s.protect { e.detail = serde_json::to_value(c.raid.foe).ok().and_then(|v| Some(v.as_str()?.to_string())); }
+            if !s.protect { e.detail = element_detail(c.raid.foe); }
             effects.push(e);
         }
         for cut in s.cuts.iter().filter(|cut| **cut != c.raid.foe) {
             let mut e = new(Domain::Protection, RecipientKind::Party);
-            e.detail = serde_json::to_value(cut).ok().and_then(|v| Some(v.as_str()?.to_string()));
+            e.detail = element_detail(*cut);
             effects.push(e.nothing(Reason::OtherElement));
         }
         for name in &s.debuffs {
             let mut e = new(Domain::Debuffs, RecipientKind::Foe);
-            e.detail = Some(name.clone());
+            e.detail = detail(DetailKind::Status, name);
             effects.push(if !DEBUFFS.contains(&name.as_str()) { e.set(Status::Unsupported, Some(Reason::NoRule)) }
                 else if taken.insert(format!("debuff {name}")) { usable(e, Some(1.)) }
                 else { e.set(Status::Unevaluated, Some(Reason::SameStatusCountedOnce)) });
@@ -1007,7 +1038,7 @@ impl Catalog {
         }
         for o in &s.observations {
             let mut e = new(Domain::ConfirmedDetail, RecipientKind::Unknown);
-            e.detail = Some(o.label.clone());
+            e.detail = detail(DetailKind::Option, &o.label);
             e.stated = Some(Amount { value: o.value, unit: match o.unit.as_str() {
                 "hits" => Unit::Hits, "damage" => Unit::Damage, "activations" => Unit::Activations, "use" => Unit::Uses, "buff" => Unit::Buffs, _ => Unit::Percent,
             } });
@@ -1268,7 +1299,7 @@ impl Evaluation {
                             e.timing = if l.support { Timing::Passive } else if l.charge_attack { Timing::Unknown } else { Timing::SkillUse };
                             match gap {
                                 Some(AbilityGap::Locked(level)) => {
-                                    e.detail = Some(level.to_string());
+                                    e.conditions = vec![Condition { unit: None, ..threshold(ConditionKind::Level, Operator::AtLeast, level.into(), ConditionState::NotMet) }];
                                     e.set(Status::Inactive, Some(Reason::NotUnlocked))
                                 }
                                 Some(AbilityGap::UnlockNotProven) => e.set(Status::Unevaluated, Some(Reason::UnlockNotProven)),

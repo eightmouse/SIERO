@@ -11,7 +11,7 @@ fn sample() -> desktop::Recommendation {
         version: VERSION,
         reference: Reference { hp: 100., moment: Moment::WholeKit, elemental_advantage: true, charge_attacks: true },
         effects: vec![Effect {
-            id: 0, outranked_by: vec![1], source, domain: Some(Domain::Hp), detail: Some("detail".into()), status: Status::Active, reason: Some(Reason::NoRule),
+            id: 0, outranked_by: vec![1], source, domain: Some(Domain::Hp), detail: detail(DetailKind::Stat, DETAIL_STATS[0]), status: Status::Active, reason: Some(Reason::NoRule),
             stated: Some(Amount { value: 1., unit: Unit::Percent }), counted: amount, credit: Some(Credit::Amount),
             recipients: Recipients { kind: RecipientKind::Named, members: vec![subject] },
             conditions: vec![Condition {
@@ -98,6 +98,8 @@ pub fn contract() -> String {
         "version": VERSION,
         "fields": fields,
         "codes": codes,
+        // The closed sets behind an open text.
+        "values": { "stat": DETAIL_STATS, "element": Element::PLAYABLE.map(element_code) },
         "labels": labels(),
         "named_labels": [
             "Main · Name · omega weapon skill boost", "Support · Name · normal weapon skill boost", "Main · Name · elemental ATK",

@@ -34,6 +34,7 @@ function checkLabel(label) {
 const ENUMS = {
   "effects[].status": "Status", "effects[].reason": "Reason", "effects[].domain": "Domain", "effects[].credit": "Credit",
   "effects[].timing": "Timing", "effects[].certainty": "Certainty", "effects[].influence": "Influence",
+  "effects[].detail.kind": "DetailKind",
   "effects[].source.kind": "SourceKind", "effects[].stated.unit": "Unit",
   "effects[].recipients.kind": "RecipientKind", "effects[].recipients.members[].kind": "SourceKind",
   "effects[].conditions[].kind": "ConditionKind", "effects[].conditions[].state": "ConditionState",
@@ -61,6 +62,10 @@ function checkEvaluation(evaluation, limits) {
   if (evaluation.version !== contract.version) problems.add(`Version ${evaluation.version} isn't the contract's ${contract.version}`);
   if (evaluation.notices.length !== limits.length) problems.add("A limitation has no notice");
   for (const e of evaluation.effects) {
+    const named = [e.detail && [e.detail.kind, e.detail.value], ...e.conditions.map((c) => [c.kind, c.subject])].filter((n) => n?.[1]);
+    for (const [kind, value] of named) {
+      if (contract.values[kind] && !contract.values[kind].includes(value)) problems.add(`The contract doesn't list the ${kind} "${value}"`);
+    }
     const open = e.status === "unsupported" || e.status === "unevaluated";
     if (open && (e.counted !== null || !e.reason)) problems.add(`${e.status} with a number or without a reason`);
     if (e.status === "inactive" && (!e.reason || (e.counted !== 0 && e.reason !== "not_unlocked"))) problems.add("inactive without a zero or a reason");
