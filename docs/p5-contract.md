@@ -656,7 +656,7 @@ The lower numbers are the correction. The old ones counted boosts that part of t
 ### Verified
 
 - After I, all 181 core tests, P4.0 to P4.4.1 with `check_p44`, `check_p51c`, `check_p53` and the presentation check on 83 results.
-- The speed of I isn't qualified yet, because every run had other work on all cores. There, p95 was 297 ms with every SSR item and 93 ms with mixed Inventories, next to 280 and 73 ms for H in the same run. The first is over the limit of 250 ms for both, so it needs a run on a quiet machine.
+- After I, p95 with every SSR item is 123 and 153 ms and with mixed Inventories 36 and 50 ms in two runs on a quiet machine, next to 116 and 30 to 36 ms for H in the same runs. The limits are 250 and 100 ms, and no single call was above 206 ms. With other work on all cores, p95 with every SSR item was 297 ms, and 280 ms for H.
 - At H, all 172 core tests, including the ones that need the pack. The P4.0 to P4.4.1 replays pass on the pinned pack.
 - `check_p51c` on 315 personal requests, with ownership, legality and both new rows checked against the pack.
 - [`check_p53`](../pipeline/tools/check_p53.py) on the seven encounters with hand-written numbers: two copies of a Grand weapon at different skill levels, a sword with stated skills, at most one sword, and an Omega summon owned at 4 stars and borrowed at 3.
