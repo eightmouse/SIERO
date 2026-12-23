@@ -370,6 +370,7 @@ A conditional effect without a number is a gap, so its domain is at most `partia
 - P4.0: no team changed. God Incoming and similar skills no longer add 20% bonus damage (dark, earth, water, wind), 56% DA and 25% TA (dark) or 5% damage cap (water). Voltage copies add 4 to 8% EX ATK (light). `SEARCH_53` in `check_p40` pins the new responses.
 - P4.1 to P4.4.1: no change.
 - 840 stored personal requests: 30 kept their team with other numbers, 10 chose other weapons, and 2 are now refused. Those two took double attacks for the whole party from a skill that is only for the main character.
+- The app's sample teams, `ec6f83c` against `6fe7b2f`: other weapons for Leviathan in all three strategies, and another reserve in Normal Attack. The old teams used True Judgement Lyre, whose 55% DA and 30% TA are for the main character with it as main weapon. Celeste has 28% EX ATK instead of 12%, from Voltage. Yggdrasil's 20% bonus damage applies to the third hit of triple attacks, so its total is empty. The other 12 results have the same weapons and Details.
 
 ### B. Summons
 
@@ -466,6 +467,9 @@ Neither is a character's stat or a damage estimate. These stay `null` or absent 
 - **Required or optional upgrades:** results still say which selected copies are used above their confirmed state, and nothing about whether the team needs that. Only judging the team again without the upgrade can show it, which starts in P5.4.
 - Weapons and ordinary summons have values for their highest stage only. Finished transcendence is unsupported.
 - Two uses of the summon evidence go beyond what its approval names, and need mine: ATK of an owned copy at an exact confirmed level, and keeping the values with the engine instead of the pack.
+- Two older defects credit too much. Neither is fixed, and neither reaches personal recommendations. Equipment assessment found them:
+  - **E1:** a selectable weapon skill's text limits aren't read. 84 effects say main weapon or main character only. Proven teams use them. Atma and Ultima Swords stated for a personal team take their values from D2.2 instead.
+  - **E2:** Proven teams and the confirmed path read summon auras without the clause rule. 89 main aura effects of 87 SSR summons count in Proven teams and are withheld in personal teams.
 - The Inventory can't record a sword's skills, so only a request can state them. The interface has no input for it.
 
 Not part of P5.3: what one piece of equipment is worth (P5.4), character and encounter mechanics (P5.5), the missing ability rows, catalog promotion and interface work.
