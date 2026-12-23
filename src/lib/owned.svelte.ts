@@ -23,6 +23,17 @@ export const allItems = () => items;
 
 export const keyOf = (kind: Kind, id: string) => `${kind}:${id}`;
 export const copiesOf = (item: { kind: Kind; id: string }): Copy[] => owned.copies?.[keyOf(item.kind, item.id)] ?? [];
+/**
+ * How many of these pieces are registered. A piece used twice needs two copies. null while the
+ * Inventory can't be read: that says nothing about what the player has.
+ */
+export function registered(pieces: { kind: Kind; id: string }[]): { have: number; total: number } | null {
+  if (!owned.ready || !owned.copies) return null;
+  const used: Record<string, number> = {};
+  for (const p of pieces) used[keyOf(p.kind, p.id)] = (used[keyOf(p.kind, p.id)] ?? 0) + 1;
+  const have = Object.entries(used).reduce((sum, [key, n]) => sum + Math.min(n, owned.copies![key]?.length ?? 0), 0);
+  return { have, total: pieces.length };
+}
 /** Edits are possible: the storage is open, for keeps or for this session only. */
 export const canEdit = () => owned.storage?.state === "ready" || owned.storage?.state === "temporary";
 

@@ -1,8 +1,11 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { available, generated, referenceTeam, team } from "../../lib/current.svelte";
+  import { asRecorded, available, because, generated, gridGap, piecesOf, referenceTeam, team } from "../../lib/current.svelte";
   import { appraisal, brief, limitations, preview } from "./appraisal";
   import { raidById } from "../../lib/raids.svelte";
+  import { needName } from "../../lib/needs";
+  import { kindOf } from "../../lib/stats";
+  import { registered } from "../../lib/owned.svelte";
   import { art } from "../../lib/art";
   import { portrait, blade } from "../../lib/fit";
   import { ui } from "../../lib/state.svelte";
@@ -84,21 +87,18 @@
   const selected = $derived(report?.rows.find(r => r.id === ui.whyLine) ?? report?.rows[1]);
   const loadout = $derived(team());
   const real = $derived(build ? undefined : referenceTeam());
+  const recorded = $derived(real && asRecorded(real));
+  const inventory = $derived(real && registered(piecesOf(real)));
   const clean = (l: string[] | undefined) => (l ?? []).filter((x) => !/[{}|]/.test(x));
   const sidOf = (x: DisplaySlot) => (x.how === "Open" ? "" : x.id);
   const nmOf = (x: DisplaySlot) => (x.how === "Open" ? x.wiki : x.name);
-  const NEED: Record<string, string> = { cleanse: "Cleanse", veil: "Veil", debuff_res: "Debuff resistance", dispel_guard: "Dispel protection", dispel: "Dispel",
-    heal: "Healing", regen: "Regen", shield: "Shield", damage_cut: "DMG cut", dodge: "Dodge", cover: "Cover", def_buff: "DEF up", delay: "Delay",
-    def_down: "DEF down", atk_down: "ATK down", multiattack_down: "DA/TA down", debuff_res_down: "Debuff res. down", supplemental: "Supplemental",
-    charge_bar: "Charge bar", charge_gain: "Charge gain", echo_buff: "Bonus DMG up", cap_buff: "DMG cap up", ca_buff: "C.A. up", multiattack_buff: "DA/TA up" };
-  const needName = (a: string) => NEED[a.split("/")[0]] ?? a.split("/")[0].replace(/_/g, " ");
   const KEYS = $derived(loadout ? ["mc", ...loadout.slots.slice(0, 3).map((_, i) => `c${i}`)] : ["mc", "zeta", "shiva", "michael"]);
   const S = $derived(report ? report.rows : real ? [
     { id: "mc", k: `CLASS ${real.class}`, v: real.mc_skills[0] ?? "", target: "mc" },
-    ...real.slots.map((x, i) => ({ id: i < 3 ? `c${i}` : `s${i}`, k: nmOf(x).toUpperCase(), v: ((real.roles[sidOf(x)] ?? [""])[0] || "pick") + (i >= 3 ? " · sub" : ""), target: i < 3 ? `c${i}` : "", na: x.how === "Open" })),
-    { id: "grid", k: `GRID ${nmOf(real.weapons[0])}`, v: real.grid_stats.length ? "fixed effects only" : "unverified", target: "grid" },
+    ...real.slots.map((x, i) => ({ id: i < 3 ? `c${i}` : `s${i}`, k: nmOf(x).toUpperCase(), v: ((real.roles[sidOf(x)] ?? [""])[0] || "Role not read yet") + (i >= 3 ? " · sub" : ""), target: i < 3 ? `c${i}` : "", na: x.how === "Open" })),
+    { id: "grid", k: `GRID ${nmOf(real.weapons[0])}`, v: real.grid_stats.length ? "Known effects" : "Not evaluated", target: "grid" },
     { id: "sum", k: `SUMMON ${nmOf(real.summons[0])}`, v: "main", target: "sum" },
-    ...real.missing.map((m, i) => ({ id: `miss${i}`, k: `NEED ${needName(m)}`, v: "not covered", target: "", na: true })),
+    ...real.missing.map((m, i) => ({ id: `miss${i}`, k: `NEED ${needName(m)}`, v: "Not in this team", target: "", na: true })),
   ] : SLIP);
   type WhyT = { why: string; name: string; brings: [string, string][]; alts: [string, string][]; classes?: boolean };
   const W: Record<string, WhyT> = $derived(real ? Object.fromEntries([
@@ -106,15 +106,15 @@
     ...real.slots.slice(0, 3).map((x, i) => {
       const id = sidOf(x), job = (real.roles[id] ?? [""])[0];
       return [`c${i}`, {
-        why: x.how === "Swapped" ? `In for ${x.wiki}: ${x.why}.` : x.how === "Kept" ? `${x.name}: the planned pick, and you own them.` : `Nothing you own fits this slot.`,
+        why: x.how === "Swapped" ? `In for ${x.wiki}. ${because(x.why)}.` : x.how === "Kept" ? `${x.name}, as recorded.` : "Nothing in the test inventory fits this slot.",
         name: nmOf(x), brings: clean(real.kit[id]).slice(0, 3).map((k) => [job.replace(" DPS", "").replace("Normal attack", "N.A").replace("Charge attack", "C.A") || "Kit", k] as [string, string]),
-        alts: available("slots", i).filter(o => o.id !== id).map((o) => [o.id, o.why] as [string, string]),
+        alts: available("slots", i).filter(o => o.id !== id).map((o) => [o.id, because(o.why)] as [string, string]),
       }];
     }),
-    ["grid", { why: `The grid around ${nmOf(real.weapons[0])}. Known effects at pack levels, excluding keys.`, name: "the grid", brings: real.grid_stats.slice(0, 3).map((g) => [g[2], g[1]] as [string, string]), alts: [] }],
+    ["grid", { why: real.grid_stats.length ? `The grid around ${nmOf(real.weapons[0])}. Known effects at pack levels, keys excluded.` : gridGap(real), name: "the grid", brings: real.grid_stats.slice(0, 3).map((g) => [g[2], kindOf(g[1])?.short ?? g[1]] as [string, string]), alts: [] }],
     ["sum", { why: `${nmOf(real.summons[0])} as the main summon.`, name: "the summons", brings: [], alts: [] }],
   ]) : WHY);
-  const N = $derived(real ? [...real.covered.map((a) => ({ t: needName(a), s: "covered", warn: false })), ...real.missing.map((a) => ({ t: needName(a), s: "not covered yet", warn: true }))] : NEEDS);
+  const N = $derived(real ? [...real.covered.map((a) => ({ t: needName(a), s: "in this team", warn: false })), ...real.missing.map((a) => ({ t: needName(a), s: "not in this team", warn: true }))] : NEEDS);
   const mem = (key: string): { name: string; img: string; code: string } => {
     if (!loadout) return member(key);
     if (key === "mc") return { name: loadout.class, img: `class_${loadout.class.toLowerCase().replace(/ /g, "_")}.png`, code: "MC" };
@@ -134,7 +134,7 @@
 
 <div class="tabpane" class:on={ui.teamTab === 2} bind:this={root}>
   <div class="slip" class:report={!!build} class:thump={stamp === "down"}>
-    <h3>TEAM APPRAISAL</h3><div class="s2">by Siero · {build ? raidById(build.raid_id)?.name : "No. 0147 · " + raidName}</div>
+    <h3>{real ? "RECORDED TEAM" : "TEAM APPRAISAL"}</h3><div class="s2">{real ? raidName : "by Siero · " + (build ? raidById(build.raid_id)?.name : raidName)}</div>
     <div class="hr"></div>
     {#if build}<div class="tot"><span>STRATEGY</span><span>{build.strategy}</span></div>{/if}
     {#each S as l}
@@ -158,13 +158,13 @@
         <div>Timing and clear not checked.</div>
         {#each report.warnings as warning}<div>{warning}</div>{/each}
       </div>
-    {:else if real}<div class="tot"><span>RAID NEEDS</span><span>{real.covered.length + real.missing.length ? `${real.covered.length}/${real.covered.length + real.missing.length} covered` : "Unverified"}</span></div>
-    <div class="tot small"><span>damage per turn (rough)</span><span>{real.damage ? (real.damage / 1e6).toFixed(1) + "M" : "–"}</span></div>{:else}<div class="tot"><span>MVP CHANCE</span><span>high</span></div>
+    {:else if real}<div class="tot"><span>RAID NEEDS</span><span>{real.covered.length + real.missing.length ? `${real.covered.length}/${real.covered.length + real.missing.length} in this team` : "Unknown"}</span></div>
+    <div class="tot small"><span>pieces as recorded</span><span>{recorded!.kept}/{recorded!.total}</span></div>{:else}<div class="tot"><span>MVP CHANCE</span><span>high</span></div>
     <div class="tot small"><span>vs. your last team</span><span>+18% damage</span></div>{/if}
-    <div class="stamp" class:hidden={stamp === "waiting"} class:down={stamp === "down"}><div><small>APPRAISED</small>{#if build}SIERO<small>◆</small>{:else}FULL<br />AUTO<small>OK</small>{/if}</div></div>
+    <div class="stamp" class:hidden={stamp === "waiting"} class:down={stamp === "down"}><div>{#if real}<small>RECORDED</small>TEAM<small>◆</small>{:else if build}<small>APPRAISED</small>SIERO<small>◆</small>{:else}<small>APPRAISED</small>FULL<br />AUTO<small>OK</small>{/if}</div></div>
   </div>
 
-  <div class="panel rn"><div class="pnh"><b>What this raid needs</b><span>{build ? "Whole kit, not one turn" : real ? "" : "Tiamat Omega"}</span></div>
+  <div class="panel rn"><div class="pnh"><b>What this raid needs</b><span>{build ? "Whole kit, not one turn" : real ? "From its recorded teams" : "Tiamat Omega"}</span></div>
     {#if report}
       <div class="needs checks">
         {#each report.needs as need, i}
@@ -182,8 +182,8 @@
         <div role="tooltip" id={"need-" + i} hidden={hint !== i}>{need.message}</div>
       {/each}
     {:else}
-    <div class="needs">
-      {#each N as n}<div class="nd" class:warn={n.warn}><i>{n.warn ? "!" : "✓"}</i><div><b>{n.t}</b><span>{n.s}</span></div></div>{/each}
+    <div class="needs" class:listed={real}>
+      {#each N as n}<div class="nd" class:warn={n.warn}><i>{n.warn ? "!" : "✓"}</i><div><b>{n.t}</b><span>{n.s}</span></div></div>{:else}<p class="none">SIERO doesn't know this for the recorded team.</p>{/each}
     </div>
     {/if}
   </div>
@@ -277,13 +277,13 @@
       </div>
     </dialog>
   {:else}
-  <div class="panel rb"><div class="pnh"><b>What {detail.name} brings</b><span>for this raid</span></div>
+  <div class="panel rb"><div class="pnh"><b>What {detail.name} brings</b><span>{!real ? "for this raid" : ""}</span></div>
     <div class="pnb">
-      {#each detail.brings as [v, t]}<div class="br"><b class:t={v.length > 4 && !v.endsWith("%")} class:pct={v.endsWith("%")}>{#if v.endsWith("%")}{v.slice(0, -1)}<small>%</small>{:else}{v}{/if}</b><span>{t}</span></div>{/each}
+      {#each detail.brings as [v, t]}<div class="br"><b class:t={v.length > 4 && !v.endsWith("%")} class:pct={v.endsWith("%")}>{#if v.endsWith("%")}{v.slice(0, -1)}<small>%</small>{:else}{v}{/if}</b><span>{t}</span></div>{:else}{#if real}<p class="none">{person === "grid" ? gridGap(real) : person === "sum" ? "SIERO doesn't list what the summons of a recorded team add." : "SIERO can't read what they bring yet."}</p>{/if}{/each}
     </div>
   </div>
 
-  <div class="panel ra"><div class="pnh"><b>{detail.classes ? "Other classes you could use" : real ? `Others you could use for ${detail.name}` : `If you swap ${detail.name} out`}</b><span>{real ? "owned options" : "damage change"}</span></div>
+  <div class="panel ra"><div class="pnh"><b>{detail.classes ? "Other classes you could use" : real ? `Other options for ${detail.name}` : `If you swap ${detail.name} out`}</b><span>{real ? "test inventory" : "damage change"}</span></div>
     <div class="alts">
       {#each detail.alts as [key, delta] (person + key)}
         {#if detail.classes}
@@ -300,15 +300,23 @@
             <span class="cap" title={real ? delta : undefined}><b>{a.name}</b>{#if delta !== "no" && !real}<span class="keep" title="Keeps {keeps(delta)}% of the damage"><i style:width="{keeps(delta)}%"></i></span>{/if}{#if !real}<em>{delta === "no" ? "NOT OWNED" : delta}</em>{/if}</span>
           </div></div></div>
         {/if}
-      {/each}
+      {:else}{#if real}<p class="none">{person === "grid" || person === "sum" ? "The options for each slot are in Proven teams." : "No other option in the test inventory."}</p>{/if}{/each}
     </div>
   </div>
 
+  {#if real && recorded}
+  <div class="panel rj">
+    <b>Where it comes from</b>
+    <p class="origin">{recorded.kept === recorded.total ? "A recorded team, with every piece as recorded." : `A recorded team. ${recorded.total - recorded.kept} of ${recorded.total} pieces are stand-ins from a test inventory, or open.`}</p>
+    {#if inventory}<span class="always" class:part={inventory.have < inventory.total} title="Counts copies, without the friend's summon. Their stars and levels aren't compared.">{inventory.have} of {inventory.total} registered in your Inventory</span>{/if}
+  </div>
+  {:else}
   <div class="panel rj">
     <b>How SIERO judged it</b>
     <div class="stack"><i class="a" style:width="50%">Damage for MVP · 50%</i><i class="b" style:width="35%">Safety on auto · 35%</i><i class="c" style:width="15%">Cost</i></div>
     <span class="always">✓ Only what you own</span>
   </div>
+  {/if}
 
   {/if}
   <svg class="thread" aria-hidden="true"><path d={thread} /></svg>
@@ -327,6 +335,7 @@
   .caveats:hover, .caveats:focus-visible { background: #e0ad4a40; outline-offset: -2px; }
   .rn:has([role=tooltip]:not([hidden])) { z-index: 36; overflow: visible; }
   [role=tooltip] { position: absolute; top: 100%; left: 18px; right: 18px; padding: 12px 16px; background: var(--overlay); border: 1px solid var(--gold); border-radius: 12px; box-shadow: 0 6px 14px var(--shadow); font-size: 13px; pointer-events: none; }
+  .needs.listed { height: 57px; overflow-y: auto; } .listed .none { grid-column: 1 / -1; }
   .needs.checks { height: 57px; overflow-y: auto; padding-block: 6px; grid-auto-rows: 45px; }
   .checks .nd { align-items: center; text-align: left; padding: 3px; border-radius: 6px; }
   .checks .nd:hover, .checks .nd:focus-visible { background: var(--hi); }
@@ -470,6 +479,9 @@
   .stack i { position: relative; display: flex; align-items: center; padding-left: 12px; font-style: normal; font-weight: 750; font-size: 11px; color: #fff; white-space: nowrap; overflow: hidden; text-shadow: 0 1px 1px #0005; }
   .stack i::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 42%; pointer-events: none; background: #ffffff55; }
   .stack .a { background: var(--meter); } .stack .b { background: linear-gradient(90deg, #3fcf8e, var(--good)); } .stack .c { background: var(--ink-3); }
+  .always.part { color: var(--ink-2); }
+  .origin { flex: 1; min-width: 0; font-size: 12px; line-height: 1.4; color: var(--ink-2); }
+  .none { color: var(--ink-2); line-height: 1.5; }
   .always { font-weight: 750; color: var(--good); white-space: nowrap; }
   .wflat { position: absolute; left: 50%; top: 44%; height: 80%; width: auto; max-width: 80%; object-fit: contain; transform: translate(-50%, -50%); }
 </style>

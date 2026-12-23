@@ -1,16 +1,18 @@
 <script lang="ts">
   /*
    * Proven teams: the raid's wiki teams (each one a clear somebody recorded), adapted
-   * to the collection. Every piece is either the wiki's own pick, a replacement with
-   * the reason it was chosen, or an open slot. Until collection import exists, the
-   * collection is a sample mid-level account.
+   * to the engine's test inventory. Every piece is the recorded one, a stand-in with the
+   * reason it was chosen, or an open slot. None of that says what the player owns: only
+   * the registered Inventory does.
    */
   import { art } from "../../lib/art";
   import { portrait } from "../../lib/fit";
   import { ui } from "../../lib/state.svelte";
   import type { ProvenTeam, ProvenSlot } from "../../lib/api";
-  import { available, builder, current, choose, referenceTeam as withSwaps, swapIn, type Kind } from "../../lib/current.svelte";
+  import { available, because, builder, current, choose, referenceTeam as withSwaps, swapIn, type Kind } from "../../lib/current.svelte";
   import { raidById } from "../../lib/raids.svelte";
+  import { needName } from "../../lib/needs";
+  import { registered } from "../../lib/owned.svelte";
   import ElementMark from "../../lib/components/ElementMark.svelte";
 
   // the raid's teams and the chosen one are shared with Party and Grid (current.svelte.ts)
@@ -29,6 +31,13 @@
   // the first replacement explains itself until another piece is picked
   const sel = $derived(focus ?? (team ? firstSwap(team) : null));
   const shown = $derived(sel && team ? { kind: LABEL[sel.kind], slot: team[sel.kind][sel.i] } : null);
+  // Whether the piece shown is in the player's own Inventory. A friend's summon is nobody's to own.
+  const mine = $derived.by(() => {
+    if (!sel || !shown || shown.slot.how === "Open" || (sel.kind === "summons" && sel.i === 1)) return "";
+    const kind = ({ slots: "character", weapons: "weapon", summons: "summon" } as const)[sel.kind];
+    const found = registered([{ kind, id: shown.slot.id }]);
+    return !found ? "" : found.have ? "Registered in your Inventory." : "Not registered in your Inventory.";
+  });
   const options = $derived(sel && base ? available(sel.kind, sel.i) : []);
   const swapped = $derived(sel ? !!current.overrides[`${sel.kind}:${sel.i}`] : false);
 
@@ -43,15 +52,6 @@
 
   const SETUP: Record<string, string> = { fa: "Full auto", noca: "CA off", caoff: "CA off", hideca: "CA hidden", blue: "Speed", guard: "Guard", refresh: "Refresh", manual: "Manual", host: "Host" };
   const setupLabels = (tags: string[]) => [...new Set(tags.map((t) => SETUP[t.split("=")[0]] ?? null).filter(Boolean))] as string[];
-  const NEED: Record<string, string> = {
-    cleanse: "Cleanse", veil: "Veil", debuff_res: "Debuff res. up", dispel_guard: "Dispel protection", dispel: "Dispel",
-    heal: "Heal", regen: "Regen", shield: "Shield", damage_cut: "DMG cut", dodge: "Dodge", cover: "Cover", def_buff: "DEF up",
-    delay: "Delay", def_down: "DEF down", atk_down: "ATK down", multiattack_down: "DA/TA down", debuff_res_down: "Debuff res. down",
-    atk_buff: "ATK up", multiattack_buff: "DA/TA up", echo_buff: "Bonus DMG up", cap_buff: "DMG cap up", ca_buff: "C.A. up",
-    charge_bar: "Charge bar", charge_gain: "Charge gain", supplemental: "Supplemental", amplify: "Amplify", crit_buff: "Crit up",
-    double_strike: "Double strike", cooldown: "Cooldowns", ca_reactivation: "C.A. reactivation", drain: "Drain", armored: "Armored",
-  };
-  const need = (a: string) => NEED[a.split("/")[0]] ?? a.split("/")[0].replace(/_/g, " ");
   const kept = (l: ProvenSlot[]) => l.filter((s) => s.how === "Kept").length;
   const nameOf = (s: ProvenSlot) => (s.how === "Open" ? s.wiki : s.name);
   const turns = (r: string) => r.split("\n--\n").map((t) => t.split("\n"));
@@ -74,14 +74,14 @@
           <span class="ot"><ElementMark el={t.element} size={16} /><b>{t.title || t.class}</b></span>
           <span class="chips">{#each setupLabels(t.setup) as l}<em>{l}</em>{/each}</span>
           <span class="meta">
-            <span><i>{kept(t.slots)}/{t.slots.length}</i> characters kept</span>
-            <span><i>{kept(t.weapons)}/{t.weapons.length}</i> weapons</span>
+            <span><i>{kept(t.slots)}/{t.slots.length}</i> characters as recorded</span>
+            <span><i>{kept(t.weapons)}/{t.weapons.length}</i> weapons as recorded</span>
             <span>{#if t.covered.length + t.missing.length}<i>{t.covered.length}/{t.covered.length + t.missing.length}</i> reference traits{:else}coverage unknown{/if}</span>
           </span>
         </button>
       {/each}
       {#if team.built_for}<p class="note borrowed">Reference from <b>{team.built_for}</b>. Suitability for this fight is unverified.</p>{/if}
-      <p class="note">Proven setups fitted to your collection. Collection: sample mid-level account (import comes later).</p>
+      <p class="note">Recorded teams, with stand-ins from a test inventory. SIERO doesn't choose them from your Inventory yet.</p>
     </div>
 
     <!-- middle: the team -->
@@ -95,7 +95,7 @@
                 {#if s.how !== "Open"}<span class="un"><img src={art(`npc_t_${s.id}.png`)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = "hidden")} use:portrait={{ zoom: 1, lift: .05, key: s.id }} /></span>{/if}
                 <b class="nm">{nameOf(s)}</b>
               </span>
-              <em class="badge">{s.how === "Kept" ? "Yours" : s.how === "Swapped" ? "Swap" : "Open"}</em>
+              <em class="badge">{s.how === "Kept" ? "Kept" : s.how === "Swapped" ? "Swap" : "Open"}</em>
               {#if i >= 3}<span class="back">Back</span>{/if}
             </button>
           {/each}
@@ -129,21 +129,22 @@
         <div class="pnh"><b>{shown ? nameOf(shown.slot) : "Why this piece"}</b><span>{shown?.kind ?? ""}</span></div>
         <div class="pnb">
           {#if !shown}
-            <p class="all">You own every piece of this team as recorded.</p>
+            <p class="all">Every piece is the recorded one.</p>
           {:else if shown.slot.how === "Kept"}
-            <p><b>{shown.slot.name}</b> is in the recorded team, and you own it.</p>
+            <p><b>{shown.slot.name}</b> is in the recorded team.</p>
           {:else if shown.slot.how === "Swapped"}
             <p class="sw"><span class="was">{shown.slot.wiki}</span><span class="arrow">→</span><b>{shown.slot.name}</b></p>
-            <p class="reason">{shown.slot.why.charAt(0).toUpperCase() + shown.slot.why.slice(1)}.</p>
+            <p class="reason">{because(shown.slot.why)}.</p>
           {:else}
-            <p><b>{shown.slot.wiki}</b>: nothing you own fits this slot.</p>
+            <p><b>{shown.slot.wiki}</b>: nothing in the test inventory fits this slot.</p>
           {/if}
+          {#if mine}<p class="reason">{mine}</p>{/if}
           {#if sel && (options.length || swapped)}
-            <!-- the other good options you own for this slot: swap one in to try it -->
-            <span class="olbl">Other options you own</span>
+            <!-- the other good options for this slot: swap one in to try it -->
+            <span class="olbl">Other options in the test inventory</span>
             <div class="opts">
               {#each options as o}
-                <div class="oo"><div><b>{o.name}</b><span>{o.why}</span></div><button onclick={() => swapIn(sel.kind, sel.i, o)}>Use</button></div>
+                <div class="oo"><div><b>{o.name}</b><span>{because(o.why)}</span></div><button onclick={() => swapIn(sel.kind, sel.i, o)}>Use</button></div>
               {/each}
               {#if swapped}<button class="undo" onclick={() => swapIn(sel.kind, sel.i, null)}>↺ Back to SIERO's pick</button>{/if}
             </div>
@@ -151,14 +152,14 @@
         </div>
       </div>
       <div class="panel needs">
-        <div class="pnh"><b>What this raid needs</b><span>from its recorded teams</span></div>
+        <div class="pnh"><b>What this raid needs</b><span>recorded teams</span></div>
         <div class="pnb">
           {#if team.covered.length + team.missing.length === 0}
             <p class="all">Coverage is unknown for this setup.</p>
           {:else}
             <div class="nchips">
-              {#each team.covered as a}<span class="ok">✓ {need(a)}</span>{/each}
-              {#each team.missing as a}<span class="no">✕ {need(a)}</span>{/each}
+              {#each team.covered as a}<span class="ok">✓ {needName(a)}</span>{/each}
+              {#each team.missing as a}<span class="no">✕ {needName(a)}</span>{/each}
             </div>
           {/if}
         </div>

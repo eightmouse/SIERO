@@ -9,10 +9,14 @@
   import Proven from "./team/Proven.svelte";
   import Details from "./team/Details.svelte";
   import { raidById, raidThumb, encounters, PLAN_LABEL } from "../lib/raids.svelte";
-  import { builder, generate, generated, isCurrent, referenceTeam, current } from "../lib/current.svelte";
+  import { builder, generate, generated, gridGap, isCurrent, referenceTeam, current } from "../lib/current.svelte";
+  import { loadInventory } from "../lib/owned.svelte";
   const build = $derived(generated());
   const reference = $derived(!builder.show || ui.teamTab === 3 ? referenceTeam() : undefined);
   const details = $derived(ui.teamTab === 3 ? undefined : build?.details);
+
+  // A recorded team is compared with the registered Inventory.
+  $effect(() => { if (reference && ui.screen === "team") loadInventory(); });
 
   const TABS = ["Party", "Grid & summons", "Reasoning", "Proven teams"];
   // The design preview uses the original Tiamat team.
@@ -66,7 +70,7 @@
     </nav>
   </div>
   {#if statsOpen && (details || reference || !builder.show)}
-    <Details rows={details ?? stats.map((s) => ({ group: s.group, label: s.label, value: s.value }))} generated={!!details} weapons={listed}
+    <Details rows={details ?? stats.map((s) => ({ group: s.group, label: s.label, value: s.value }))} generated={!!details} gap={reference ? gridGap(reference) : ""} weapons={listed}
       element={(details ? build?.element : reference?.element) ?? (real ? "" : "fire")}
       caption={details ? basis(build?.evaluation?.reference) : real ? "Proven · pack levels, keys excluded" : "what the grid and summons add up to"} />
   {/if}

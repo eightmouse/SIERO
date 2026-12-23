@@ -180,7 +180,8 @@ export function itemInfo(kind: ItemKind, id: string): Promise<ItemInfo | null> {
   return p;
 }
 
-/** One slot of a proven team: the wiki's pick kept, a replacement (with why), or open. */
+/** One slot of a proven team: the recorded piece, a stand-in from the engine's test inventory (with why), or open.
+ *  None of them says what the player owns. */
 export type ProvenSlot =
   | { how: "Kept"; id: string; name: string }
   | { how: "Swapped"; wiki: string; id: string; name: string; why: string; confidence: number }
@@ -202,6 +203,7 @@ export interface ProvenTeam {
   comments: string;
   rotation: string;
   score: number;
+  /** Only orders teams that work equally well. It rests on assumed stats, so no screen shows it. */
   damage: number | null;
   /** character id -> [job in a few words, works from the back row] */
   roles: Record<string, [string, boolean]>;

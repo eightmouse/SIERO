@@ -13,8 +13,10 @@
   import { contributor, isActive, kindOf, ORDER, type StatFamily } from "../../lib/stats";
 
   export interface Row { group: string; label: string; value: number | string | null; unit?: string; condition?: string | null }
-  let { rows, caption, element, generated, weapons }: {
+  let { rows, caption, element, generated, gap, weapons }: {
     rows: Row[]; caption: string; element: string; generated: boolean;
+    /** Why a recorded team has no totals. */
+    gap: string;
     /** Equipped weapon ids whose skills the pack describes (configured copies report their own). */
     weapons: string[];
   } = $props();
@@ -109,7 +111,7 @@
       </div>
     {/if}
     {#if !cells.length}
-      <p class="empty">{generated ? "No weapon skill boosts counted at full HP." : "This recorded setup could not be evaluated, so its boosts are unknown."}</p>
+      <p class="empty">{generated ? "No weapon skill boosts counted at full HP." : gap}</p>
     {/if}
   </div>
 

@@ -111,11 +111,11 @@ The Team Building Engineer confirmed both scopes on 23 December 2026. Either val
 | --- | --- | --- |
 | Open | Strategy, synergy and equipment reasons are still sentences ("3 of 3 active allies supply a strategy tool"). They need codes with members and values | Team fit names what was needed, from `influence`. The old sentences stay in the dialog |
 | Open | Raid effects in `clause` are free text ("Heavy", "buff loss") | Shown as written |
-| Open | Reasons in Proven teams name the source of the teams ("wiki teams use them for the same slot", `proven.rs`) | Shown as written |
+| Open | Reasons in Proven teams name the source of the teams ("wiki teams use them for the same slot", `proven.rs`) or an owned option | The interface rewords these phrases (`because` in `current.svelte.ts`) until the engine does |
 | P5.3 | New or changed weapon and summon mechanics, and battle conditions from skill texts | A mechanic that becomes calculated moves from "not calculated yet" into the grid. New condition kinds need a sentence each |
 | P5.3 | More statistics from supported inputs | Each takes a place that exists, or the "—" it fills |
 | P5.4 | What one piece is worth, why it was chosen and which upgrades it needs | "Why this piece was chosen isn't reported yet" |
-| P5.3 | Details rows for a sub aura that boosts weapon skills ("Sub · Name · normal weapon skills"), in personal results only. The contract doesn't list them yet, so the check doesn't know them | No place yet. They belong with the contributors under "Weapon skill enhancements" |
+| P5.3 | Details rows for a sub aura that boosts weapon skills ("Sub · Name · normal weapon skills"), in personal results only. The contract lists them since `6fe7b2f` | Planned for Details. They belong with the contributors under "Weapon skill enhancements" |
 | P5.5 | [Up to three owned alternatives](p5-contract.md#alternatives-and-progression-advice) for each character | "Alternatives not evaluated" |
 | P5.7 | Characters the player doesn't own and equipment suggestions. Each kind needs its own look | Nothing. None is decided yet |
 | P5.5 | Encounter needs with timing, more skills read, raid effects as codes | Needs keep "whole kit, not one turn". `reference.moment` can name another moment later |
@@ -140,6 +140,13 @@ A step is done when the script passes on all 42 results, every value matches the
 ## Checkpoints
 
 **Step 1** was accepted at `1327ac1` and merged with the engine at `7af2541`, which has P5.3 checkpoints A and B. P5.3 itself isn't accepted yet. The check, the type check and the desktop walkthrough passed on the merged state with 42 results from that engine. The walkthrough ran in a browser with those results. The desktop app itself still has to be verified before an integrated release.
+
+**Proven team corrections** are separate from the steps above. They remove what the Proven screens claimed without a source:
+
+- **Ownership.** `Kept`, `Swapped`, `Open` and the options come from the engine's test inventory (`sample_collection`), so they never say what a player owns. The screens call them recorded pieces and stand-ins. Only the registered Inventory says what is owned, by item and number of copies. Stars and levels aren't compared, a friend's summon isn't counted, and nothing is shown when the Inventory can't be read.
+- **Damage.** `ProvenTeam.damage` only breaks ties, with assumed stats, and is empty for every recorded team in the current catalog. No screen shows it. There is no damage reported by a source either. Showing one of them needs its own field and the evaluator's confirmation.
+- **Grid totals.** When `grid_stats` is empty, Reasoning and Details say why (`gridGap`). The engine reports no reason, so the text only names a cause the team itself shows. In the current catalog, every other case is a main or friend's aura that can't be read.
+- **Placeholders.** The weights, the Full Auto stamp, the appraisal number and the fake "Saved" message are gone. A recorded team has a "Recorded Team" stamp and a line about where it comes from. The sample design in the browser preview keeps its sample content.
 
 ## Keeping it current
 

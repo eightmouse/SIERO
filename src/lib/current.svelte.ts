@@ -241,3 +241,27 @@ export function team() {
     summons: b.selections.summons.map(slot),
   };
 }
+
+/** Pieces of a recorded team that are still the recorded ones. The others are stand-ins or open. */
+export function asRecorded(t: ProvenTeam) {
+  const all = [...t.slots, ...t.weapons, ...t.summons];
+  return { kept: all.filter((s) => s.how === "Kept").length, total: all.length };
+}
+
+/** The pieces on screen as Inventory items. The second summon is a friend's. */
+export const piecesOf = (t: ProvenTeam) => ([["character", t.slots], ["weapon", t.weapons], ["summon", t.summons.filter((_, i) => i !== 1)]] as const)
+  .flatMap(([kind, list]) => list.flatMap((s) => (s.how === "Open" ? [] : [{ kind, id: s.id }])));
+
+/** Why a recorded team has no grid totals. The engine doesn't say, so only what the team itself shows is stated as the cause. */
+export function gridGap(t: ProvenTeam): string {
+  if (Object.keys(current.overrides).length) return "SIERO doesn't evaluate this grid again after a swap.";
+  if (t.built_for) return `This team was recorded for ${t.built_for}, so SIERO doesn't evaluate its grid for this raid.`;
+  if (t.weapons.length < 10) return "Fewer than ten weapons are recorded, so SIERO can't evaluate this grid.";
+  if (t.weapons.some((s) => s.how === "Open")) return "A weapon slot is open, so SIERO can't evaluate this grid.";
+  if (t.summons.length < 2 || t.summons.slice(0, 2).some((s) => s.how === "Open")) return "The main or friend's summon is open, so SIERO can't evaluate this grid.";
+  return "SIERO can't evaluate this grid yet. Most often it can't read the main or friend's aura.";
+}
+
+/** The engine's reason for a stand-in. Its stand-ins come from a test inventory, not from the player's. */
+export const because = (why: string) => why.replace("the wiki's own pick", "as recorded").replace(/wiki teams/g, "recorded teams")
+  .replace("the closest owned option", "the closest option in the test inventory").replace(/^./, (c) => c.toUpperCase());

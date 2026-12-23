@@ -3,14 +3,13 @@
   import { portrait } from "../../lib/fit";
   import { ui, toast, go } from "../../lib/state.svelte";
   import { PARTY, HEADLINE, NUMBERS } from "../../lib/sample";
-  import { team, current, generated } from "../../lib/current.svelte";
+  import { asRecorded, team, current, generated } from "../../lib/current.svelte";
   const build = $derived(generated());
 
   type M = (typeof PARTY)[number];
   const KANJI: Record<string, string> = { fire: "火", water: "水", earth: "土", wind: "風", light: "光", dark: "闇" };
   const SETUP: Record<string, string> = { fa: "full auto", noca: "CA off", caoff: "CA off", blue: "speed", guard: "guard on", manual: "manual" };
   const cap = (x: string) => (x ? x[0].toUpperCase() + x.slice(1) : x);
-  const big = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}` : n >= 1e3 ? `${Math.round(n / 1e3)}` : `${Math.round(n)}`);
   const real = $derived(team());
   const el = $derived(real?.element || "fire");
   const party: M[] = $derived(real ? [
@@ -18,8 +17,8 @@
     ...real.slots.map((s, i): M => {
       const id = s.how === "Open" ? "" : s.id;
       const [job, back] = real.reference?.roles[id] ?? [build ? (i < 3 ? "Front line" : "Sub ally") : "", false];
-      const swapped = s.how === "Swapped" ? ` · for ${s.wiki}` : s.how === "Open" ? " · nothing owned fits" : "";
-      return { line: build ? (i < 3 ? `c${i}` : `s${i}`) : undefined, code: i < 3 ? `C${i + 1}` : `S${i - 2}`, name: s.how === "Open" ? s.wiki : s.name, role: (job || "Pick") + (back && i >= 3 ? " · sub ally" : "") + swapped,
+      const swapped = s.how === "Swapped" ? ` · for ${s.wiki}` : s.how === "Open" ? " · nothing fits" : "";
+      return { line: build ? (i < 3 ? `c${i}` : `s${i}`) : undefined, code: i < 3 ? `C${i + 1}` : `S${i - 2}`, name: s.how === "Open" ? s.wiki : s.name, role: (job || (i < 3 ? "Front line" : "Sub ally")) + (back && i >= 3 ? " · sub ally" : "") + swapped,
         img: id ? `npc_t_${id}.png` : "", id: id || undefined, sub: i >= 3 } as M;
     }),
   ] : PARTY);
@@ -28,10 +27,10 @@
     title: `${cap(el)} ${build.class} · ${build.strategy}`,
     text: build.skills.join(" · "),
   } : reference ? {
-    title: `${cap(el)} ${reference.class}, from a recorded clear`,
+    title: `${cap(el)} ${reference.class}, based on a recorded team`,
     text: reference.built_for
       ? `Reference from ${reference.built_for}. Suitability for this fight is unverified.`
-      : `${reference.title ? reference.title + ", " : ""}${[...new Set(reference.setup.map((t) => SETUP[t]).filter(Boolean))].join(", ") || "a proven setup"}, fitted to your collection.`,
+      : `${reference.title ? reference.title + ", " : ""}${[...new Set(reference.setup.map((t) => SETUP[t]).filter(Boolean))].join(", ") || "setup not recorded"}, ${asRecorded(reference).kept === asRecorded(reference).total ? "as recorded" : "with stand-ins from a test inventory"}.`,
   } : HEADLINE);
   const numbers = $derived(build ? [
     { v: String(build.selections.characters.length), u: "", t: "Characters", s: "3 active · 2 sub allies" },
@@ -39,10 +38,10 @@
     { v: String(build.selections.summons.length), u: "", t: "Summons", s: "including friend support" },
     { v: String(build.limits.length), u: "", t: "Limitations", s: "see Reasoning", hot: true },
   ] : reference ? [
-    { v: `${reference.slots.filter((s) => s.how === "Kept").length}`, u: `/${reference.slots.length}`, t: "Characters yours", s: "as in the recorded team" },
-    { v: `${reference.weapons.filter((s) => s.how === "Kept").length}`, u: `/${reference.weapons.length}`, t: "Weapons yours", s: "the rest swapped to stand-ins" },
+    { v: `${reference.slots.filter((s) => s.how === "Kept").length}`, u: `/${reference.slots.length}`, t: "Characters", s: "as recorded" },
+    { v: `${reference.weapons.filter((s) => s.how === "Kept").length}`, u: `/${reference.weapons.length}`, t: "Weapons", s: "as recorded" },
     { v: reference.covered.length + reference.missing.length ? `${reference.covered.length}` : "–", u: reference.covered.length + reference.missing.length ? `/${reference.covered.length + reference.missing.length}` : "", t: "Reference traits", s: reference.missing.length ? "see Proven teams" : reference.covered.length ? "all present" : "coverage unknown", hot: reference.missing.length > 0 },
-    { v: reference.damage ? big(reference.damage) : "–", u: reference.damage && reference.damage >= 1e6 ? "M" : reference.damage && reference.damage >= 1e3 ? "K" : "", t: "Damage per turn", s: reference.damage ? "rough estimate" : "unverified" },
+    { v: "—", u: "", t: "Estimated DMG", s: "not calculated yet" },
   ] : NUMBERS);
 
   const active = $derived(ui.screen === "team" && ui.teamTab === 0);
@@ -80,6 +79,10 @@
   <div class="acts">
     {#if build}
     <button class="btn dark" onclick={() => go("raids")}>Change strategy</button>
+    {:else if reference}
+    <button class="btn dark" onclick={() => toast("Saving teams isn't available yet")}>Save team</button>
+    <button class="btn" onclick={() => toast("Share codes are coming soon")}>Share code</button>
+    <button class="btn" onclick={() => (ui.teamTab = 3)}>Another option ↻</button>
     {:else}
     <button class="btn dark" onclick={() => toast('✓ Saved as "Tiamat farm"')}>Save team</button>
     <button class="btn" onclick={() => toast("Share codes are coming soon")}>Share code</button>

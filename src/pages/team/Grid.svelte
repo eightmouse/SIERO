@@ -7,19 +7,19 @@
   import { ui, toast } from "../../lib/state.svelte";
   import { MAIN_WEAPON, GRID, GRID_ADDS, SUMMON_GROUPS, weaponArt, summonArt, type Weapon } from "../../lib/sample";
   import { weaponOrder } from "./weaponOrder";
-  import { team, current, generated } from "../../lib/current.svelte";
+  import { because, team, current, generated } from "../../lib/current.svelte";
   const build = $derived(generated());
   import { tick, untrack } from "svelte";
   import { itemInfo, type DisplaySlot } from "../../lib/api";
 
   const real = $derived(team());
-  const tagOf = (s: DisplaySlot) => (build ? "Test" : s.how === "Kept" ? "Yours" : s.how === "Swapped" ? "Swap" : "Open");
+  const tagOf = (s: DisplaySlot) => (build ? "Test" : s.how === "Kept" ? "Kept" : s.how === "Swapped" ? "Swap" : "Open");
   const idOf = (s: DisplaySlot) => (s.how === "Open" ? "" : s.id);
   const nameOf = (s: DisplaySlot) => (s.how === "Open" ? s.wiki : s.name);
   type W = Weapon & { img?: string; swap?: boolean };
   const main = $derived(real && real.weapons[0] ? {
     id: idOf(real.weapons[0]), name: nameOf(real.weapons[0]), img: `weapon_b_${idOf(real.weapons[0])}.png`,
-    note: build ? build.class : real.weapons[0].how === "Swapped" ? `for ${real.weapons[0].wiki}` : real.weapons[0].how === "Kept" ? "the wiki's own pick" : "nothing owned fits",
+    note: build ? build.class : real.weapons[0].how === "Swapped" ? `for ${real.weapons[0].wiki}` : real.weapons[0].how === "Kept" ? "as recorded" : "nothing fits",
     uncap: 0, maxUncap: 0, sl: 0, element: real.element,
   } : { ...MAIN_WEAPON, img: undefined as string | undefined });
   const order = $derived(weaponOrder(real?.weapons.map(idOf) ?? []));
@@ -29,11 +29,11 @@
       open: s.how === "Open", swap: s.how === "Swapped" };
   }) : GRID);
   const summons = $derived(real ? [
-    { label: "Main & support", size: "big" as const, items: real.summons.slice(0, 2).map((s, i) => ({ id: idOf(s), role: i ? "SUPPORT" : "MAIN", name: nameOf(s).replace(" (friend summon)", ""), note: i ? "a friend's summon" : tagOf(s) === "Yours" ? "yours" : tagOf(s).toLowerCase() })) },
-    { label: "Sub summons", size: "" as const, items: real.summons.slice(2, 6).map((s) => ({ id: idOf(s), role: "SUB", name: nameOf(s), note: tagOf(s) === "Yours" ? "yours" : tagOf(s).toLowerCase() })) },
+    { label: "Main & support", size: "big" as const, items: real.summons.slice(0, 2).map((s, i) => ({ id: idOf(s), role: i ? "SUPPORT" : "MAIN", name: nameOf(s).replace(" (friend summon)", ""), note: i ? "a friend's summon" : tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })) },
+    { label: "Sub summons", size: "" as const, items: real.summons.slice(2, 6).map((s) => ({ id: idOf(s), role: "SUB", name: nameOf(s), note: tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })) },
     { label: "Extra subs", size: "ex" as const, items: real.summons.slice(6).map((s) => ({ id: idOf(s), role: "EXTRA", name: nameOf(s), note: "" })) },
   ].filter((g) => g.items.length) : SUMMON_GROUPS);
-  // for a real team: every piece that differs from the wiki's, and why
+  // for a real team: every piece that differs from the recorded one, and why
   const changes = $derived(real?.reference ? [...real.weapons, ...real.summons].filter((s) => s.how !== "Kept") : []);
   let selection = $state(0);
   $effect(() => { build; selection = 0; pop = null; });
@@ -141,7 +141,7 @@
     <p class="nosample">{#if current.error}<b>Couldn't build this raid's team:</b> {current.error}. Showing the sample.{:else}<b>No recorded clears for this raid yet.</b> Showing the sample team; building from damage maths comes next.{/if}</p>
   {/if}
   <div class="panel gp" class:extra={ADDITIONAL} class:wide={grid.length > 9}>
-    <div class="pnh"><b>Weapon grid</b><span>{build ? build.strategy : real ? "from a recorded clear" : "Omega · katana"}</span></div>
+    <div class="pnh"><b>Weapon grid</b><span>{build ? build.strategy : real ? "based on a recorded team" : "Omega · katana"}</span></div>
     <div class="gbody">
       <div class="tl wt main" class:chosen={isChosen(0)} class:marked={!!(real ? elementOf(main.id) : main.element)} data-tip={main.id ? `weapon:${main.id}` : undefined}><div class="fc"><div class="in">
         {@render inspect(0)}
@@ -210,8 +210,8 @@
       <div class="pnh"><b>What changed from the recorded grid</b><span>{changes.length ? `${changes.length} piece${changes.length === 1 ? "" : "s"}` : "nothing"}</span></div>
       <div class="pnb chg">
         {#each changes as c}
-          <div class="cg">{#if c.how === "Swapped"}<p><span class="was">{c.wiki}</span> → <b>{c.name}</b></p><span>{c.why}</span>{:else if c.how === "Open"}<p><b>{c.wiki}</b></p><span>Nothing you own fits this slot.</span>{/if}</div>
-        {:else}<p class="same">You own the whole grid and summons as recorded.</p>{/each}
+          <div class="cg">{#if c.how === "Swapped"}<p><span class="was">{c.wiki}</span> → <b>{c.name}</b></p><span>{because(c.why)}.</span>{:else if c.how === "Open"}<p><b>{c.wiki}</b></p><span>Nothing in the test inventory fits this slot.</span>{/if}</div>
+        {:else}<p class="same">The whole grid and all summons are as recorded.</p>{/each}
       </div>
     {:else}
     <div class="pnh"><b>What the grid adds</b><span>vs. cap</span></div>
