@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from pipeline.siero_pipeline import ability_variants as av
+from pipeline.siero_pipeline import character_effects
 
 SCHEMA = Path(__file__).resolve().parents[2] / "crates" / "siero-core" / "schema" / "game.sql"
 
@@ -135,6 +136,21 @@ class PageText(unittest.TestCase):
         self.assertEqual(av._turns("{{InfoDur|type=s|duration=180}} /<br />{{InfoDur|type=t|duration=3}}"), "180 sec /\n3 turns")
         self.assertEqual(av._turns("{{InfoCd|num=1|cooldown=8|level1=55|cooldown1=7}}"), "8 turns\nLvl 55: 7 turns")
         self.assertEqual(av._turns("-"), "-")
+
+
+class Requirements(unittest.TestCase):
+    CANNON = ("3040088000", 1, "ougi", "Full Metal Cannon")
+
+    def forms(self, label):
+        return {"3040088000": {1: ("Yngwie", "{{Character\n|ougi4_label= " + label + "\n}}")}}
+
+    def test_the_limit_is_read_with_its_page_words(self):
+        found = character_effects.requirements(self.forms("{{InfoSkillUpgrade|text=After 5★ - Tough Guy mode:}}<br />"))
+        self.assertEqual(found, {self.CANNON: "battle:Tough Guy mode"})
+
+    def test_missing_page_words_stop_the_build(self):
+        with self.assertRaisesRegex(ValueError, "no longer in"):
+            character_effects.requirements(self.forms("Normal mode:"))
 
 
 if __name__ == "__main__":

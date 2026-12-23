@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 from . import ability_variants
 from .build_util import clean
@@ -612,11 +613,31 @@ def parse_page(page: str) -> dict:
     return {"id": (_field(page, "id") or "").strip(), "skills": skills}
 
 
+REQUIREMENTS = Path(__file__).with_name("effect_requirements.json")
+
+
+def requirements(forms) -> dict[tuple[str, int, str, str], str]:
+    """Reviewed limits on a charge attack's numbers: (character, style, kind, effect) -> condition part.
+    The words that state each one must still be on the page."""
+    out = {}
+    for item in json.loads(REQUIREMENTS.read_text(encoding="utf-8")):
+        cid, number = item["character_id"], item["style_id"]
+        if cid not in forms:
+            continue
+        title, page = forms[cid][number]
+        if item["text"] not in (ability_variants.field(page, item["field"]) or ""):
+            raise ValueError(f"{cid}: the reviewed requirement {item['text']!r} is no longer in {title}#{item['field']}")
+        out[(cid, number, item["kind"], item["effect_of"])] = item["requires"]
+    return out
+
+
 def write(db, wiki) -> dict[str, int]:
     load_status_list(wiki)
     texts = ability_variants.character_pages(wiki)
     pages = sorted(texts)
     forms = ability_variants.styles(texts)
+    limits = requirements(forms)
+    used = set()
     known = {r[0] for r in db.execute("SELECT id FROM characters")}
     counts = {"characters": 0, "effects": 0, "modelled": 0}
     parsed_all = []
@@ -659,13 +680,17 @@ def write(db, wiki) -> dict[str, int]:
             kind = {"skill": "character_skill", "ougi": "ougi", "support": "support_skill"}[s["kind"]]
             src = f"{cid}:{s['kind']}:{s['ix']}"
             if s.get("multiplier"):
-                add(kind, src, "ougi_multiplier", "other", json.dumps({"value": s["multiplier"]}), "target:self",
+                key = (cid, number, s["kind"], s["name"])
+                who = "target:self"
+                if key in limits:
+                    who, _ = f"{who};{limits[key]}", used.add(key)
+                add(kind, src, "ougi_multiplier", "other", json.dumps({"value": s["multiplier"]}), who,
                     None, "documented", s["name"])
                 cap, certainty = s.get("cap"), "documented"
                 if not cap and cap_per_pct:
                     cap, certainty = round(s["multiplier"] * cap_per_pct, -4), "estimated"
                 if cap:
-                    add(kind, src, "ougi_cap", "other", json.dumps({"value": cap}), "target:self", None, certainty, s["name"])
+                    add(kind, src, "ougi_cap", "other", json.dumps({"value": cap}), who, None, certainty, s["name"])
             for e in s["effects"]:
                 value = {"value": e["value"], "rate": e["rate"], "turns": e["turns"], "cooldown": s["cooldown"]}
                 if s.get("once"):
@@ -682,4 +707,6 @@ def write(db, wiki) -> dict[str, int]:
                 counts["effects"] += 1
                 counts["modelled"] += e["stat"] not in ("status", "noted")
                 counts["noted"] = counts.get("noted", 0) + (e["stat"] == "noted")
+    if used != set(limits):
+        raise ValueError(f"reviewed requirements that match no charge attack: {sorted(set(limits) - used)}")
     return counts

@@ -1,0 +1,11 @@
+[
+ {
+  "character_id": "3040088000",
+  "style_id": 1,
+  "kind": "ougi",
+  "effect_of": "Full Metal Cannon",
+  "field": "ougi4_label",
+  "text": "Tough Guy mode",
+  "requires": "battle:Tough Guy mode"
+ }
+]

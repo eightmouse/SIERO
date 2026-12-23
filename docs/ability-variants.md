@@ -42,7 +42,7 @@ Reading `character_ability_variants`:
 
 ## Effects of the styled characters
 
-`effects` and the tags derived from it hold the default style only. A reference team that uses the default name doesn't show the style, and one that names another style has no effects to use. Such characters are also left out of the raid requirement statistics. The charge attack effect of a page is still the last one it lists, which for default Yngwie is its Tough Guy mode version.
+`effects` and the tags derived from it hold the default style only. A reference team that uses the default name doesn't show the style, and one that names another style has no effects to use. Such characters are also left out of the raid requirement statistics. The charge attack effect of a page is still the last one it lists, which for default Yngwie is its Tough Guy mode version. Its multiplier and cap carry `battle:Tough Guy mode` after `target:self`. `effect_requirements.json` holds such reviewed limits with the page words that state them, and the build stops if those words or the charge attack are gone. The Proven teams calculation doesn't read this part yet.
 
 ## Runtime work still needed
 
