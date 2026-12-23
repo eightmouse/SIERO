@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 _ICON = re.compile(r"icon=([^|}\s]+\.png)", re.I)
 _LABEL = re.compile(r"\{\{Label\|([^}|]+)", re.I)
 _LEVELS = re.compile(r"^!\s*1\s*!!(.*)$", re.M)
+_SPAN = re.compile(r'wsmod-icon"[^|\n]*rowspan\s*=\s*"(\d+)"')
 _REF = re.compile(r"<ref[^>]*/>|<ref[^>]*>.*?</ref>", re.S)
 
 
@@ -34,6 +35,7 @@ class SkillRow:
     levels: list[int]          # skill levels the values are given at
     values: list[float | None] # one per level; None where unknown
     unit: str = "%"            # "%" for percentages, "" for flat numbers
+    also: list[SkillRow] = field(default_factory=list)  # further stats sharing the icon cell
 
     def patterns(self) -> list[re.Pattern]:
         return [re.compile("^" + re.escape(i).replace(r"\*", r"\d") + "$") for i in self.icons]
@@ -46,6 +48,16 @@ def _number(cell: str) -> tuple[float | None, str]:
     if not m or cell in {"-", "?"}:
         return None, ""
     return float(m.group(0)), "%" if "%" in cell else ""
+
+
+def _values(chunk: str, levels: list[int]) -> tuple[list[float | None], str] | None:
+    """(value per level, unit) of one table row."""
+    lines = [l for l in chunk.splitlines() if l.startswith("|") and not l.startswith(("|-", "|}"))]
+    if not lines:
+        return None
+    parsed = [_number(c) for l in lines for c in l[1:].split("||")][: len(levels)]
+    values = [v for v, _ in parsed] + [None] * (len(levels) - len(parsed))
+    return values, next((u for _, u in parsed if u), "")
 
 
 def parse_template(name: str, wikitext: str) -> list[SkillRow]:
@@ -62,23 +74,32 @@ def parse_template(name: str, wikitext: str) -> list[SkillRow]:
             continue
         levels = [1] + [int(x) for x in re.findall(r"\d+", lv_m.group(1))]
         labels: list[str] = []
+        held, spanned = None, 0  # the row whose icon cell covers the rows below it
         for chunk in table.split("\n|-")[1:]:
             icons = [i.lower() for i in _ICON.findall(chunk)]
             if not icons:
+                if spanned > 0:
+                    spanned -= 1
+                    if "wsmod-stat" in chunk:
+                        stat_line = chunk[chunk.index("wsmod-stat"):].split("\n", 1)[0]
+                        found = _values(chunk, levels)
+                        if found:
+                            held.also.append(SkillRow(name, title, held.icons, held.tier,
+                                                      [l.strip() for l in _LABEL.findall(stat_line)], levels, *found))
                 continue
             tier_m = re.search(r'wsmod-tier"\s*\|\s*([^\n{<]*)', chunk)
             tier = tier_m.group(1).strip() if tier_m else ""
             if "wsmod-stat" in chunk:
                 stat_line = chunk[chunk.index("wsmod-stat"):].split("\n", 1)[0]
                 labels = [l.strip() for l in _LABEL.findall(stat_line)] or labels
-            value_lines = [l for l in chunk.splitlines() if l.startswith("|") and not l.startswith(("|-", "|}"))]
-            if not value_lines:
+            found = _values(chunk, levels)
+            if not found:
+                held, spanned = None, 0
                 continue
-            cells = [c for l in value_lines for c in l[1:].split("||")]
-            parsed = [_number(c) for c in cells][: len(levels)]
-            values = [v for v, _ in parsed] + [None] * (len(levels) - len(parsed))
-            unit = next((u for _, u in parsed if u), "")
-            rows.append(SkillRow(name, title, icons, tier, list(labels), levels, values, unit))
+            held = SkillRow(name, title, icons, tier, list(labels), levels, *found)
+            span = _SPAN.search(chunk)
+            spanned = int(span.group(1)) - 1 if span else 0
+            rows.append(held)
     rows.extend(_coefficient_tables(name, text))
     return rows
 

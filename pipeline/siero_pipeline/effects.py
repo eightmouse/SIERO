@@ -68,6 +68,26 @@ def _states(desc: str | None, stat: str) -> bool:
     return stat not in _STATED or bool(re.search(_STATED[stat], text))
 
 
+def _second(row: SkillRow, group: str) -> list[tuple[str, str, dict]]:
+    """(stat, group, value) for the further stats of a skill, which keep the skill's own group.
+
+    Left out until the engine can hold them: stamina and enmity outside Normal and Omega,
+    stamina without its formula, and skill supplemental, which has no domain.
+    """
+    out = []
+    for other in row.also:
+        if not any(v is not None for v in other.values):
+            continue  # the source states no number
+        for label in other.labels:
+            if label not in LABEL_STATS:
+                continue
+            stat, fixed = LABEL_STATS[label]
+            if stat in ("stamina", "skill_supplemental") or stat == "enmity" and group not in ("normal", "omega"):
+                continue
+            out.append((stat, fixed or group, {"levels": other.levels, "values": other.values, "unit": other.unit}))
+    return out
+
+
 ELEMENT_DIGIT = {"1": "fire", "2": "water", "3": "earth", "4": "wind", "5": "light", "6": "dark"}
 
 
@@ -289,8 +309,11 @@ def _read_skill(index: SkillIndex, icon: str, skill_name: str, desc: str):
         value = ({"formula": "stamina", "coefficient": row.values[0]} if row.unit == "coef"
                  else {"levels": row.levels, "values": row.values, "unit": row.unit})
         spec = _specialty(desc)
-        found = [(stat, group or icon_group(icon or ""), value, _with(_with(cond, spec), limit))
-                 for stat, group in stats if not generic or _states(desc, stat)]
+        own = stats[0][1] if stats[0][1] in ("omega", "ex", "odious") else icon_group(icon or "")
+        read = [(stat, group or icon_group(icon or ""), value) for stat, group in stats]
+        read += [x for x in _second(row, own) if x[0] not in {s for s, _ in stats}]
+        found = [(stat, group, number, _with(_with(cond, spec), limit))
+                 for stat, group, number in read if not generic or _states(desc, stat)]
         if found:
             return found, f"{row.skill} {row.tier}".strip()
     found = sentence_effects(skill_name or "", desc or "")

@@ -133,3 +133,34 @@ class NameAndIconLimitsTest(unittest.TestCase):
     def test_normal_atk_and_hp_are_two_rows(self):
         self.assertEqual(_aura_effects("25% boost to Water allies' Normal ATK and HP."),
                          [("atk", "normal", 25.0, "element:water"), ("hp", "normal", 25.0, "element:water")])
+
+
+class SecondStatTest(unittest.TestCase):
+    TABLE = """
+{| class="wikitable wsmod"
+|-
+! class="wsmod-title" | Normal
+|-
+! 1 !! 10
+|-
+! class="wsmod-icon" rowspan="4" | {{WeaponSkillIconLink|icon=ws_skill_two_*.png}}
+! class="wsmod-tier" rowspan="4" | Big
+! class="wsmod-stat" | {{Label|EX Might}}
+| 6.0% || 15.0%
+|-
+! class="wsmod-stat" | {{Label|HP}}
+| 5.0% || 10.0%
+|-
+! class="wsmod-stat" | {{Label|Stamina}}
+| 7.0% || 13.0%
+|-
+! class="wsmod-stat" | {{Label|Critical}}
+| - || -
+|}
+"""
+
+    def test_rows_under_one_icon_keep_the_skills_group(self):
+        from pipeline.siero_pipeline.effects import _read_skill
+        got, _ = _read_skill(SkillIndex(parse_template("Two", self.TABLE)), "ws_skill_two_1.png", "Fire Two", "ATK and max HP")
+        # Stamina is held outside Normal and Omega, and a row without numbers is no row.
+        self.assertEqual([(stat, group) for stat, group, _, _ in got], [("atk", "ex"), ("hp", "ex")])
