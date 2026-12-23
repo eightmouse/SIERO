@@ -68,6 +68,20 @@ def _states(desc: str | None, stat: str) -> bool:
     return stat not in _STATED or bool(re.search(_STATED[stat], text))
 
 
+def _other_size(index: SkillIndex, row: SkillRow, stat: str, desc: str) -> bool:
+    """The text gives this stat another size than the row's, and the template has that size for it.
+
+    Tyros Bow's "Medium boost to ATK / Small boost to triple attack rate" is no published
+    combination. A further stat that only one size states, like True Supremacy's HP, is kept.
+    """
+    clause = next((c for c in re.split(r" / |\n|\. ", (desc or "").lower()) if re.search(_STATED.get(stat, r"(?!)"), c)), "")
+    said = re.search(r"\b(small|medium|big|massive)\b", clause)
+    if not said or said.group(1) == (_size(row) or "").split(" ")[0]:
+        return False
+    return any(r.skill == row.skill and _size(r) == said.group(1)
+               and any(LABEL_STATS.get(l, ("",))[0] == stat for x in (r, *r.also) for l in x.labels) for r in index.rows)
+
+
 def _second(row: SkillRow, group: str) -> list[tuple[str, str, dict]]:
     """(stat, group, value) for the further stats of a skill, which keep the skill's own group.
 
@@ -365,7 +379,8 @@ def _read_skill(index: SkillIndex, icon: str, skill_name: str, desc: str):
         read += [x for x in _second(row, own) if x[0] not in {s for s, _ in stats}]
         # A penalty keeps its sign, and no aura boosts it.
         found = [(stat, group, number, _with(_with(_with(cond, spec), limit), "fixed" if _negative(number) else None))
-                 for stat, group, number in read if not generic or _states(desc, stat)]
+                 for stat, group, number in read
+                 if (not generic or _states(desc, stat)) and not (named and _other_size(index, row, stat, desc))]
         if found:
             return found, f"{row.skill} {row.tier}".strip()
     found = sentence_effects(skill_name or "", desc or "")

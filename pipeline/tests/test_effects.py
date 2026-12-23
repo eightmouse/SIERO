@@ -308,6 +308,25 @@ class NamedRowTest(unittest.TestCase):
         self.assertEqual(self.read(_table("Arts", "Skill DMG Cap", tier=""), "Astral Arts II",
                                    "Boost to skill damage cap based on their number of buffs."), [])
 
+    def test_a_further_stat_of_another_published_size_is_withheld(self):
+        def size(skill, tier, stats):
+            body = "".join(f'\n|-\n! class="wsmod-stat" | {{{{Label|{label}}}}}\n| {a}% || {b}%' for label, a, b in stats)
+            return (f'\n|-\n! class="wsmod-icon" rowspan="{len(stats)}" | {{{{WeaponSkillIconLink|icon=ws_skill_{skill}_*.png}}}}'
+                    f'\n! class="wsmod-tier" rowspan="{len(stats)}" | {tier}' + body.replace("\n|-", "", 1))
+        def table(name, *sizes):
+            head = '{| class="wikitable wsmod"\n|-\n! class="wsmod-title" | Normal\n|-\n! 1 !! 10'
+            return parse_template(name, head + "".join(sizes) + "\n|}\n")
+        fandango = table("Fandango", size("f1", "Small", (("Might", 1, 10), ("TA Rate", 2, 3))),
+                         size("f2", "Medium", (("Might", 3, 12), ("TA Rate", 4, 5))))
+        text = "Medium boost to water allies' ATK / Small boost to triple attack rate"
+        self.assertEqual(self.read(fandango, "Sea's Fandango", text), [("atk", [3.0, 12.0])])
+        self.assertEqual(self.read(fandango, "Sea's Fandango", text.replace("Small", "Medium")),
+                         [("atk", [3.0, 12.0]), ("triple_attack_rate", [4.0, 5.0])])
+        # One published size: its HP is small by wording and still this row's.
+        supremacy = table("Supremacy", size("s4", "Massive", (("Might", 9, 18), ("HP", 3, 12))))
+        self.assertEqual(self.read(supremacy, "Sea's Supremacy", "Massive boost to water allies' ATK. Small boost to max HP."),
+                         [("atk", [9.0, 18.0]), ("hp", [3.0, 12.0])])
+
     def test_a_shared_icon_goes_to_the_skills_own_template(self):
         rows = _table("Dominion", "EX Might", tier="") + _table("Rubell", "EX Might", tier="", cells="| 4.0% || 5.0% || 6.0%")
         self.assertEqual(self.read(rows, "Gladius Rubell", "Big boost to sabre-specialty allies' ATK", "ws_skill_x_1.png"),
