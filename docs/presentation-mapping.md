@@ -145,7 +145,7 @@ A step is done when the script passes on all 42 results, every value matches the
 
 - **Ownership.** `Kept`, `Swapped`, `Open` and the options come from the engine's test inventory (`sample_collection`), so they never say what a player owns. The screens call them recorded pieces and stand-ins. Only the registered Inventory says what is owned, by item and number of copies. Stars and levels aren't compared, a friend's summon isn't counted, and nothing is shown when the Inventory can't be read.
 - **Damage.** `ProvenTeam.damage` only breaks ties, with assumed stats, and is empty for every recorded team in the current catalog. No screen shows it. There is no damage reported by a source either. Showing one of them needs its own field and the evaluator's confirmation.
-- **Grid totals.** When `grid_stats` is empty, Reasoning and Details say why (`gridGap`). The engine reports no reason, so the text only names a cause the team itself shows. In the current catalog, every other case is a main or friend's aura that can't be read.
+- **Grid totals.** When `grid_stats` is empty, Reasoning and Details say why (`gridGap`). The engine reports no reason, so the text only names a cause the team itself shows. In the current catalog, every other case is a main or friend's aura that SIERO can't evaluate.
 - **Placeholders.** The weights, the Full Auto stamp, the appraisal number and the fake "Saved" message are gone. A recorded team has a "Recorded Team" stamp and a line about where it comes from. The sample design in the browser preview keeps its sample content.
 
 These are still needed. None of them is started, and each needs its own authorization:

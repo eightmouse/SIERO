@@ -259,7 +259,7 @@ export function gridGap(t: ProvenTeam): string {
   if (t.weapons.length < 10) return "Fewer than ten weapons are recorded, so SIERO can't evaluate this grid.";
   if (t.weapons.some((s) => s.how === "Open")) return "A weapon slot is open, so SIERO can't evaluate this grid.";
   if (t.summons.length < 2 || t.summons.slice(0, 2).some((s) => s.how === "Open")) return "The main or friend's summon is open, so SIERO can't evaluate this grid.";
-  return "SIERO can't evaluate this grid yet. Most often it can't read the main or friend's aura.";
+  return "SIERO can't evaluate this grid yet, most often because of the main or friend's aura.";
 }
 
 /** The engine's reason for a stand-in. Its stand-ins come from a test inventory, not from the player's. */
