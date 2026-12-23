@@ -148,6 +148,15 @@ A step is done when the script passes on all 42 results, every value matches the
 - **Grid totals.** When `grid_stats` is empty, Reasoning and Details say why (`gridGap`). The engine reports no reason, so the text only names a cause the team itself shows. In the current catalog, every other case is a main or friend's aura that can't be read.
 - **Placeholders.** The weights, the Full Auto stamp, the appraisal number and the fake "Saved" message are gone. A recorded team has a "Recorded Team" stamp and a line about where it comes from. The sample design in the browser preview keeps its sample content.
 
+These are still needed. None of them is started, and each needs its own authorization:
+
+| Requirement | Who | Until then |
+| --- | --- | --- |
+| Fit Proven teams to the player's own Inventory, with physical copies and the progression that matters | Team Building, with Collection Systems for the Inventory and the interface for the result | Stand-ins from the test inventory, and a count of registered copies |
+| Keep damage reported by a source apart from damage SIERO evaluates, each in its own field with its origin | Data Engineering for the source, Team Building for the evaluation | No damage is shown for Proven teams. An estimate also needs Team Building to establish that it is valid and how to present it |
+| Reasons in player terms from the engine, best as codes | Team Building | `because` rewords "wiki teams", "the wiki's own pick" and "owned option". `referenceTeam` compares the exact text "the wiki's own pick", so both change together |
+| Verify the actual desktop app | Interface | Checked in a browser with engine results. Required before an integrated release is qualified |
+
 ## Keeping it current
 
 The engine adds codes as `pending`. Whoever decides one writes its place and words, or the reason it stays hidden. In `FIELDS`, `planned` means that the place is approved and no screen shows it yet. When a step puts it on screen, it becomes the place itself.
