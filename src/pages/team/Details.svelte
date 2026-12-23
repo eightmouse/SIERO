@@ -26,7 +26,7 @@
   const foe = $derived(WEAK[element] ?? "");
   const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 
-  type Cell = { key: string; order: number; short: string; icon: string; family: StatFamily; text: string; missing: boolean; condition: string; full: string };
+  type Cell = { key: string; order: number; short: string; icon: string; family: StatFamily; text: string; missing: boolean; condition: string; full: string; wide: boolean };
   const cells = $derived.by(() => {
     const out: Cell[] = [];
     for (const row of rows) {
@@ -36,7 +36,7 @@
       const unit = row.unit === "%" ? "%" : row.unit ? ` ${row.unit}` : "";
       const text = row.value === null ? "—" : typeof row.value === "string" ? row.value : (kind?.qualifier ?? "") + number.format(row.value) + unit;
       out.push({ key: row.label, order: ORDER.indexOf(kind?.id ?? ""), short: kind?.short ?? row.label, icon: kind?.id ?? "other", family: kind?.family ?? "other",
-        text, missing: row.value === null, condition: row.condition ?? "", full: row.label });
+        text, missing: row.value === null, condition: row.condition ?? "", full: row.label, wide: !!kind?.wide });
     }
     const rank = (c: Cell) => { return c.order < 0 ? ORDER.length : c.order; };
     return out.sort((a, b) => rank(a) - rank(b));
@@ -95,7 +95,7 @@
     {#if cells.length || enmity.length}
       <div class="grid">
         {#each cells as c (c.key)}
-          <div class="cell {c.family}" title={c.full + (c.condition ? ` · Conditional: ${c.condition}` : "") + (c.missing ? " · not calculated yet" : "")}>
+          <div class="cell {c.family}" class:wide={c.wide} title={c.full + (c.condition ? ` · Conditional: ${c.condition}` : "") + (c.missing ? " · not calculated yet" : "")}>
             <StatIcon id={c.icon} family={c.family} size={16} />
             <span class="lb">{c.short}{#if c.condition}<i class="cond" aria-label="conditional">◆</i>{/if}</span>
             <b class:na={c.missing}>{c.text}</b>
@@ -152,7 +152,7 @@
   .er b { font-size: 12.5px; font-weight: 850; font-variant-numeric: tabular-nums; color: var(--ink); }
 
   .boosts { padding: 2px 16px 0; }
-  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 8px; padding: 6px; border-radius: 10px;
+  .grid { display: grid; grid-auto-flow: dense; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 8px; padding: 6px; border-radius: 10px;
     background: color-mix(in srgb, var(--ink) 5%, transparent); box-shadow: inset 0 0 0 1px var(--edge-2); }
   .cell { display: flex; align-items: center; gap: 5px; min-width: 0; height: 22px; padding: 0 8px 0 2px; border-radius: 7px; background: var(--card-2); }
   .cell .lb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 750; }

@@ -89,6 +89,10 @@ codes! {
         UnclearText,
         /// There is a text, and nothing was read from it.
         NothingRead,
+        /// The skill also takes something away that SIERO can't evaluate, so what it gives isn't counted.
+        CostNotEvaluated,
+        /// Reaches only some allies, and SIERO can't tell which.
+        RecipientsNotSupported,
         UnlockNotProven,
         AmbiguousSource,
         /// Not available when the battle starts.
@@ -104,7 +108,10 @@ codes! {
         NormalSkillBoost, OmegaSkillBoost,
         /// A stronger elemental advantage, from a sub aura.
         ElementalAdvantage,
-        SpecialtyAtk, SpecialtyHp, StartingChargeBar,
+        SpecialtyAtk, SpecialtyHp,
+        /// ATK for characters of some races. No total for the whole party has it.
+        RaceAtk,
+        StartingChargeBar,
         SkillHits, Dispel, Debuffs, PartyChargeBar, PartyChargeAttackDamage, OwnChargeAttackDamage, InstantCharge,
         PartyMultiattack, GuaranteedTripleAttack, MultiHitAttacks, PartyBonusDamage, OwnBonusDamage,
         BonusDamageOnTripleAttacks, Protection, PartyHealing,
@@ -132,7 +139,10 @@ codes! {
         SameSkillOnce,
         /// Auras and weapons that boost weapon skills don't raise this one.
         NotBoosted,
-        Specialty, SkillUse,
+        Specialty,
+        /// Any of these races, separated by "|". `main_character` is the MC, whatever their race.
+        Race,
+        SkillUse,
         /// Works only from the main weapon slot.
         MainWeapon,
         /// The copy's own level.
@@ -198,7 +208,7 @@ codes! {
         FrontLinesNotAllCompared, EquipmentNotAllCompared, CandidatesLeftOut, SkillHitsShort, DebuffsShort,
         ChargeAttackDamageUnverified, ChargeAttackCheckUnavailable, LimitedUtility, NoPartyChargeSupplier, OneTripleAttacker,
         NoAttackPairing, OutsideMechanics, FriendSummonNeeded, BaseAbilitiesOnly, SubSummonsShortlisted, NoReadableSkill,
-        ReservesShortlisted, TranscendenceNotRecorded, AuraTextUnclear, SubAuraSlotsEmpty, WikiTestInventory,
+        ReservesShortlisted, TranscendenceNotRecorded, AuraTextUnclear, SubAuraSlotsEmpty, WeaponCostNotEvaluated, WikiTestInventory,
         ConfirmedTestInventory,
         /// Free text that came with a confirmed test inventory.
         StatedWithInput,
@@ -369,7 +379,8 @@ pub struct DomainCoverage {
     pub total: Option<f64>,
     /// What every team has before its effects: base rates and elemental advantage.
     pub base: Option<f64>,
-    /// `base` and everything counted, before the limit. Higher than `total` if a limit applied.
+    /// `base` and everything counted, before the limit. Higher than `total` if a limit applied, and
+    /// lower only where penalties went below the lowest value: 0 for DA and TA, -70 for max HP.
     pub before_limit: Option<f64>,
     /// How much of `before_limit` the limit takes away.
     pub over_limit: Option<f64>,
@@ -604,6 +615,8 @@ fn why(off: Off) -> Reason {
         Off::MainCharacterOnly => Reason::MainCharacterOnly,
         Off::Battle => Reason::DependsOnBattle,
         Off::Unclear => Reason::UnclearText,
+        Off::Cost => Reason::CostNotEvaluated,
+        Off::Recipients => Reason::RecipientsNotSupported,
     }
 }
 
@@ -658,7 +671,8 @@ fn conditions(b: &Bonus, element: Element, gate: Option<&Gate>, off: Option<Off>
             "fixed" => condition(K::NotBoosted, "", ConditionState::Met),
             "specialty" => condition(K::Specialty, rest, ConditionState::Unverified),
             "main_weapon" => condition(K::MainWeapon, "", gate.map_or(ConditionState::Unverified, |_| state(off != Some(Off::NotMainWeapon)))),
-            "battle" => condition(K::Text, rest, ConditionState::Unverified),
+            "race" => condition(K::Race, rest, ConditionState::Unverified),
+            "battle" | "recipients" | "cost" => condition(K::Text, rest, ConditionState::Unverified),
             // The confirmed input states these. The evaluator takes them as they are.
             _ => condition(K::Text, part, ConditionState::Assumed),
         }
@@ -700,7 +714,7 @@ impl Effect {
 fn passive(source: Source, b: &Bonus, element: Element, gate: Option<&Gate>, what: Option<Applied>) -> Effect {
     let off = match what { Some(Applied::Off(off)) => Some(off), _ => None };
     let own = named(&b.stat, &b.group);
-    let d = match what { Some(Applied::Added(total, _)) => domain(total), _ => own };
+    let d = match what { Some(Applied::Added(total, _)) => domain(total), Some(Applied::Limited(..)) => Domain::RaceAtk, _ => own };
     let mut e = effect(source, Some(d), format!("{}:{}", b.stat, b.group));
     if d == Domain::Other || matches!(b.stat.as_str(), "stamina" | "enmity") { e.detail = detail(DetailKind::Stat, &b.stat); }
     e.stated = Some(stated(b));
@@ -708,6 +722,7 @@ fn passive(source: Source, b: &Bonus, element: Element, gate: Option<&Gate>, wha
     e.recipients = if has("mc_only") {
         Recipients { kind: RecipientKind::Own, members: vec![Subject { kind: SourceKind::Class, position: None }] }
     } else { recipients(if has("unclear") { RecipientKind::Unknown } else { RecipientKind::ElementAllies }) };
+    if off == Some(Off::Recipients) { e.recipients = recipients(RecipientKind::Unknown); }
     e.conditions = conditions(b, element, gate, off);
     if b.stat == "crit_damage" {
         e.conditions.push(condition(ConditionKind::CriticalRate, "", match what {
@@ -720,14 +735,14 @@ fn passive(source: Source, b: &Bonus, element: Element, gate: Option<&Gate>, wha
     e.certainty = if b.stat == "enmity" { Certainty::Estimate } else { certainty(d) };
     match what {
         // Current HP is an input here, not something the evaluator knows.
-        Some(Applied::Added(_, v)) if matches!(b.stat.as_str(), "stamina" | "enmity") => e.counts(v).set(Status::Conditional, None),
-        Some(Applied::Added(_, v)) => e.counts(v),
+        Some(Applied::Added(_, v) | Applied::Limited(_, v)) if matches!(b.stat.as_str(), "stamina" | "enmity") => e.counts(v).set(Status::Conditional, None),
+        Some(Applied::Added(_, v) | Applied::Limited(_, v)) => e.counts(v),
         // At another HP it would count.
         Some(Applied::Off(Off::FullHp)) => e.nothing(Reason::FullHp).set(Status::Conditional, Some(Reason::FullHp)),
         // Left out by the evaluator, not by the game.
-        Some(Applied::Off(off @ (Off::SideUnknown | Off::OthersNotRead | Off::Unclear))) => e.set(Status::Unevaluated, Some(why(off))),
+        Some(Applied::Off(off @ (Off::SideUnknown | Off::OthersNotRead | Off::Unclear | Off::Cost))) => e.set(Status::Unevaluated, Some(why(off))),
         Some(Applied::Off(Off::Battle)) => e.set(Status::Conditional, Some(Reason::DependsOnBattle)),
-        Some(Applied::Off(off @ Off::StackingNotPublished)) => e.set(Status::Unsupported, Some(why(off))),
+        Some(Applied::Off(off @ (Off::StackingNotPublished | Off::Recipients))) => e.set(Status::Unsupported, Some(why(off))),
         Some(Applied::Off(Off::MainCharacterOnly)) => e.set(Status::Unsupported, Some(Reason::MainCharacterOnly)),
         Some(Applied::Off(off)) => e.nothing(why(off)),
         Some(Applied::NoRule) | None => e.set(Status::Unsupported, Some(Reason::NoRule)),
@@ -857,6 +872,7 @@ impl Catalog {
                     e = if c.ca { e.set(Status::Active, None) } else { e.nothing(Reason::ChargeAttacksOff) };
                     if c.ca { e.credit = Some(Credit::Presence); }
                 }
+                if matches!(log.weapons.get(&(i, j)), Some(Applied::Limited(..))) { e = self.reaching(c, e, b); }
                 // The effects of selected skills come after those of the fixed ones.
                 e.source.ability = selected.get(j.wrapping_sub(w.fixed.len())).cloned();
                 effects.push(e);
@@ -1132,6 +1148,19 @@ impl Catalog {
         }
     }
 
+    /// An effect for some races, with the members it reaches in this team.
+    fn reaching(&self, c: &Chosen, mut e: Effect, b: &Bonus) -> Effect {
+        let races: Vec<_> = b.condition.as_deref().unwrap_or("").split(';').find_map(|p| p.strip_prefix("race:")).unwrap_or("").split('|').collect();
+        let members: Vec<_> = self.team(c.class, &c.front).iter().enumerate().filter(|(_, who)| who.races.iter().any(|r| races.contains(&r.as_str())))
+            .map(|(n, _)| if n == 0 { Subject { kind: SourceKind::Class, position: None } } else { Subject { kind: SourceKind::Character, position: Some(n - 1) } }).collect();
+        let met = !members.is_empty();
+        for condition in e.conditions.iter_mut().filter(|c| c.kind == ConditionKind::Race) {
+            condition.state = if met { ConditionState::Met } else { ConditionState::NotMet };
+        }
+        e.recipients = Recipients { kind: RecipientKind::Named, members };
+        if met { e } else { e.credit = None; e.nothing(Reason::NoRecipient) }
+    }
+
     /// Selected options of a configured copy that sit next to the grid's totals.
     fn configured_effects(&self, c: &Chosen, source: &Source, configured: &progression::Configured) -> Vec<Effect> {
         let (mc, places) = self.sabre_users(c.class, &c.front);
@@ -1166,12 +1195,13 @@ impl Catalog {
             Domain::ElementalAdvantage => gear.advantage = 0.,
             Domain::ChargeAttackDamage => gear.ca_weapon = false,
             Domain::SpecialtyAtk => gear.dominion = gear.dominion.map(|(_, hp)| (0., hp)),
+            Domain::RaceAtk => gear.grid.limited.clear(),
             Domain::SpecialtyHp => gear.dominion = gear.dominion.map(|(atk, _)| (atk, 0.)),
             _ => if let Some(total) = log.totals.iter().map(|t| t.0).find(|t| domain(*t) == removed) {
                 changed = *kit;
                 let advantage = log.gate.as_ref().is_some_and(|g| g.fails("advantage").is_none());
                 let kept = |b: &Bonus, what: Option<&Applied>| {
-                    let own = match what { Some(Applied::Added(t, _)) => domain(*t), _ => named(&b.stat, &b.group) };
+                    let own = match what { Some(Applied::Added(t, _)) => domain(*t), Some(Applied::Limited(..)) => Domain::RaceAtk, _ => named(&b.stat, &b.group) };
                     let mut b = (own != removed).then(|| b.clone())?;
                     // The foe's element stays a fact for everything else.
                     if total == Total::Elemental && advantage {
@@ -1331,7 +1361,7 @@ impl Index {
             }
         }
         // The latest skill of each slot, as the evaluator takes them. Selectable slots replace theirs.
-        let mut query = game.prepare(&format!("SELECT s.weapon_id,s.slot,s.name,e.stat,e.modifier_group,e.value_json,e.condition,w.max_uncap
+        let mut query = game.prepare(&format!("SELECT s.weapon_id,s.slot,s.name,e.stat,e.modifier_group,e.value_json,e.condition,w.max_uncap,s.description
             FROM weapon_skills s JOIN weapons w ON w.id=s.weapon_id LEFT JOIN effects e ON e.source_kind='weapon_skill'
             AND e.source_id=s.weapon_id||':'||s.slot||':'||s.unlock_level
             WHERE {} AND lower(COALESCE(s.icon,'')) NOT LIKE '%blank%'
@@ -1346,7 +1376,19 @@ impl Index {
                     Some(stat) => engine::bonus_from_json(&stat, &r.get::<_, String>(4)?, &r.get::<_, String>(5)?, level, r.get(6)?),
                     None => None,
                 };
-                index.weapons.entry(r.get(0)?).or_default().push((r.get(2)?, b));
+                let list: &mut Vec<(String, Option<Bonus>)> = index.weapons.entry(r.get(0)?).or_default();
+                let name: String = r.get(2)?;
+                // What its text takes away comes with the first effect, unless the pack has it.
+                if b.is_some() && !list.iter().any(|(n, _)| *n == name) {
+                    for mut new in engine::penalties(r.get(8).ok().as_ref()) {
+                        new.condition = r.get::<_, Option<String>>(6)?.and_then(|c| c.split(';').find(|p| p.starts_with("element:")).map(str::to_string));
+                        list.push((name.clone(), Some(new)));
+                    }
+                }
+                if let Some(b) = b.as_ref().filter(|b| b.value < 0.) {
+                    list.retain(|(n, old)| *n != name || !old.as_ref().is_some_and(|o| o.stat == b.stat && o.group == "other" && o.value < 0.));
+                }
+                list.push((name, b));
             }
         }
         Ok(index)

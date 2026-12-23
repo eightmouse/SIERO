@@ -288,6 +288,8 @@ pub struct Catalog {
     borrowed: Option<Summon>,
     configured: BTreeMap<u32, progression::Configured>,
     sabre: BTreeSet<String>,
+    /// Races by character. One without an entry has none that is known.
+    races: BTreeMap<String, Vec<String>>,
     /// Holds one player's resolved copies and nothing from the catalog.
     personal: bool,
     /// For a personal search, the stat subs and aura candidates that go with each main summon.
@@ -319,7 +321,7 @@ fn unsupported_skills(w: &GridWeapon) -> Vec<assumptions::Unsupported> {
     use assumptions::Unsupported::*;
     let known = |b: &Bonus| b.condition.as_deref().is_none_or(|c| c.split(';').all(|p| {
         matches!(p, "fixed" | "advantage" | "main_weapon" | "mc_only" | "unclear")
-            || p.starts_with("battle:")
+            || ["battle:", "race:", "recipients:", "cost:"].iter().any(|kind| p.starts_with(kind))
             || p.starts_with("family:")
             || p.starts_with("weapon_type:")
             || p.starts_with("boost_at_least:")
@@ -391,6 +393,7 @@ impl Catalog {
             Ok((weapons, summons))
         };
         let (weapons, summons) = read().map_err(|e| e.to_string())?;
+        let races = races(game).map_err(|e| e.to_string())?;
         Ok(Self {
             element,
             facts,
@@ -400,12 +403,27 @@ impl Catalog {
             borrowed: None,
             configured: BTreeMap::new(),
             sabre: BTreeSet::new(),
+            races,
             personal: false,
             subs: BTreeMap::new(),
             most_boosts: ([0.; 2], true),
             explain: false,
         })
     }
+}
+
+/// The races of every character the pack has them for.
+fn races(game: &Connection) -> crate::Result<BTreeMap<String, Vec<String>>> {
+    let mut query = game.prepare("SELECT id,race FROM characters WHERE race IS NOT NULL")?;
+    let rows = query.query_map([], |r| Ok((r.get(0)?, crate::party::races_of(r.get::<_, Option<String>>(1)?.as_deref()))))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// What decides whether a boost for some members reaches one of them.
+#[derive(Clone, Copy)]
+struct Who<'a> {
+    sabre: bool,
+    races: &'a [String],
 }
 
 /// The debuffs that count, each once.
@@ -549,8 +567,9 @@ struct Loadout<'a> {
 impl Loadout<'_> {
     // Within each group all frontlines have identical reserve legality, attack
     // routes and Auto strategy. Keep the winner for every possible strategy
-    // and Sabre recipient count. Strict improvement preserves original tie order.
-    fn retain_competitive(&mut self, pool: &[Pick]) {
+    // and every mix of recipients. Strict improvement preserves original tie order.
+    fn retain_competitive(&mut self, catalog: &Catalog, pool: &[Pick]) {
+        let teams = self.kinds_of_team(catalog, pool);
         let names: BTreeSet<_> = pool.iter().map(|p| p.actor.name.as_str()).collect();
         let mut winners = BTreeMap::new();
         for (index, gear) in self.gear.iter().enumerate() {
@@ -558,9 +577,9 @@ impl Loadout<'_> {
             let group = (conflicts, gear.ca_weapon, gear.grid.double_attack > 6.5);
             for strategy in [Strategy::Charge, Strategy::Normal, Strategy::Mixed] {
                 let [channel, start, atk, hp] = gear.priority(strategy);
-                for count in 0..=4 {
-                    let score = (channel, start, gear.adjust(atk, hp, count));
-                    let best = winners.entry((group, strategy, count)).or_insert((score, index));
+                for (kind, who) in teams.iter().enumerate() {
+                    let score = (channel, start, gear.adjust(atk, hp, who));
+                    let best = winners.entry((group, strategy, kind)).or_insert((score, index));
                     if score > best.0 {
                         *best = (score, index);
                     }
@@ -573,6 +592,25 @@ impl Loadout<'_> {
         }
         let mut flags = keep.into_iter();
         self.gear.retain(|_| flags.next().unwrap());
+    }
+
+    /// One team for every mix of recipients that these setups can tell apart.
+    fn kinds_of_team<'a>(&self, catalog: &'a Catalog, pool: &[Pick]) -> Vec<[Who<'a>; 4]> {
+        let limited: Vec<_> = self.gear.iter().flat_map(|g| &g.grid.limited).collect();
+        if limited.is_empty() {
+            return (0..=4).map(|count| std::array::from_fn(|i| Who { sabre: i < count, races: &[] })).collect();
+        }
+        let mut kinds = BTreeMap::new();
+        for p in pool {
+            let who = catalog.who(p.id);
+            let reached: BTreeSet<_> = limited.iter().filter(|b| b.reaches(&[], who.races)).map(|b| &b.races).collect();
+            kinds.entry((who.sabre, reached)).or_insert(who);
+        }
+        let kinds: Vec<_> = kinds.into_values().collect();
+        let mc = catalog.mc(self.class);
+        let count = kinds.len();
+        (0..count).flat_map(|a| (a..count).flat_map(move |b| (b..count).map(move |c| [a, b, c])))
+            .map(|[a, b, c]| [mc, kinds[a], kinds[b], kinds[c]]).collect()
     }
 }
 
@@ -675,6 +713,7 @@ impl Catalog {
             enemy_def: 1.,
             survival_weight: 0.,
             party_specialties: vec![],
+            party_races: vec![],
             threats: Default::default(),
         }
     }
@@ -1559,9 +1598,8 @@ impl Catalog {
             };
             rank[3] = rank[3] * 2 + i64::from(pair);
         }
-        if gear.dominion.is_some() || gear.advantage > 0. {
-            let count = self.recipients(class, front);
-            (rank[9], rank[10]) = gear.adjust(rank[9], rank[10], count);
+        if gear.dominion.is_some() || gear.advantage > 0. || !gear.grid.limited.is_empty() {
+            (rank[9], rank[10]) = gear.adjust(rank[9], rank[10], &self.team(class, front));
         }
         Some((strategy, rank))
     }
@@ -1619,7 +1657,7 @@ impl Catalog {
         let prune = search != Search::Exhaustive && pool.len() > 16;
         if prune {
             for job in &mut jobs {
-                job.retain_competitive(&pool);
+                job.retain_competitive(self, &pool);
             }
         }
         // Bound work even for oversized custom pools and conflicting reserve names.
@@ -1752,7 +1790,9 @@ impl Catalog {
             }
         }
         self.explain_configured(gear, job.class, &front, &mut details, &mut decisions);
+        self.explain_limited(gear, job.class, &front, &mut details);
         let mut limits = Caveats::default();
+        progression::unevaluated_costs(gear, &mut limits);
         limits.push(N::ToolAvailabilityOnly, "Tool availability only. No timing, landed debuff, damage threshold or clear is guaranteed.");
         if let Some(w) = &raid.window {
             let tool = t.window_tool(w.focus, strategy).ok_or("Missing encounter tool")?;

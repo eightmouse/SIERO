@@ -44,7 +44,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-6`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-7`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -279,7 +279,7 @@ There are no percentages. Every level has counts per status and a coverage:
 | `none` | Nothing about it is evaluated |
 
 - **Assets:** each selected piece, with `gaps` for what is missing about it as a whole. `sub_aura_not_listed` doesn't lower the coverage, because the pack doesn't say whether the summon has one. Personal results add the Inventory copy (`copy_uid`, as text) and its `standing`: confirmed, assumed, upgrade or unresolved.
-- **Domains:** one entry per mechanic, with `base`, `before_limit` and `total`. `base` plus every `counted` of that domain is `before_limit`. `over_limit` is what the limit takes away. `label` names the Details row with the same number, which is empty when `total` is `null`. How to read a total:
+- **Domains:** one entry per mechanic, with `base`, `before_limit` and `total`. `base` plus every `counted` of that domain is `before_limit`. `over_limit` is what the limit takes away. It is 0 where penalties went below the lowest value, 0 for DA and TA and -70% for max HP, and `total` is then higher than `before_limit`. `label` names the Details row with the same number, which is empty when `total` is `null`. How to read a total:
 
 | Case | `total` | `coverage` | `certainty` |
 | --- | --- | --- | --- |
@@ -349,6 +349,7 @@ Eight checkpoints, each committed and reviewable on its own. P5.3 is done when a
 | F. Stamina and Enmity | Each counts for its own kind, with the published values | Values match the published formulas. An unknown kind counts nowhere. Generated and Proven teams share the rule |
 | G. Stamina and Enmity formula | Both multiply with ATK instead of adding to it | Independent sources agree per kind. Multipliers that others published come out the same. What no source states isn't counted |
 | H. Weapon search | Every open sub slot is judged by what a weapon does for the team, not by its ATK | No team ranks lower. Required weapons stay. Speed limits hold |
+| I. Recipients and downsides | A boost for some races reaches only them. What a skill costs is counted, or the boost isn't | Each member gets exactly what the text gives them. Generated and Proven teams agree. No boost with an unrated downside affects a recommendation |
 
 ### A. Weapon skills
 
@@ -603,9 +604,60 @@ The damage is SIERO's estimate before damage caps, so real gains can be smaller.
 - Grids that need two swaps at once, or another main weapon, can still be missed. Of those 83 teams, 24 rank higher when their new weapons are required, because the search then compares other main weapons and summons too. Results keep saying that not every grid was compared.
 - An earlier version of these notes gave up to 55% for Celeste. That test replaced the request's nine required weapons instead of adding to them, so the number was wrong.
 
+### I. Recipients and downsides
+
+An independent review of checkpoint H found that Medusiana Floatie gave its boost for Primal characters to everyone, and that the downsides of some skills were neither counted nor mentioned. The numbers of G and H above are from before this correction and stay as they were.
+
+**Who receives a boost.** The races come from the skill's text and are checked together with its element. No weapon has a rule of its own.
+
+| The text says | Reaches | In the evidence |
+| --- | --- | --- |
+| Boost to fire primal allies' ATK, the Essence skills | Primal characters and the MC. gbf.wiki says so for Essence skills, and that other characters of the race Other get nothing | Domain `race_atk`, condition `race`, and the members it reaches by name |
+| Also affects Primal and Other allies, the Bahamut skills | The named races and the MC, whose race is Other for race-based mechanics | The same. In the approved pack these rows carry an element that the text doesn't state, or a stat it doesn't raise, so all of them are `unclear_text` and count nothing |
+| An ally in second position, or a boost by the number of Humans | Can't be told | `unsupported` with `recipients_not_supported`, and `counted` is `null` |
+| Nobody in the front line fits | Nobody | `inactive` with `no_recipient` |
+
+A character with several races counts if one of them fits. A character without a recorded race gets nothing.
+
+The amount a boost adds is worked out for each member, and the ranking takes the mean of the four, the MC included. It is in no grid total. Details has a row of its own such as `Medusiana Floatie · primal normal atk`, and so do Proven teams, whose per-member numbers use the same rule. Only ATK works this way. HP, multiattack, Stamina or Enmity for some races is `recipients_not_supported`. No such skill in the approved pack is readable today.
+
+**Downsides**
+
+| Kind | Rule | Weapons (SSR) |
+| --- | --- | --- |
+| Cut to max HP | The percentage in the text, 10% per skill. They add up to -70% at most and no aura changes them, as gbf.wiki's Tyranny page says | 16, such as Ancient Cortana. Guivre Rod and Red Sun cut 7%, but the pack has no values for their skills, so they can't be used yet |
+| Hit to double attack rate | -10% per skill, and no aura changes it, as its Haunt page says. SIERO keeps the rate at 0 or above, which is an assumption and not from a source | 5, such as Ancient Perseus |
+| Damage at battle start | Lowers current HP and never max HP. It also reaches sub allies and stacks up to 40%. The evaluator judges teams at full HP and can't rate it | 14, such as Tahar Masala and Tiamat Arc Aura |
+| Damage every turn, less DEF and the like | No rule | 12 |
+
+A boost that comes with a downside of the last two kinds is `unevaluated` with `cost_not_evaluated`. It counts nowhere, and the notice `weapon_cost_not_evaluated` names each such weapon in the team and what it does. The weapon stays available for its ATK and its other skills. The pack stores the boost of these skills and not the downside, so SIERO reads it from the text. If the pack has the penalty too, it counts once.
+
+**What changed on purpose**
+
+| Compared with checkpoint H | Result |
+| --- | --- |
+| 83 teams from large Inventories | 37 change and 34 of them choose other weapons. Estimated damage moves by -28% to +0.5%, with a median of -8%. The 22 refusals keep their reasons |
+| 840 stored personal requests | 20 of 121 teams change and 10 choose other weapons, by -15% to -6%. The 719 refusals keep their reasons |
+| All of these | Every changed team has, or had, one of these weapons. Everything ranked before damage is equal. Required weapons all stay, and no copy is used twice |
+| P4.0 | 13 answers of four elements change, each with one of these weapons. Four have less damage than the frozen answers and two less max HP. `CORRECTED` in `check_p40` pins them |
+| P4.1 to P4.4.1 | Pass without a change |
+| 139 Proven teams of all encounters | 17 show other totals, each with one of these weapons, such as 267% Normal ATK instead of 467% with three Heldenhymne. Pieces and order stay |
+
+The lower numbers are the correction. The old ones counted boosts that part of the team never gets, or that cost HP nobody mentioned.
+
+**Controls.** `medusiana_floatie_raises_atk_of_primals_and_the_mc` keeps the reviewed case on the real pack. `every_limited_or_costly_boost_of_the_pack_is_known` lists every weapon above by name, so another one in a later pack fails until someone has read it. `a_boost_for_a_race_counts_for_the_members_it_reaches` and its Proven counterpart cover Primal, mixed, multi-race, unrecorded and unreached parties. `what_cannot_be_placed_or_rated_gets_no_credit_and_is_said` covers the rest.
+
+**Still open**
+
+- A weapon whose boost isn't counted can still be chosen for its ATK or its other skills, with the notice.
+- On Proven screens nothing says that a boost was left out for its downside, so those 17 totals can look too low without a reason. The notice is required before the public alpha.
+- Checkpoint H's search limit remains. Of the 83 teams, 27 rank higher when their own weapons are required, next to 24 before, 18 of them with another main weapon. The largest difference is 21%, for light against Celeste, and is the same in H.
+
 ### Verified
 
-- All 172 core tests, including the ones that need the pack. The P4.0 to P4.4.1 replays pass on the pinned pack.
+- After I, all 181 core tests, P4.0 to P4.4.1 with `check_p44`, `check_p51c`, `check_p53` and the presentation check on 83 results.
+- The speed of I isn't qualified yet, because every run had other work on all cores. There, p95 was 297 ms with every SSR item and 93 ms with mixed Inventories, next to 280 and 73 ms for H in the same run. The first is over the limit of 250 ms for both, so it needs a run on a quiet machine.
+- At H, all 172 core tests, including the ones that need the pack. The P4.0 to P4.4.1 replays pass on the pinned pack.
 - `check_p51c` on 315 personal requests, with ownership, legality and both new rows checked against the pack.
 - [`check_p53`](../pipeline/tools/check_p53.py) on the seven encounters with hand-written numbers: two copies of a Grand weapon at different skill levels, a sword with stated skills, at most one sword, and an Omega summon owned at 4 stars and borrowed at 3.
 - After H, p95 with every SSR item is 106 ms and with mixed Inventories 33 ms, next to 60 and 22 ms for G in the same run. With nearly every core busy, H stayed at 215 and 60 ms or less in two paired runs.

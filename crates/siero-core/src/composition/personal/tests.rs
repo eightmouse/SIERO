@@ -850,6 +850,134 @@ fn a_better_weapon_never_replaces_a_required_one() {
     }
 }
 
+/// Water, with this text for w6's second skill of 40% ATK, and these races for c1 to c6.
+fn worded(text: &str, races: [&str; 6]) -> (Store, Rules) {
+    let db = game(1);
+    db.execute_batch(&w6("atk", 40.)).unwrap();
+    db.execute("UPDATE weapon_skills SET description=?1 WHERE weapon_id='w6' AND slot=2", [text]).unwrap();
+    for (i, race) in races.iter().enumerate() {
+        db.execute("UPDATE characters SET race=NULLIF(?1,'') WHERE id=?2", [race.to_string(), format!("c{}", i + 1)]).unwrap();
+    }
+    let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+    enough(&mut store);
+    for _ in 0..2 { own(&mut store, Kind::Weapon, "w6", json!({})); }
+    (store, rules)
+}
+fn w6_boost(r: &Recommendation) -> Vec<&crate::composition::evaluation::Effect> {
+    r.build.evaluation.as_ref().unwrap().effects.iter().filter(|e| e.source.ability.as_deref() == Some("Second")).collect()
+}
+
+#[test]
+fn a_boost_for_a_race_counts_for_the_members_it_reaches() {
+    use crate::composition::evaluation::{Domain, Reason as Why, RecipientKind, Status};
+    let both = |text, races| {
+        let (store, rules) = worded(text, races);
+        let r = run(&rules, &store, &Request { required_weapons: vec![11, 12], ..ask(1) }).unwrap();
+        check(&r, &store.snapshot().unwrap());
+        r
+    };
+    let raw = |r: &Recommendation| r.build.priority[9] as f64;
+    let normal = |r: &Recommendation| r.build.details.iter().find(|d| d.label == "Normal ATK").unwrap().value.unwrap();
+    const PRIMAL: &str = "Big boost to water primal allies' ATK";
+    let everyone = both("Big boost to water allies' ATK", ["Human"; 6]);
+    let without = both("Boost to Humans' HP.", ["Human"; 6]);
+    assert_eq!(normal(&everyone) - normal(&without), 80.);
+    let factor = raw(&everyone) / raw(&without);
+    for (races, reached) in [(["Primal"; 6], 4), (["human"; 6], 1), (["Other"; 6], 1), ([""; 6], 1), (["Human,Primal"; 6], 4)] {
+        let r = both(PRIMAL, races);
+        // The MC and each Primal have all of it, and the rest have nothing.
+        let expected = 1. + (factor - 1.) * reached as f64 / 4.;
+        assert!((raw(&r) / raw(&without) - expected).abs() < 1e-3, "{races:?}: {} {expected}", raw(&r) / raw(&without));
+        assert_eq!(normal(&r), normal(&without));
+        let rows: Vec<_> = r.build.details.iter().filter(|d| d.label == "w6 · primal normal atk").collect();
+        assert_eq!((rows.len(), rows[0].value), (1, Some(80.)));
+        assert!(rows[0].condition.as_deref().unwrap().starts_with("Primal characters and MC only (MC"));
+        let effects = w6_boost(&r);
+        assert_eq!(effects.len(), 2);
+        for e in effects {
+            assert_eq!((e.status, e.domain, e.counted, e.recipients.kind, e.recipients.members.len()), (Status::Active, Some(Domain::RaceAtk), Some(40.), RecipientKind::Named, reached));
+        }
+    }
+    // A mixed party. Whoever is in front, exactly the Primal ones are named.
+    let r = both(PRIMAL, ["Primal", "Human", "Primal", "Erune", "Primal", "Draph"]);
+    let primal = r.build.selections.characters[..3].iter().filter(|c| ["c1", "c3", "c5"].contains(&c.id.as_str())).count();
+    assert!(w6_boost(&r).iter().all(|e| e.recipients.members.len() == 1 + primal));
+    assert!((raw(&r) / raw(&without) - 1. - (factor - 1.) * (1 + primal) as f64 / 4.).abs() < 1e-3);
+    // Nobody fits, not even the MC.
+    let r = both("Boost to water Harvins' ATK", ["Human"; 6]);
+    assert_eq!((raw(&r), normal(&r)), (raw(&without), normal(&without)));
+    assert!(w6_boost(&r).iter().all(|e| (e.status, e.reason, e.counted) == (Status::Inactive, Some(Why::NoRecipient), Some(0.))));
+    assert!(!r.build.details.iter().any(|d| d.label.contains("harvin")));
+}
+
+#[test]
+fn what_cannot_be_placed_or_rated_gets_no_credit_and_is_said() {
+    use crate::composition::evaluation::{NoticeCode, Reason as Why, Status};
+    let required = |text: &str| {
+        let (store, rules) = worded(text, ["Primal"; 6]);
+        run(&rules, &store, &Request { required_weapons: vec![11, 12], ..ask(1) }).unwrap()
+    };
+    let without = required("Boost to Humans' HP.");
+    for (text, status, reason) in [
+        ("Big boost to ATK for a water ally in second position.", Status::Unsupported, Why::RecipientsNotSupported),
+        ("Big boost to water allies' ATK / Take DMG worth 20% of max HP at battle start", Status::Unevaluated, Why::CostNotEvaluated),
+    ] {
+        let r = required(text);
+        assert_eq!(r.build.priority, without.build.priority, "{text}");
+        assert!(w6_boost(&r).iter().all(|e| (e.status, e.reason, e.counted, e.credit) == (status, Some(reason), None, None)));
+        let notices: Vec<_> = r.build.evaluation.as_ref().unwrap().notices.iter().filter(|n| n.code == NoticeCode::WeaponCostNotEvaluated).collect();
+        let cost = reason == Why::CostNotEvaluated;
+        // One subject for both copies.
+        assert_eq!(notices.iter().map(|n| n.subjects.len()).collect::<Vec<_>>(), if cost { vec![1] } else { vec![] });
+        assert_eq!(r.build.limits.iter().any(|l| l.contains("w6 (Take DMG worth 20% of max HP at battle start)")), cost);
+        // The strong number alone never puts it in the grid. Without the downside it would be there.
+        let (store, rules) = worded(text, ["Primal"; 6]);
+        assert!(!ids(&run(&rules, &store, &ask(1)).unwrap().build.selections.weapons).contains(&"w6"), "{text}");
+    }
+    let (store, rules) = worded("Big boost to water allies' ATK", ["Primal"; 6]);
+    assert!(ids(&run(&rules, &store, &ask(1)).unwrap().build.selections.weapons).contains(&"w6"));
+
+    // The two downsides with a rule count next to the boost.
+    let plain = required("Big boost to water allies' ATK");
+    let value = |r: &Recommendation, label: &str| r.build.details.iter().find(|d| d.label == label).unwrap().value.unwrap();
+    for (more, hp, double) in [("10% cut to water allies' max HP", -20., 6.5), ("10% hit to double attack rate", 0., 0.)] {
+        let r = required(&format!("Big boost to water allies' ATK / {more}"));
+        assert_eq!((value(&r, "Normal ATK"), value(&r, "Max HP modifier"), value(&r, "Double attack rate incl. base")), (value(&plain, "Normal ATK"), hp, double), "{more}");
+        assert_eq!(w6_boost(&r).iter().filter(|e| e.counted == Some(-10.)).count(), 2);
+    }
+}
+
+/// The weapon that showed the missing limit, with the pack's own texts and races.
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn medusiana_floatie_raises_atk_of_primals_and_the_mc() {
+    use crate::composition::evaluation::{Domain, Source, SourceKind};
+    let db = pack();
+    let (rules, facts) = (Rules::load(&db).unwrap(), real_facts(&db));
+    let class = facts.classes.iter().find(|(_, c)| c.weapons.iter().any(|w| w == "bow")).unwrap().0;
+    let mut seen = BTreeSet::new();
+    for races in ["race='Human'", "race='Primal' OR race='Erune'", "race<>'Human'", "1"] {
+        let party: Vec<String> = db.prepare(&format!("SELECT id FROM characters WHERE rarity='SSR' AND element='fire' AND ({races}) ORDER BY id")).unwrap()
+            .query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+        let store = real(&db, "fire", &party.iter().map(String::as_str).collect::<Vec<_>>(), &["1040711800"; 10]);
+        let request = Request { progression: Progression::Obtainable, ..real_request(&db, &facts, "tiamat-aura-omega-impossible", "fire", class, Plan::Auto, 0) };
+        // Without other weapons the grid's ATK has to come from the first skill.
+        let r = run(&rules, &store, &request).unwrap_or_else(|e| panic!("{races} {:?}", e.reason));
+        let primal = |id: &str| db.query_row("SELECT lower(race)='primal' FROM characters WHERE id=?1", [id], |r| r.get::<_, bool>(0)).unwrap();
+        let expected: Vec<_> = r.build.selections.characters[..3].iter().enumerate().filter(|(_, c)| primal(&c.id)).map(|(n, _)| Some(n)).collect();
+        seen.insert(expected.len());
+        let effects: Vec<_> = r.build.evaluation.as_ref().unwrap().effects.iter()
+            .filter(|e| matches!(&e.source, Source { kind: SourceKind::Weapon, ability: Some(name), .. } if name == "Hellfire's Essence")).collect();
+        assert_eq!(effects.len(), 10);
+        for e in effects {
+            assert_eq!(e.domain, Some(Domain::RaceAtk));
+            assert_eq!((e.recipients.members[0].kind, e.recipients.members[1..].iter().map(|m| m.position).collect::<Vec<_>>()), (SourceKind::Class, expected.clone()));
+        }
+        assert_eq!(r.build.details.iter().filter(|d| d.label == "Medusiana Floatie · primal normal atk").count(), 1);
+    }
+    assert!(seen.contains(&0) && seen.len() > 1, "{seen:?}");
+}
+
 #[test]
 fn the_grid_and_the_summons_take_the_copies_that_need_least() {
     let (mut store, rules) = setup(1);

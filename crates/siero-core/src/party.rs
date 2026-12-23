@@ -53,6 +53,9 @@ pub struct Member {
     pub ougi_cap: f64,
     /// Weapon specialties, lower-case ("sabre", "staff"...).
     pub specialty: Vec<String>,
+    /// Races, lower-case. Characters can have several. Empty: not known.
+    #[serde(skip)]
+    pub race: Vec<String>,
     pub effects: Vec<CharEffect>,
     /// Statuses on this character the engine doesn't model yet.
     pub unmodelled: u32,
@@ -96,10 +99,21 @@ pub struct PartyBreakdown {
     pub unmodelled: u32,
 }
 
+/// The races in the pack's list, lower-case.
+pub(crate) fn races_of(list: Option<&str>) -> Vec<String> {
+    list.unwrap_or("").to_lowercase().split([',', '/']).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()
+}
+
+/// "For the purposes of race-based game mechanics, the Main Character's race is flagged as Other."
+/// (gbf.wiki, Main Character). Some skills name the MC apart from that.
+pub(crate) fn mc_races() -> Vec<String> {
+    vec!["other".into(), crate::skill_text::MAIN_CHARACTER.into()]
+}
+
 pub fn load_members(game: &Connection, element: Element) -> Result<Vec<Member>> {
     let el = serde_json::to_value(element).unwrap().as_str().unwrap().to_string();
     let mut stmt = game.prepare(
-        "SELECT id, name, COALESCE(atk_max, 0), COALESCE(base_da, 7), COALESCE(base_ta, 3), COALESCE(specialty, '') FROM characters
+        "SELECT id, name, COALESCE(atk_max, 0), COALESCE(base_da, 7), COALESCE(base_ta, 3), COALESCE(specialty, ''), race FROM characters
          WHERE element = ?1 AND rarity = 'SSR'",
     )?;
     let mut members: Vec<Member> = stmt
@@ -108,6 +122,7 @@ pub fn load_members(game: &Connection, element: Element) -> Result<Vec<Member>> 
                 id: r.get(0)?, name: r.get(1)?, atk: r.get::<_, i64>(2)? as f64,
                 base_da: r.get(3)?, base_ta: r.get(4)?, ougi_multiplier: 450.0, ougi_cap: 0.0,
                 specialty: r.get::<_, String>(5)?.to_lowercase().split(|c| c == ',' || c == '/').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
+                race: races_of(r.get::<_, Option<String>>(6)?.as_deref()),
                 effects: vec![], unmodelled: 0,
             })
         })?
@@ -396,12 +411,12 @@ pub fn evaluate_with_settings(members: &[&Member], grid: &Breakdown, enemy_def: 
             b.echo = echo;
             b.damage_cap = cap;
         }
-        // Specialty-locked grid boosts: full for matching members, none for the rest
+        // Grid boosts for a specialty or race: full for matching members, none for the rest
         // (the grid's buckets hold them at the share it assumed).
         let (mut g_normal, mut g_omega, mut g_odious, mut g_ex) = (grid.normal, grid.omega, grid.odious, grid.ex);
         let (mut stamina, mut enmity) = (grid.stamina, grid.enmity);
-        for sb in &grid.specialty {
-            let reach = if m.specialty.iter().any(|t| sb.types.contains(t)) { 1.0 } else { 0.0 };
+        for sb in &grid.limited {
+            let reach = if sb.reaches(&m.specialty, &m.race) { 1.0 } else { 0.0 };
             let adj = sb.value * (reach - sb.share);
             *match attack(&sb.stat, &sb.group) {
                 Some(Total::NormalAtk) => &mut g_normal,
@@ -537,7 +552,7 @@ mod tests {
     }
 
     fn member(id: &str, effects: Vec<CharEffect>) -> Member {
-        Member { id: id.into(), name: id.into(), atk: 10_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, ougi_cap: 0.0, specialty: vec![], effects, unmodelled: 0 }
+        Member { id: id.into(), name: id.into(), atk: 10_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, ougi_cap: 0.0, specialty: vec![], race: vec![], effects, unmodelled: 0 }
     }
 
     fn grid() -> Breakdown {
@@ -568,6 +583,34 @@ mod tests {
         assert_eq!(manual.shares[0], manual.shares[1]);
     }
 
+    /// A Proven or sample party of four. The boost has to end up with exactly the members it names.
+    #[test]
+    fn a_boost_for_a_race_reaches_only_its_members() {
+        use crate::{engine::{evaluate, Context, GridWeapon}, model::Element};
+        let weapon = |condition: Option<&str>| {
+            let b = crate::engine::Bonus { stat: "atk".into(), group: "omega".into(), value: 50.0, formula: None, condition: condition.map(String::from), cap: None };
+            GridWeapon { id: "w".into(), name: "w".into(), weapon_type: "sabre".into(), atk: 1000.0, skill_level: 15, bonuses: vec![b.clone()], unread_skills: 0,
+                series: None, fixed: vec![b], key_slots: vec![], chosen: vec![], base_unread: 0, families: vec![] }
+        };
+        let ctx = Context { element: Element::Wind, foe: None, base_atk: 9000.0, summon_atk: 0.0, hp: 1.0, auras: vec![], main_types: vec![], enemy_def: 100.0,
+            survival_weight: 0.0, party_specialties: vec![], party_races: vec![], threats: Default::default() };
+        let of = |race: Vec<String>| Member { race, ..member("x", vec![]) };
+        let races = |list: &str| super::races_of(Some(list));
+        let party = [of(super::mc_races()), of(races("Primal")), of(races("Human,Erune")), of(races("other")), of(vec![])];
+        let each = |w: &GridWeapon| {
+            let list: Vec<&Member> = party.iter().collect();
+            let b = evaluate_party(&list, &evaluate(&[w], &ctx.with_party(&list)), ctx.enemy_def);
+            b.shares.iter().map(|s| s * b.per_turn).collect::<Vec<_>>()
+        };
+        let none = each(&weapon(Some("unclear")));
+        for (condition, reached) in [("race:primal|main_character", [true, true, false, false, false]), ("race:human|geonoid|primal|other", [true, true, true, true, false]),
+            ("race:harvin|wolvir", [false; 5])] {
+            for ((with, without), reached) in each(&weapon(Some(condition))).iter().zip(&none).zip(reached) {
+                assert!((with / without - if reached { 1.5 } else { 1.0 }).abs() < 1e-9, "{condition}: {with} {without}");
+            }
+        }
+    }
+
     /// Boosts for one weapon specialty reach only its users, whichever ATK total they are in.
     #[test]
     fn stamina_for_a_specialty_reaches_only_its_users() {
@@ -579,7 +622,7 @@ mod tests {
                 if group == "odious" && stat != "atk" { continue; }
                 // Half of the party uses sabres, so the grid's total holds half of the 20%.
                 let mut g = grid();
-                g.specialty = vec![crate::engine::SpecialtyBonus { types: vec!["sabre".into()], stat: stat.into(), group: group.into(), value: 20.0, share: 0.5 }];
+                g.limited = vec![crate::engine::LimitedBonus { types: vec!["sabre".into()], stat: stat.into(), group: group.into(), value: 20.0, share: 0.5, ..Default::default() }];
                 let (mut none, mut full) = (grid(), grid());
                 for (b, v) in [(&mut g, 10.0), (&mut full, 20.0), (&mut none, 0.0)] {
                     if stat == "atk" {
@@ -781,7 +824,7 @@ pub fn mc_member(class: &ClassDef, subs: &[(String, Vec<CharEffect>)]) -> Member
         id: format!("mc:{}", class.id),
         name: format!("MC ({}{})", class.name, if subs.is_empty() { String::new() } else { format!(": {}", subs.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")) }),
         atk: 8_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, ougi_cap: 0.0,
-        specialty: class.weapons.clone(), effects, unmodelled: 0,
+        specialty: class.weapons.clone(), race: mc_races(), effects, unmodelled: 0,
     }
 }
 

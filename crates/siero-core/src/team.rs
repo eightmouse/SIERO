@@ -22,8 +22,7 @@ pub struct Team {
 /// Team score: party damage, times the grid's survival weighting. The party's
 /// weapon specialties decide who specialty-locked boosts reach.
 pub fn team_score(grid: &[&GridWeapon], party: &[&Member], ctx: &Context) -> (f64, Breakdown) {
-    let mut c = ctx.clone();
-    c.party_specialties = party.iter().map(|m| m.specialty.clone()).collect();
+    let c = ctx.with_party(party);
     let gb = evaluate(grid, &c);
     let sv = if gb.per_turn > 0.0 { gb.score / gb.per_turn } else { 1.0 };
     (party_value(&evaluate_party(party, &gb, ctx.enemy_def), ctx.survival_weight, &ctx.threats) * sv, gb)

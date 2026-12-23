@@ -140,6 +140,9 @@ pub struct Context {
     /// Weapon specialties of each party member, when the party is known
     /// (specialty-locked boosts then count for the members who match).
     pub party_specialties: Vec<Vec<String>>,
+    /// Races of each party member, in the same order. Empty while the party isn't known, and then
+    /// nobody is taken to have a race.
+    pub party_races: Vec<Vec<String>>,
     /// What the raid's bosses do to the party, for valuing utility.
     pub threats: Threats,
 }
@@ -177,24 +180,55 @@ pub fn load_threats(game: &rusqlite::Connection, raid_id: &str) -> Threats {
 
 impl Context {
     /// Share of the party a specialty-locked boost reaches (a quarter if the party isn't known yet).
-    pub fn specialty_share(&self, types: &[String]) -> f64 {
-        if self.party_specialties.is_empty() {
-            return 0.25;
+    pub fn share(&self, b: &LimitedBonus) -> f64 {
+        // Without a party, one in four is taken to fit a specialty. A race is never assumed.
+        if self.party_races.is_empty() && !b.races.is_empty() { return 0.0; }
+        if self.party_specialties.is_empty() && self.party_races.is_empty() { return 0.25; }
+        let size = self.party_specialties.len().max(self.party_races.len());
+        let of = |list: &'_ [Vec<String>], n: usize| list.get(n).cloned().unwrap_or_default();
+        let n = (0..size).filter(|&n| b.reaches(&of(&self.party_specialties, n), &of(&self.party_races, n))).count();
+        n as f64 / size as f64
+    }
+
+    /// The same fight with this party, whose members decide what limited boosts reach.
+    pub fn with_party(&self, party: &[&crate::party::Member]) -> Context {
+        Context {
+            party_specialties: party.iter().map(|m| m.specialty.clone()).collect(),
+            party_races: party.iter().map(|m| m.race.clone()).collect(),
+            ..self.clone()
         }
-        let n = self.party_specialties.iter().filter(|s| s.iter().any(|t| types.contains(t))).count();
-        n as f64 / self.party_specialties.len() as f64
     }
 }
 
-/// A boost that only reaches members of some weapon specialties.
+/// A boost to ATK that only reaches some members. An empty list limits nothing, and with both
+/// lists a member has to fit both.
 #[derive(Debug, Clone, Default, Serialize)]
-pub struct SpecialtyBonus {
+pub struct LimitedBonus {
+    /// Weapon specialties, one of which is needed.
     pub types: Vec<String>,
+    /// Races, one of which is needed.
+    pub races: Vec<String>,
+    /// Which weapon of the grid it is from.
+    pub weapon: usize,
     pub stat: String,
     pub group: String,
     pub value: f64,
     /// Share already counted in the grid's buckets.
     pub share: f64,
+}
+
+impl LimitedBonus {
+    /// The name of its row in Details: the weapon, the races and the ATK total it would be in. The
+    /// interface reads this form (`src/lib/stats.ts`), so it is part of the contract.
+    pub fn race_label(&self, weapon: &str) -> String {
+        let races: Vec<_> = self.races.iter().map(String::as_str).filter(|r| *r != crate::skill_text::MAIN_CHARACTER).collect();
+        format!("{weapon} · {} {} atk", races.join("/"), self.group)
+    }
+
+    pub fn reaches(&self, specialties: &[String], races: &[String]) -> bool {
+        let fits = |needed: &[String], own: &[String]| needed.is_empty() || own.iter().any(|x| needed.contains(x));
+        fits(&self.types, specialties) && fits(&self.races, races)
+    }
 }
 
 /// Boosts of the types whose stacking is documented, %. Types multiply.
@@ -247,10 +281,48 @@ pub struct Breakdown {
     pub weapon_boost_omega: f64,
     /// Max HP boost from the grid, %.
     pub hp: f64,
-    /// Specialty-locked boosts (counted in the buckets at `share`; members adjust).
-    pub specialty: Vec<SpecialtyBonus>,
+    /// Boosts for some members only (counted in the buckets at `share`; members adjust).
+    pub limited: Vec<LimitedBonus>,
     /// What the optimizer maximises: damage, weighted by survival when it matters.
     pub score: f64,
+}
+
+impl Breakdown {
+    /// How much more ATK someone has with these limited boosts than with the grid's totals. `ex` is
+    /// EX ATK of theirs from elsewhere, in percent. Only for boosts that no total counts a share of.
+    pub fn gain<'a>(&self, own: impl Iterator<Item = &'a LimitedBonus>, ex: f64) -> f64 {
+        let mut all = self.clone_totals();
+        all.ex += ex;
+        for b in own { if let Some(total) = attack(&b.stat, &b.group).and_then(|t| all.of(t)) { *total += b.value; } }
+        all.factor() / self.clone_totals().factor()
+    }
+
+    fn clone_totals(&self) -> AtkTotals {
+        AtkTotals { normal: self.normal, omega: self.omega, odious: self.odious, ex: self.ex, stamina: self.stamina, enmity: self.enmity }
+    }
+}
+
+/// The totals that multiply into ATK, without Elemental ATK.
+struct AtkTotals { normal: f64, omega: f64, odious: f64, ex: f64, stamina: ByType, enmity: ByType }
+impl AtkTotals {
+    fn of(&mut self, total: Total) -> Option<&mut f64> {
+        Some(match total {
+            Total::NormalAtk => &mut self.normal,
+            Total::OmegaAtk => &mut self.omega,
+            Total::OdiousAtk => &mut self.odious,
+            Total::ExAtk => &mut self.ex,
+            Total::NormalStamina => &mut self.stamina.normal,
+            Total::OmegaStamina => &mut self.stamina.omega,
+            Total::ExStamina => &mut self.stamina.ex,
+            Total::NormalEnmity => &mut self.enmity.normal,
+            Total::OmegaEnmity => &mut self.enmity.omega,
+            Total::ExEnmity => &mut self.enmity.ex,
+            _ => return None,
+        })
+    }
+    fn factor(&self) -> f64 {
+        [self.normal, self.omega, self.odious, self.ex].iter().map(|p| 1.0 + p / 100.0).product::<f64>() * self.stamina.factor() * self.enmity.factor()
+    }
 }
 
 /// Skill level a weapon reaches at its highest uncap.
@@ -379,6 +451,7 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
         let sl = skill_level_for_uncap(uncap as u32);
         // A skill that unlocks later replaces the one in the same slot: keep the latest per slot.
         let mut by_slot: HashMap<String, (i64, Vec<Bonus>)> = HashMap::new();
+        let mut read: std::collections::BTreeSet<&str> = Default::default();
         for (src, stat, group, cond, json) in effects.get(&id).map(|v| v.as_slice()).unwrap_or(&[]) {
             let mut extra: Option<String> = None;
             if let Some(c) = cond {
@@ -416,6 +489,7 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
             };
             let mut bonus = bonus;
             limit(&mut bonus, texts.get(src));
+            element_unstated(&mut bonus, cond.as_deref(), texts.get(src));
             if !slot_names.get(&(id.clone(), slot.clone())).map_or(false, |ns| ns.iter().any(|n| boostable_family(n))) {
                 mark_fixed(&mut bonus);
             }
@@ -425,6 +499,16 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
             }
             if unlock == e.0 {
                 e.1.push(bonus);
+                read.insert(src.as_str());
+            }
+        }
+        // What these skills take away, unless the pack has it.
+        for src in read {
+            let mut parts = src.split(':').skip(1);
+            let (slot, unlock) = (parts.next().unwrap_or("0"), parts.next().and_then(|n| n.parse::<i64>().ok()).unwrap_or(0));
+            let Some(list) = by_slot.get_mut(slot).filter(|(latest, _)| *latest == unlock).map(|(_, b)| b) else { continue };
+            for new in penalties(texts.get(src)) {
+                if !list.iter().any(|b| b.stat == new.stat && b.value < 0.0) { list.push(new); }
             }
         }
         let (total, read) = skills.get(&id).copied().unwrap_or((0, 0));
@@ -452,6 +536,11 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
                                 if !boostable_family(oname) { mark_fixed(&mut b); }
                                 bonuses.push(b);
                             }
+                        }
+                    }
+                    if !bonuses.is_empty() {
+                        for new in penalties(option_texts.get(&source)) {
+                            if !bonuses.iter().any(|b| b.stat == new.stat && b.value < 0.0) { bonuses.push(new); }
                         }
                     }
                     opts.push(KeyOption { key: key.clone(), name: oname.clone(), bonuses });
@@ -507,6 +596,29 @@ fn limit(b: &mut Bonus, text: Option<&String>) {
     for part in crate::skill_text::limits(text.map_or("", String::as_str), &b.stat, b.value) {
         if b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p == part)) { continue; }
         b.condition = Some(match b.condition.take() { Some(c) => format!("{c};{part}"), None => part });
+    }
+}
+
+/// The effects of what a skill's text takes away. Auras and skill levels don't change them.
+pub(crate) fn penalties(text: Option<&String>) -> Vec<Bonus> {
+    crate::skill_text::penalties(text.map_or("", String::as_str)).into_iter()
+        .map(|(stat, value)| Bonus { stat: stat.into(), group: "other".into(), value, formula: None, condition: None, cap: None }).collect()
+}
+
+/// The one effect that gives something, if there is a single one. Penalties don't change with the level.
+pub(crate) fn only_gain(bonuses: &mut [Bonus]) -> Option<&mut Bonus> {
+    let mut gains = bonuses.iter_mut().filter(|b| b.value >= 0.0);
+    let first = gains.next()?;
+    gains.next().is_none().then_some(first)
+}
+
+/// An effect for some races whose element is in the pack and not in its text. The pack took it from
+/// the icon, where these skills have the race.
+fn element_unstated(b: &mut Bonus, pack: Option<&str>, text: Option<&String>) {
+    let limited = b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p.starts_with("race:")));
+    let Some(element) = pack.and_then(|c| c.split(';').find_map(|p| p.strip_prefix("element:"))) else { return };
+    if limited && !text.is_some_and(|t| t.to_lowercase().contains(element)) {
+        b.condition = b.condition.take().map(|c| format!("{c};unclear"));
     }
 }
 
@@ -644,6 +756,10 @@ pub enum Off {
     Battle,
     /// The skill's text doesn't state this number.
     Unclear,
+    /// The skill takes something away that no rule evaluates, so what it gives isn't counted either.
+    Cost,
+    /// Reaches only some members, and nothing here can tell which.
+    Recipients,
 }
 
 /// Why an effect doesn't count from this place in the grid. The main weapon comes first.
@@ -654,7 +770,16 @@ pub(crate) fn placed(b: &Bonus, place: usize) -> Option<Off> {
     if place != 0 && has(|p| p == "main_weapon") { return Some(Off::NotMainWeapon); }
     if has(|p| p == "unclear") { return Some(Off::Unclear); }
     if has(|p| p.starts_with("battle:")) { return Some(Off::Battle); }
-    has(|p| p == "mc_only").then_some(Off::MainCharacterOnly)
+    if has(|p| p == "mc_only") { return Some(Off::MainCharacterOnly); }
+    if has(|p| p.starts_with("cost:")) { return Some(Off::Cost); }
+    if has(|p| p.starts_with("recipients:")) { return Some(Off::Recipients); }
+    // Only ATK is worked out for each member.
+    (b.stat != "atk" && has(|p| p.starts_with("race:"))).then_some(Off::Recipients)
+}
+
+fn list_after(b: &Bonus, name: &str) -> Vec<String> {
+    b.condition.as_deref().and_then(|c| c.split(';').find_map(|p| p.strip_prefix(name)))
+        .map_or(vec![], |types| types.split('|').map(String::from).collect())
 }
 
 /// What became of one effect.
@@ -662,6 +787,8 @@ pub(crate) fn placed(b: &Bonus, place: usize) -> Option<Off> {
 pub enum Applied {
     /// Added this much, after boosts and before the total's own limit.
     Added(Total, f64),
+    /// Adds this much for the members it reaches. The party isn't known here, so no total has it.
+    Limited(Total, f64),
     Off(Off),
     /// The evaluator has no rule for it. This is not a zero.
     NoRule,
@@ -756,7 +883,7 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
     let top_boost = normal_boost.max(omega_boost) * 100.0;
     let gate = Gate { element: ctx.element, advantage: has_advantage, boost: top_boost };
     t.gate(gate);
-    let mut hp = 0.0;
+    let (mut hp, mut hp_cut) = (0.0, 0.0);
     // Key skills (Ultima keys, Opus pendulums/chains) of the same name don't stack:
     // only the strongest copy of each counts.
     let mut best_unique: HashMap<(String, String), f64> = HashMap::new();
@@ -803,15 +930,17 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
                 ("enmity", _) => bonus.value * enmity(ctx.hp),
                 _ => bonus.value,
             } * mult;
-            if let Some(types) = bonus.condition.as_deref().and_then(|c| c.split(';').find_map(|p| p.strip_prefix("specialty:"))) {
-                let types: Vec<String> = types.split('|').map(String::from).collect();
-                let share = ctx.specialty_share(&types);
-                b.specialty.push(SpecialtyBonus { types, stat: bonus.stat.clone(), group: bonus.group.clone(), value: v, share });
+            let (types, races) = (list_after(bonus, "specialty:"), list_after(bonus, "race:"));
+            let whole = (!races.is_empty() && ctx.party_races.is_empty()).then_some(v);
+            if !types.is_empty() || !races.is_empty() {
+                let one = LimitedBonus { types, races, weapon: i, stat: bonus.stat.clone(), group: bonus.group.clone(), value: v, share: 0.0 };
+                let share = ctx.share(&one);
+                b.limited.push(LimitedBonus { share, ..one });
                 v *= share;
             }
             let mut add = |total: Total, sum: &mut f64, v: f64| {
                 *sum += v;
-                report(Applied::Added(total, v));
+                report(whole.map_or(Applied::Added(total, v), |v| Applied::Limited(total, v)));
             };
             match (bonus.stat.as_str(), bonus.group.as_str()) {
                 (stat @ ("atk" | "stamina" | "enmity"), group) => {
@@ -835,6 +964,7 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
                 }
                 ("double_attack_rate", _) => add(Total::DoubleAttack, &mut da, v),
                 ("triple_attack_rate", _) => add(Total::TripleAttack, &mut ta, v),
+                ("hp", _) if v < 0.0 => add(Total::Hp, &mut hp_cut, v),
                 ("hp", _) => add(Total::Hp, &mut hp, v),
                 ("critical_rate", _) => add(Total::CriticalRate, &mut crit_rate, v),
                 ("crit_damage", _) => {
@@ -933,8 +1063,9 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
     b.amplify = amp;
     // Base critical hits deal +50%; Stratagem-type skills amplify that.
     b.crit = crit_rate.min(100.0) / 100.0 * (50.0 + crit_amp);
-    b.double_attack = (6.5 + da).min(75.0); // base rates from the wiki: DA 6.5%, TA 3%
-    b.triple_attack = (3.0 + ta).min(75.0);
+    // Base rates from the wiki: DA 6.5%, TA 3%. That penalties stop at 0 is an assumption.
+    b.double_attack = (6.5 + da).clamp(0.0, 75.0);
+    b.triple_attack = (3.0 + ta).clamp(0.0, 75.0);
     b.base_atk = ctx.base_atk + ctx.summon_atk + grid.iter().map(|w| w.atk).sum::<f64>();
     let mult = |p: f64| 1.0 + p / 100.0;
     let def = ctx.enemy_def.max(1.0) * (1.0 - b.def_ignore / 100.0);
@@ -952,13 +1083,16 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
     }
     b.per_turn = b.capped_per_hit * b.expected_hits * mult(b.echo);
     // Staying alive on full auto: max HP counts, with diminishing returns past +80%.
+    let all_hp = hp + hp_cut;
+    // "HP cut is additive between weapons and caps at 70%" (gbf.wiki, Template:Weapon Skills/Tyranny).
+    let hp = hp + hp_cut.max(-70.0);
     b.hp = hp;
     b.score = b.per_turn * (1.0 + ctx.survival_weight * (hp.max(0.0).min(80.0) / 80.0));
     // Without critical hits there is nothing to add to.
     let crit_damage = if crit_rate > 0.0 { 50.0 + crit_amp } else { 50.0 };
     for (total, base, sum, value) in [
         (Total::NormalAtk, 0.0, normal, normal), (Total::OmegaAtk, 0.0, omega, omega), (Total::ExAtk, 0.0, ex + per_weapon_over, ex),
-        (Total::OdiousAtk, 0.0, odious, odious), (Total::Elemental, advantage, b.elemental, b.elemental), (Total::Hp, 0.0, hp, hp),
+        (Total::OdiousAtk, 0.0, odious, odious), (Total::Elemental, advantage, b.elemental, b.elemental), (Total::Hp, 0.0, all_hp, hp),
         (Total::DoubleAttack, 6.5, 6.5 + da, b.double_attack), (Total::TripleAttack, 3.0, 3.0 + ta, b.triple_attack),
         (Total::CriticalRate, 0.0, crit_rate, crit_rate.min(100.0)), (Total::CriticalDamage, 50.0, crit_damage, crit_damage),
         (Total::DamageCap, 0.0, all_cap, b.damage_cap), (Total::BonusDamage, 0.0, b.echo, b.echo),
@@ -1262,7 +1396,7 @@ mod tests {
 
     fn ctx(auras: Vec<Bonus>) -> Context {
         Context { element: Element::Fire, foe: Some(Element::Wind), base_atk: 9000.0, summon_atk: 6000.0,
-                  hp: 1.0, auras, main_types: vec![], enemy_def: 10.0, survival_weight: 0.0, party_specialties: vec![], threats: Default::default() }
+                  hp: 1.0, auras, main_types: vec![], enemy_def: 10.0, survival_weight: 0.0, party_specialties: vec![], party_races: vec![], threats: Default::default() }
     }
 
     fn aura(group: &str, value: f64) -> Bonus {
@@ -1429,5 +1563,51 @@ mod tests {
             let got = raw(&list) / raw(&bare);
             assert!((got / expected - 1.0).abs() < 0.0008, "{name}: {got} instead of {expected}");
         }
+    }
+
+    fn with(group: &str, stat: &str, value: f64, condition: &str) -> GridWeapon {
+        let mut w = weapon("w", group, stat, value);
+        w.bonuses[0].condition = Some(condition.into());
+        w
+    }
+
+    #[test]
+    fn a_race_limit_goes_with_the_element_and_is_never_assumed() {
+        let floatie = with("normal", "atk", 14.5, "element:fire;race:primal|main_character");
+        let mut c = ctx(vec![aura("normal", 100.0)]);
+        c.element = Element::Fire;
+        // Without a party nothing reaches a total, and the whole amount is kept for those it reaches.
+        let g = evaluate(&[&floatie, &floatie], &c);
+        assert_eq!((g.normal, g.limited.len(), g.limited[0].value, g.limited[0].share), (0.0, 2, 29.0, 0.0));
+        let races = |list: &[&str]| list.iter().map(|r| r.to_string()).collect::<Vec<_>>();
+        let gain = |who: &[&str]| g.gain(g.limited.iter().filter(|b| b.reaches(&[], &races(who))), 0.0);
+        assert_eq!((gain(&["primal"]), gain(&["human", "primal"]), gain(&["other", "main_character"])), (1.58, 1.58, 1.58));
+        assert_eq!((gain(&["human"]), gain(&["other"]), gain(&[])), (1.0, 1.0, 1.0));
+        c.element = Element::Water;
+        assert!(evaluate(&[&floatie], &c).limited.is_empty());
+        // Only ATK is worked out for each member. The rest must not reach everyone.
+        c.element = Element::Fire;
+        for (stat, value) in [("hp", 10.0), ("double_attack_rate", 10.0), ("stamina", 10.0)] {
+            let w = with("normal", stat, value, "race:primal");
+            assert_eq!(placed(&w.bonuses[0], 0), Some(Off::Recipients), "{stat}");
+            let g = evaluate(&[&w], &c);
+            assert_eq!((g.hp, g.double_attack, g.stamina.normal, g.limited.len()), (0.0, 6.5, 0.0, 0));
+        }
+        for condition in ["recipients:an ally in second position", "cost:Take DMG every turn"] {
+            assert_eq!(evaluate(&[&with("normal", "atk", 18.0, condition)], &c).normal, 0.0);
+        }
+    }
+
+    #[test]
+    fn penalties_have_the_limits_of_their_source() {
+        let c = ctx(vec![aura("omega", 100.0)]);
+        let (cut, slow) = (weapon("c", "other", "hp", -10.0), weapon("s", "omega", "double_attack_rate", -10.0));
+        let mut slow = slow;
+        slow.bonuses[0].condition = Some("fixed".into());
+        assert_eq!(evaluate(&[&cut, &cut, &weapon("h", "omega", "hp", 10.0)], &c).hp, 0.0);
+        assert_eq!(evaluate(&[&cut; 9], &c).hp, -70.0);
+        let g = evaluate(&[&slow, &slow], &c);
+        assert_eq!((g.double_attack, g.expected_hits), (0.0, 3.0 * 0.03 + 0.97));
+        assert_eq!(evaluate(&[&slow, &weapon("d", "other", "double_attack_rate", 20.0)], &c).double_attack, 16.5);
     }
 }

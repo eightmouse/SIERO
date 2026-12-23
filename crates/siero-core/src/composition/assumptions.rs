@@ -16,7 +16,7 @@ use std::collections::HashMap;
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-6";
+pub const POLICY: &str = "p5.3-7";
 
 /// The highest stage any reviewed rule covers. A finished transcendence counts as 6 in the pack.
 const HIGHEST_STAGE: i64 = 5;
@@ -228,6 +228,7 @@ pub struct Rules {
     hp: HashMap<(Kind, String), f64>,
     /// Characters with the sabre specialty.
     pub(super) sabre: BTreeSet<String>,
+    pub(super) races: BTreeMap<String, Vec<String>>,
     choices: HashMap<String, Vec<Choice>>,
     pub(super) index: evaluation::Index,
 }
@@ -364,7 +365,7 @@ impl Rules {
                     if why.is_empty() {
                         in_order(&mut item);
                         let curve = match curves.get_mut(&item.id).map(Vec::as_mut_slice) {
-                            Some([Some(points)]) if item.bonuses.len() == 1 => std::mem::take(points),
+                            Some([Some(points)]) if engine::only_gain(&mut item.bonuses).is_some() => std::mem::take(points),
                             _ => vec![],
                         };
                         *entry = Ok(Arm { element, item, curve, grand });
@@ -412,7 +413,7 @@ impl Rules {
         }
         Ok(Self {
             hp,
-            catalog: RuntimeCatalog::load(game)?, sabre: progression::sabre_characters(game)?,
+            catalog: RuntimeCatalog::load(game)?, sabre: progression::sabre_characters(game)?, races: races(game)?,
             facts, kits, arms, stones, summons, staged: stages::load(), swords, choices, index,
         })
     }
@@ -744,7 +745,7 @@ impl Rules {
             item.skill_level = skill_level;
         } else if skill_level != item.skill_level {
             let at = |level| arm.curve.iter().find(|(l, _)| *l == level).map(|(_, v)| *v);
-            let [effect] = item.bonuses.as_mut_slice() else { return None };
+            let effect = engine::only_gain(&mut item.bonuses)?;
             // The curve must be the one behind the reviewed value.
             if effect.formula.is_some() || at(item.skill_level) != Some(effect.value) { return None; }
             effect.value = at(skill_level)?;

@@ -19,6 +19,8 @@ export interface StatKind {
   labels: string[];
   /** How the value is qualified: an estimate, an upper bound or an expected value. */
   qualifier?: "≈" | "≤";
+  /** Takes a whole line: its label names several things. */
+  wide?: boolean;
   /** Rates that include a base every character has: at the base, the build adds nothing. */
   base?: number;
 }
@@ -55,11 +57,21 @@ const SEPARATE: [RegExp, StatKind][] = [
   [/^Sub · .+ · advantage$/, { id: "elemental", short: "Superior element DMG", family: "atk", labels: [] }],
 ];
 
+/** ATK for characters of some races, "Medusiana Floatie · primal normal atk". No grid total has it. */
+const RACE = /^.+ · ((?:human|geonoid|erune|levleath|draph|grokkle|harvin|wolvir|primal|other)(?:\/[a-z]+)*) (normal|omega|ex|odious) atk$/;
+const TYPE: Record<string, string> = { normal: "Normal", omega: "Ω", ex: "EX", odious: "Od" };
+function raceKind(label: string): StatKind | undefined {
+  const [, races, type] = label.match(RACE) ?? [];
+  if (!races) return undefined;
+  const names = races.split("/").map((r) => r[0].toUpperCase() + r.slice(1)).join("/");
+  return { id: "atk", short: `${names} ${TYPE[type]} ATK`, family: "atk", wide: true, labels: [] };
+}
+
 const byLabel = new Map(STAT_KINDS.flatMap((k) => k.labels.map((l) => [l, k] as const)));
 
 /** The registered kind for an engine or Proven label, if the meanings agree. */
 export const kindOf = (label: string): StatKind | undefined =>
-  byLabel.get(label) ?? SEPARATE.find(([pattern]) => pattern.test(label))?.[1];
+  byLabel.get(label) ?? SEPARATE.find(([pattern]) => pattern.test(label))?.[1] ?? raceKind(label);
 
 /**
  * Whether this modifier counts for the build. Zero (or a bare base rate) means nothing was
@@ -72,7 +84,7 @@ export function isActive(value: number | string | null, kind?: StatKind): boolea
   const n = typeof value === "number" ? value : /^[+≈≤]?\d[\d,.]*%?$/.test(value) ? parseFloat(value.replace(/[+≈≤,]/g, "")) : NaN;
   if (Number.isNaN(n)) return true;
   const inactive = kind?.base ?? 0;
-  return typeof value === "number" ? Math.abs(n - inactive) >= 0.005 : n > inactive;
+  return typeof value === "number" ? Math.abs(n - inactive) >= 0.005 : n !== Math.trunc(inactive);
 }
 
 /** A reported contributor to an element's weapon skill enhancement. */

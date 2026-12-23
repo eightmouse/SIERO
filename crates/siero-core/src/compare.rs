@@ -71,7 +71,7 @@ fn json_list(s: &str) -> Vec<serde_json::Value> {
 }
 
 fn mc() -> Member {
-    Member { id: "mc".into(), name: "MC".into(), atk: 8_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, ougi_cap: 0.0, specialty: vec![], effects: vec![], unmodelled: 0 }
+    Member { id: "mc".into(), name: "MC".into(), atk: 8_000.0, base_da: 7.0, base_ta: 3.0, ougi_multiplier: 450.0, ougi_cap: 0.0, specialty: vec![], race: crate::party::mc_races(), effects: vec![], unmodelled: 0 }
 }
 
 fn verdict(delta: f64, unread: u32) -> String {
@@ -96,8 +96,7 @@ fn evaluated(grid: &[&GridWeapon], element: Element, stat: &str) -> Option<bool>
 }
 
 fn per_turn(grid: &[&GridWeapon], party: &[&Member], ctx: &Context) -> f64 {
-    let mut c = ctx.clone();
-    c.party_specialties = party.iter().map(|m| m.specialty.clone()).collect();
+    let c = ctx.with_party(party);
     let g = crate::engine::evaluate(grid, &c);
     evaluate_party(party, &g, ctx.enemy_def).per_turn
 }
@@ -105,8 +104,7 @@ fn per_turn(grid: &[&GridWeapon], party: &[&Member], ctx: &Context) -> f64 {
 /// Compares the engine with every wiki team for a raid.
 /// A team's score taken apart: the grid's buckets, the party's buffs, each member's share.
 fn explain(grid: &[&GridWeapon], party: &[&Member], ctx: &Context) -> Vec<String> {
-    let mut c = ctx.clone();
-    c.party_specialties = party.iter().map(|m| m.specialty.clone()).collect();
+    let c = ctx.with_party(party);
     let g = crate::engine::evaluate(grid, &c);
     let p = evaluate_party(party, &g, ctx.enemy_def);
     vec![
@@ -216,7 +214,7 @@ pub fn compare_raid_some(game: &Connection, raid_id: &str, per_setup: usize) -> 
         let threats = load_threats(game, raid_id);
         // SIERO_DEF overrides every boss's DEF (calibration experiments only)
         let enemy_def = std::env::var("SIERO_DEF").ok().and_then(|v| v.parse().ok()).unwrap_or_else(|| load_boss_def(game, raid_id));
-        let ctx = Context { element, foe, base_atk: 9_000.0, summon_atk: 6_000.0, hp: 1.0, auras, main_types: vec![], enemy_def, survival_weight, party_specialties: vec![], threats };
+        let ctx = Context { element, foe, base_atk: 9_000.0, summon_atk: 6_000.0, hp: 1.0, auras, main_types: vec![], enemy_def, survival_weight, party_specialties: vec![], party_races: vec![], threats };
 
         // Their team, scored our way: their MC is their class with the sub-skills they list.
         let wiki_mc = wiki_mc(&classes, &class, &skills).unwrap_or_else(mc);
@@ -386,20 +384,30 @@ impl<'a> DamageScorer<'a> {
         }
         let ctx = Context { element: el, foe: self.foe, base_atk: 9_000.0, summon_atk: 6_000.0, hp: 1.0, auras, main_types: vec![],
             enemy_def: load_boss_def(self.game, &self.raid), survival_weight: 0.0,
-            party_specialties: party.iter().map(|m| m.specialty.clone()).collect(), threats: load_threats(self.game, &self.raid) };
+            party_specialties: vec![], party_races: vec![], threats: load_threats(self.game, &self.raid) }.with_party(&party);
         let g = crate::engine::evaluate(&grid, &ctx);
         // what the grid adds up to, for the Details window
-        let pct = |v: f64| format!("+{:.0}%", v);
+        let pct = |v: f64| format!("{:+.0}%", v.round() + 0.0);
+        // Boosts for some races have rows of their own. The totals hold an average of them.
+        let mut races: Vec<(String, f64)> = Vec::new();
+        let mut g_all = [("normal", g.normal), ("omega", g.omega), ("ex", g.ex)];
+        for b in g.limited.iter().filter(|b| !b.races.is_empty() && b.share > 0.0) {
+            if let Some(total) = g_all.iter_mut().find(|t| t.0 == b.group) { total.1 -= b.value * b.share; }
+            let label = b.race_label(&grid[b.weapon].name);
+            match races.iter_mut().find(|r| r.0 == label) { Some(row) => row.1 += b.value, None => races.push((label, b.value)) }
+        }
+        let [normal, omega, ex] = g_all.map(|t| t.1);
         let fill = |v: f64, full: f64| (v / full * 100.0).clamp(0.0, 100.0);
         let mut st: Vec<(String, String, String, f64)> = vec![
-            ("Attack".into(), "Normal ATK".into(), pct(g.normal), fill(g.normal, 200.0)),
-            ("Attack".into(), "Ω ATK".into(), pct(g.omega), fill(g.omega, 300.0)),
-            ("Attack".into(), "EX ATK".into(), pct(g.ex), fill(g.ex, 150.0)),
+            ("Attack".into(), "Normal ATK".into(), pct(normal), fill(normal, 200.0)),
+            ("Attack".into(), "Ω ATK".into(), pct(omega), fill(omega, 300.0)),
+            ("Attack".into(), "EX ATK".into(), pct(ex), fill(ex, 150.0)),
             ("Attack".into(), "Elemental".into(), pct(g.elemental), fill(g.elemental, 300.0)),
             ("Hits".into(), "Double attack".into(), format!("{:.0}%", g.double_attack), fill(g.double_attack, 100.0)),
             ("Hits".into(), "Triple attack".into(), format!("{:.0}%", g.triple_attack), fill(g.triple_attack, 100.0)),
             ("Limits".into(), "DMG cap".into(), pct(g.damage_cap), fill(g.damage_cap, 60.0)),
         ];
+        for (label, value) in races { st.push(("Attack".into(), label, pct(value), fill(value, 100.0))); }
         for (stat, label, all) in [("stamina", "Stamina", g.stamina), ("enmity", "Enmity (estimate)", g.enmity)] {
             let value = (all.factor() - 1.0) * 100.0;
             match evaluated(&grid, el, stat) {
@@ -485,7 +493,7 @@ mod tests {
         let dancer = dagger.with_choice(chosen);
         assert!(dancer.bonuses.len() > bare.bonuses.len());
         let ctx = Context { element: Element::Water, foe: None, base_atk: 9_000., summon_atk: 6_000., hp: 1., auras: vec![], main_types: vec![],
-            enemy_def: 10., survival_weight: 0., party_specialties: vec![], threats: load_threats(db.game(), "atum-impossible") };
+            enemy_def: 10., survival_weight: 0., party_specialties: vec![], party_races: vec![], threats: load_threats(db.game(), "atum-impossible") };
         for (with, without) in [([&bare, &dancer], [&bare, &bare]), ([&dancer, &bare], [&bare, &bare])] {
             assert_eq!(evaluate(&with, &ctx).double_attack, evaluate(&without, &ctx).double_attack);
         }
@@ -519,7 +527,7 @@ mod tests {
             w.bonuses.retain(|b| b.stat == "stamina" || b.stat == "enmity");
             assert_eq!((w.bonuses.len(), w.skill_level), (1, 15), "{id}");
             let ctx = Context { element, foe: None, base_atk: 9_000., summon_atk: 6_000., hp, auras: vec![], main_types: vec![],
-                enemy_def: 10., survival_weight: 0., party_specialties: vec![], threats: load_threats(db.game(), "atum-impossible") };
+                enemy_def: 10., survival_weight: 0., party_specialties: vec![], party_races: vec![], threats: load_threats(db.game(), "atum-impossible") };
             let b = evaluate(&[&w], &ctx);
             assert_eq!((b.normal, b.omega, b.ex, b.odious), (0., 0., 0., 0.), "{id}");
             assert_eq!((b.stamina.factor(), b.enmity.factor()), (1., 1.), "{id}");

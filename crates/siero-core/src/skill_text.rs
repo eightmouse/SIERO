@@ -8,6 +8,12 @@
 //! - `mc_only`: reaches only the main character.
 //! - `battle:<wording>`: depends on something in battle.
 //! - `unclear`: the text doesn't state this number for this stat.
+//! - `race:<a>|<b>`: reaches only characters of these races. `main_character` stands for the MC
+//!   where a source says so apart from the race.
+//! - `recipients:<wording>`: reaches only some allies, and nothing here can tell which.
+//! - `cost:<wording>`: the skill also takes something away that no rule evaluates.
+//!
+//! What a text takes away with a known rule comes from [`penalties`].
 
 /// Words in the same sentence as a number that make it hold only sometimes.
 const SOMETIMES: [&str; 28] = [
@@ -68,8 +74,119 @@ fn only_mcs(lower: &str) -> bool {
     })
 }
 
+/// Races as the texts write them. Two names of a race in the pack never share one here.
+const RACES: [(&str, &str); 9] = [
+    ("human", "human"), ("geonoid", "geonoid"), ("erune", "erune"), ("levleath", "levleath"), ("draph", "draph"),
+    ("grokkle", "grokkle"), ("harvin", "harvin"), ("wolvir", "wolvir"), ("primal", "primal"),
+];
+/// The MC in a list of races. Their own race is flagged as Other (gbf.wiki, Main Character).
+pub(crate) const MAIN_CHARACTER: &str = "main_character";
+
+/// The words of a text without spaces, punctuation and the ending of a possessive or plural.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(|w| w.strip_suffix('s').unwrap_or(w))
+}
+
+/// The sentences of a text. The pack writes some line breaks as " / ".
+fn sentences(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().flat_map(|l| l.split(" / ")).flat_map(|l| l.split(". ")).map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// Who an effect on this stat reaches, if the text limits it to some allies.
+fn recipients(text: &str, stat: &str) -> Option<String> {
+    let stats: &[&str] = if matches!(stat, "stamina" | "enmity") { &["atk"] } else { names(stat) };
+    let low = plain(text).to_lowercase();
+    let mut limited = false;
+    let mut races: Vec<&str> = Vec::new();
+    for sentence in sentences(&low) {
+        let named: Vec<_> = words(sentence).filter_map(|w| RACES.iter().find(|r| r.0 == w)).map(|r| r.1).collect();
+        // "a fire ally in second position", "male light allies' DEF", "healing type allies"
+        let other = ["ally in ", " position", "male ", "type allies"].iter().any(|w| sentence.contains(w)) && sentence.contains(" all");
+        if named.is_empty() && !other { continue; }
+        limited = true;
+        if !stats.is_empty() && !stats.iter().any(|s| sentence.contains(s)) { continue; }
+        // The number of characters of a race decides the amount. Nothing here counts them.
+        if other || sentence.contains("number of") || !sentence.contains("boost to") {
+            return Some(format!("recipients:{}", sentence.trim().trim_end_matches('.').replace(';', ",")));
+        }
+        races.extend(named);
+    }
+    if races.is_empty() {
+        // Another stat is limited, or the pack read this one out of a text that doesn't have it.
+        let own = sentences(&low).any(|s| stats.iter().any(|n| s.contains(n)));
+        return (limited && !own).then(|| "unclear".into());
+    }
+    if low.contains("also affects primal and other allies") {
+        races.extend(["primal", "other"]);
+    } else if races == ["primal"] {
+        // "The Main Character is also affected by Essence weapon skills. Does not affect Other race
+        // characters other than the Main Character." (gbf.wiki, Template:WpnSkillEssence)
+        races.push(MAIN_CHARACTER);
+    }
+    Some(format!("race:{}", races.join("|")))
+}
+
+/// Part of a sentence like "10% cut to": the number before it and what comes after it.
+fn taken<'a>(clause: &'a str, verb: &str) -> Option<(f64, &'a str)> {
+    let (before, after) = clause.split_once(verb)?;
+    let number = before.rsplit(|c: char| !c.is_ascii_digit() && c != '.').next()?;
+    Some((number.parse().ok()?, after.trim().trim_end_matches('.')))
+}
+
+/// The clauses of a text that apply in every battle. Some skills have more in Arcarum.
+fn clauses(text: &str) -> Vec<String> {
+    // The explanation of "damage" in these texts ends with a full stop of its own.
+    let text = plain(text).replace("damageBased on max HP.", "damage (based on max HP)");
+    let lower = text.to_ascii_lowercase();
+    let end = lower.find("(in arcarum").unwrap_or(text.len());
+    sentences(&text[..end]).map(str::to_string).collect()
+}
+
+/// What a clause takes away by a published rule: a stat of the pack and its percent.
+fn penalty(clause: &str) -> Option<(&'static str, f64)> {
+    let low = clause.to_ascii_lowercase();
+    // "10% cut to HP for each Tyranny weapon skill equipped", static and unaffected by auras
+    // (gbf.wiki, Template:Weapon Skills/Tyranny). It lowers max HP, unlike damage at battle start.
+    if let Some((n, rest)) = taken(&low, "% cut to ") {
+        if rest.ends_with("allies' max hp") { return Some(("hp", -n)); }
+    }
+    // "The 10% hit to double attack rate is unaffected by auras" (Template:Weapon Skills/Haunt).
+    if let Some((n, rest)) = taken(&low, "% hit to ") {
+        if rest == "double attack rate" { return Some(("double_attack_rate", -n)); }
+    }
+    None
+}
+
+/// What a skill takes away that a published rule covers, for a skill that works from every slot.
+pub(crate) fn penalties(text: &str) -> Vec<(&'static str, f64)> {
+    let low = text.to_lowercase();
+    if low.contains("when main weapon") || low.contains("mc only") { return vec![]; }
+    clauses(text).iter().filter_map(|c| penalty(c)).collect()
+}
+
+/// What a skill takes away that nothing here evaluates, in its own words.
+fn cost(text: &str) -> Option<String> {
+    let everywhere = !penalties(text).is_empty();
+    clauses(text).into_iter().find(|clause| {
+        let low = clause.to_ascii_lowercase();
+        let harms = |rest: &str| !["foe", "cooldown", "taken", "hostility", "consumption"].iter().any(|w| rest.contains(w));
+        let damage = low.strip_prefix("take ").or_else(|| low.split_once(" allies take ").filter(|(before, _)| !before.contains("when")).map(|x| x.1))
+            .is_some_and(|rest| rest.contains("dmg") || rest.contains("damage"));
+        let less = ["% cut to ", "% hit to "].iter().filter_map(|verb| taken(&low, verb)).any(|(_, rest)| harms(rest));
+        damage || (less && !(everywhere && penalty(clause).is_some())) || low.starts_with('-') && low.contains('%')
+    })
+}
+
 /// The limits on one effect, as condition parts.
 pub(crate) fn limits(text: &str, stat: &str, value: f64) -> Vec<String> {
+    let mut parts = state_limits(text, stat, value);
+    for part in recipients(text, stat).into_iter().chain(cost(text).map(|c| format!("cost:{}", c.replace(';', ",")))) {
+        if !parts.contains(&part) { parts.push(part); }
+    }
+    parts
+}
+
+fn state_limits(text: &str, stat: &str, value: f64) -> Vec<String> {
     let lower = text.to_lowercase();
     let main = lower.contains("when main weapon");
     let mc = lower.contains("(mc only)") || lower.trim_start().starts_with("mc only") || only_mcs(&lower);
@@ -161,8 +278,6 @@ mod tests {
     fn unlimited_skills_stay_as_they_are() {
         for (text, stat, value) in [
             ("Big boost to water allies' ATK", "atk", 18.),
-            ("Big boost to wind allies' ATK / Take DMG worth 20% of max HP at battle start", "atk", 18.),
-            ("Big boost to dark allies' ATK\nTake 5% damageBased on max HP. every turn", "atk", 18.),
             ("Medium boost to dark allies' ATK based on how high HP is", "stamina", 65.),
             ("Boost to all allies' ATK based on how many sabres are equipped", "atk_per_type", 8.),
             ("When any of Fire Omega, Fire Taboo, or Fire Optimus weapon skills have a boost of 280% or above: \n20% boost to Fire allies' ATK and 15% boost to Fire allies' DEF.", "defense", 15.),
@@ -225,5 +340,86 @@ mod tests {
         // The approved catalog still has all 14. A corrected one has none, and one that has some lost its correction.
         // Once the corrected equipment data is integrated, only "none" may stay here.
         assert!(wrong.is_empty() || wrong == misread, "misread effects are back: {wrong:?}");
+    }
+
+    /// Every text is a skill of the pack.
+    #[test]
+    fn a_text_says_whose_atk_it_raises() {
+        let of = |text: &str, stat: &str| limits(text, stat, 14.5).join(";");
+        assert_eq!(of("Medium boost to fire primal allies' ATK", "atk"), "race:primal|main_character");
+        assert_eq!(of("Medium boost to earth Primal allies' ATK", "atk"), "race:primal|main_character");
+        // Here Other is named, and that is the MC's own race.
+        assert_eq!(of("Boost to Humans' and Geonoids' ATK. (Also affects Primal and Other allies.)", "atk"), "race:human|geonoid|primal|other");
+        assert_eq!(of("Boost to Erunes', Levleaths', Harvins', and Wolvirs' ATK and HP. (Also affects Primal and Other allies.)", "hp"),
+            "race:erune|levleath|harvin|wolvir|primal|other");
+        // The pack gives this one ATK.
+        assert_eq!(of("Boost to Humans' and Geonoids' HP. (Also affects Primal and Other allies.)", "atk"), "unclear");
+        // These reach some allies in ways nothing here can check.
+        assert_eq!(of("Boost to all allies' ATK based on number of Humans and Geonoids in party. (Also counts Primal and Other allies.)", "atk"),
+            "recipients:boost to all allies' atk based on number of humans and geonoids in party");
+        assert_eq!(of("Big boost to ATK for a fire ally in second position. Take damage every turn (5% of max HP).", "atk"),
+            "recipients:big boost to atk for a fire ally in second position;cost:Take damage every turn (5% of max HP).");
+        for all in ["Medium boost to fire allies' ATK", "Boost to all allies' ATK", "20% boost to max HP for all allies"] {
+            assert_eq!((of(all, "atk"), of(all, "hp")), Default::default(), "{all}");
+        }
+    }
+
+    #[test]
+    fn three_kinds_of_downside_stay_apart() {
+        let of = |text: &str| (penalties(text), cost(text));
+        assert_eq!(of("Big boost to dark allies' ATK / 10% cut to dark allies' max HP"), (vec![("hp", -10.)], None));
+        assert_eq!(of("Medium boost to earth allies' ATK / 10% hit to double attack rate"), (vec![("double_attack_rate", -10.)], None));
+        // Guivre Rod and Red Sun cut less than the rest.
+        assert_eq!(of("Big boost to dark allies' ATK / 7% cut to dark allies' max HP"), (vec![("hp", -7.)], None));
+        // Damage takes current HP away and never max HP.
+        for text in ["Take DMG worth 20% of max HP at battle start", "Take DMG every turn"] {
+            assert_eq!(of(&format!("Big boost to dark allies' ATK / {text}")), (vec![], Some(text.into())));
+        }
+        assert_eq!(of("Big boost to earth allies' ATK / Take 5% damageBased on max HP. every turn."), (vec![], Some("Take 5% damage (based on max HP) every turn.".into())));
+        assert_eq!(of("Medium boost to earth allies' ATK and critical hit rate / -10% DEF"), (vec![], Some("-10% DEF".into())));
+        // Not in every battle, not about the party, or good for it.
+        for text in ["3% boost to light allies' normal attack damage cap. / (In Arcarum: 10% boost to light allies' normal attack damage cap. / Light allies take DMG worth 40% of max HP at battle start.)",
+            "When main weapon (MC only): 1-turn cut to skill cooldowns.", "20% boost to charge bar gain when all allies take DMG", "10% cut to DMG taken", "Big boost to dark allies' ATK"] {
+            assert_eq!(of(text), (vec![], None), "{text}");
+        }
+    }
+
+    /// The weapons of the pack that this changes, counted by hand from their texts.
+    #[test]
+    #[ignore = "needs SIERO_PACK"]
+    fn every_limited_or_costly_boost_of_the_pack_is_known() {
+        use std::collections::BTreeMap;
+        let db = rusqlite::Connection::open(std::env::var("SIERO_PACK").unwrap()).unwrap();
+        let mut query = db.prepare("SELECT DISTINCT w.name,s.name,s.description,e.stat FROM weapon_skills s JOIN weapons w ON w.id=s.weapon_id
+            JOIN effects e ON e.source_kind='weapon_skill' AND e.source_id=s.weapon_id||':'||s.slot||':'||s.unlock_level WHERE w.rarity='SSR'").unwrap();
+        let mut found: BTreeMap<&str, std::collections::BTreeSet<String>> = BTreeMap::new();
+        let mut rows = query.query([]).unwrap();
+        while let Some(r) = rows.next().unwrap() {
+            let (weapon, skill, text, stat): (String, String, String, String) = (r.get(0).unwrap(), r.get(1).unwrap(), r.get(2).unwrap(), r.get(3).unwrap());
+            let low = text.to_lowercase();
+            let parts = limits(&text, &stat, 0.);
+            let mc = parts.iter().any(|p| p == "mc_only");
+            let mut add = |kind| { found.entry(kind).or_default().insert(weapon.clone()); };
+            if parts.iter().any(|p| p == "race:primal|main_character") {
+                // The source about the MC is about this skill.
+                assert!(skill.contains("Essence"), "{weapon} {skill}");
+                add("essence");
+            }
+            assert_eq!(low.contains("primal allies'"), parts.iter().any(|p| p == "race:primal|main_character"), "{weapon}");
+            if parts.iter().any(|p| p.starts_with("recipients:")) { add("some"); }
+            let start = parts.iter().any(|p| p.starts_with("cost:") && p.ends_with("battle start"));
+            if start { add("start"); } else if !mc && parts.iter().any(|p| p.starts_with("cost:")) { add("cost"); }
+            for (stat, _) in penalties(&text) { add(stat); }
+        }
+        let names = |kind: &str| found[kind].iter().map(String::as_str).collect::<Vec<_>>();
+        assert_eq!(names("essence"), ["Duskwing Staff", "Froststar Staff", "Galvanic Lance", "Last Storm Blade", "Medusiana Floatie"]);
+        assert_eq!(names("some"), ["Asclepius Rod", "Dandelion", "Zhuque Lyrewings"]);
+        assert_eq!(names("start"), ["Black Dragon's Maw", "Blossom Axe", "Clapotis Douleur", "Destiny Knuckles", "Forbidden Agastia", "Forbidden Agastia Mk II",
+            "Fugaku Vista Bow", "Ignition Bandages", "Incomplete Polarsector", "Jackknife", "Lourde et Courte", "Mystique", "Tahar Masala", "Tiamat Arc Aura"]);
+        assert_eq!(names("cost"), ["Ereshkigal", "Fang of the Dragonslayer", "Fang of the Dragonslayer Mk II", "Fire of Prometheus", "Float of Loving Bonds",
+            "Heldenhymne", "Hraesvelgr", "Marionette Machete", "Mixing Spoon", "Siwar Al-Laahabi", "Uralter Nagel", "Zhuque Lyrewings"]);
+        assert_eq!(names("double_attack_rate"), ["Ain Soph", "Ancient Perseus", "Perseus", "Syringe or Treat", "Yyrkoon"]);
+        assert_eq!(names("hp"), ["Ancient Cortana", "Ancient Nalakuvara", "Buddysaurus Rex", "Cortana", "Erichthonius", "Freikugel", "Gridarvor", "Huanglong Katana",
+            "Le Fay", "Machinahand of Knowledge Verboten", "Metal Hand", "Nalakuvara", "Qilin Bow", "Spymur's Vision", "Two-by-Four", "Wilhelm"]);
     }
 }

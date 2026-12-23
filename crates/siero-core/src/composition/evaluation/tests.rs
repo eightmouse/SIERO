@@ -66,7 +66,9 @@ fn audit(build: &Build) -> Seen {
         let sum: f64 = v.effects.iter().filter(|e| e.domain == Some(d.domain)).filter_map(|e| e.counted).sum();
         if let (Some(total), Some(base), Some(before)) = (d.total, d.base, d.before_limit) {
             assert!((base + sum - before).abs() < 1e-6, "{d:?} {sum}");
-            assert!(total <= before + 1e-6, "{d:?}");
+            // A limit takes away, except where penalties would go below the lowest value.
+            let lowest = match d.domain { Domain::Hp => -70., Domain::DoubleAttackRate | Domain::TripleAttackRate => 0., _ => f64::INFINITY };
+            assert!(total <= before + 1e-6 || total == lowest, "{d:?}");
         }
         assert_eq!(d.total.is_some(), d.unit.is_some());
         let own = || v.effects.iter().filter(|e| e.domain == Some(d.domain));

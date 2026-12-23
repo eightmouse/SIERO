@@ -50,6 +50,7 @@ function warningSummary(warnings: string[]) {
     if (w.startsWith("Normal damage depends")) return "Relies on one triple attacker";
     if (w.startsWith("Equipment search was limited")) return "Not every grid was compared";
     if (w.startsWith("Search limit reached")) return "Not every team was compared";
+    if (w.startsWith("SIERO can't evaluate a downside")) return "Some boosts not counted";
     if (w.startsWith("No strong specialized")) return "No strong attack combination";
     return w.length > 29 ? w.slice(0, 28) + "…" : w;
   });

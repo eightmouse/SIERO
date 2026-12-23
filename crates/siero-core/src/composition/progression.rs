@@ -66,7 +66,7 @@ impl Catalog {
             // Retain the catalog's group, conditions and family rules. Only an
             // exact point on a single ordinary ATK curve is supported here.
             let mut item = base.clone();
-            let [effect] = item.bonuses.as_mut_slice() else {
+            let Some(effect) = engine::only_gain(&mut item.bonuses) else {
                 return Err("Unsupported progression curve".into());
             };
             if copy.uncap > *stage || copy.skill_level == 0
@@ -231,9 +231,35 @@ impl Catalog {
         (class.weapons.iter().any(|s| s == "sabre"), (0..3).filter(|i| self.sabre.contains(front[*i].id)).collect())
     }
 
-    pub(super) fn recipients(&self, class: &Class, front: &[Pick; 3]) -> usize {
-        usize::from(class.weapons.iter().any(|s| s == "sabre"))
-            + front.iter().filter(|p| self.sabre.contains(p.id)).count()
+    pub(super) fn who(&self, id: &str) -> Who<'_> {
+        Who { sabre: self.sabre.contains(id), races: self.races.get(id).map_or(&[], Vec::as_slice) }
+    }
+
+    pub(super) fn mc(&self, class: &Class) -> Who<'static> {
+        static RACES: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(crate::party::mc_races);
+        Who { sabre: class.weapons.iter().any(|s| s == "sabre"), races: &RACES }
+    }
+
+    /// The MC and the front line.
+    pub(super) fn team(&self, class: &Class, front: &[Pick; 3]) -> [Who<'_>; 4] {
+        [self.mc(class), self.who(front[0].id), self.who(front[1].id), self.who(front[2].id)]
+    }
+
+    /// A row for each weapon whose boost to ATK reaches only some races. No total has it.
+    pub(super) fn explain_limited(&self, gear: &Gear, class: &Class, front: &[Pick; 3], details: &mut Vec<Stat>) {
+        let team = self.team(class, front);
+        let mut rows: Vec<Stat> = Vec::new();
+        for b in &gear.grid.limited {
+            let names: Vec<_> = team.iter().enumerate().filter(|(_, who)| b.reaches(&[], who.races))
+                .map(|(n, _)| if n == 0 { "MC" } else { front[n - 1].actor.name.as_str() }).collect();
+            if names.is_empty() { continue; }
+            let label = b.race_label(&gear.hand_and_subs[b.weapon].1.name);
+            // Copies add up like any other skills of one total.
+            if let Some(row) = rows.iter_mut().find(|r| r.label == label) { row.value = row.value.map(|v| v + b.value); continue; }
+            rows.push(Stat { group: "Weapon skills", label, value: Some(b.value), unit: "%",
+                condition: Some(format!("{} only ({}). Separate from grid-wide totals.", race_names(&b.races), names.join(", "))) });
+        }
+        details.append(&mut rows);
     }
 
     pub(super) fn explain_configured(&self, gear: &Gear, class: &Class, front: &[Pick; 3],
@@ -261,6 +287,32 @@ impl Catalog {
     }
 }
 
+/// "Primal characters and MC", from the races of a condition.
+fn race_names(races: &[String]) -> String {
+    let capital = |r: &String| r[..1].to_uppercase() + &r[1..];
+    let named: Vec<_> = races.iter().filter(|r| *r != crate::skill_text::MAIN_CHARACTER).map(capital).collect();
+    let characters = format!("{} characters", named.join(", "));
+    if named.len() < races.len() { format!("{characters} and MC") } else { characters }
+}
+
+/// Names the chosen weapons with a skill whose downside no rule evaluates.
+pub(super) fn unevaluated_costs(gear: &Gear, limits: &mut Caveats) {
+    let (mut subjects, mut names) = (Vec::new(), Vec::new());
+    for (n, (_, w)) in gear.hand_and_subs.iter().enumerate() {
+        let costs: BTreeSet<_> = w.bonuses.iter().filter(|b| engine::placed(b, n) == Some(engine::Off::Cost))
+            .filter_map(|b| b.condition.as_deref()?.split(';').find_map(|p| p.strip_prefix("cost:"))).collect();
+        if costs.is_empty() { continue; }
+        // Copies of one weapon have the same downside. The interface names each subject.
+        let text = format!("{} ({})", w.name, costs.into_iter().collect::<Vec<_>>().join(". "));
+        if names.contains(&text) { continue; }
+        subjects.push((evaluation::SourceKind::Weapon, n));
+        names.push(text);
+    }
+    if subjects.is_empty() { return; }
+    limits.about(N::WeaponCostNotEvaluated, &subjects, None,
+        format!("SIERO can't evaluate a downside of these weapons, so the skill that has it isn't counted: {}.", names.join(", ")));
+}
+
 /// Everyone with the sabre specialty.
 pub(super) fn sabre_characters(db: &Connection) -> rusqlite::Result<BTreeSet<String>> {
     db.prepare("SELECT id FROM characters WHERE instr(',' || lower(specialty) || ',', ',sabre,') > 0")?
@@ -268,14 +320,19 @@ pub(super) fn sabre_characters(db: &Connection) -> rusqlite::Result<BTreeSet<Str
 }
 
 impl Gear<'_> {
-    pub(super) fn adjust(&self, raw: i64, mut health: i64, recipients: usize) -> (i64, i64) {
+    pub(super) fn adjust(&self, raw: i64, mut health: i64, team: &[Who; 4]) -> (i64, i64) {
         // Average only the ranking proxy. Never report an averaged buff on individual actors.
         let mut factor = 1. + self.advantage / 100.;
-        if let Some((atk, hp)) = self.dominion {
-            let share = recipients as f64 / 4.;
+        let share = team.iter().filter(|who| who.sabre).count() as f64 / 4.;
+        let (atk, hp) = self.dominion.unwrap_or_default();
+        if self.grid.limited.is_empty() {
             factor *= 1. + share * atk / (100. + self.grid.ex);
-            health += (share * hp * 100.).round() as i64;
+        } else {
+            factor *= team.iter().map(|who| {
+                self.grid.gain(self.grid.limited.iter().filter(|b| b.reaches(&[], who.races)), if who.sabre { atk } else { 0. })
+            }).sum::<f64>() / 4.;
         }
+        health += (share * hp * 100.).round() as i64;
         ((raw as f64 * factor).round() as i64, health)
     }
 }

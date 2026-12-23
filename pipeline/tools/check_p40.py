@@ -30,15 +30,30 @@ FROZEN = {
 # Successor response fingerprints only. FROZEN remains the input to P4.1 through P4.4.
 # P5.3 changed numbers, and in some teams a weapon: Stamina is a factor of its own and no part of the
 # ATK totals, skills count only where their text lets them, the ATK of Voltage and Wrath adds up, and
-# Small Stamina skills have their published value above skill level 10. No team ranks lower than before.
+# Small Stamina skills have their published value above skill level 10. Boosts for Primal characters
+# reach only them and the MC, and boosts that come with damage at battle start don't count. Only the
+# teams in CORRECTED rank lower than before.
 # docs/p5-contract.md lists the changes.
 SEARCH_53 = {
-    "dark": "f68377e8dd1ca996f5ab28aa65b3c6eae1c6d7fbc609543ccd1e2b54de9c23f7",
+    "dark": "c4c1d54db28dba1d03efb1a26eddcfb5da93fda8098e06fff28da43c944d3485",
     "earth": "c17b5daf887d40141d4c0145052c0216e0df20abdb32ecbdf824672ead0f6d7c",
-    "fire": "c6b1880334ca2a56caac5ab4d093d60bb288fada07303f2303f85cf69caa1950",
+    "fire": "cea268229ef6a4f58b1185ea0e04f4fde6d2c68d4b9de888b5bb0bc1d8956fae",
     "light": "e49aef2ff2d66bf9f64cada0d4d6e7ef60b048b1b740be167a8b3b6a4d58e5bc",
-    "water": "699c8c08b1f0ffba81b6da356a629097039c6292bb1b9f3875144e5dd90ff886",
-    "wind": "3189f5e36ef0fa5c215c6d678fc2f1bebb0dcf4c45dd3b7449fa1daa629b5d96",
+    "water": "e3d2cc165eebb1d424754fa97e93740d2f738b54a62ef533f74a0fe7a2f8b56d",
+    "wind": "31d72b4a9fbde58015236297a10a8ddcbf28c51519e99c5abf6996c0af8bb6b0",
+}
+
+
+# These teams owed their rank to boosts that the skill texts don't give everyone, or that come with
+# damage at battle start. The damage number is pinned here. The second and third keep it and lose only
+# max HP, by the 10% cut of Ancient Cortana.
+CORRECTED = {
+    ("dark", "mixed"): 133108176,
+    ("dark", "no_ca"): 128369796,
+    ("dark", "pilot"): 66963900,
+    ("wind", "alternate_main"): 151946255,
+    ("wind", "expanded"): 151946255,
+    ("wind", "mixed"): 116060719,
 }
 
 
@@ -243,7 +258,11 @@ def main():
             for name, answer in old["results"].items():
                 candidate = new["results"][name]
                 if "Ok" in answer:
-                    assert candidate["Ok"]["priority"] >= answer["Ok"]["priority"], (el, name)
+                    new_rank, old_rank = candidate["Ok"]["priority"], answer["Ok"]["priority"]
+                    if (el, name) in CORRECTED:
+                        assert new_rank[:9] == old_rank[:9] and new_rank[9] == CORRECTED[el, name] <= old_rank[9], (el, name)
+                    else:
+                        assert new_rank >= old_rank, (el, name)
                     assert not any("Search limit reached" in s for s in candidate["Ok"]["limits"])
                 else:
                     assert candidate == answer, (el, name)

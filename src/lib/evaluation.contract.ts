@@ -48,6 +48,7 @@ export default {
       "same_skill_once",
       "not_boosted",
       "specialty",
+      "race",
       "skill_use",
       "main_weapon",
       "level",
@@ -106,6 +107,7 @@ export default {
       "elemental_advantage",
       "specialty_atk",
       "specialty_hp",
+      "race_atk",
       "starting_charge_bar",
       "skill_hits",
       "dispel",
@@ -172,6 +174,7 @@ export default {
       "transcendence_not_recorded",
       "aura_text_unclear",
       "sub_aura_slots_empty",
+      "weapon_cost_not_evaluated",
       "wiki_test_inventory",
       "confirmed_test_inventory",
       "stated_with_input"
@@ -216,6 +219,8 @@ export default {
       "same_status_counted_once",
       "unclear_text",
       "nothing_read",
+      "cost_not_evaluated",
+      "recipients_not_supported",
       "unlock_not_proven",
       "ambiguous_source",
       "delayed_at_start"
@@ -450,6 +455,8 @@ export default {
     "Name #1 SL15 · sabre atk",
     "Name #1 SL15 · sabre hp",
     "Name #1 SL15 · chain cap",
+    "Name · primal normal atk",
+    "Name · human/geonoid/primal/other ex atk",
     "Name · Skill · Listed hits"
   ],
   "values": {
