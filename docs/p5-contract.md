@@ -506,12 +506,13 @@ The engine added every Stamina and Enmity skill that wasn't Omega to Normal ATK.
 
 **Controls.** `stamina_and_enmity_follow_their_published_curves` uses numbers worked out from the wiki's formulas and its own examples. `stamina_and_enmity_count_in_the_total_of_their_kind` covers four kinds, the boosts and an unknown kind. `stamina_for_a_specialty_reaches_only_its_users` covers the party. `stamina_and_enmity_of_the_pack_count_in_their_own_total` compares every skill in the pack with the kind in its icon, and the four Odious ones by name.
 
-**The 216 withheld effects** are all skills of Ultima weapons. The right total alone doesn't make them usable:
+**The withheld effects** are all skills of Ultima weapons. I first counted 216, but that list left out the 24 katana skills. The right total alone doesn't make them usable. Data Engineering checked the sources and agrees:
 
 | Effects | State |
 | --- | --- |
-| 108 × Stamina of Plenum | Can go into the equipment candidate as a number for 100% HP, with its weapon specialty and without a formula. No coefficient is published |
-| 108 × Enmity of Ultio | Stay withheld. The published numbers are for 1% HP. The base value they come from isn't published |
+| 120 × Stamina of Plenum (108 of the 216) | Can go into the equipment candidate as a number for 100% HP, with its weapon specialty and without a formula. No coefficient is published |
+| 120 × Enmity of Ultio (108 of the 216) | Stay withheld. The published numbers are for 1% HP. The base value they come from isn't published |
+| 1 × Stamina of Whirlwind's Verve, Normal | Can go in with the coefficient 65.0 of Medium Stamina. The 3.0 read from its page is a table width, not a value |
 
 Stated sword skills in personal teams still list both and count neither.
 
