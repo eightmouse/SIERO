@@ -281,6 +281,18 @@ class NamedRowTest(unittest.TestCase):
                 self.assertEqual(self.read(_table(template, label, tier=""), name, text), [])
         # The fourteenth, Excess Voltage, was read from its text: see test_voltage_needs_a_weapon_type.
 
+    def test_the_withdrawn_records_stay_out(self):
+        # By record in pipeline/tools/check_removed_records.py. Here by the rule that keeps each one out.
+        granted = "When main weapon (MC only): Increase Wild Magica's specs. Gain Guaranteed TA."
+        for name, text, template, label in (
+                ("Conjurer's Sapience", granted, "Sapience", "TA Rate"),
+                ("Physician-Seer's Sapience", granted, "Sapience", "TA Rate"),
+                ("Saving Grace", "When main weapon (MC only): Cut to skill cooldowns every turn when HP is 50% or below.", "Grace", "HP"),
+                ("Saving Grace II", "When main weapon (MC only): Cut to skill cooldowns every turn when HP is 75% or below.", "Grace", "HP"),
+                ("Astral Arts", "When main weapon: Boost to Earth allies' skill damage cap based on their number of buffs.", "Arts", "Skill DMG Cap")):
+            with self.subTest(name):
+                self.assertEqual(self.read(_table(template, label, tier=""), name, text), [])
+
     def test_exact_name_text_and_size_establish_a_value(self):
         rows = _table("Restraint", "DA Rate", tier="Small") + _table("Restraint", "DA Rate", tier="Medium",
                                                                      cells="| 4.0% || 5.0% || 6.0%")
