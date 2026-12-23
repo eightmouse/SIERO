@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from math import isclose, prod
 from pathlib import Path
 
 from ..siero_pipeline import d21
@@ -205,6 +206,13 @@ def main():
         for kind, key in (("character", "characters"), ("weapon", "weapons"), ("summon", "summons")):
             for n, pick in enumerate(s[key]):
                 assert (kind, n) == ("summon", 1) or picked[kind][n] == pick["id"], where
+        rows = {r["label"]: r["value"] for r in build["details"]}
+        # Ten weapons, the main summon and four stat subs. Not the lent one or the two aura slots.
+        for stat, label in (("atk", "Equipment ATK"), ("hp", "Equipment HP")):
+            pieces = [("weapons", p["id"]) for p in s["weapons"]] + [("summons", s["summons"][n]["id"]) for n in (0, 2, 3, 4, 5)]
+            assert rows[label] == sum(db.execute(f"SELECT {stat}_max FROM {t} WHERE id=?", (i,)).fetchone()[0] for t, i in pieces), (where, label)
+        combined = prod(1 + rows[f"{k} ATK"] / 100 for k in ("Normal", "Omega", "EX", "Odious", "Elemental"))
+        assert isclose(rows["Combined ATK modifier"], (combined - 1) * 100, abs_tol=1e-6), where
         names = [p["name"] for p in s["characters"]]
         assert len(set(names)) == 5 and items["weapon"][s["weapons"][0]["id"]][4] in facts["classes"][build["class_id"]]["weapons"], where
         for e in build["evidence"]:

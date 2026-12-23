@@ -16,6 +16,7 @@ use evaluation::NoticeCode as N;
 pub mod personal;
 pub mod runtime;
 mod stages;
+pub mod weapon_stages;
 mod interactions;
 mod progression;
 pub use progression::Confirmed;

@@ -6,6 +6,7 @@
 
 use super::assumptions::{AbilityGap, Asset, Assets, Basis, JobGap, Limit, Mechanics, Profile, Rules, Setting, State, Unsupported};
 use super::aura::Aura;
+use super::weapon_stages::Skills;
 use super::evaluation::SourceKind;
 use super::*;
 use crate::inventory::{Kind, Snapshot};
@@ -48,6 +49,10 @@ pub struct Request {
     /// Copies the grid has to contain besides the main hand.
     #[serde(default)]
     pub required_weapons: Vec<u32>,
+    /// The skills of weapons with selectable ones, by copy. The Inventory doesn't record them and
+    /// nothing is assumed, so a copy that isn't listed here can't be used.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub weapon_skills: BTreeMap<u32, Skills>,
 }
 
 /// What a result was made from. Equal identities give equal results.
@@ -143,6 +148,8 @@ pub enum Reason {
     SupportAura,
     /// This copy isn't usable, isn't owned or is listed twice.
     RequiredWeapon(u32),
+    /// Skills were stated for a copy that isn't owned or whose skills SIERO can't take from a request.
+    WeaponSkills(u32),
     /// Characters count once per name, because two versions can't be in one party.
     TooFew { kind: Kind, usable: usize, needed: usize },
     NoMainSummon,
@@ -165,7 +172,7 @@ pub struct Refusal {
 
 /// Identifies what a request would be answered from, without answering it.
 pub fn identity(rules: &Rules, snapshot: &Snapshot, request: &Request) -> Result<Identity> {
-    Ok(identify(&rules.resolve(rules.catalog.resolve(snapshot))?, request))
+    Ok(identify(&rules.resolve_with(rules.catalog.resolve(snapshot), &request.weapon_skills)?, request))
 }
 
 fn identify(assets: &Assets, request: &Request) -> Identity {
@@ -206,11 +213,13 @@ struct Pool {
     /// Uncap and granted abilities.
     actors: BTreeMap<String, (u32, BTreeSet<String>)>,
     weapons: BTreeMap<u32, (CopyState, GridWeapon)>,
+    configured: BTreeMap<u32, progression::Configured>,
     summons: BTreeMap<String, Summon>,
     outcomes: Vec<Outcome>,
 }
 
-fn collect(rules: &Rules, assets: &Assets, element: Element, progression: Progression) -> Pool {
+fn collect(rules: &Rules, assets: &Assets, element: Element, request: &Request) -> Pool {
+    let progression = request.progression;
     let mut pool = Pool::default();
     // One copy of each summon: the strongest main aura, then the most ATK. Copies with the same
     // values are worth the same, so take the readiest of those.
@@ -237,6 +246,9 @@ fn collect(rules: &Rules, assets: &Assets, element: Element, progression: Progre
                 Mechanics::Weapon(w) => {
                     let copy = CopyState { uid: *uid, id: c.item_id.clone(), uncap: p.uncap.value, skill_level: w.skill_level };
                     pool.weapons.insert(*uid, (copy, w.clone()));
+                    if let Some(skills) = request.weapon_skills.get(uid) {
+                        pool.configured.extend(rules.configured(&c.item_id, skills, w.skill_level).map(|c| (*uid, c)));
+                    }
                     Outcome::NotChosen
                 }
                 Mechanics::Summon { .. } if ready[c.item_id.as_str()] != c.uid => Outcome::SpareSummon,
@@ -371,9 +383,13 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request) 
             return Err(Reason::RequiredWeapon(*uid));
         }
     }
+    // Only one of these swords fits in a grid.
+    let mut swords = request.required_weapons.iter().filter(|uid| pool.configured.contains_key(uid));
+    if let (Some(_), Some(second)) = (swords.next(), swords.next()) { return Err(Reason::RequiredWeapon(*second)); }
+    let weapons = pool.weapons.len() - pool.configured.len().saturating_sub(1);
     let names = rules.scoped_facts(&request.raid, std::iter::empty(), &pool.actors).actors
         .into_values().map(|a| a.name).collect::<BTreeSet<_>>().len();
-    for (kind, usable, needed) in [(Kind::Character, names, 5), (Kind::Weapon, pool.weapons.len(), 10)] {
+    for (kind, usable, needed) in [(Kind::Character, names, 5), (Kind::Weapon, weapons, 10)] {
         if usable < needed { return Err(Reason::TooFew { kind, usable, needed }); }
     }
     let subs = shortlist(pool, element, request.sub_aura_slots)?;
@@ -402,8 +418,8 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request) 
         summons: std::mem::take(&mut pool.summons),
         resolved: std::mem::take(&mut pool.weapons).into_iter().map(|(uid, (_, w))| (uid, w)).collect(),
         borrowed: Some(borrowed),
-        configured: BTreeMap::new(),
-        sabre: BTreeSet::new(),
+        sabre: if pool.configured.is_empty() { BTreeSet::new() } else { rules.sabre.clone() },
+        configured: std::mem::take(&mut pool.configured),
         personal: true,
         subs,
         most_boosts: ([0.; 2], true),
@@ -453,7 +469,8 @@ fn prefer_ready(build: &mut Build, assets: &Assets, element: Element, rules: &Ru
     let mut group_of = BTreeMap::new();
     for a in &assets.assets {
         let (State::Resolved { uid, .. }, c) = (&a.state, &a.candidate) else { continue };
-        if c.kind != Kind::Weapon || rules.element(c.kind, &c.item_id) != Some(element) || request.required_weapons.contains(uid) { continue; }
+        if c.kind != Kind::Weapon || rules.element(c.kind, &c.item_id) != Some(element) 
+            || request.required_weapons.contains(uid) || request.weapon_skills.contains_key(uid) { continue; }
         let Some((p, standing)) = usable(&a.state, request.progression) else { continue };
         let Some(skill) = p.skill_level else { continue };
         let key = (c.item_id.as_str(), p.uncap.value, skill.value);
@@ -461,7 +478,7 @@ fn prefer_ready(build: &mut Build, assets: &Assets, element: Element, rules: &Ru
         group_of.insert(*uid, key);
     }
     for (pick, label) in build.selections.weapons.iter_mut().zip(&mut build.weapons) {
-        // A required copy is in no group, so it stays where it is.
+        // A required copy and one with stated skills are in no group, so it stays where it is.
         let Some(group) = pick.copy_uid.and_then(|uid| group_of.get(&uid)).and_then(|key| groups.get_mut(key)) else { continue };
         let Some(best) = readiest(group) else { continue };
         let uid = group.remove(best).2;
@@ -474,7 +491,7 @@ fn prefer_ready(build: &mut Build, assets: &Assets, element: Element, rules: &Ru
 pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     -> Result<std::result::Result<Box<Recommendation>, Box<Refusal>>>
 {
-    let assets = rules.resolve(rules.catalog.resolve(snapshot))?;
+    let assets = rules.resolve_with(rules.catalog.resolve(snapshot), &request.weapon_skills)?;
     let identity = identify(&assets, request);
     let reviewed = |assets: Assets, outcomes: Vec<Outcome>| -> Vec<Reviewed> {
         assets.assets.into_iter().zip(outcomes).map(|(asset, outcome)| Reviewed { asset, outcome }).collect()
@@ -483,7 +500,13 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
         // Without an encounter there is no element to sort by.
         return Ok(Err(Box::new(Refusal { identity, reason: Reason::UnsupportedEncounter, assets: vec![] })));
     };
-    let mut pool = collect(rules, &assets, element, request.progression);
+    let stated = |uid: &u32| assets.assets.iter().any(|a| a.candidate.kind == Kind::Weapon
+        && a.candidate.uid == i64::from(*uid) && rules.selectable(&a.candidate.item_id));
+    if let Some(uid) = request.weapon_skills.keys().find(|uid| !stated(uid)) {
+        let outcomes = collect(rules, &assets, element, request).outcomes;
+        return Ok(Err(Box::new(Refusal { identity, reason: Reason::WeaponSkills(*uid), assets: reviewed(assets, outcomes) })));
+    }
+    let mut pool = collect(rules, &assets, element, request);
     let Prepared { catalog, mut inventory, support, jobs, refused, reserves_pruned } = match prepare(rules, &mut pool, element, request) {
         Ok(p) => p,
         Err(reason) => return Ok(Err(Box::new(Refusal { identity, reason, assets: reviewed(assets, pool.outcomes) }))),
@@ -517,6 +540,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     prefer_ready(&mut build, &assets, element, rules, request);
     let picks = &build.selections;
     let (mut unclear, mut unknown): (_, Vec<(&str, SourceKind, usize)>) = (BTreeSet::new(), Vec::new());
+    let mut hp = Vec::new();
     let mut evaluation = build.evaluation.take();
     let mut withheld: BTreeMap<String, Vec<(String, AbilityGap)>> = BTreeMap::new();
     if let Some(e) = &mut evaluation { e.add_aura(1, &support.aura, element); }
@@ -532,6 +556,8 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
         };
         if let (Some(position), Some((profile, standing))) = (position, usable(&a.state, request.progression)) {
             *outcome = Outcome::Selected { position, standing };
+            // The pieces of "Equipment ATK". Summons in aura slots add neither.
+            if c.kind == Kind::Weapon || (c.kind == Kind::Summon && position <= 5) { hp.push(rules.hp(c.kind, &c.item_id, profile)); }
             if profile.limits.contains(&Limit::TranscendenceUnknown) {
                 unknown.push(match c.kind {
                     Kind::Character => (picks.characters[position].name.as_str(), if position < 3 { SourceKind::Character } else { SourceKind::Reserve }, position),
@@ -553,7 +579,9 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
                     if let Some(e) = &mut evaluation { e.add_aura(position, aura, element); }
                 }
                 Mechanics::Character { withheld: gaps, .. } => { withheld.insert(c.item_id.clone(), gaps.clone()); }
-                Mechanics::Weapon(_) => {}
+                Mechanics::Weapon(w) => if let (Some(e), Some(skills)) = (&mut evaluation, rules.grand_skills(&w.id, w.skill_level)) {
+                    e.name_skills(position, &skills);
+                },
             }
         }
     }
@@ -588,6 +616,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     }
     if let Some(e) = &mut evaluation { e.complete(&rules.index, element, &withheld); }
     build.evaluation = evaluation;
+    report::derived(&mut build.details, hp.into_iter().sum());
     build.match_details();
     build.add_limits(limits);
     Ok(Ok(Box::new(Recommendation { identity, element, build, support, pruned, assets: reviewed(assets, pool.outcomes), refused_jobs: refused })))

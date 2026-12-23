@@ -21,7 +21,8 @@ struct File {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Stages {
-    pub name: String,
+    #[allow(dead_code)]
+    name: String,
     pub element: Element,
     group: String,
     /// The main and support aura in percent, by stars. 1 and 2 stars aren't published.

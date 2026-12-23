@@ -84,6 +84,7 @@ fn labels() -> BTreeSet<String> {
         rows.extend(report::setup(&gear, &raid));
         interactions::encounter(&raid, Summary::default(), &mut rows);
     }
+    report::derived(&mut rows, None);
     rows.into_iter().map(|r| r.label).collect()
 }
 
@@ -105,6 +106,7 @@ pub fn contract() -> String {
             "Main · Name · omega weapon skill boost", "Support · Name · normal weapon skill boost", "Main · Name · elemental ATK",
             "Support · Name · normal ATK", "Main · Name · normal HP", "Main · Name · other damage cap",
             "Sub · Name · hp", "Sub · Name · damage cap", "Sub · Name · advantage",
+            "Sub · Name · normal weapon skills", "Sub · Name · omega weapon skills",
             "Name #1 SL15 · atk", "Name #1 SL15 · hp", "Name #1 SL15 · double attack rate", "Name #1 SL15 · triple attack rate",
             "Name #1 SL15 · critical rate", "Name #1 SL15 · sabre atk", "Name #1 SL15 · sabre hp", "Name #1 SL15 · chain cap",
             "Name · Skill · Listed hits",

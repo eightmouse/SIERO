@@ -174,7 +174,7 @@ def resolve(db, evidence, request, bundles=None, mechanics=None):
     copies, stones = {}, {}
     configured, profiles, borrowed = {}, {}, None
     if v2:
-        from .equipment import profile, weapon
+        from .equipment import profile, reviewed, weapon
         weapons = bundles[0][0]["weapons"]
         summons = bundles[1][0]["summons"]
         require(request.get("aura_slots_unlocked") is True, "Confirm aura-only slots")
@@ -194,9 +194,10 @@ def resolve(db, evidence, request, bundles=None, mechanics=None):
     require(len({w["uid"] for w in inv["weapons"]}) == len(inv["weapons"]), "Repeated weapon UID")
     for w in inv["weapons"]:
         require(set(w) == {"uid", "id", "uncap", "skill_level"}, "Unsupported weapon configuration")
-        if v2 and w["id"] in weapons:
+        entry = reviewed(db, weapons, w["id"]) if v2 else None
+        if entry:
             series, = db.execute("SELECT series FROM weapons WHERE id=?", (w["id"],)).fetchone()
-            configured[w["uid"]] = weapon(weapons[w["id"]], w, request["copies"][str(w["uid"])],
+            configured[w["uid"]] = weapon(entry, w, request["copies"][str(w["uid"])],
                                           request["element"], series)
             continue
         resolved = attack(db, ids["weapons"][w["id"]], w, request["copies"].get(str(w["uid"])), competing)

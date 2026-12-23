@@ -1,0 +1,387 @@
+{
+ "format": 1,
+ "evidence_sha256": "cd8f9224361ef56f079f104e6337749dbcb84308929bd0dd75b5a5064464f25f",
+ "grand": {
+  "1040004600": {
+   "name": "Murgleis",
+   "element": "water",
+   "skills": [
+    {
+     "name": "Hoarfrost's Might III",
+     "unlock": 120,
+     "effects": {
+      "atk": [[1, 8.0], [10, 17.0], [15, 22.0], [20, 25.5]]
+     }
+    },
+    {
+     "name": "Water's Trium",
+     "unlock": 150,
+     "effects": {
+      "double_attack_rate": [[1, 0.25], [10, 2.5], [15, 3.5]],
+      "triple_attack_rate": [[1, 0.25], [10, 2.5], [15, 3.5]]
+     }
+    }
+   ]
+  },
+  "1040008700": {
+   "name": "Blutgang",
+   "element": "dark",
+   "skills": [
+    {
+     "name": "Oblivion's Might III",
+     "unlock": 120,
+     "effects": {
+      "atk": [[1, 8.0], [10, 17.0], [15, 22.0], [20, 25.5]]
+     }
+    },
+    {
+     "name": "Dark's Celere",
+     "unlock": 150,
+     "effects": {
+      "atk": [[1, 1.0], [10, 10.0], [15, 12.0], [20, 13.0]],
+      "critical_rate": [[1, 1.1], [10, 2.0], [15, 3.0], [20, 4.0]]
+     }
+    }
+   ]
+  },
+  "1040105400": {
+   "name": "Love Eternal",
+   "element": "wind",
+   "skills": [
+    {
+     "name": "Ventosus's Might III",
+     "unlock": 120,
+     "effects": {
+      "atk": [[1, 8.0], [10, 17.0], [15, 22.0], [20, 25.5]]
+     }
+    },
+    {
+     "name": "Whirlwind's Primacy",
+     "unlock": 150,
+     "effects": {
+      "atk": [[1, 3.0], [10, 12.0], [15, 14.5], [20, 16.0]],
+      "double_attack_rate": [[1, 0.8], [10, 3.5], [15, 5.0], [20, 6.0]]
+     }
+    }
+   ]
+  },
+  "1040108200": {
+   "name": "Reunion",
+   "element": "wind",
+   "skills": [
+    {
+     "name": "Ventosus's Might III",
+     "unlock": 120,
+     "effects": {
+      "atk": [[1, 8.0], [10, 17.0], [15, 22.0], [20, 25.5]]
+     }
+    },
+    {
+     "name": "Wind's Majesty",
+     "unlock": 150,
+     "effects": {
+      "atk": [[1, 1.0], [10, 10.0], [15, 12.0], [20, 12.5]],
+      "hp": [[1, 1.0], [10, 10.0], [15, 12.0], [20, 12.5]]
+     }
+    }
+   ]
+  },
+  "1040108700": {
+   "name": "Parazonium",
+   "element": "dark",
+   "skills": [
+    {
+     "name": "Oblivion's Might III",
+     "unlock": 120,
+     "effects": {
+      "atk": [[1, 8.0], [10, 17.0], [15, 22.0], [20, 25.5]]
+     }
+    },
+    {
+     "name": "Dark's Trium",
+     "unlock": 150,
+     "effects": {
+      "double_attack_rate": [[1, 0.25], [10, 2.5], [15, 3.5]],
+      "triple_attack_rate": [[1, 0.25], [10, 2.5], [15, 3.5]]
+     }
+    }
+   ]
+  },
+  "1040404300": {
+   "name": "Gambanteinn",
+   "element": "light",
+   "skills": [
+    {
+     "name": "Zion's Might III",
+     "unlock": 120,
+     "effects": {
+      "atk": [[1, 8.0], [10, 17.0], [15, 22.0], [20, 25.5]]
+     }
+    },
+    {
+     "name": "Light's Trium",
+     "unlock": 150,
+     "effects": {
+      "double_attack_rate": [[1, 0.25], [10, 2.5], [15, 3.5]],
+      "triple_attack_rate": [[1, 0.25], [10, 2.5], [15, 3.5]]
+     }
+    }
+   ]
+  },
+  "1040502500": {
+   "name": "Benedia",
+   "element": "fire",
+   "skills": [
+    {
+     "name": "Inferno's Might III",
+     "unlock": 120,
+     "effects": {
+      "atk": [[1, 8.0], [10, 17.0], [15, 22.0], [20, 25.5]]
+     }
+    },
+    {
+     "name": "Hellfire's Restraint",
+     "unlock": 150,
+     "effects": {
+      "double_attack_rate": [[1, 0.8], [10, 3.5], [15, 5.0], [20, 6.0]],
+      "critical_rate": [[1, 3.2], [10, 5.0], [15, 6.5], [20, 7.5]]
+     }
+    }
+   ]
+  },
+  "1040504300": {
+   "name": "AK-4A",
+   "element": "earth",
+   "skills": [
+    {
+     "name": "Terra's Might III",
+     "unlock": 120,
+     "effects": {
+      "atk": [[1, 8.0], [10, 17.0], [15, 22.0], [20, 25.5]]
+     }
+    },
+    {
+     "name": "Earth's Fandango",
+     "unlock": 150,
+     "effects": {
+      "atk": [[1, 1.0], [10, 10.0], [15, 12.0]],
+      "triple_attack_rate": [[1, 0.18], [10, 1.35], [15, 2.0]]
+     }
+    }
+   ]
+  },
+  "1040612700": {
+   "name": "Fist of Destruction",
+   "element": "fire",
+   "skills": [
+    {
+     "name": "Inferno's Celere II",
+     "unlock": 150,
+     "effects": {
+      "atk": [[1, 7.0], [10, 16.0], [15, 20.0]],
+      "critical_rate": [[1, 5.5], [10, 10.0], [15, 12.0]]
+     }
+    },
+    {
+     "name": "Fire's Trium",
+     "unlock": 0,
+     "effects": {
+      "double_attack_rate": [[1, 0.25], [10, 2.5], [15, 3.5]],
+      "triple_attack_rate": [[1, 0.25], [10, 2.5], [15, 3.5]]
+     }
+    }
+   ]
+  },
+  "1040708700": {
+   "name": "Taisai Spirit Bow",
+   "element": "water",
+   "skills": [
+    {
+     "name": "Hoarfrost's Celere",
+     "unlock": 120,
+     "effects": {
+      "atk": [[1, 6.0], [10, 15.0], [15, 18.0], [20, 20.0]],
+      "critical_rate": [[1, 4.4], [10, 8.0], [15, 10.0], [20, 11.0]]
+     }
+    },
+    {
+     "name": "Water's Might",
+     "unlock": 150,
+     "effects": {
+      "atk": [[1, 1.0], [10, 10.0], [15, 12.0], [20, 13.0]]
+     }
+    }
+   ]
+  }
+ },
+ "swords": {
+  "atma": {
+   "stars": 3,
+   "weapons": {
+    "1040011300": "fire",
+    "1040011400": "water",
+    "1040011500": "earth",
+    "1040011600": "wind",
+    "1040011700": "light",
+    "1040011800": "dark"
+   },
+   "slots": {
+    "1": {
+     "a1": {
+      "name": "Gladius Dominion",
+      "effects": {
+       "sabre_atk": [[10, 25.0], [15, 30.0], [20, 35.0]],
+       "sabre_hp": [[10, 10.0], [15, 15.0], [20, 20.0]]
+      }
+     },
+     "a2": {
+      "name": "Gladius Parity",
+      "effects": {
+       "sabre_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "sabre_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
+       "double_attack_rate": [[10, 20.0], [15, 22.5], [20, 25.0]],
+       "triple_attack_rate": [[10, 20.0], [15, 22.5], [20, 25.0]]
+      }
+     },
+     "a3": {
+      "name": "Gladius Utopia",
+      "effects": {
+       "sabre_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "sabre_hp": [[10, 20.0], [15, 25.0], [20, 30.0]]
+      }
+     },
+     "a4": {
+      "name": "Gladius Plenum",
+      "effects": {
+       "sabre_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "sabre_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
+       "stamina": [[10, 13.0], [15, 17.79], [20, 20.4]]
+      }
+     },
+     "a5": {
+      "name": "Gladius Ultio",
+      "effects": {
+       "sabre_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "sabre_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
+       "enmity": [[10, 30.0], [15, 37.5], [20, 40.5]]
+      }
+     },
+     "a6": {
+      "name": "Gladius Ars",
+      "effects": null
+     }
+    }
+   }
+  },
+  "ultima": {
+   "stars": 5,
+   "weapons": {
+    "1040011900": "fire",
+    "1040012000": "water",
+    "1040012100": "earth",
+    "1040012200": "wind",
+    "1040012300": "light",
+    "1040012400": "dark"
+   },
+   "slots": {
+    "1": {
+     "a1": {
+      "name": "Gladius Dominion",
+      "effects": {
+       "sabre_atk": [[10, 25.0], [15, 30.0], [20, 35.0]],
+       "sabre_hp": [[10, 10.0], [15, 15.0], [20, 20.0]]
+      }
+     },
+     "a2": {
+      "name": "Gladius Parity",
+      "effects": {
+       "sabre_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "sabre_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
+       "double_attack_rate": [[10, 20.0], [15, 22.5], [20, 25.0]],
+       "triple_attack_rate": [[10, 20.0], [15, 22.5], [20, 25.0]]
+      }
+     },
+     "a3": {
+      "name": "Gladius Utopia",
+      "effects": {
+       "sabre_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "sabre_hp": [[10, 20.0], [15, 25.0], [20, 30.0]]
+      }
+     },
+     "a4": {
+      "name": "Gladius Plenum",
+      "effects": {
+       "sabre_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "sabre_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
+       "stamina": [[10, 13.0], [15, 17.79], [20, 20.4]]
+      }
+     },
+     "a5": {
+      "name": "Gladius Ultio",
+      "effects": {
+       "sabre_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "sabre_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
+       "enmity": [[10, 30.0], [15, 37.5], [20, 40.5]]
+      }
+     },
+     "a6": {
+      "name": "Gladius Ars",
+      "effects": null
+     }
+    },
+    "2": {
+     "a1": {
+      "name": "Scandere Aggressio",
+      "effects": {
+       "damage_cap": 10.0
+      }
+     },
+     "a2": {
+      "name": "Scandere Facultas",
+      "effects": {
+       "skill_damage_cap": 50.0
+      }
+     },
+     "a3": {
+      "name": "Scandere Arcanum",
+      "effects": {
+       "ougi_damage_cap": null
+      }
+     },
+     "a4": {
+      "name": "Scandere Catena",
+      "effects": {
+       "chain_cap": 50.0
+      }
+     }
+    },
+    "3": {
+     "a1": {
+      "name": "Fulgor Fortis",
+      "effects": {
+       "damage_cap": null
+      }
+     },
+     "a2": {
+      "name": "Fulgor Sanatio",
+      "effects": {
+       "healing": 50.0
+      }
+     },
+     "a3": {
+      "name": "Fulgor Impetus",
+      "effects": {
+       "damage_amp": 25.0
+      }
+     },
+     "a4": {
+      "name": "Fulgor Elatio",
+      "effects": {
+       "charge_gain": 10.0
+      }
+     }
+    }
+   }
+  }
+ }
+}

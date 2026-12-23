@@ -109,12 +109,24 @@ pub(super) struct Configured {
     atk: u32,
     names: Vec<String>,
     pub(super) effects: BTreeMap<String, f64>,
+    /// The skill behind each effect, where the input names it.
+    #[serde(skip)]
+    pub(super) skills: BTreeMap<String, String>,
 }
 
 /// Selected options that join the grid. The others have their own recipients or no rule.
 pub(super) const GRID_STATS: [&str; 5] = ["atk", "hp", "double_attack_rate", "triple_attack_rate", "critical_rate"];
 
 impl Configured {
+    /// Skills the player stated, as (skill, stat, percent). ATK comes with the copy itself.
+    pub(super) fn stated(names: Vec<String>, effects: Vec<(String, String, f64)>) -> Self {
+        let skills = effects.iter().map(|(skill, stat, _)| (stat.clone(), skill.clone())).collect();
+        let count = effects.len();
+        let effects: BTreeMap<_, _> = effects.into_iter().map(|(_, stat, value)| (stat, value)).collect();
+        assert_eq!(count, effects.len(), "two skills with the same effect");
+        Self { atk: 0, names, effects, skills }
+    }
+
     pub(super) fn dominion(&self) -> Option<(f64, f64)> {
         Some((*self.effects.get("sabre_atk")?, *self.effects.get("sabre_hp")?))
     }
@@ -208,10 +220,7 @@ impl Catalog {
             self.resolved.insert(copy.uid, item);
         }
         if configs.values().any(|c| c.dominion().is_some()) {
-            let mut stmt = db.prepare("SELECT id FROM characters WHERE instr(',' || lower(specialty) || ',', ',sabre,') > 0")
-                .map_err(|e| e.to_string())?;
-            self.sabre = stmt.query_map([], |r| r.get(0)).map_err(|e| e.to_string())?
-                .collect::<rusqlite::Result<_>>().map_err(|e| e.to_string())?;
+            self.sabre = sabre_characters(db).map_err(|e| e.to_string())?;
         }
         self.configured = configs;
         Ok(())
@@ -233,7 +242,8 @@ impl Catalog {
             let Some(c) = self.configured.get(&copy.uid) else { continue };
             let label = format!("{} #{} SL{}", w.name, copy.uid, copy.skill_level);
             decisions.push(Evidence::Equipment { message: format!("{label}: {}", c.names.join(", ")) });
-            for (stat, value) in &c.effects {
+            // The rest has no row of its own yet. The evidence lists it.
+            for (stat, value) in c.effects.iter().filter(|(stat, _)| !self.personal || matches!(stat.as_str(), "sabre_atk" | "sabre_hp" | "chain_cap")) {
                 let condition = if stat.starts_with("sabre_") {
                     let (mc, places) = self.sabre_users(class, front);
                     let names: Vec<_> = mc.then_some("MC").into_iter().chain(places.into_iter().map(|i| front[i].actor.name.as_str())).collect();
@@ -249,6 +259,12 @@ impl Catalog {
             }
         }
     }
+}
+
+/// Everyone with the sabre specialty.
+pub(super) fn sabre_characters(db: &Connection) -> rusqlite::Result<BTreeSet<String>> {
+    db.prepare("SELECT id FROM characters WHERE instr(',' || lower(specialty) || ',', ',sabre,') > 0")?
+        .query_map([], |r| r.get(0))?.collect()
 }
 
 impl Gear<'_> {

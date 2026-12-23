@@ -327,7 +327,7 @@ pub struct Effect {
     pub influence: Influence,
     /// Source key of a character or class skill, or the pack's stat and group.
     #[serde(skip)]
-    key: String,
+    pub(super) key: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -1125,14 +1125,17 @@ impl Catalog {
         let (mc, places) = self.sabre_users(c.class, &c.front);
         let mut members: Vec<_> = places.into_iter().map(|n| Subject { kind: SourceKind::Character, position: Some(n) }).collect();
         if mc { members.insert(0, Subject { kind: SourceKind::Class, position: None }); }
-        configured.effects.iter().filter(|(stat, _)| !progression::GRID_STATS.contains(&stat.as_str())).map(|(stat, &value)| {
-            let e = passive(source.clone(), &bonus(stat, "other", value), self.element, None, None);
-            if !stat.starts_with("sabre_") { return e; }
+        // On a stated sword, everything in the first slot is for sabre users.
+        let first = configured.skills.get("sabre_atk");
+        configured.effects.iter().filter(|(stat, _)| self.personal || !progression::GRID_STATS.contains(&stat.as_str())).map(|(stat, &value)| {
+            let source = Source { ability: configured.skills.get(stat).cloned(), ..source.clone() };
+            let sabre = stat.starts_with("sabre_") || (first.is_some() && source.ability.as_ref() == first);
+            let mut e = passive(source, &bonus(stat, "other", value), self.element, None, None);
+            if !sabre { return e; }
             let met = !members.is_empty();
-            let mut e = e;
             e.recipients = Recipients { kind: RecipientKind::Named, members: members.clone() };
             e.conditions = vec![condition(ConditionKind::Specialty, "sabre", if met { ConditionState::Met } else { ConditionState::NotMet })];
-            if met { e.counts(value) } else { e.nothing(Reason::NoRecipient) }
+            if !met { e.nothing(Reason::NoRecipient) } else if stat.starts_with("sabre_") { e.counts(value) } else { e }
         }).collect()
     }
 
@@ -1278,7 +1281,7 @@ pub struct Index {
 }
 
 struct Listed {
-    key: String,
+    pub(super) key: String,
     name: String,
     support: bool,
     charge_attack: bool,
@@ -1286,6 +1289,11 @@ struct Listed {
 }
 
 impl Index {
+    /// Lists reviewed skills instead of the pack's.
+    pub(super) fn replace(&mut self, weapon: &str, skills: Vec<(&str, Bonus)>) {
+        self.weapons.insert(weapon.into(), skills.into_iter().map(|(name, b)| (name.to_string(), Some(b))).collect());
+    }
+
     /// For the given items, or for all of them.
     pub(super) fn load(game: &Connection, only: Option<&[String]>) -> crate::Result<Self> {
         let mut index = Self::default();
@@ -1334,6 +1342,15 @@ impl Index {
 }
 
 impl Evaluation {
+    /// Names the skills of a weapon whose reviewed values at this skill level are known.
+    pub(super) fn name_skills(&mut self, position: usize, skills: &[(&str, Bonus)]) {
+        let mut left: Vec<_> = skills.iter().collect();
+        for e in self.effects.iter_mut().filter(|e| e.source.kind == SourceKind::Weapon && e.source.position == Some(position)) {
+            let found = left.iter().position(|(_, b)| e.key == format!("{}:{}", b.stat, b.group) && e.stated.map(|s| s.value) == Some(b.value));
+            if let Some(n) = found { e.source.ability = Some(left.remove(n).0.to_string()); }
+        }
+    }
+
     /// Names weapon skills, and lists what the pack has for these pieces that never reached the
     /// evaluator. `withheld` are abilities a copy's state doesn't grant.
     pub(super) fn complete(&mut self, index: &Index, element: Element, withheld: &BTreeMap<String, Vec<(String, AbilityGap)>>) {

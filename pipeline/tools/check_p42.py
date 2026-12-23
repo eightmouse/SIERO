@@ -163,6 +163,48 @@ def fire_controls(build, original):
     return r
 
 
+def sword_controls(args, db, directory, bundles, original, el, build):
+    """One selectable configuration per element, with its refusals."""
+    atma, ultima = (next(i for i, (first, e) in eq.SWORDS.items() if e == el and first == f) for f in ("1040011300", "1040011900"))
+    results = {}
+    for i, name, options in ((atma, "Atma Sword", {"1": "a1"}), (ultima, "Ultima Sword", {"1": "a1", "2": "a4"})):
+        atk, = db.execute("SELECT atk_max FROM weapons WHERE id=?", (i,)).fetchone()
+        r = copy.deepcopy(original)
+        r["inventory"]["weapons"][2].update(id=i, uncap=3, skill_level=10)
+        r["copies"]["3"] = dict(level=100, atk=min(atk, 3029), options=options)
+        team = build(r)
+        assert [w["id"] for w in team["selections"]["weapons"]].count(i) == 1 and any(f"{i} #3]" in w for w in team["weapons"])
+        stats = {s["label"]: s["value"] for s in team["details"]}
+        assert stats[f"{name} #3 SL10 · sabre atk"] == 25 and stats[f"{name} #3 SL10 · sabre hp"] == 10
+        assert stats.get(f"{name} #3 SL10 · chain cap") == (50 if i == ultima else None)
+        results[i] = r
+
+    def error(change, i=ultima):
+        r = copy.deepcopy(results[i])
+        change(r)
+        return p.build(args.binary, args.pack, directory, r, bundles)["Err"]
+
+    def options(**slots):
+        return lambda r: r["copies"]["3"].update(options={k[1:]: v for k, v in slots.items()})
+
+    def top(slots):
+        def change(r):
+            r["inventory"]["weapons"][2].update(uncap=5, skill_level=20)
+            r["copies"]["3"].update(level=200, atk=3807, options=slots)
+        return change
+
+    assert "option slot" in error(options(_1="a1"))
+    assert "option slot" in error(options(_1="a1", _2="a4", _3="a2"))
+    assert "disputed" in error(options(_1="a1", _2="a3"))
+    assert "Unknown option" in error(options(_1="a7", _2="a4"))
+    assert "option slot" in error(options(_1="a1", _2="a4"), atma)
+    # A later stage opens the third slot, which this path doesn't support.
+    assert "option slot" in error(top({"1": "a1", "2": "a4"}))
+    assert "disputed" in error(top({"1": "a1", "2": "a4", "3": "a1"}))
+    assert "Conflicting locked" in error(lambda r: (r["inventory"]["weapons"][3].update(id=atma, uncap=3, skill_level=10),
+                                                    r["copies"].update({"4": results[atma]["copies"]["3"]})))
+
+
 def main():
     if not __debug__:
         raise RuntimeError("Assertions required")
@@ -206,6 +248,7 @@ def main():
             if el == "fire":
                 illegal = fire_controls(build, r)
                 assert "Conflicting locked" in p.build(args.binary, args.pack, directory, illegal, bundles)["Err"]
+            sword_controls(args, db, directory, bundles, r, el, build)
             if el == "water":
                 same = copy.deepcopy(r)
                 same["inventory"].update(support="2040002000", support_stage=0)
@@ -235,6 +278,7 @@ def main():
             chosen = build(r, args.runs)
             assert any(" #2]" in label for label in chosen["weapons"])
             print(el, chosen["strategy"], chosen["class"], chosen["summons"][0])
+        print("Selectable configurations of 6 elements, with their refusals")
         assert counts == [14, 7], counts
         print("Grand locked probes at level 100 / 150", counts)
 

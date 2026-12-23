@@ -105,7 +105,7 @@ pub(in crate::composition) fn ask(n: usize) -> Request {
         raid: ELEMENTS[n].2.into(), plan: Plan::Auto, progression: Progression::Obtainable,
         jobs: vec![Job { id: "j".into(), skills: vec!["J1".into()] }],
         unlocked: ["j:0", "j:1"].map(String::from).into(), sub_aura_slots: true,
-        support: Some(Support { id: "s8".into(), uncap: 4 }), required_weapons: vec![],
+        support: Some(Support { id: "s8".into(), uncap: 4 }), required_weapons: vec![], weapon_skills: BTreeMap::new(),
     }
 }
 
@@ -477,7 +477,7 @@ fn seen_by_search(rules: &Rules, db: &Connection, id: &str, changes: Value, prog
     let assets = rules.resolve(rules.catalog.resolve(&store.snapshot().unwrap())).unwrap();
     let element = rules.element(Kind::Character, id).unwrap();
     let raid = ELEMENTS.iter().find(|e| serde_json::to_value(element).unwrap() == e.0).unwrap().2;
-    let pool = collect(rules, &assets, element, progression);
+    let pool = collect(rules, &assets, element, &Request { progression, ..ask(0) });
     rules.scoped_facts(raid, std::iter::empty(), &pool.actors).actors.remove(id)
 }
 
@@ -846,7 +846,7 @@ fn atum(rules: &Rules, db: &Connection, class: &str, skills: &[&str]) -> Request
         raid: "atum-impossible".into(), plan: Plan::Auto, progression: Progression::Current,
         jobs: vec![Job { id: class.into(), skills: skills.iter().map(|s| s.to_string()).collect() }],
         unlocked: c.own.iter().chain(skills.iter().map(|s| &c.options[*s])).map(|s| s.source.clone()).collect(),
-        sub_aura_slots: true, required_weapons: vec![],
+        sub_aura_slots: true, required_weapons: vec![], weapon_skills: BTreeMap::new(),
         support: Some(Support { id: db.query_row("SELECT id FROM summons WHERE name='Europa' AND rarity='SSR' AND element='water'", [], |r| r.get(0)).unwrap(), uncap: 4 }),
     }
 }
@@ -854,7 +854,7 @@ fn atum(rules: &Rules, db: &Connection, class: &str, skills: &[&str]) -> Request
 fn exact(rules: &Rules, store: &Store, request: &Request) -> bool {
     let element = rules.encounter(&request.raid).unwrap();
     let assets = rules.resolve(rules.catalog.resolve(&store.snapshot().unwrap())).unwrap();
-    let mut pool = collect(rules, &assets, element, request.progression);
+    let mut pool = collect(rules, &assets, element, request);
     let Ok(mut p) = prepare(rules, &mut pool, element, request) else { panic!() };
     p.inventory.jobs = p.jobs.clone();
     // Every owned main summon, not only the ones the search tells apart.
@@ -971,7 +971,7 @@ pub(in crate::composition) fn real_request(db: &Connection, facts: &Facts, raid:
         raid: raid.into(), plan, progression: Progression::Current,
         jobs: vec![Job { id: class.into(), skills: vec![] }],
         unlocked: facts.classes[class].own.iter().map(|s| s.source.clone()).collect(),
-        sub_aura_slots: true, support: Some(Support { id, uncap: 4 }), required_weapons: (1..=locks).collect(),
+        sub_aura_slots: true, support: Some(Support { id, uncap: 4 }), required_weapons: (1..=locks).collect(), weapon_skills: BTreeMap::new(),
     }
 }
 pub(in crate::composition) fn real_facts(db: &Connection) -> Facts {
@@ -1041,7 +1041,7 @@ fn every_encounter_and_strategy_agrees_with_an_exact_search() {
             .query_map([element], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
         let store = real(&db, element, &[], &all.iter().map(String::as_str).collect::<Vec<_>>());
         let assets = rules.resolve(rules.catalog.resolve(&store.snapshot().unwrap())).unwrap();
-        let weapons = collect(&rules, &assets, rules.encounter(raid).unwrap(), Progression::Current).weapons;
+        let weapons = collect(&rules, &assets, rules.encounter(raid).unwrap(), &Request { progression: Progression::Current, ..ask(0) }).weapons;
         let weapons: Vec<&GridWeapon> = weapons.values().map(|(_, w)| w).collect();
         let plain: Vec<_> = weapons.iter().filter(|w| w.bonuses.iter().all(|b| b.stat == "atk" || b.stat == "hp")
             && w.bonuses.iter().any(|b| b.stat == "atk")).collect();
@@ -1255,7 +1255,7 @@ fn expand(element: &str, raid: &str) {
     let summons = list("SELECT id FROM summons WHERE rarity='SSR' AND element=?1 AND max_uncap<6 ORDER BY id");
     let store = stock(&db, &[], &all.iter().map(String::as_str).collect::<Vec<_>>(), &[]);
     let assets = rules.resolve(rules.catalog.resolve(&store.snapshot().unwrap())).unwrap();
-    let weapons = collect(&rules, &assets, rules.encounter(raid).unwrap(), Progression::Current).weapons;
+    let weapons = collect(&rules, &assets, rules.encounter(raid).unwrap(), &Request { progression: Progression::Current, ..ask(0) }).weapons;
     let weapons: Vec<&GridWeapon> = weapons.values().map(|(_, w)| w).collect();
     let atk = |w: &GridWeapon| w.bonuses.iter().any(|b| matches!(b.stat.as_str(), "atk" | "atk_per_type" | "stamina" | "enmity"));
     let kinds = [weapons.iter().filter(|w| !atk(w)).collect::<Vec<_>>(), weapons.iter().filter(|w| atk(w)).collect()];
@@ -1340,4 +1340,143 @@ expansions! {
     adding_items_never_costs_a_wind_team "wind" "yggdrasil-arbos-omega-impossible",
     adding_items_never_costs_a_light_team "light" "celeste-ater-omega-impossible",
     adding_items_never_costs_a_dark_team "dark" "luminiera-credo-omega-impossible",
+}
+
+/// The fixture with Benedia, an Atma and an Ultima Sword under their real IDs.
+fn armory() -> (Store, Rules) {
+    let fire = ELEMENTS.iter().position(|e| e.0 == "fire").unwrap();
+    let db = game(fire);
+    db.execute_batch("
+        INSERT INTO weapons(id,name,series,rarity,element,weapon_type,max_uncap,atk_max) VALUES
+            ('1040502500','Benedia','grand','SSR','fire','gun',4,3600),
+            ('1040011300','Atma Sword','ultima','SSR','fire','sabre',3,2594),
+            ('1040011900','Ultima Sword','ultima','SSR','fire','sabre',5,3807);
+        INSERT INTO weapon_skills(weapon_id,slot,name,icon) VALUES ('1040502500',1,'Might III','i'),('1040011300',1,'Rubell','i'),('1040011900',1,'Rubell','i');
+        INSERT INTO weapon_skill_options(weapon_id,ix,key,name) VALUES
+            ('1040011300',1,'a1','Gladius Dominion'),('1040011900',1,'a1','Gladius Dominion');").unwrap();
+    (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap())
+}
+fn fire() -> Request { ask(ELEMENTS.iter().position(|e| e.0 == "fire").unwrap()) }
+fn stated(list: &[(u32, &[(u32, &str)])]) -> BTreeMap<u32, Skills> {
+    list.iter().map(|(uid, skills)| (*uid, skills.iter().map(|(slot, key)| (*slot, key.to_string())).collect())).collect()
+}
+
+#[test]
+fn grand_copies_keep_their_own_skill_levels() {
+    let (mut store, rules) = armory();
+    enough(&mut store);
+    let low = own(&mut store, Kind::Weapon, "1040502500", json!({"skill_level": 10})).uid as u32;
+    let high = own(&mut store, Kind::Weapon, "1040502500", json!({})).uid as u32;
+    let between = own(&mut store, Kind::Weapon, "1040502500", json!({"skill_level": 12})).uid;
+    let three_stars = own(&mut store, Kind::Weapon, "1040502500", json!({"uncap": 3, "level": 100, "skill_level": 10})).uid;
+    let request = Request { progression: Progression::Current, required_weapons: vec![low, high], ..fire() };
+    let r = run(&rules, &store, &request).unwrap();
+    let evaluation = r.build.evaluation.as_ref().unwrap();
+    let mut seen = Vec::new();
+    for (n, w) in r.build.selections.weapons.iter().enumerate().filter(|(_, w)| w.id == "1040502500") {
+        for e in evaluation.effects.iter().filter(|e| e.source.kind == SourceKind::Weapon && e.source.position == Some(n)) {
+            seen.push((w.copy_uid.unwrap(), e.source.ability.clone().unwrap(), e.key.clone(), e.stated.unwrap().value));
+        }
+    }
+    seen.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let expected = |uid, atk, da, crit| [
+        (uid, "Hellfire's Restraint", "critical_rate:normal", crit), (uid, "Hellfire's Restraint", "double_attack_rate:normal", da),
+        (uid, "Inferno's Might III", "atk:normal", atk),
+    ].map(|(u, a, k, v)| (u, a.to_string(), k.to_string(), v));
+    assert_eq!(seen, [expected(low, 17., 3.5, 5.), expected(high, 22., 5., 6.5)].concat());
+    // No point between two documented ones, and no value for 3 stars.
+    for uid in [between, three_stars] { assert_eq!(outcome(&r.assets, Kind::Weapon, uid), Outcome::NoCurrentProfile); }
+}
+
+#[test]
+fn a_sword_counts_only_with_the_skills_the_player_states() {
+    let (mut store, rules) = armory();
+    enough(&mut store);
+    let atma = own(&mut store, Kind::Weapon, "1040011300", json!({})).uid as u32;
+    let ultima = own(&mut store, Kind::Weapon, "1040011900", json!({})).uid as u32;
+    let r = run(&rules, &store, &fire()).unwrap();
+    for uid in [atma, ultima] { assert_eq!(outcome(&r.assets, Kind::Weapon, uid.into()), Outcome::Unusable); }
+    assert!(!r.identity.request.contains("weapon_skills"), "requests without stated skills keep their identity");
+
+    let with = |uid, skills: &[(u32, &str)]| Request { required_weapons: vec![uid], weapon_skills: stated(&[(uid, skills)]), ..fire() };
+    let r = run(&rules, &store, &with(ultima, &[(1, "a1"), (2, "a2"), (3, "a4")])).unwrap();
+    check(&r, &store.snapshot().unwrap());
+    let e = r.build.evaluation.as_ref().unwrap();
+    let of = |ability: &str| e.effects.iter().filter(|e| e.source.ability.as_deref() == Some(ability))
+        .map(|e| (e.key.as_str(), e.status, e.stated.unwrap().value, e.counted)).collect::<Vec<_>>();
+    use evaluation::Status::*;
+    // 35% EX ATK and 20% HP at skill level 20, for the main character's sabre class. No character here has the specialty.
+    assert_eq!(of("Gladius Dominion"), [("sabre_atk:other", Active, 35., Some(35.)), ("sabre_hp:other", Active, 20., Some(20.))]);
+    assert_eq!(of("Scandere Facultas"), [("skill_damage_cap:other", Unsupported, 50., None)]);
+    assert_eq!(of("Fulgor Elatio"), [("charge_gain:other", Unsupported, 10., None)]);
+    // One of four members gets it: 5% HP on average in the ranking.
+    let utopia = run(&rules, &store, &with(ultima, &[(1, "a3"), (2, "a2"), (3, "a4")])).unwrap();
+    assert!(r.build.priority[9] > utopia.build.priority[9] && r.build.priority[10] + 250 == utopia.build.priority[10]);
+
+    // Parity's rates reach sabre users only, so the party's totals don't have them.
+    let plain = run(&rules, &store, &with(atma, &[(1, "a1")])).unwrap();
+    let parity = run(&rules, &store, &with(atma, &[(1, "a2")])).unwrap();
+    let rate = |r: &Recommendation| r.build.details.iter().find(|s| s.label.starts_with("Double attack rate")).map(|s| s.value);
+    assert_eq!(rate(&plain), rate(&parity));
+    assert!(parity.build.evaluation.as_ref().unwrap().effects.iter().any(|e| e.source.ability.as_deref() == Some("Gladius Parity")
+        && e.key == "double_attack_rate:other" && e.status == Unsupported && e.stated.unwrap().value == 20. && e.counted.is_none()));
+}
+
+#[test]
+fn stated_skills_are_refused_when_they_do_not_fit() {
+    use super::super::weapon_stages::SkillGap::*;
+    let (mut store, rules) = armory();
+    enough(&mut store);
+    let atma = own(&mut store, Kind::Weapon, "1040011300", json!({})).uid as u32;
+    let ultima = own(&mut store, Kind::Weapon, "1040011900", json!({})).uid as u32;
+    let why = |uid: u32, skills: &[(u32, &str)]| {
+        let r = run(&rules, &store, &Request { weapon_skills: stated(&[(uid, skills)]), ..fire() }).unwrap();
+        let State::Unsupported(why) = r.assets.iter().find(|a| a.asset.candidate.kind == Kind::Weapon && a.asset.candidate.uid == i64::from(uid)).unwrap().asset.state.clone()
+            else { panic!() };
+        why
+    };
+    assert_eq!(why(ultima, &[(1, "a1"), (2, "a4")]), [Unsupported::StatedSkills(vec![NotStated(3)])]);
+    assert_eq!(why(ultima, &[(1, "a1"), (2, "a3"), (3, "a1")]), [Unsupported::StatedSkills(vec![NoValues(2), NoValues(3)])]);
+    assert_eq!(why(atma, &[(1, "a1"), (2, "a4")]), [Unsupported::StatedSkills(vec![Unknown(2)])]);
+    // Skills for a copy that has none to choose, or that isn't owned.
+    for uid in [1, 99] {
+        assert_eq!(refused(&rules, &store, &Request { weapon_skills: stated(&[(uid, &[(1, "a1")])]), ..fire() }), Reason::WeaponSkills(uid));
+    }
+    // Only one of them fits in a grid.
+    let both = stated(&[(atma, &[(1, "a1")]), (ultima, &[(1, "a1"), (2, "a4"), (3, "a2")])]);
+    let r = run(&rules, &store, &Request { weapon_skills: both.clone(), ..fire() }).unwrap();
+    assert!(r.build.selections.weapons.iter().filter(|w| w.id.starts_with("104001")).count() <= 1);
+    assert_eq!(refused(&rules, &store, &Request { required_weapons: vec![atma, ultima], weapon_skills: both.clone(), ..fire() }), Reason::RequiredWeapon(ultima));
+    for _ in 0..2 {
+        let row = store.snapshot().unwrap().copies.into_iter().find(|c| c.kind == Kind::Weapon && c.item_id == "w1").unwrap();
+        store.remove(Kind::Weapon, row.uid, row.revision).unwrap();
+    }
+    assert_eq!(refused(&rules, &store, &Request { weapon_skills: both, ..fire() }), Reason::TooFew { kind: Kind::Weapon, usable: 9, needed: 10 });
+}
+
+#[test]
+fn equipment_hp_covers_the_pieces_of_equipment_atk_and_atk_types_multiply() {
+    let row = |r: &Recommendation, label: &str| r.build.details.iter().find(|s| s.label == label).unwrap_or_else(|| panic!("no {label}")).value;
+    let (mut store, rules) = setup(0);
+    enough(&mut store);
+    let r = run(&rules, &store, &ask(0)).unwrap();
+    // The fixture has no HP, and a missing number isn't zero.
+    assert_eq!(row(&r, "Equipment HP"), None);
+    // Written out: auras of 120% (friend) and one owned main summon, plus 50% elemental advantage.
+    let [normal, omega, ex, odious, elemental] = ["Normal ATK", "Omega ATK", "EX ATK", "Odious ATK", "Elemental ATK"].map(|l| row(&r, l).unwrap());
+    assert_eq!((normal, omega, ex, odious, elemental), (145., 0., 0., 0., 280.));
+    assert!((row(&r, "Combined ATK modifier").unwrap() - (2.45 * 3.8 - 1.) * 100.).abs() < 1e-9);
+
+    let db = game(0);
+    db.execute_batch("UPDATE weapons SET hp_max=atk_max/10; UPDATE summons SET hp_max=atk_max-1000 WHERE id!='x'").unwrap();
+    let rules = Rules::load(&db).unwrap();
+    let r = run(&rules, &store, &ask(0)).unwrap();
+    // Two copies each of w1 to w5: 290, 280, 270, 260, 250. Five of s1 to s7 give HP, and the friend's doesn't.
+    let s = &r.build.selections.summons;
+    let summons: f64 = [0, 2, 3, 4, 5].iter().map(|n| 1000. + s[*n].id[1..].parse::<f64>().unwrap()).sum();
+    assert_eq!(row(&r, "Equipment HP"), Some(2700. + summons));
+    assert_eq!(row(&r, "Equipment ATK").unwrap(), 27000. + summons + 5000.);
+    db.execute_batch("UPDATE weapons SET hp_max=0 WHERE id='w3'").unwrap();
+    let r = run(&Rules::load(&db).unwrap(), &store, &ask(0)).unwrap();
+    assert_eq!(row(&r, "Equipment HP"), None, "one unknown piece leaves no total");
 }

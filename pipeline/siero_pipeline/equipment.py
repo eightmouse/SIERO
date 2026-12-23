@@ -48,6 +48,36 @@ def samples(record, sl, element):
     return result
 
 
+# The Atma and Ultima Swords in the order of the catalog, and the one of each kind that D2.2 reviewed.
+SWORDS = {str(first + 100 * n): (str(first), element) for first in (1040011300, 1040011900)
+          for n, element in enumerate(("fire", "water", "earth", "wind", "light", "dark"))}
+
+
+def reviewed(db, weapons, i):
+    """The D2.2 entry for a weapon, or None.
+
+    D2.2 has the Fire swords only, and its option values come from tables per skill, not per
+    weapon. Another sword uses them if its own catalog rows list the same skills, texts and values.
+    """
+    if i in weapons or i not in SWORDS:
+        return weapons.get(i)
+    first, element = SWORDS[i]
+
+    def listed(sword):
+        state = db.execute("SELECT name,series,weapon_type,max_uncap,atk_max,hp_max FROM weapons WHERE id=?", (sword,)).fetchone()
+        options = db.execute("SELECT ix,key,upgrade,unlock_level,name,description FROM weapon_skill_options"
+                             " WHERE weapon_id=? ORDER BY ix,key,upgrade", (sword,)).fetchall()
+        # The build stamped the Fire sword's element on every copy of these rows, so it is no evidence.
+        effects = db.execute("SELECT substr(source_id,length(?)+1),stat,modifier_group,value_json FROM effects"
+                             " WHERE source_kind='weapon_option' AND source_id LIKE ? ORDER BY 1,2", (sword, sword + ":%")).fetchall()
+        return state, options, effects
+
+    require(db.execute("SELECT element FROM weapons WHERE id=?", (i,)).fetchone() == (element,), "Unexpected sword")
+    own = listed(i)
+    require(all(own) and own == listed(first), "This sword's catalog rows differ from the reviewed one")
+    return {**weapons[first], "element": element}
+
+
 def weapon(entry, item, observed, element, series):
     require(isinstance(observed, dict), "Confirm level, ATK and configured slots")
     level, sl, stars = observed["level"], item["skill_level"], item["uncap"]

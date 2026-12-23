@@ -371,7 +371,7 @@ fn real_pack_gives_owned_copies_the_values_the_engine_already_uses() {
     for (kind, id) in &ids { store.add(*kind, id, 0).unwrap(); }
     let assets = run(&rules, &store.snapshot().unwrap());
     let json: String = db.query_row("SELECT value FROM meta WHERE key='composition'", [], |r| r.get(0)).unwrap();
-    let (mut weapons, mut summons) = (BTreeMap::new(), BTreeMap::new());
+    let (mut weapons, mut summons, mut grand) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
     for element in Element::PLAYABLE {
         let c = Catalog::load(&db, &json, element).unwrap();
         weapons.extend(c.weapons.into_iter().map(|(id, (stage, mut w))| {
@@ -379,9 +379,11 @@ fn real_pack_gives_owned_copies_the_values_the_engine_already_uses() {
             (id, (stage, serde_json::to_value(w).unwrap()))
         }));
         summons.extend(c.summons);
+        grand.extend(engine::load_weapons(&db, element).unwrap().into_iter().filter(|w| w.series.as_deref() == Some("grand")).map(|w| (w.id.clone(), w)));
     }
     let mut counts = BTreeMap::<_, u32>::new();
     let mut found = (0, 0);
+    let mut reviewed = 0;
     for a in &assets.assets {
         let label = match &a.state {
             State::Withheld => "withheld", State::Unsupported(_) => "unsupported", State::Contradictory(_) => "contradictory",
@@ -390,6 +392,14 @@ fn real_pack_gives_owned_copies_the_values_the_engine_already_uses() {
         *counts.entry(format!("{:?} {label}", a.candidate.kind)).or_default() += 1;
         let State::Resolved { current: Ok(p), .. } = &a.state else { continue };
         match &p.mechanics {
+            // The pack has the same ATK, and only values that the reviewed list has too.
+            Mechanics::Weapon(w) if w.series.as_deref() == Some("grand") => {
+                let pack = &grand[&w.id];
+                assert_eq!((pack.atk, pack.skill_level, p.uncap.value), (w.atk, w.skill_level, 4));
+                let values = |w: &GridWeapon| w.bonuses.iter().map(|b| format!("{b:?}")).collect::<BTreeSet<_>>();
+                assert!(values(pack).is_subset(&values(w)), "{}: {:?} {:?}", w.name, values(pack), values(w));
+                reviewed += 1;
+            }
             Mechanics::Weapon(w) => {
                 assert_eq!(weapons[&w.id], (p.uncap.value, serde_json::to_value(w).unwrap()));
                 found.0 += 1;
@@ -415,7 +425,7 @@ fn real_pack_gives_owned_copies_the_values_the_engine_already_uses() {
         }
     }
     // Nothing the engine supports is lost, apart from finished transcendence it reads through stage 5.
-    assert_eq!(found.0, weapons.len());
+    assert_eq!((found.0, reviewed), (weapons.len(), 10));
     let finished: i64 = db.query_row("SELECT count(*) FROM summons WHERE rarity='SSR' AND max_uncap=6 AND element<>'any'", [], |r| r.get(0)).unwrap();
     assert_eq!(found.1 + finished as usize, summons.len());
     println!("{counts:#?}");

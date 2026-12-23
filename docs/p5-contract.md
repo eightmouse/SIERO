@@ -44,7 +44,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-1`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-2`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -82,7 +82,7 @@ One copy of each of the 4,349 registrable items, nothing recorded, on the develo
 | | SSR | Resolved | Not resolved |
 | --- | ---: | ---: | --- |
 | Characters | 685 | 684 | 1 without an element |
-| Weapons | 2,041 | 444 | 970 in series without reviewed rules, 357 with skills the engine can't read, 270 with selectable skills. Weapons with several reasons count once, in this order, after selectable skills |
+| Weapons | 2,041 | 454 | 960 in series without reviewed rules, 357 with skills the engine can't read, 270 with selectable skills. Weapons with several reasons count once, in this order, after selectable skills |
 | Summons | 321 | 307 | 14 whose only values are for a finished transcendence |
 
 The other 1,302 are R and SR, which the engine doesn't evaluate. "Resolved" means usable values, not complete mechanics:
@@ -126,6 +126,7 @@ The Inventory doesn't record everything, so the request states the rest. Nothing
 | Support | One summon the player can borrow, at an uncap with reviewed values: 0, 3, 4 or 5 stars for the [twelve by stage](#b-summons), the highest one for the rest. It is never matched against owned copies |
 | Progression | `Current` uses what the player has. `Obtainable` uses the highest supported state of each owned copy |
 | Required weapons | Optional physical copies the grid must contain |
+| Weapon skills | `weapon_skills`: the chosen skills of [Atma and Ultima Swords](#c-weapon-progression) by copy, as slot and catalog key. A sword that isn't listed can't be used |
 
 ### Characters
 
@@ -189,7 +190,7 @@ The minimum counts, class packages, required copies and the borrowed summon are 
 
 - Two main summons per grid, four stat subs by ATK, up to six aura candidates and three reserve passives reach the ranking. One copy of each summon is used. Another choice could be better, and results say so.
 - Five characters with different names, ten weapons and five summons are the minimum.
-- Characters use base abilities only. Reviewed enhancements, interactions, Grand and Ultima profiles remain on the confirmed path.
+- Characters use base abilities only. Reviewed enhancements and interactions remain on the confirmed path.
 
 ### Reproduce the checks
 
@@ -400,6 +401,73 @@ Personal recommendations count two more kinds. The confirmed P4 profiles keep th
 - 121 stored personal requests with a team: all rank higher, with the same characters and weapons. 32 use another main summon, because the sub auras change which one is best. No refusal changed its reason.
 - `SupportUncap` in a refusal lists every uncap that works.
 
+### C. Weapon progression
+
+The values come from [D2.2](d22-weapon-normalization.md), digest `cd8f9224361ef56f079f104e6337749dbcb84308929bd0dd75b5a5064464f25f`. [weapon_stages.py](../pipeline/tools/weapon_stages.py) checks them against the pack and writes [weapon_stages.json](../crates/siero-core/data/weapon_stages.json). Like the summons, they belong in the pack at the next promotion.
+
+**Grand weapons.** Ten of 74 count, at 4 stars and level 150: Murgleis, Blutgang, Love Eternal, Reunion, Parazonium, Gambanteinn, Benedia, AK-4A, Fist of Destruction and Taisai Spirit Bow. D2.2 states every skill they have there, and its ATK and HP match the pack. The pack alone isn't enough, because it misses the second effect of several skills. The other 64 stay unsupported.
+
+- The skill that unlocks at level 120 or 150 replaces the first one in its slot. The one in the second slot adds to it.
+- Values exist at skill levels 1, 10 and 15 only. Anything between is a gap (`no_values_at_skill_level`).
+- Several copies of one weapon are allowed, each with its own skill level.
+- Below 4 stars there are no values, because no source links the published ATK numbers to a stage.
+
+**Atma and Ultima Swords.** The Inventory doesn't record their selectable skills and nothing is assumed, so the request states them for each copy. That counts as confirmed. Without it the copy stays withheld.
+
+| Slot | Counted | Listed, not counted | Refused |
+| --- | --- | --- | --- |
+| 1. For sabre users | EX ATK and HP of Dominion, Parity, Utopia, Plenum and Ultio | The multiattack rates of Parity, Stamina of Plenum, Enmity of Ultio | Ars, which has no published values |
+| 2. Ultima only | | Normal attack cap (Aggressio), skill cap (Facultas), chain burst cap (Catena) | Arcanum, whose sources disagree |
+| 3. Ultima only | | Healing cap (Sanatio), amplified damage (Impetus), charge bar gain (Elatio) | Fortis, whose cap isn't clear |
+
+- Values exist for the highest stage: 3 stars and skill level 10 for Atma, 5 stars and skill level 10, 15 or 20 for Ultima. An Ultima needs all three slots stated.
+- "Counted" affects the ranking by the share of the four active members who use sabres. It never changes the party's totals.
+- "Listed" effects are `unsupported` in the evidence with their stated value.
+- Only one of these swords fits in a grid. That is the cautious rule P4 uses, not a documented limit.
+- Skills that don't describe the sword give `stated_skills` with `not_stated`, `unknown` or `no_values` per slot. Skills stated for any other copy refuse the request with `weapon_skills`.
+
+**The other five elements.** D2.2 reviewed the Fire swords. Its values are tables per skill, not per weapon. The water, earth, wind, light and dark swords use them only because their own catalog rows list the same skills, texts and values, and the same type, stars, ATK and HP. Both tools stop if a row differs. `check_p42` builds one Atma and one Ultima configuration per element on the pinned P4 pack. It also refuses a missing, locked, disputed or unknown skill, and a second sword.
+
+That covers the five scenarios missing from the historical 43/48. [P4.4.1](p441-search.md#accepted-deviation-and-open-work) asks for a separately approved digest before they count. There is none, so 48/48 waits for that approval.
+
+**What changed on purpose**
+
+- P4.0 to P4.4.1: nothing beyond checkpoint A.
+- Requests without stated skills keep their form. The ten Grand weapons can now win a place where they are owned. With every SSR item, 5 of 7 teams use one.
+- 121 stored requests with a team and 719 refusals: no difference, because their Inventories have none of these weapons.
+
+### D. Statistics
+
+Two new Details rows, on personal results only.
+
+| Row | Formula | Missing when |
+| --- | --- | --- |
+| Equipment HP | HP of the ten weapons, the main summon and the four stat subs, the pieces of Equipment ATK. The support summon and aura slots give none | One piece has no HP in the source |
+| Combined ATK modifier | (1 + Normal) × (1 + Omega) × (1 + EX) × (1 + Odious) × (1 + Elemental) − 1, from the five rows above it. Skills of one type add up and types multiply, as gbf.wiki's Damage Formula says and D2.2 recorded | One of the five is missing |
+
+Neither is a character's stat or a damage estimate. These stay `null` or absent until their inputs exist:
+
+| Number | Missing |
+| --- | --- |
+| Character ATK and HP | Values by level and uncap, master and perpetuity bonuses, plus marks, awakenings, support skills |
+| Max HP | Character HP. Max HP modifier and Equipment HP are ready for it |
+| Damage per hit | Character ATK, the foe's defense per encounter, whose published values aren't linked to the evaluator, and cap reductions |
+| Damage per turn | All of the above, skill use and buffs over time |
+
+### Verified
+
+- All 161 core tests, including the ones that need the pack. The P4.0 to P4.4.1 replays pass on the pinned pack.
+- `check_p51c` on 315 personal requests, with ownership, legality and both new rows checked against the pack.
+- [`check_p53`](../pipeline/tools/check_p53.py) on the seven encounters with hand-written numbers: two copies of a Grand weapon at different skill levels, a sword with stated skills, at most one sword, and an Omega summon owned at 4 stars and borrowed at 3.
+- p95 with every SSR item was 38 to 75 ms, next to 39 to 59 ms for the accepted P5.2 build in the same run. The limit is 250 ms. Mixed Inventories had 26 ms, with a limit of 100 ms. Nine locked weapons had 26 to 36 ms.
+
+### Limits
+
+- **Required or optional upgrades:** results still say which selected copies are used above their confirmed state, and nothing about whether the team needs that. Only judging the team again without the upgrade can show it, which starts in P5.4.
+- Weapons and ordinary summons have values for their highest stage only. Finished transcendence is unsupported.
+- Two uses of the summon evidence go beyond what its approval names, and need mine: ATK of an owned copy at an exact confirmed level, and keeping the values with the engine instead of the pack.
+- The Inventory can't record a sword's skills, so only a request can state them. The interface has no input for it.
+
 Not part of P5.3: what one piece of equipment is worth (P5.4), character and encounter mechanics (P5.5), the missing ability rows, catalog promotion and interface work.
 
 ## Progression and readiness
@@ -420,7 +488,7 @@ Report assumptions, necessary upgrades, beneficial improvements and unresolved r
 - P5.1b — Confirmed mechanical resolution and explicit progression assumptions. Accepted.
 - P5.1c — Headless personal recommendations. Accepted.
 - P5.2 — Evaluation transparency, completeness and presentation safeguards before substantial mechanical expansion. Accepted.
-- P5.3 — [Equipment correctness, progression and summon expansion](#p53-equipment-and-progression). In progress.
+- P5.3 — [Equipment correctness, progression and summon expansion](#p53-equipment-and-progression). Implemented, waiting for independent review.
 - P5.4 — Individual equipment reasoning, alternatives and upgrade requirements.
 - P5.5 — Character, class and encounter intelligence, including [owned character alternatives](#owned-character-alternatives-p55).
 - P5.6 — Integrated desktop and personal Inventory qualification.

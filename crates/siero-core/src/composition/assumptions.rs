@@ -6,16 +6,17 @@
 //! See docs/p5-contract.md.
 
 use super::aura::{Aura, AuraText};
-use super::runtime::{Candidate, Disposition, Observation, Resolution, RuntimeCatalog};
+use super::runtime::{Blocker, Candidate, Disposition, Observation, Resolution, RuntimeCatalog};
 use super::*;
 use crate::inventory::{Field, Kind, SkillLevel, Transcendence};
+use super::weapon_stages::{Grand, SkillGap, Skills, Sword};
 use std::collections::HashMap;
 
 #[cfg(test)]
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-1";
+pub const POLICY: &str = "p5.3-2";
 
 /// The highest stage any reviewed rule covers. A finished transcendence counts as 6 in the pack.
 const HIGHEST_STAGE: i64 = 5;
@@ -129,6 +130,8 @@ pub enum Unsupported {
     SkillCondition,
     NoAttack,
     MissingFromFacts,
+    /// The stated skills don't describe this copy.
+    StatedSkills(Vec<SkillGap>),
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -198,6 +201,8 @@ struct Arm {
     item: GridWeapon,
     /// Exact points of a single documented ATK skill. Empty when the rule doesn't apply.
     curve: Vec<(u32, f64)>,
+    /// Reviewed values that replace the pack's skills.
+    grand: Option<Grand>,
 }
 struct Stone {
     top: u32,
@@ -217,6 +222,12 @@ pub struct Rules {
     summons: HashMap<String, (String, Element)>,
     /// Summons whose lower stages come from reviewed evidence instead of the pack.
     staged: HashMap<String, stages::Stages>,
+    /// Swords whose skills a request can state, with the pack's ATK.
+    swords: BTreeMap<String, (Sword, GridWeapon)>,
+    /// HP of weapons and summons at the state of the pack's ATK.
+    hp: HashMap<(Kind, String), f64>,
+    /// Characters with the sabre specialty.
+    pub(super) sabre: BTreeSet<String>,
     choices: HashMap<String, Vec<Choice>>,
     pub(super) index: evaluation::Index,
 }
@@ -309,15 +320,22 @@ impl Rules {
             });
         }
 
+        let (mut grands, mut reviewed) = weapon_stages::load();
+        let mut swords = BTreeMap::new();
         let mut arms = HashMap::new();
         let mut query = game.prepare("SELECT id,rarity,max_uncap,series,element FROM weapons")?;
         let mut rows = query.query([])?;
         while let Some(r) = rows.next()? {
+            // The skills were reviewed for this many stars.
+            if reviewed.get(&r.get::<_, String>(0)?).is_some_and(|s| i64::from(s.stars) != r.get::<_, i64>(2).unwrap_or_default()) {
+                reviewed.remove(&r.get::<_, String>(0)?);
+            }
             let mut why = Vec::new();
             if r.get::<_, String>(1)? != "SSR" { why.push(Unsupported::Rarity); }
             if r.get::<_, String>(4)? == "any" { why.push(Unsupported::Element); }
             if r.get::<_, i64>(2)? > HIGHEST_STAGE { why.push(Unsupported::OnlyTranscendedValues); }
-            if let Some(series) = r.get::<_, Option<String>>(3)?.filter(|s| !ORDINARY_SERIES.contains(&s.as_str())) {
+            let grand = grands.contains_key(&r.get::<_, String>(0)?) && r.get::<_, i64>(2)? == i64::from(Grand::STARS);
+            if let Some(series) = r.get::<_, Option<String>>(3)?.filter(|s| !ORDINARY_SERIES.contains(&s.as_str()) && !(grand && s == "grand")) {
                 why.push(Unsupported::Series(series));
             }
             arms.insert(r.get::<_, String>(0)?, Err(why));
@@ -325,9 +343,23 @@ impl Rules {
         for element in Element::PLAYABLE {
             for mut item in engine::load_weapons(game, element)? {
                 let Some(entry) = arms.get_mut(&item.id) else { continue };
+                if let Some(sword) = reviewed.remove(&item.id).filter(|s| s.element == element) {
+                    let blank = GridWeapon {
+                        // Nothing of the pack's defaults may stay.
+                        bonuses: vec![], fixed: vec![], key_slots: vec![], chosen: vec![], families: vec![], unread_skills: 0, base_unread: 0, ..item.clone()
+                    };
+                    swords.insert(item.id.clone(), (sword, blank));
+                }
                 if let Err(why) = entry {
                     // The engine loads these once for every element.
                     if why.contains(&Unsupported::Element) { continue }
+                    let grand = grands.remove(&item.id).filter(|g| why.is_empty() && g.element == element);
+                    if let Some(list) = grand.as_ref().and_then(|g| g.bonuses(item.skill_level)) {
+                        item.bonuses = list.into_iter().map(|(_, b)| b).collect();
+                        item.fixed = item.bonuses.clone();
+                        // The reviewed list is complete, whatever the pack couldn't read.
+                        (item.unread_skills, item.base_unread) = (0, 0);
+                    }
                     why.extend(unsupported_skills(&item));
                     if why.is_empty() {
                         in_order(&mut item);
@@ -335,7 +367,7 @@ impl Rules {
                             Some([Some(points)]) if item.bonuses.len() == 1 => std::mem::take(points),
                             _ => vec![],
                         };
-                        *entry = Ok(Arm { element, item, curve });
+                        *entry = Ok(Arm { element, item, curve, grand });
                     }
                 }
             }
@@ -370,7 +402,22 @@ impl Rules {
             }
             stones.insert(id, stone);
         }
-        Ok(Self { catalog: RuntimeCatalog::load(game)?, facts, kits, arms, stones, summons, staged: stages::load(), choices, index: evaluation::Index::load(game, None)? })
+        let mut index = evaluation::Index::load(game, None)?;
+        for (id, arm) in &arms {
+            let Ok(Arm { grand: Some(g), item, .. }) = arm else { continue };
+            index.replace(id, g.bonuses(item.skill_level).expect("the values were just read"));
+        }
+        let mut hp = HashMap::new();
+        for (kind, table) in [(Kind::Weapon, "weapons"), (Kind::Summon, "summons")] {
+            let mut query = game.prepare(&format!("SELECT id,hp_max FROM {table} WHERE hp_max>0"))?;
+            let mut rows = query.query([])?;
+            while let Some(r) = rows.next()? { hp.insert((kind, r.get(0)?), r.get::<_, i64>(1)? as f64); }
+        }
+        Ok(Self {
+            hp,
+            catalog: RuntimeCatalog::load(game)?, sabre: progression::sabre_characters(game)?,
+            facts, kits, arms, stones, summons, staged: stages::load(), swords, choices, index,
+        })
     }
 
     /// Every selectable skill the catalog lists for a weapon, for later comparison. Never a default.
@@ -387,7 +434,7 @@ impl Rules {
     pub(super) fn element(&self, kind: Kind, id: &str) -> Option<Element> {
         match kind {
             Kind::Character => self.kits.get(id).map(|k| k.element),
-            Kind::Weapon => self.arms.get(id)?.as_ref().ok().map(|a| a.element),
+            Kind::Weapon => self.swords.get(id).map(|(s, _)| s.element).or_else(|| self.arms.get(id)?.as_ref().ok().map(|a| a.element)),
             Kind::Summon => self.summons.get(id).map(|s| s.1),
         }
     }
@@ -441,7 +488,33 @@ impl Rules {
         if why.is_empty() { Ok(Job { id: class.into(), skills: skills.to_vec() }) } else { Err(why) }
     }
 
+    /// The HP that goes with a profile's ATK. `None` if the source has none.
+    pub(super) fn hp(&self, kind: Kind, id: &str, p: &Profile) -> Option<f64> {
+        match self.staged.get(id).filter(|_| kind == Kind::Summon) {
+            Some(s) => s.stats(p.uncap.value, p.level?.value).map(|v| v.1),
+            None => self.hp.get(&(kind, id.to_string())).copied(),
+        }
+    }
+
+    /// The skills of a reviewed Grand weapon, one entry per effect.
+    pub(super) fn grand_skills(&self, id: &str, skill_level: u32) -> Option<Vec<(&str, Bonus)>> {
+        self.arms.get(id)?.as_ref().ok()?.grand.as_ref()?.bonuses(skill_level)
+    }
+
+    /// Whether the skills of this weapon can be stated.
+    pub fn selectable(&self, weapon: &str) -> bool { self.swords.contains_key(weapon) }
+
+    /// A stated sword in a state that resolved.
+    pub(super) fn configured(&self, weapon: &str, skills: &Skills, skill_level: u32) -> Option<progression::Configured> {
+        self.swords.get(weapon)?.0.at(skills, skill_level)
+    }
+
     pub fn resolve(&self, resolution: Resolution) -> Result<Assets> {
+        self.resolve_with(resolution, &BTreeMap::new())
+    }
+
+    /// `stated` has the skills the player chose, by copy.
+    pub fn resolve_with(&self, resolution: Resolution, stated: &BTreeMap<u32, Skills>) -> Result<Assets> {
         if resolution.catalog_built_at != self.facts.built_at {
             return Err("The Inventory was resolved against another game pack.".into());
         }
@@ -450,14 +523,22 @@ impl Rules {
             inventory_revision: resolution.revision,
             catalog_built_at: resolution.catalog_built_at,
             facts_version: self.facts.version,
-            assets: resolution.candidates.into_iter().map(|candidate| Asset { state: self.state(&candidate), candidate }).collect(),
+            assets: resolution.candidates.into_iter().map(|candidate| Asset {
+                state: self.state(&candidate, u32::try_from(candidate.uid).ok().and_then(|uid| stated.get(&uid)).filter(|_| candidate.kind == Kind::Weapon)),
+                candidate,
+            }).collect(),
         })
     }
 
-    fn state(&self, c: &Candidate) -> State {
-        let (Disposition::PendingRules { uid }, Some(catalog_max)) = (&c.disposition, c.catalog_max_uncap) else {
-            return State::Withheld;
+    fn state(&self, c: &Candidate, skills: Option<&Skills>) -> State {
+        let skills = skills.filter(|_| self.swords.contains_key(&c.item_id));
+        let uid = match &c.disposition {
+            Disposition::PendingRules { uid } => Some(*uid),
+            // The stated skills are the evidence that was missing.
+            Disposition::Withheld(why) if skills.is_some() && matches!(why.as_slice(), [Blocker::UnresolvedWeaponOptions(_)]) => u32::try_from(c.uid).ok(),
+            Disposition::Withheld(_) => None,
         };
+        let (Some(uid), Some(catalog_max)) = (uid, c.catalog_max_uncap) else { return State::Withheld };
         let staged = self.staged.get(&c.item_id).filter(|_| c.kind == Kind::Summon);
         let missing = vec![Unsupported::MissingFromFacts];
         let unsupported = match c.kind {
@@ -467,6 +548,8 @@ impl Rules {
                 Some(kit) if kit.element == Element::Any => Some(vec![Unsupported::Element]),
                 Some(_) => None,
             },
+            Kind::Weapon if skills.is_some() => skills.map(|s| self.swords[&c.item_id].0.gaps(s))
+                .filter(|gaps| !gaps.is_empty()).map(|gaps| vec![Unsupported::StatedSkills(gaps)]),
             Kind::Weapon => self.arms.get(&c.item_id).map_or(Some(missing), |a| a.as_ref().err().cloned()),
             Kind::Summon if staged.is_some() => None,
             Kind::Summon => self.stones.get(&c.item_id).map_or(Some(missing), |s| s.as_ref().err().cloned()),
@@ -481,7 +564,7 @@ impl Rules {
         }
         if let Some(stages) = staged {
             // Nothing is assumed upwards, because no source says which level a star ends at.
-            return State::Resolved { uid: *uid, current: self.staged(c, stages).map(Box::new), potential: None };
+            return State::Resolved { uid, current: self.staged(c, stages).map(Box::new), potential: None };
         }
         let top = catalog_max.min(HIGHEST_STAGE) as u32;
         let conflicts = contradictions(c, top);
@@ -492,16 +575,16 @@ impl Rules {
         let marked = matches!(seen.transcendence, Observation::Unverified(t) if t != Transcendence::None)
             && !matches!(seen.uncap, Observation::Confirmed(n) if n < HIGHEST_STAGE);
         let maybe_beyond = marked || level_beyond(c, top);
-        let mut current = self.current(c, top);
+        let mut current = self.current(c, top, skills);
         if marked {
             let mut gaps = current.err().unwrap_or_default();
             gaps.push(Gap::Unconfirmed(Field::Transcendence));
             current = Err(gaps);
         }
         // The supported maximum could be a step down from a transcended copy.
-        let potential = (!maybe_beyond || catalog_max <= HIGHEST_STAGE).then(|| self.potential(c, top))
+        let potential = (!maybe_beyond || catalog_max <= HIGHEST_STAGE).then(|| self.potential(c, top, skills))
             .filter(|best| !current.as_ref().is_ok_and(|now| now.same_state(best)));
-        State::Resolved { uid: *uid, current: current.map(Box::new), potential: potential.map(Box::new) }
+        State::Resolved { uid, current: current.map(Box::new), potential: potential.map(Box::new) }
     }
 
     /// A copy with separate values per stage. Its uncap and its level both have to be confirmed.
@@ -527,14 +610,14 @@ impl Rules {
         match (uncap, level) {
             (Observation::Confirmed(stars), Observation::Confirmed(level)) if gaps.is_empty() => {
                 let known = |value| Setting { value, basis: Basis::Confirmed };
-                Ok(self.profile(c, known(stars), Some(known(level)), None))
+                Ok(self.profile(c, known(stars), Some(known(level)), None, None))
             }
             _ => Err(gaps),
         }
     }
 
     /// What the player confirmed, with assumptions only where nothing was said.
-    fn current(&self, c: &Candidate, top: u32) -> std::result::Result<Profile, Vec<Gap>> {
+    fn current(&self, c: &Candidate, top: u32, skills: Option<&Skills>) -> std::result::Result<Profile, Vec<Gap>> {
         let mut gaps = Vec::new();
         let seen = &c.observations;
         let uncap = match number(seen.uncap) {
@@ -585,14 +668,14 @@ impl Rules {
             }
         }).flatten();
         if let (Some(s), Kind::Weapon) = (skill_level, c.kind) {
-            if stars == top && self.weapon(&c.item_id, s.value).is_none() { gaps.push(Gap::NoValuesAtSkillLevel(s.value)); }
+            if stars == top && self.weapon(&c.item_id, s.value, skills).is_none() { gaps.push(Gap::NoValuesAtSkillLevel(s.value)); }
         }
         let Some(uncap) = uncap.filter(|_| gaps.is_empty()) else { return Err(gaps) };
-        Ok(self.profile(c, uncap, level, skill_level))
+        Ok(self.profile(c, uncap, level, skill_level, skills))
     }
 
     /// The highest supported state, saying which confirmed values it would raise.
-    fn potential(&self, c: &Candidate, top: u32) -> Profile {
+    fn potential(&self, c: &Candidate, top: u32, skills: Option<&Skills>) -> Profile {
         let seen = &c.observations;
         let skill_level = (c.kind == Kind::Weapon).then(|| {
             let cap = engine::skill_level_for_uncap(top);
@@ -600,11 +683,12 @@ impl Rules {
             skill(seen.skill_level).map_or(Setting { value: cap, basis: Basis::Assumed { unverified: None } }, |s| raise(s, cap))
         });
         let level = level_cap(c.kind, top).map(|cap| raise(number(seen.level), cap));
-        self.profile(c, raise(number(seen.uncap), top), level, skill_level)
+        self.profile(c, raise(number(seen.uncap), top), level, skill_level, skills)
     }
 
     /// Only for a state whose values are known to exist.
-    fn profile(&self, c: &Candidate, uncap: Setting<u32>, level: Option<Setting<u32>>, skill_level: Option<Setting<u32>>) -> Profile {
+    fn profile(&self, c: &Candidate, uncap: Setting<u32>, level: Option<Setting<u32>>, skill_level: Option<Setting<u32>>,
+               skills: Option<&Skills>) -> Profile {
         let mechanics = match c.kind {
             Kind::Character => {
                 let reached = level.map_or(0, |l| l.value);
@@ -618,7 +702,7 @@ impl Rules {
                 }
                 Mechanics::Character { abilities, withheld }
             }
-            Kind::Weapon => Mechanics::Weapon(skill_level.and_then(|s| self.weapon(&c.item_id, s.value))
+            Kind::Weapon => Mechanics::Weapon(skill_level.and_then(|s| self.weapon(&c.item_id, s.value, skills))
                 .expect("the caller checked this skill level")),
             Kind::Summon => match (self.staged.get(&c.item_id), &self.stones[&c.item_id]) {
                 (Some(s), _) => {
@@ -649,10 +733,19 @@ impl Rules {
     }
 
     /// The reviewed weapon at its highest uncap and level, with this skill level.
-    fn weapon(&self, id: &str, skill_level: u32) -> Option<GridWeapon> {
+    fn weapon(&self, id: &str, skill_level: u32, skills: Option<&Skills>) -> Option<GridWeapon> {
+        if let (Some((sword, item)), Some(skills)) = (self.swords.get(id), skills) {
+            sword.at(skills, skill_level)?;
+            return Some(GridWeapon { skill_level, ..item.clone() });
+        }
         let Ok(arm) = self.arms.get(id)? else { return None };
         let mut item = arm.item.clone();
-        if skill_level != item.skill_level {
+        if let (Some(grand), true) = (&arm.grand, skill_level != item.skill_level) {
+            item.bonuses = grand.bonuses(skill_level)?.into_iter().map(|(_, b)| b).collect();
+            in_order(&mut item);
+            item.fixed = item.bonuses.clone();
+            item.skill_level = skill_level;
+        } else if skill_level != item.skill_level {
             let at = |level| arm.curve.iter().find(|(l, _)| *l == level).map(|(_, v)| *v);
             let [effect] = item.bonuses.as_mut_slice() else { return None };
             // The curve must be the one behind the reviewed value.
