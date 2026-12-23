@@ -97,13 +97,13 @@ Three existing choices would change too, once the new evidence replaces them:
 
 Both arrive with P5.3. The engine doesn't report them yet, so neither has an entry in `presentation.ts`.
 
-- **Equipment HP** goes in Details beside Equip. ATK, as "Equip. HP". It has to cover the same pieces as Equip. ATK. Its explanation says "HP of the weapons and summons. Not the character's Max HP." Max HP keeps its own place and stays "—" until it is calculated.
+- **Equipment HP** goes in Details beside Equip. ATK, as "Equip. HP". It covers the same pieces as Equip. ATK: the ten weapons, the main summon and the four stat subs, without the friend's summon and the two aura slots. Its explanation says "HP of the weapons and summons. Not the character's Max HP." Max HP keeps its own place and stays "—" until it is calculated.
 - **Combined ATK modifier** appears only in the explanation that opens from an ATK total. It is never in the Details list and never called a multiplier of damage. The explanation says:
   - "Normal, Ω, EX, Odious and elemental ATK multiplied together."
   - "Critical hits, damage caps, the foe's DEF and the character's own ATK aren't included. This isn't a damage estimate."
   - "Only part of this is counted", with ◐, if any of the five totals is partial. If one isn't calculated, neither is this.
 
-The names of the pieces and of the excluded mechanics have to match what the engine finally multiplies. I check that when the rows arrive.
+The Team Building Engineer confirmed both scopes on 23 December 2026. Either value is empty if one of its inputs is missing. I check the wording again when the rows arrive.
 
 ## What it needs from the engine
 
@@ -114,7 +114,10 @@ The names of the pieces and of the excluded mechanics have to match what the eng
 | Open | Reasons in Proven teams name the source of the teams ("wiki teams use them for the same slot", `proven.rs`) | Shown as written |
 | P5.3 | New or changed weapon and summon mechanics, and battle conditions from skill texts | A mechanic that becomes calculated moves from "not calculated yet" into the grid. New condition kinds need a sentence each |
 | P5.3 | More statistics from supported inputs | Each takes a place that exists, or the "—" it fills |
-| P5.4 | What one piece is worth, why it was chosen, alternatives and needed upgrades | "Why this piece was chosen isn't reported yet" and "Alternatives not evaluated" |
+| P5.4 | What one piece is worth, why it was chosen and which upgrades it needs | "Why this piece was chosen isn't reported yet" |
+| P5.3 | Details rows for a sub aura that boosts weapon skills ("Sub · Name · normal weapon skills"), in personal results only. The contract doesn't list them yet, so the check doesn't know them | No place yet. They belong with the contributors under "Weapon skill enhancements" |
+| P5.5 | [Up to three owned alternatives](p5-contract.md#alternatives-and-progression-advice) for each character | "Alternatives not evaluated" |
+| P5.7 | Characters the player doesn't own and equipment suggestions. Each kind needs its own look | Nothing. None is decided yet |
 | P5.5 | Encounter needs with timing, more skills read, raid effects as codes | Needs keep "whole kit, not one turn". `reference.moment` can name another moment later |
 | P5.6 | Results from the player's Inventory, which have more fields around the team | `standing` has its wording here and the look of the Inventory, but no place in the app yet |
 
@@ -133,6 +136,10 @@ Each step can be reviewed and shipped on its own. The first four don't wait for 
 7. **P5.6:** Inventory results. `check-presentation.mjs --decided` has to pass.
 
 A step is done when the script passes on all 42 results, every value matches the engine's, and all four looks hold at 960×540 and 1280×720 with mouse and keyboard.
+
+## Checkpoints
+
+**Step 1** was accepted at `1327ac1` and merged with the engine at `7af2541`, which has P5.3 checkpoints A and B. P5.3 itself isn't accepted yet. The check, the type check and the desktop walkthrough passed on the merged state with 42 results from that engine. The walkthrough ran in a browser with those results. The desktop app itself still has to be verified before an integrated release.
 
 ## Keeping it current
 
