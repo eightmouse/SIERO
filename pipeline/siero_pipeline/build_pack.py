@@ -106,6 +106,7 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
 
     skill_counts = content.characters(db, wiki)
     char_effects = character_effects.write(db, wiki)
+    ability_variants.mark_effects(db)
     class_skills = content.classes(db, wiki)
     class_counts = class_effects.write(db, wiki)
     raid_raw: dict = {}
@@ -149,6 +150,7 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
         for t in ("weapons", "weapon_skills", "summons", "characters", "character_skills", "classes",
                   "class_skills", "raids", "raid_enemies", "reference_teams", "effects", "character_abilities", "raid_requirements", "character_swaps", "character_strategy", "character_roles")
     }
+    counts["abilities"] = json.dumps(skill_counts)
     counts["reference team style mappings"] = team_forms
     counts["weapon skills read"] = f"{ws_matched}/{ws_total}"
     counts["selectable skills read"] = f"{option_rows}/{db.execute('SELECT COUNT(*) FROM weapon_skill_options').fetchone()[0]}"

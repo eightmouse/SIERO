@@ -49,6 +49,46 @@ def base(db):
     return db.execute("SELECT kind,ix,name FROM character_skills ORDER BY kind,ix,variant").fetchall()
 
 
+class Labels(unittest.TestCase):
+    def test_known_labels(self):
+        self.assertEqual(av.parse_label("character_skills", "3b", None), ("skill", 3, "b", None))
+        self.assertEqual(av.parse_label("character_skills", "1-2", None), ("skill", 1, "", 2))
+        self.assertEqual(av.parse_label("character_passives", "emp2", None)[0], "transcended_mastery")
+        self.assertEqual(av.parse_label("character_passives", "domain", "Radiance of the Eternal")[0], "radiance")
+
+    def test_unknown_labels_fail(self):
+        for table, label, obtain in (("character_skills", "5", None), ("character_skills", "2c", None),
+                                     ("character_skills", "", None), ("character_passives", "emp3", None),
+                                     ("character_passives", "domain", "Something else"), ("character_ougi", "x", None)):
+            with self.assertRaises(ValueError, msg=label):
+                av.parse_label(table, label, obtain)
+
+
+class OneStyle(unittest.TestCase):
+    pages = {"Test": page("1", {"a1": "Base", "a1a": "Other"})}
+
+    def test_alternate_set_is_kept_apart_and_not_evaluated(self):
+        db, _ = build(Wiki(self.pages, skills=[row("1", "Base"), row("1a", "Other"), row("2a", "Second other")],
+                           passives=[row("emp", "Mastery"), row("emp2", "Higher", description="x")]))
+        # One row stays at slot 0 for readers that don't list the table yet.
+        self.assertEqual(base(db), [("skill", 0, "Other"), ("skill", 1, "Base"), ("support", 0, "Mastery")])
+        rows = db.execute("SELECT name,track,set_id,effects_state,replaces_state,condition_state,in_character_skills"
+                          " FROM character_ability_variants ORDER BY name").fetchall()
+        self.assertEqual([r[0] for r in rows], ["Higher", "Mastery", "Other", "Second other"])
+        self.assertTrue(all(r[3:6] == ("not_read", "not_established", "not_established") for r in rows))
+        self.assertEqual([r[6] for r in rows], [0, 1, 1, 0])
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM effects").fetchone()[0], 0)
+
+    def test_two_different_base_abilities_in_one_slot_fail(self):
+        with self.assertRaisesRegex(ValueError, "Two different abilities"):
+            build(Wiki(self.pages, skills=[row("1", "Base"), row("1", "Another")]))
+
+    def test_a_list_that_misses_a_page_ability_says_so(self):
+        db, _ = build(Wiki(self.pages, skills=[row("1", "Base")]))
+        self.assertEqual(db.execute("SELECT accounts_for_page,missing FROM character_ability_lists").fetchone(),
+                         (0, json.dumps(["Other"])))
+
+
 class TwoStyles(unittest.TestCase):
     default = page("1", {"a1": "Old", "a2": "Shared", "sa": "Old passive", "ougi": "Old attack"})
     second = page("1", {"a1": "New", "a2": "Shared", "sa": "New passive", "ougi": "New attack"}, style=2)
@@ -68,8 +108,8 @@ class TwoStyles(unittest.TestCase):
         # "Old" has no source row and comes from the default page.
         self.assertEqual(base(db), [("ougi", 1, "Old attack"), ("skill", 1, "Old"), ("skill", 2, "Shared"),
                                     ("support", 1, "Old passive")])
-        self.assertEqual(db.execute("SELECT style_id,page FROM character_forms").fetchall(),
-                         [(1, "Test"), (2, "Test (Second)")])
+        self.assertEqual(db.execute("SELECT name,style_id,exclusive_group FROM character_ability_variants ORDER BY name").fetchall(),
+                         [(n, 2, "style:1") for n in ("New", "New attack", "New passive", "Shared")])
 
     def test_two_pages_for_one_style_fail(self):
         with self.assertRaisesRegex(ValueError, "same style"):

@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS character_skills (
     PRIMARY KEY (character_id, kind, ix, variant)
 );
 
--- Styles of a character that has more than one (docs/ability-variants.md).
+-- Abilities outside the base set (docs/ability-variants.md). Nothing here is evaluated or granted.
 CREATE TABLE IF NOT EXISTS character_forms (
     character_id  TEXT NOT NULL REFERENCES characters(id),
     style_id      INTEGER NOT NULL,        -- 1 is the default style
@@ -100,6 +100,47 @@ CREATE TABLE IF NOT EXISTS character_forms (
     page          TEXT NOT NULL,
     unlock_text   TEXT,
     source_sha256 TEXT NOT NULL,
+    PRIMARY KEY (character_id, style_id)
+);
+
+CREATE TABLE IF NOT EXISTS character_ability_variants (
+    ability_id          TEXT PRIMARY KEY,
+    character_id        TEXT NOT NULL REFERENCES characters(id),
+    style_id            INTEGER,           -- NULL when the source doesn't say
+    track               TEXT NOT NULL,     -- skill | innate | mastery | transcended_mastery | domain | radiance | charge_attack
+    slot                INTEGER,
+    set_id              TEXT NOT NULL,     -- '' | a | b
+    variant             INTEGER,
+    source_label        TEXT,
+    name                TEXT NOT NULL,
+    description         TEXT,
+    source_description  TEXT,
+    cooldown            TEXT,
+    duration            TEXT,
+    icon                TEXT,
+    obtain              TEXT,
+    selection           TEXT NOT NULL,     -- in_battle | before_battle | not_established
+    replaces_state      TEXT NOT NULL,     -- known_slot | none | not_established
+    replaces            TEXT,
+    requires            TEXT NOT NULL,
+    inventory_records   INTEGER NOT NULL,  -- whether Inventory can record what `requires` names
+    exclusive_group     TEXT,              -- members of one group never apply together
+    condition_state     TEXT NOT NULL,     -- stated | reviewed | not_established
+    condition_text      TEXT,
+    condition_source    TEXT,
+    effects_state       TEXT NOT NULL,     -- not_read | read | read_none
+    in_character_skills INTEGER NOT NULL,  -- still also stored there for current readers
+    source_kind         TEXT NOT NULL,     -- cargo | page
+    source_ref          TEXT NOT NULL,
+    source_sha256       TEXT NOT NULL
+);
+
+-- Whether the stored abilities account for every one the character's page names.
+CREATE TABLE IF NOT EXISTS character_ability_lists (
+    character_id      TEXT NOT NULL REFERENCES characters(id),
+    style_id          INTEGER NOT NULL,
+    accounts_for_page INTEGER NOT NULL,
+    missing           TEXT,
     PRIMARY KEY (character_id, style_id)
 );
 
