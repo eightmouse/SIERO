@@ -1,0 +1,113 @@
+//! Everything a result can contain, for the check that nothing reaches a player unnoticed.
+use super::*;
+use serde_json::{json, Value};
+
+/// One of everything. A new field doesn't compile until it is added here.
+fn sample() -> desktop::Recommendation {
+    let source = Source { kind: SourceKind::Weapon, position: Some(0), id: "id".into(), name: "name".into(), ability: Some("skill".into()) };
+    let amount = Some(1.);
+    let subject = Subject { kind: SourceKind::Class, position: Some(0) };
+    let evaluation = Evaluation {
+        version: VERSION,
+        reference: Reference { hp: 100., moment: Moment::WholeKit, elemental_advantage: true, charge_attacks: true },
+        effects: vec![Effect {
+            id: 0, outranked_by: vec![1], source, domain: Some(Domain::Hp), detail: Some("detail".into()), status: Status::Active, reason: Some(Reason::NoRule),
+            stated: Some(Amount { value: 1., unit: Unit::Percent }), counted: amount, credit: Some(Credit::Amount),
+            recipients: Recipients { kind: RecipientKind::Named, members: vec![subject] },
+            conditions: vec![Condition {
+                subject: Some("text".into()), ..threshold(ConditionKind::Hp, Operator::Is, 100., ConditionState::Met)
+            }],
+            timing: Timing::Passive, certainty: Certainty::Stated, influence: Influence::None, key: String::new(),
+        }],
+        domains: vec![DomainCoverage {
+            domain: Domain::Hp, unit: Some(Unit::Percent), total: amount, base: amount, before_limit: amount, over_limit: amount,
+            reason: Some(Reason::NoRule), label: label(Domain::Hp), certainty: Certainty::Stated,
+            influence: Influence::None, coverage: Coverage::Partial, counts: Counts::default(),
+        }],
+        assets: vec![AssetCoverage {
+            kind: SourceKind::Weapon, position: Some(0), id: "id".into(), name: "name".into(), copy_uid: Some("1".into()),
+            standing: Some(Standing::Confirmed), coverage: Coverage::Partial,
+            counts: Counts::default(), gaps: vec![AssetGap::SubAuraNotListed],
+        }],
+        checks: vec![Check {
+            kind: CheckKind::Guard, needed: amount, available: amount, unit: Some(Unit::Hits), state: CheckState::NotEvaluated,
+            required: true, clause: Some("clause".into()), effects: vec![0], by: vec![],
+        }],
+        coverage: Coverage::Partial, counts: Counts::default(), unassigned: 0, list_complete: false,
+        notices: vec![Notice { code: NoticeCode::LimitedUtility, subjects: vec![subject], value: amount }], outside: vec![Outside::CharacterHp],
+    };
+    let text = || "text".to_string();
+    let selection = || vec![Selection { copy_uid: Some(1), ..Selection::new("id", "name") }];
+    desktop::Recommendation {
+        element: Element::Water,
+        inventory_label: Some("label"),
+        build: Build {
+            selections: Selections { characters: selection(), weapons: selection(), summons: selection() },
+            details: vec![Stat { group: "group", label: text(), value: amount, unit: "%", condition: Some(text()) }],
+            evidence: vec![
+                Evidence::Encounter { message: text() }, Evidence::Strategy { message: text() }, Evidence::Synergy { message: text() },
+                Evidence::Skill { actor_id: text(), actor: text(), source: text(), skill: text(), effects: vec![text()] },
+                Evidence::Equipment { message: text() }, Evidence::Summon { id: text(), slot: 0, message: text() },
+            ],
+            raid_id: text(), class_id: text(), encounter_digest: text(), strategy: text(), class: text(), skills: vec![text()],
+            front: vec![text()], reserves: vec![text()], weapons: vec![text()], summons: vec![text()], reasons: vec![text()],
+            limits: vec![text()], evaluated: 1, priority: vec![1], evaluation: Some(Box::new(evaluation)),
+        },
+    }
+}
+
+fn paths(value: &Value, at: &str, found: &mut BTreeSet<String>) {
+    match value {
+        Value::Object(map) => for (key, value) in map {
+            paths(value, &if at.is_empty() { key.clone() } else { format!("{at}.{key}") }, found);
+        },
+        Value::Array(list) => for value in list { paths(value, &format!("{at}[]"), found); },
+        _ => { found.insert(at.into()); }
+    }
+}
+
+/// The Details rows without a name in their label, made by the code that makes them.
+fn labels() -> BTreeSet<String> {
+    let raid = |focus: &str| -> Encounter {
+        serde_json::from_value(json!({
+            "foe": "fire", "digest": "", "party_pressure": true, "hits": 1, "debuffs": 1, "family": "x", "boost": 1,
+            "window": { "focus": focus, "clause": "x", "target": 1 },
+        })).expect("a complete encounter")
+    };
+    let gear = Gear {
+        hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2], grid: Default::default(), ca_weapon: false,
+        family_count: 1, starting_bar: 0, reserve_boost: 1, sub_cap: 0., sub_hp: 0., advantage: 0., dominion: None,
+    };
+    let mut rows = Vec::new();
+    for focus in ["skill_damage", "charge_or_skill", "debuff", "normal_or_skill", "dispel"] {
+        let raid = raid(focus);
+        rows.extend(report::setup(&gear, &raid));
+        interactions::encounter(&raid, Summary::default(), &mut rows);
+    }
+    rows.into_iter().map(|r| r.label).collect()
+}
+
+/// Every field, code and fixed Details label of a result. The interface's presentation list has
+/// to have an entry for each. `named_labels` shows one example of each label with a name in it.
+pub fn contract() -> String {
+    let mut fields = BTreeSet::new();
+    paths(&serde_json::to_value(sample()).expect("plain data"), "", &mut fields);
+    let mut codes = vocabulary();
+    codes.insert("Standing", vec![json!(Standing::Confirmed), json!(Standing::Assumed), json!(Standing::Unresolved), json!(Standing::Upgrade)]);
+    let contract = json!({
+        "version": VERSION,
+        "fields": fields,
+        "codes": codes,
+        "labels": labels(),
+        "named_labels": [
+            "Main · Name · omega weapon skill boost", "Support · Name · normal weapon skill boost", "Main · Name · elemental ATK",
+            "Support · Name · normal ATK", "Main · Name · normal HP", "Main · Name · other damage cap",
+            "Sub · Name · hp", "Sub · Name · damage cap", "Sub · Name · advantage",
+            "Name #1 SL15 · atk", "Name #1 SL15 · hp", "Name #1 SL15 · double attack rate", "Name #1 SL15 · triple attack rate",
+            "Name #1 SL15 · critical rate", "Name #1 SL15 · sabre atk", "Name #1 SL15 · sabre hp", "Name #1 SL15 · chain cap",
+            "Name · Skill · Listed hits",
+        ],
+    });
+    format!("// Written by the engine. Don't edit it. See docs/p5-contract.md.\nexport default {} as const;\n",
+        serde_json::to_string_pretty(&contract).expect("plain data"))
+}

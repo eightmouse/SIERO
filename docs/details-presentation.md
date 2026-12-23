@@ -43,23 +43,32 @@ These positions are in the interface now and show `—` until the evaluator repo
 1. **Estimated damage** per hit or per turn for the selected setup, with its assumptions (character ATK, enemy DEF, HP state).
 2. **Estimated damage to the weak element**, or the advantage-adjusted figure with the element named.
 3. **Max HP** as an absolute value. Character HP is currently `not calculated`; the HP modifier alone is not enough.
-4. **Weapon skill enhancement totals** per group (normal, omega, odious): the combined summon aura and weapon boost that multiplies weapon skills. The engine uses this internally but reports only the weapon-sourced part and the individual aura rows.
+4. **Weapon skill enhancement totals** per group. Reported since P5.2 for normal and omega: `evaluation.domains`, `normal_skill_boost` and `omega_skill_boost`. They aren't `details` rows, and the interface doesn't show them yet. Boosts to odious skills have no rule.
 5. Optionally, weapon-skill-only totals that match the game's "Might" and "Ω Might" (excluding summon ATK auras and stamina), if a closer match to the in-game breakdown is wanted.
 
-6. **Per-effect evaluation status and completeness.** For every effect on the selected weapons, summons and characters, the engine reports its source, recipient, condition, value where evaluated, and an explicit status that reliably separates evaluated, conditional, inactive, unsupported and unevaluated effects. It also reports whether the list is complete for the build. The interface never infers a status. The exact fields need joint agreement before implementation. Until then the interface cannot list relevant effects the evaluator ignores, such as charge attack damage and skill damage cap skills.
+6. **Per-effect evaluation status and completeness.** Reported since P5.2 as `evaluation` ([contract](p5-contract.md#p52-evaluation-evidence)). The interface never infers a status. Charge attack damage, skill damage cap and other effects the evaluator doesn't count are listed with their stated number and the reason. Where they appear is still open.
 
 Add any new values as `details` rows with stable labels and units, then register the labels in `src/lib/stats.ts`.
 
-The Team Building Engineer recorded these as P5 planning inputs, not current commitments (22 December 2026). Item 4 is closest: the engine computes it internally but doesn't report it. Items 1–3 need character HP/ATK state and enemy DEF modelling the engine doesn't have yet. P4 makes no damage forecasts, so those positions stay "—". The engine labels in `report.rs` are treated as a contract and won't be renamed without notice.
+The Team Building Engineer recorded these as P5 planning inputs, not current commitments (22 December 2026). P5.2 delivered items 4 and 6. Items 1–3 need character HP/ATK state and enemy DEF modelling the engine doesn't have yet. P4 makes no damage forecasts, so those positions stay "—". The engine labels in `report.rs` are treated as a contract and won't be renamed without notice.
 
 ## P5 safeguard: no silent omissions
 
-Proposed by the Team Building Engineer and requested by the owner, 22 December 2026. Not implemented.
+Requested by the owner on 22 December 2026 and implemented in P5.2. Every statistic, field and code the engine can report has a disposition: where it is shown, or that it is left out and why.
 
-Today an engine row whose label `src/lib/stats.ts` does not recognize disappears from Details without notice. In the 21 qualification responses, 252 of 707 rows appear in Details. The other 455 are encounter rows, per-item rows, zeros or unmapped labels. `scripts/check-desktop.mjs` takes its expected rows from the same registry, so it catches wrong, missing and extra values but not an unrecognized label.
+- The engine writes [evaluation.contract.ts](../src/lib/evaluation.contract.ts), the list of everything an app result can contain. A Rust test fails when it is out of date.
+- [presentation.ts](../src/lib/presentation.ts) has a disposition for each entry. The Team Building Engineer drafted it from what the interface does today, and UI/UX owns it from here. It only describes the interface and isn't loaded by the app.
+- `pending` means that nobody has decided yet. It is separate from `hidden`, which is a decision with a reason.
+- `npm run check` fails on a missing entry. `node scripts/check-presentation.mjs` also fails when a label's disposition disagrees with what `stats.ts` really shows. With result files as arguments, it checks real responses and that nothing unevaluated has a number. With `--decided`, it fails while anything is pending. P5.6 needs that to pass.
+- Proven summaries (`grid_stats`) are outside this. Their unknown labels are shown with the neutral icon and never dropped.
 
-From P5 on, every statistic or evaluation field the engine reports needs an explicit presentation disposition: where it is shown, or that it is left out and why.
+A zero or inactive value is a runtime state of a known label, not a disposition.
 
-- The Team Building Engineer supplies the full list of engine labels and fields. UI/UX records a disposition for each.
-- A check fails when a response contains a label or field without one, so a new engine value cannot reach players' builds unnoticed.
-- A zero or inactive value is a runtime state of a known label, not a disposition. This complements the per-effect status in item 6 above.
+All of `evaluation` is `pending`. `limits`, `evidence` and `details` are unchanged, so nothing players see today disappears. When its place is decided:
+
+- Details keeps calculated statistics, and Reasoning keeps explanations. `domains` fits the first, `checks`, `assets`, `notices` and `outside` the second. Conditional effects can go in Details.
+- Never show `null` as 0. Don't call a build or piece complete because of `no_known_gaps`, and don't turn the counts into a percentage.
+- Don't present `stacking_not_established` or `same_status_counted_once` as rules of the game.
+- `checks` and `notices` replace what the appraisal now reads out of the engine's sentences.
+
+Personal results have more fields around the team. They get dispositions when the app starts using them (P5.6).

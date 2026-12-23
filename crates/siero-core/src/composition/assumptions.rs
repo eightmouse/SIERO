@@ -216,6 +216,7 @@ pub struct Rules {
     /// Name and element.
     summons: HashMap<String, (String, Element)>,
     choices: HashMap<String, Vec<Choice>>,
+    pub(super) index: evaluation::Index,
 }
 
 /// The unlock level, only when the text names nothing else. "⇧" and "⇮" introduce later
@@ -367,7 +368,7 @@ impl Rules {
             }
             stones.insert(id, stone);
         }
-        Ok(Self { catalog: RuntimeCatalog::load(game)?, facts, kits, arms, stones, summons, choices })
+        Ok(Self { catalog: RuntimeCatalog::load(game)?, facts, kits, arms, stones, summons, choices, index: evaluation::Index::load(game, None)? })
     }
 
     /// Every selectable skill the catalog lists for a weapon, for later comparison. Never a default.

@@ -11,6 +11,8 @@ type Result<T> = std::result::Result<T, String>;
 pub mod assumptions;
 pub mod aura;
 pub mod desktop;
+pub mod evaluation;
+use evaluation::NoticeCode as N;
 pub mod personal;
 pub mod runtime;
 mod interactions;
@@ -235,6 +237,9 @@ pub struct Build {
     pub evaluated: usize,
     /// Ordered decision criteria, exposed for the small-pool control.
     pub priority: Vec<i64>,
+    /// How the team was evaluated. Left out by the headless review tools.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evaluation: Option<Box<evaluation::Evaluation>>,
 }
 
 /// A search without a team.
@@ -285,6 +290,8 @@ pub struct Catalog {
     personal: bool,
     /// For a personal search, the stat subs and aura candidates that go with each main summon.
     subs: BTreeMap<String, [Vec<String>; 2]>,
+    /// Report how the chosen team was evaluated.
+    explain: bool,
 }
 
 fn bonus(stat: &str, group: &str, value: f64) -> Bonus {
@@ -389,9 +396,13 @@ impl Catalog {
             sabre: BTreeSet::new(),
             personal: false,
             subs: BTreeMap::new(),
+            explain: false,
         })
     }
 }
+
+/// The debuffs that count, each once.
+const DEBUFFS: [&str; 8] = ["atk down", "def down", "da down", "ta down", "debuff res. down", "blind", "foxflame", "petrified"];
 
 // These are available tools, not simultaneous casts. Count a status family
 // only once and take the strongest single charge source, never sum durations.
@@ -420,18 +431,7 @@ impl Tools {
             t.hits = t.hits.saturating_add(s.hits);
             t.dispels = t.dispels.saturating_add(u16::from(s.dispel));
             for name in &s.debuffs {
-                if let Some(i) = [
-                    "atk down",
-                    "def down",
-                    "da down",
-                    "ta down",
-                    "debuff res. down",
-                    "blind",
-                    "foxflame",
-                    "petrified",
-                ]
-                .iter()
-                .position(|&n| n == name)
+                if let Some(i) = DEBUFFS.iter().position(|&n| n == name)
                 {
                     t.debuffs |= 1 << i;
                 }
@@ -488,6 +488,7 @@ impl Tools {
     }
 }
 
+#[derive(Clone)]
 struct Gear<'a> {
     hand_and_subs: Vec<(&'a CopyState, &'a GridWeapon)>,
     summons: Vec<&'a str>,
@@ -579,6 +580,34 @@ fn distinct<'a>(values: impl Iterator<Item = &'a str>) -> bool {
     let mut seen = BTreeSet::new();
     values.into_iter().all(|v| seen.insert(v))
 }
+/// The sentences in `limits`, each with its code. They are only ever added together.
+#[derive(Default)]
+struct Caveats {
+    text: Vec<String>,
+    notices: Vec<evaluation::Notice>,
+}
+impl Caveats {
+    fn push(&mut self, code: N, text: impl Into<String>) { self.about(code, &[], None, text); }
+    fn about(&mut self, code: N, subjects: &[(evaluation::SourceKind, usize)], value: Option<f64>, text: impl Into<String>) {
+        self.text.push(text.into());
+        self.notices.push(evaluation::Notice::new(code, subjects, value));
+    }
+}
+impl Build {
+    /// Adds limits that only the caller knows.
+    fn add_limits(&mut self, caveats: Caveats) {
+        self.limits.extend(caveats.text);
+        if let Some(e) = &mut self.evaluation { e.notices.extend(caveats.notices); }
+    }
+}
+
+/// Every compared grid needs a boost to ATK.
+fn has_attack(g: &engine::Breakdown) -> bool {
+    g.normal + g.omega + g.ex > 0.
+}
+/// Sub auras that count. Only the strongest of each does.
+const SUB_AURAS: [&str; 3] = ["damage_cap", "hp", "advantage"];
+
 /// What a grid offers an attack route.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Route {
@@ -620,6 +649,31 @@ impl Catalog {
         }
     }
 
+    /// The auras a grid gets besides those of the main and support summon.
+    fn shared_auras(&self, raid: &Encounter, sub_cap: f64, family_count: usize, reserve_boost: u16) -> impl Iterator<Item = Bonus> {
+        let family = (family_count > 0).then(|| bonus("aura_boost", "omega", raid.boost.unwrap_or(0) as f64));
+        std::iter::once(bonus("damage_cap", "other", sub_cap)).chain(family)
+            .chain(std::iter::once(bonus("aura_boost", "omega", reserve_boost as f64)))
+    }
+
+    /// ATK of the main summon and the four stat subs. A friend's and the aura slots don't add any.
+    fn summon_atk(&self, summons: &[&str]) -> f64 {
+        summons.iter().enumerate().filter(|(i, _)| matches!(i, 0 | 2..=5)).map(|(_, id)| self.summons[*id].atk).sum()
+    }
+
+    /// The value of a sub aura, if it is one that counts for this element.
+    fn sub_total(&self, b: &Bonus) -> Option<f64> {
+        (engine::applies_to_element(b, self.element) && SUB_AURAS.contains(&b.stat.as_str())).then_some(b.value)
+    }
+
+    /// Main and support auras can raise HP too. The evaluator only adds the grid's.
+    fn adds_hp(&self, b: &Bonus) -> bool {
+        b.stat == "hp" && engine::applies_to_element(b, self.element)
+    }
+    fn extra_hp(&self, auras: &[Bonus], sub_hp: f64) -> f64 {
+        sub_hp + auras.iter().filter(|b| self.adds_hp(b)).map(|b| b.value).sum::<f64>()
+    }
+
     /// Weapons with the family this encounter boosts.
     fn family_count(&self, raid: &Encounter, weapons: &[&GridWeapon]) -> usize {
         weapons.iter().filter(|w| raid.family.as_ref().is_some_and(|f| {
@@ -647,7 +701,7 @@ impl Catalog {
         auras.push(bonus("aura_boost", "omega", boost as f64));
         let g = engine::evaluate(weapons, &self.context(raid, class, main.atk + atk, auras));
         let charge = weapons.iter().any(|w| self.supports_ca(w));
-        (Route { attack: g.normal + g.omega + g.ex > 0., charge, double: g.double_attack > BASE_DOUBLE_ATTACK }, g)
+        (Route { attack: has_attack(&g), charge, double: g.double_attack > BASE_DOUBLE_ATTACK }, g)
     }
 
     /// What these weapons offer an attack route with each main summon, without a reserve passive
@@ -1066,30 +1120,9 @@ impl Catalog {
                             ids.extend(subs.iter().map(|s| s.as_str()));
                             let mut auras = aura.main.clone();
                             auras.extend(support.main.clone());
-                            let mut atk = aura.atk;
-                            let (mut sub_cap, mut sub_hp) = (0.0f64, 0.0f64);
-                            let mut advantage = 0.0f64;
-                            for (i, &id) in ids.iter().enumerate().skip(2) {
-                                let s = &self.summons[id];
-                                if i < 6 {
-                                    atk += s.atk;
-                                }
-                                for b in &s.sub {
-                                    if !engine::applies_to_element(b, self.element) {
-                                        continue;
-                                    }
-                                    match b.stat.as_str() {
-                                        "damage_cap" => sub_cap = sub_cap.max(b.value),
-                                        "hp" => sub_hp = sub_hp.max(b.value),
-                                        "advantage" => advantage = advantage.max(b.value),
-                                        _ => {}
-                                    }
-                                }
-                            }
-                            auras.push(bonus("damage_cap", "other", sub_cap));
-                            if family_count > 0 {
-                                auras.push(bonus("aura_boost", "omega", raid.boost.unwrap_or(0) as f64));
-                            }
+                            let atk = self.summon_atk(&ids);
+                            let [sub_cap, sub_hp, advantage] = SUB_AURAS.map(|stat| ids[2..].iter().flat_map(|id| &self.summons[*id].sub)
+                                .filter(|b| b.stat == stat).filter_map(|b| self.sub_total(b)).fold(0.0f64, f64::max));
                             for &reserve in &reserve_pairs {
                                 // Resolve once per loadout instead of twice per front-line triple.
                                 let reserve_names = reserve.map(|id| self.facts.actors.get(id).map_or("", |a| a.name.as_str()));
@@ -1103,17 +1136,11 @@ impl Catalog {
                                     .map(|s| s.starting_bar).max().unwrap_or(0);
                                 let boost = self.reserve_boost(reserve.into_iter(), &weapons);
                                 let mut all = auras.clone();
-                                all.push(bonus("aura_boost", "omega", boost as f64));
+                                all.extend(self.shared_auras(raid, sub_cap, family_count, boost));
                                 let ctx = self.context(raid, class, atk, all);
                                 let mut g = engine::evaluate(&weapons, &ctx);
-                                g.hp += sub_hp
-                                    + ctx
-                                        .auras
-                                        .iter()
-                                        .filter(|b| b.stat == "hp" && engine::applies_to_element(b, self.element))
-                                        .map(|b| b.value)
-                                        .sum::<f64>();
-                                if !g.raw_per_hit.is_finite() || g.normal + g.omega + g.ex <= 0. {
+                                g.hp += self.extra_hp(&ctx.auras, sub_hp);
+                                if !g.raw_per_hit.is_finite() || !has_attack(&g) {
                                     continue;
                                 }
                                 gear.push(Gear {
@@ -1354,16 +1381,46 @@ impl Summary {
 
 impl Catalog {
     fn supports_ca(&self, w: &GridWeapon) -> bool {
-        w.bonuses.iter().any(|b| {
-            b.stat == "ougi_damage"
-                && b.value > 0.
-                && engine::applies_to_element(b, self.element)
-                && b.condition
-                    .as_deref()
-                    .unwrap_or("")
-                    .split(';')
-                    .all(|p| p.is_empty() || p == "fixed" || p.starts_with("element:"))
-        })
+        w.bonuses.iter().any(|b| self.charge_skill(b))
+    }
+
+    /// A charge attack damage skill without conditions. Only its presence is used.
+    fn charge_skill(&self, b: &Bonus) -> bool {
+        b.stat == "ougi_damage"
+            && b.value > 0.
+            && engine::applies_to_element(b, self.element)
+            && b.condition
+                .as_deref()
+                .unwrap_or("")
+                .split(';')
+                .all(|p| p.is_empty() || p == "fixed" || p.starts_with("element:"))
+    }
+
+    /// Whether a complementary pair exists for charge attacks and for normal attacks.
+    fn paired(&self, front: &[Pick; 3], mc: Tools, ca: bool) -> [bool; 2] {
+        let paired = |strategy| self.facts.interactions && interactions::pair(front, mc, strategy).is_some();
+        [ca && paired(Strategy::Charge), paired(Strategy::Normal)]
+    }
+
+    /// The strategy and rank of one team, or `None` if it isn't supported.
+    #[allow(clippy::too_many_arguments)]
+    fn rank(&self, raid: &Encounter, class: &Class, front: &[Pick; 3], summary: &Summary, paired: [bool; 2], gear: &Gear, ca: bool, plan: Plan)
+        -> Option<(Strategy, [i64; 11])>
+    {
+        let (strategy, mut rank) = summary.evaluate_for(raid, gear, ca, plan)?;
+        if self.facts.interactions {
+            let pair = match strategy {
+                Strategy::Charge => paired[0],
+                Strategy::Normal => paired[1],
+                Strategy::Mixed => false,
+            };
+            rank[3] = rank[3] * 2 + i64::from(pair);
+        }
+        if gear.dominion.is_some() || gear.advantage > 0. {
+            let count = self.recipients(class, front);
+            (rank[9], rank[10]) = gear.adjust(rank[9], rank[10], count);
+        }
+        Some((strategy, rank))
     }
 
     pub fn build(&self, inv: &Inventory, raid_id: &str, ca: bool, search: Search) -> Result<Build> {
@@ -1473,10 +1530,7 @@ impl Catalog {
                             continue;
                         }
                         let summary = Summary::new(front, job.mc);
-                        let paired = |strategy| self.facts.interactions
-                            && interactions::pair(&front, job.mc, strategy).is_some();
-                        let charge_pair = ca && paired(Strategy::Charge);
-                        let normal_pair = paired(Strategy::Normal);
+                        let paired = self.paired(&front, job.mc, ca);
                         for gear in &job.gear {
                             if front
                                 .iter()
@@ -1485,21 +1539,9 @@ impl Catalog {
                                 continue;
                             }
                             evaluated += 1;
-                            let Some((strategy, mut rank)) = summary.evaluate_for(raid, gear, ca, plan) else {
+                            let Some((strategy, rank)) = self.rank(raid, job.class, &front, &summary, paired, gear, ca, plan) else {
                                 continue;
                             };
-                            if self.facts.interactions {
-                                let pair = match strategy {
-                                    Strategy::Charge => charge_pair,
-                                    Strategy::Normal => normal_pair,
-                                    Strategy::Mixed => false,
-                                };
-                                rank[3] = rank[3] * 2 + i64::from(pair);
-                            }
-                            if gear.dominion.is_some() || gear.advantage > 0. {
-                                let count = self.recipients(job.class, &front);
-                                (rank[9], rank[10]) = gear.adjust(rank[9], rank[10], count);
-                            }
                             if best
                                 .as_ref()
                                 .map_or(true, |(old, ..): &([i64; 11], _, _, _, _, _)| rank > *old)
@@ -1562,8 +1604,8 @@ impl Catalog {
             }
         }
         self.explain_configured(gear, job.class, &front, &mut details, &mut decisions);
-        let mut limits =
-            vec!["Tool availability only. No timing, landed debuff, damage threshold or clear is guaranteed.".into()];
+        let mut limits = Caveats::default();
+        limits.push(N::ToolAvailabilityOnly, "Tool availability only. No timing, landed debuff, damage threshold or clear is guaranteed.");
         if let Some(w) = &raid.window {
             let tool = t.window_tool(w.focus, strategy).ok_or("Missing encounter tool")?;
             let evidence = match w.focus {
@@ -1574,37 +1616,36 @@ impl Catalog {
                 _ => format!("{} listed skill hits across the kit", t.hits),
             };
             decisions.push(Evidence::Encounter { message: format!("Encounter tools include {tool} ({evidence}).") });
-            limits.push(format!(
+            limits.push(N::RaidConditionUnverified, format!(
                 "Unverified condition: {}. No simultaneous use or threshold is assumed.",
                 w.clause
             ));
         }
         if let Some(clause) = &raid.unverified_window {
-            limits.push(format!("Unsupported timing or damage condition: {clause}."));
+            limits.push(N::RaidConditionNotRead, format!("Unsupported timing or damage condition: {clause}."));
         }
         if !raid.unmodelled.is_empty() {
-            limits.push(format!(
+            limits.push(N::RaidEffectsNotEvaluated, format!(
                 "Encounter effects outside this evaluation include {}.",
                 raid.unmodelled.join(", ")
             ));
         }
-        for p in front {
+        for (n, p) in front.iter().enumerate() {
             if p.actor.delayed > 0 {
-                limits.push(format!(
+                limits.about(N::SkillsDelayed, &[(evaluation::SourceKind::Character, n)], Some(p.actor.delayed as f64), format!(
                     "{} has {} initially unavailable skill(s) excluded from evaluation.",
                     p.actor.name, p.actor.delayed
                 ));
             }
         }
         if limited {
-            limits.push("Search limit reached. Some frontline combinations were not compared.".into());
+            limits.push(N::FrontLinesNotAllCompared, "Search limit reached. Some frontline combinations were not compared.");
         }
         if grid_limited {
-            limits.push("Equipment search was limited. Other hand or grid configurations may work.".into());
+            limits.push(N::EquipmentNotAllCompared, "Equipment search was limited. Other hand or grid configurations may work.");
         }
         if inv.front.len() > pool.len() {
-            limits
-                .push("Some candidates lack a verified stage or relevant supported skills for these settings.".into());
+            limits.push(N::CandidatesLeftOut, "Some candidates lack a verified stage or relevant supported skills for these settings.");
         }
         if let Some(reduction) = raid.skill_reduction {
             decisions.push(Evidence::Encounter { message: format!(
@@ -1617,7 +1658,7 @@ impl Catalog {
                 t.hits
             ) });
             if t.hits < goal {
-                limits.push("Listed skill hits alone fall short of the hit check.".into());
+                limits.push(N::SkillHitsShort, "Listed skill hits alone fall short of the hit check.");
             }
         }
         if let Some(goal) = raid.debuffs {
@@ -1626,15 +1667,15 @@ impl Catalog {
                 t.debuffs
             ) });
             if t.debuffs < goal {
-                limits.push("Recognized debuff families fall short of this check.".into());
+                limits.push(N::DebuffsShort, "Recognized debuff families fall short of this check.");
             }
         }
         if let Some(goal) = raid.ca_damage {
-            limits.push(if ca {
-                format!("CA check {goal} damage remains unverified.")
+            if ca {
+                limits.about(N::ChargeAttackDamageUnverified, &[], Some(goal as f64), format!("CA check {goal} damage remains unverified."));
             } else {
-                "CA disabled. The CA check is unavailable.".into()
-            });
+                limits.push(N::ChargeAttackCheckUnavailable, "CA disabled. The CA check is unavailable.");
+            }
         }
         if !ca {
             decisions.push(Evidence::Strategy { message: "Charge attacks disabled. Charge tools receive no credit.".into() });
@@ -1644,7 +1685,7 @@ impl Catalog {
             "{contributors} of 3 active allies supply a strategy tool, encounter check, debuff or party safety."
         ) });
         if contributors < 3 {
-            limits.push("One or more slots have limited verified utility for this approach.".into());
+            limits.push(N::LimitedUtility, "One or more slots have limited verified utility for this approach.");
         }
         let route = match strategy {
             Strategy::Charge => {
@@ -1655,7 +1696,7 @@ impl Catalog {
                     ) });
                 }
                 if t.bar == 0 {
-                    limits.push("Only personal charge tools were verified. No party charge supplier.".into());
+                    limits.push(N::NoPartyChargeSupplier, "Only personal charge tools were verified. No party charge supplier.");
                 }
                 if gear.ca_weapon {
                     let names = gear
@@ -1682,7 +1723,7 @@ impl Catalog {
                     decisions.push(Evidence::Synergy { message: "A personal bonus damage effect accompanies guaranteed triple attacks.".into() });
                 }
                 if !t.multi && !t.echo && t.triples == 1 {
-                    limits.push("Normal damage depends heavily on one triple attacker.".into());
+                    limits.push(N::OneTripleAttacker, "Normal damage depends heavily on one triple attacker.");
                 }
                 if t.triples >= 2 {
                     decisions.push(Evidence::Synergy { message: format!("{} actors have a triple attack source.", t.triples) });
@@ -1694,7 +1735,7 @@ impl Catalog {
             }
             Strategy::Mixed => {
                 decisions.push(Evidence::Synergy { message: "The hit and debuff tools give stronger evidence for a mixed plan than the available attack synergies.".into() });
-                limits.push("No strong specialized attack pairing was established.".into());
+                limits.push(N::NoAttackPairing, "No strong specialized attack pairing was established.");
                 "Mixed"
             }
         };
@@ -1858,10 +1899,14 @@ impl Catalog {
             ) });
         }
         limits.push(
-            "No summon calls, unparsed clauses, special grid slots or position-dependent interactions evaluated."
-                .into(),
+            N::OutsideMechanics,
+            "No summon calls, unparsed clauses, special grid slots or position-dependent interactions evaluated.",
         );
+        let evaluation = self.explain.then(|| Box::new(self.explain(&evaluation::Chosen {
+            raid, job: job.job, class: job.class, mc: job.mc, front, reserve, gear, ca, plan, strategy, rank, notices: limits.notices,
+        })));
         Ok((Build {
+            evaluation,
             selections: Selections {
                 characters: front.iter().map(|p| p.id).chain(reserve.iter().copied())
                     .map(|id| Selection::new(id, &self.facts.actors[id].name)).collect(),
@@ -1895,7 +1940,7 @@ impl Catalog {
             reasons: decisions.iter().map(Evidence::review).collect(),
             evidence: decisions,
             details,
-            limits,
+            limits: limits.text,
             evaluated,
             priority: rank.to_vec(),
         }, Pruned { reserves: false, equipment: grid_limited, frontline: limited }))

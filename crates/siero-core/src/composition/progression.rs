@@ -96,7 +96,9 @@ impl Catalog {
         }
         Ok(move || {
             let mut result = self.build_for(&request.inventory, &request.raid, request.ca, search, plan)?;
-            result.limits.extend(request.limits.iter().cloned());
+            let mut limits = Caveats::default();
+            for text in &request.limits { limits.push(N::StatedWithInput, text.as_str()); }
+            result.add_limits(limits);
             Ok(result)
         })
     }
@@ -106,8 +108,11 @@ impl Catalog {
 pub(super) struct Configured {
     atk: u32,
     names: Vec<String>,
-    effects: BTreeMap<String, f64>,
+    pub(super) effects: BTreeMap<String, f64>,
 }
+
+/// Selected options that join the grid. The others have their own recipients or no rule.
+pub(super) const GRID_STATS: [&str; 5] = ["atk", "hp", "double_attack_rate", "triple_attack_rate", "critical_rate"];
 
 impl Configured {
     pub(super) fn dominion(&self) -> Option<(f64, f64)> {
@@ -198,9 +203,7 @@ impl Catalog {
             item.families.clear();
             item.unread_skills = 0;
             item.base_unread = 0;
-            item.bonuses = c.effects.iter().filter(|(stat, _)| {
-                matches!(stat.as_str(), "atk" | "hp" | "double_attack_rate" | "triple_attack_rate" | "critical_rate")
-            }).map(|(stat, value)| bonus(stat, "normal", *value)).collect();
+            item.bonuses = c.effects.iter().filter(|(stat, _)| GRID_STATS.contains(&stat.as_str())).map(|(stat, value)| bonus(stat, "normal", *value)).collect();
             item.fixed = item.bonuses.clone();
             self.resolved.insert(copy.uid, item);
         }
@@ -212,6 +215,11 @@ impl Catalog {
         }
         self.configured = configs;
         Ok(())
+    }
+
+    /// Who gets a bonus for sabre users: the MC, and places in the front line.
+    pub(super) fn sabre_users(&self, class: &Class, front: &[Pick; 3]) -> (bool, Vec<usize>) {
+        (class.weapons.iter().any(|s| s == "sabre"), (0..3).filter(|i| self.sabre.contains(front[*i].id)).collect())
     }
 
     pub(super) fn recipients(&self, class: &Class, front: &[Pick; 3]) -> usize {
@@ -227,9 +235,8 @@ impl Catalog {
             decisions.push(Evidence::Equipment { message: format!("{label}: {}", c.names.join(", ")) });
             for (stat, value) in &c.effects {
                 let condition = if stat.starts_with("sabre_") {
-                    let mut names: Vec<_> = front.iter().filter(|p| self.sabre.contains(p.id))
-                        .map(|p| p.actor.name.as_str()).collect();
-                    if class.weapons.iter().any(|s| s == "sabre") { names.insert(0, "MC"); }
+                    let (mc, places) = self.sabre_users(class, front);
+                    let names: Vec<_> = mc.then_some("MC").into_iter().chain(places.into_iter().map(|i| front[i].actor.name.as_str())).collect();
                     if names.is_empty() { continue; }
                     format!("Sabre specialty only ({}). Separate from grid-wide totals.", names.join(", "))
                 } else if stat == "chain_cap" {

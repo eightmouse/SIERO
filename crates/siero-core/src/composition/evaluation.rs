@@ -1,0 +1,1400 @@
+//! What the evaluation of a chosen team counted, what it didn't, and what it can't say.
+//!
+//! The weapon and aura part is followed from inside `engine::trace`, and the rest goes through
+//! the same `Tools`, `Summary` and rank functions as the search. Nothing here has its own
+//! version of a rule. Missing knowledge is always `null`, never zero. See docs/p5-contract.md.
+use super::assumptions::{AbilityGap, Limit};
+use super::aura::{Aura, AuraText};
+use super::personal::Standing;
+use super::*;
+use crate::engine::{Applied, Gate, Off, Total};
+use std::collections::HashMap;
+
+mod contract;
+#[cfg(test)]
+mod tests;
+pub use contract::contract;
+
+/// Raise this when a field or code changes meaning, is renamed or is removed.
+pub const VERSION: u32 = 1;
+
+/// Enums with a list of all their codes, so the contract file can't miss one.
+macro_rules! codes {
+    ($($(#[$doc:meta])* $name:ident { $($(#[$about:meta])* $code:ident),+ $(,)? })+) => {
+        $($(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum $name { $($(#[$about])* $code),+ })+
+        /// Every code by enum name.
+        fn vocabulary() -> BTreeMap<&'static str, Vec<serde_json::Value>> {
+            BTreeMap::from([$((stringify!($name), vec![$(serde_json::json!($name::$code)),+])),+])
+        }
+    };
+}
+
+codes! {
+    Status {
+        /// Evaluated, and it counts in this setup.
+        Active,
+        /// Evaluated, and the setup itself rules it out, whatever happens in battle.
+        Inactive,
+        /// It depends on something that changes in battle, such as HP or using a skill. The
+        /// numbers stand for the result's `reference`.
+        Conditional,
+        /// Known, and no rule evaluates it.
+        Unsupported,
+        /// Something is there or could be, and what it does here wasn't established.
+        Unevaluated,
+    }
+    /// What the status rests on.
+    Reason {
+        OtherElement,
+        NoElementalAdvantage,
+        /// The boost to weapon skills is below what the skill asks for.
+        SkillBoostTooLow,
+        /// By a documented rule only the strongest of its kind applies.
+        StrongerSameKind,
+        NothingToCount,
+        /// Evaluated at full HP, where it gives nothing.
+        FullHp,
+        NoCriticalRate,
+        ChargeAttacksOff,
+        NoRecipient,
+        /// The copy's level doesn't unlock it.
+        NotUnlocked,
+        NoRule,
+        /// Used, but only for being there.
+        AmountNotEvaluated,
+        /// Counted from the reserve only. It may work in the front line too.
+        FrontLineNotCounted,
+        /// SIERO counts one of these. Whether they stack in game isn't established.
+        StackingNotEstablished,
+        /// Another member brings the same status, and each status is counted once.
+        SameStatusCountedOnce,
+        /// The source names a number, but not clearly enough who or what it applies to.
+        UnclearText,
+        /// There is a text, and nothing was read from it.
+        NothingRead,
+        UnlockNotProven,
+        AmbiguousSource,
+        /// Not available when the battle starts.
+        DelayedAtStart,
+    }
+    SourceKind { Class, Character, Reserve, Weapon, MainSummon, SupportSummon, SubSummon, Encounter }
+    /// The mechanic an effect belongs to.
+    Domain {
+        NormalAtk, OmegaAtk, ExAtk, OdiousAtk, ElementalAtk, Hp, DoubleAttackRate, TripleAttackRate,
+        CriticalRate, CriticalDamage, DamageCap, BonusDamage, SupplementalDamage, DamageAmplified, DefIgnored,
+        NormalSkillBoost, OmegaSkillBoost,
+        /// A stronger elemental advantage, from a sub aura.
+        ElementalAdvantage,
+        SpecialtyAtk, SpecialtyHp, StartingChargeBar,
+        SkillHits, Dispel, Debuffs, PartyChargeBar, PartyChargeAttackDamage, OwnChargeAttackDamage, InstantCharge,
+        PartyMultiattack, GuaranteedTripleAttack, MultiHitAttacks, PartyBonusDamage, OwnBonusDamage,
+        BonusDamageOnTripleAttacks, Protection, PartyHealing,
+        ChargeAttackDamage, ChargeAttackDamageCap, ChargeAttackSupplemental, ChargeAttackBonusDamage, ChainBurstCap,
+        SkillDamageCap, SkillDamageAmplified, HealingCap, Defense, DebuffResistance, ChargeBarGain, SkillReuse,
+        OdiousSkillBoost,
+        /// A stated number for the confirmed state of a skill.
+        ConfirmedDetail,
+        /// The pack uses a name the evaluation doesn't know.
+        Other,
+    }
+    Unit { Percent, PercentPerWeapon, Coefficient, Damage, Hits, Skills, Statuses, Activations, Uses, Buffs, Weapons, Allies }
+    /// How the evaluation used an effect.
+    Credit {
+        Amount,
+        /// Only that it exists. Its strength isn't evaluated.
+        Presence,
+        /// Shown with the result, and not part of any comparison.
+        Reported,
+    }
+    RecipientKind { ElementAllies, Party, Own, Named, Foe, Unknown }
+    ConditionKind {
+        Element, ElementalAdvantage, Hp, SkillBoost, WeaponType, SkillFamily,
+        /// Copies of the same skill don't add up.
+        SameSkillOnce,
+        /// Auras and weapons that boost weapon skills don't raise this one.
+        NotBoosted,
+        Specialty, SkillUse,
+        /// As worded in the source or the confirmed input.
+        Text,
+    }
+    ConditionState {
+        Met, NotMet,
+        /// Taken as given for the evaluation, such as full HP.
+        Assumed,
+        Unverified,
+    }
+    Timing { Passive, SkillUse, BattleStart, Unknown }
+    Certainty {
+        /// As the source states it.
+        Stated,
+        Estimate, UpperBound,
+        /// The number or tool is listed. Whether it applies, lands or lasts isn't verified.
+        Unverified,
+    }
+    /// What the evaluator does without every effect of the same mechanic. It never compares single
+    /// pieces and never says that one effect decided the choice.
+    Influence {
+        /// It would refuse this team.
+        Required,
+        /// It would rank this team differently.
+        Ranking,
+        /// Nothing changes for this team.
+        None,
+    }
+    Coverage {
+        /// Everything that was read is evaluated. The source may still say more.
+        NoKnownGaps,
+        Partial,
+        None,
+    }
+    Operator { Is, AtLeast, Below }
+    /// The moment a status and its numbers stand for.
+    Moment {
+        /// Everything the kit lists, with no particular turn.
+        WholeKit,
+    }
+    /// One code for every sentence in `limits`.
+    NoticeCode {
+        ToolAvailabilityOnly, RaidConditionUnverified, RaidConditionNotRead, RaidEffectsNotEvaluated, SkillsDelayed,
+        FrontLinesNotAllCompared, EquipmentNotAllCompared, CandidatesLeftOut, SkillHitsShort, DebuffsShort,
+        ChargeAttackDamageUnverified, ChargeAttackCheckUnavailable, LimitedUtility, NoPartyChargeSupplier, OneTripleAttacker,
+        NoAttackPairing, OutsideMechanics, FriendSummonNeeded, BaseAbilitiesOnly, SubSummonsShortlisted, NoReadableSkill,
+        ReservesShortlisted, TranscendenceNotRecorded, AuraTextUnclear, SubAuraSlotsEmpty, WikiTestInventory,
+        ConfirmedTestInventory,
+        /// Free text that came with a confirmed test inventory.
+        StatedWithInput,
+    }
+    /// Something missing about a piece as a whole.
+    AssetGap {
+        /// The pack lists no passives for classes.
+        ClassPassivesNotListed,
+        AuraNotListed,
+        /// The pack has no sub aura text. It doesn't say whether the summon has one.
+        SubAuraNotListed,
+        TranscendenceNotRecorded, PlusMarksNotEvaluated, AwakeningNotEvaluated, ExtrasNotEvaluated,
+    }
+    CheckKind {
+        Guard, SkillHits, Debuffs, ChargeAttackDamage, SkillDamageReduced, WeaponSkillBoost,
+        SkillHitsInOneTurn, ChargeAttacksOrSkillsInOneTurn, DebuffsInOneTurn, NormalOrSkillHitsInOneTurn, DispelsInOneTurn,
+        UnreadRequirement, OtherRaidEffect,
+    }
+    CheckState {
+        /// The team lists enough tools. Timing and success aren't verified.
+        ToolsAvailable,
+        ToolsShort,
+        NotEvaluated,
+        /// Charge attacks are off, so it can't be met.
+        Unavailable,
+        /// Not a requirement. The raid changes how something works.
+        RaidEffect,
+    }
+    /// Mechanics no result covers.
+    Outside {
+        CharacterAtk, CharacterHp, DamageForecast, EnemyDefense, EnemyActions, SummonCalls, ChargeAttackEffects,
+        SkillTiming, Position,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Source {
+    pub kind: SourceKind,
+    /// Place in the result's characters, weapons or summons.
+    pub position: Option<usize>,
+    pub id: String,
+    pub name: String,
+    /// The skill, where the source names one.
+    pub ability: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Amount {
+    pub value: f64,
+    pub unit: Unit,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Recipients {
+    pub kind: RecipientKind,
+    /// The MC and front line members it stands for. Empty for the foe and if nobody is known.
+    pub members: Vec<Subject>,
+}
+
+/// A piece of the result.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Subject {
+    pub kind: SourceKind,
+    pub position: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Notice {
+    pub code: NoticeCode,
+    pub subjects: Vec<Subject>,
+    /// The number in the sentence, where there is one.
+    pub value: Option<f64>,
+}
+impl Notice {
+    pub(super) fn new(code: NoticeCode, subjects: &[(SourceKind, usize)], value: Option<f64>) -> Self {
+        Self { code, subjects: subjects.iter().map(|&(kind, n)| Subject { kind, position: Some(n) }).collect(), value }
+    }
+}
+
+/// What "active" and "inactive" refer to.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Reference {
+    /// Percent.
+    pub hp: f64,
+    pub moment: Moment,
+    pub elemental_advantage: bool,
+    pub charge_attacks: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Condition {
+    pub kind: ConditionKind,
+    /// An element, weapon type, skill family or skill. For `Text`, the wording itself.
+    pub subject: Option<String>,
+    pub operator: Option<Operator>,
+    pub threshold: Option<f64>,
+    pub unit: Option<Unit>,
+    pub state: ConditionState,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Effect {
+    /// Its place in `effects`. Only valid within this result.
+    pub id: usize,
+    pub source: Source,
+    /// `None` if nothing about it was read.
+    pub domain: Option<Domain>,
+    /// Which status, element or number this is, where the domain has several.
+    pub detail: Option<String>,
+    pub status: Status,
+    pub reason: Option<Reason>,
+    /// The effects that count in place of this one.
+    pub outranked_by: Vec<usize>,
+    /// The number in the source, before anything changes it.
+    pub stated: Option<Amount>,
+    /// What it added to its mechanic, in the unit of the domain and before a limit on the total.
+    /// 0 means evaluated with nothing to add. `None` means there is no such number.
+    pub counted: Option<f64>,
+    pub credit: Option<Credit>,
+    pub recipients: Recipients,
+    pub conditions: Vec<Condition>,
+    pub timing: Timing,
+    pub certainty: Certainty,
+    pub influence: Influence,
+    /// Source key of a character or class skill, or the pack's stat and group.
+    #[serde(skip)]
+    key: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Counts {
+    pub active: usize,
+    pub inactive: usize,
+    pub conditional: usize,
+    pub unsupported: usize,
+    pub unevaluated: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AssetCoverage {
+    pub kind: SourceKind,
+    pub position: Option<usize>,
+    pub id: String,
+    pub name: String,
+    /// The Inventory copy, as text because it can exceed a JavaScript number.
+    pub copy_uid: Option<String>,
+    /// Whether the player confirmed the state it counts with. `None` outside personal results.
+    pub standing: Option<Standing>,
+    pub coverage: Coverage,
+    pub counts: Counts,
+    pub gaps: Vec<AssetGap>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DomainCoverage {
+    pub domain: Domain,
+    /// Only with a `total`.
+    pub unit: Option<Unit>,
+    /// What the evaluation uses, or `None` if it has no number for this mechanic.
+    pub total: Option<f64>,
+    /// What every team has before its effects: base rates and elemental advantage.
+    pub base: Option<f64>,
+    /// `base` and everything counted, before the limit. Higher than `total` if a limit applied.
+    pub before_limit: Option<f64>,
+    /// How much of `before_limit` the limit takes away.
+    pub over_limit: Option<f64>,
+    /// Why there is no `total`.
+    pub reason: Option<Reason>,
+    /// The Details row with the same number.
+    pub label: Option<&'static str>,
+    pub certainty: Certainty,
+    pub influence: Influence,
+    pub coverage: Coverage,
+    pub counts: Counts,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Check {
+    pub kind: CheckKind,
+    pub needed: Option<f64>,
+    pub available: Option<f64>,
+    pub unit: Option<Unit>,
+    pub state: CheckState,
+    /// Whether SIERO refuses teams without a tool for it.
+    pub required: bool,
+    /// The raid's own wording, if it was kept.
+    pub clause: Option<String>,
+    /// The effects that supply it.
+    pub effects: Vec<usize>,
+    #[serde(skip)]
+    by: Vec<Domain>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Evaluation {
+    pub version: u32,
+    pub reference: Reference,
+    pub effects: Vec<Effect>,
+    pub domains: Vec<DomainCoverage>,
+    pub assets: Vec<AssetCoverage>,
+    pub checks: Vec<Check>,
+    /// Over the selected pieces. `outside` always comes on top.
+    pub coverage: Coverage,
+    pub counts: Counts,
+    /// Effects without a domain. Any of them may belong to any mechanic, so while there are some,
+    /// no domain is known to be complete, whatever its own coverage says.
+    pub unassigned: usize,
+    /// Whether `effects` is known to hold everything the pieces do. The pack never proves that.
+    pub list_complete: bool,
+    /// One for each sentence in `limits`, in the same order.
+    pub notices: Vec<Notice>,
+    pub outside: Vec<Outside>,
+}
+
+impl Counts {
+    fn add(&mut self, status: Status) {
+        *match status {
+            Status::Active => &mut self.active,
+            Status::Inactive => &mut self.inactive,
+            Status::Conditional => &mut self.conditional,
+            Status::Unsupported => &mut self.unsupported,
+            Status::Unevaluated => &mut self.unevaluated,
+        } += 1;
+    }
+}
+
+/// Counts and coverage of some effects. An effect used without its amount is a gap too.
+fn cover<'a>(effects: impl Iterator<Item = &'a Effect>, gaps: usize) -> (Counts, Coverage) {
+    let (mut counts, mut open) = (Counts::default(), gaps);
+    for e in effects {
+        counts.add(e.status);
+        open += usize::from(matches!(e.status, Status::Unsupported | Status::Unevaluated) || e.credit == Some(Credit::Presence));
+    }
+    let known = counts.active + counts.inactive + counts.conditional;
+    (counts, match (open, known) { (0, _) => Coverage::NoKnownGaps, (_, 0) => Coverage::None, _ => Coverage::Partial })
+}
+
+fn domain(total: Total) -> Domain {
+    match total {
+        Total::NormalAtk => Domain::NormalAtk,
+        Total::OmegaAtk => Domain::OmegaAtk,
+        Total::ExAtk => Domain::ExAtk,
+        Total::OdiousAtk => Domain::OdiousAtk,
+        Total::Elemental => Domain::ElementalAtk,
+        Total::Hp => Domain::Hp,
+        Total::DoubleAttack => Domain::DoubleAttackRate,
+        Total::TripleAttack => Domain::TripleAttackRate,
+        Total::CriticalRate => Domain::CriticalRate,
+        Total::CriticalDamage => Domain::CriticalDamage,
+        Total::DamageCap => Domain::DamageCap,
+        Total::BonusDamage => Domain::BonusDamage,
+        Total::Supplemental => Domain::SupplementalDamage,
+        Total::Amplify => Domain::DamageAmplified,
+        Total::DefIgnore => Domain::DefIgnored,
+        Total::NormalBoost => Domain::NormalSkillBoost,
+        Total::OmegaBoost => Domain::OmegaSkillBoost,
+    }
+}
+
+/// Where a stat of the pack belongs. Used for naming only, never to decide whether it counts.
+fn named(stat: &str, group: &str) -> Domain {
+    match (stat, group) {
+        ("atk" | "stamina" | "enmity", "omega") => Domain::OmegaAtk,
+        ("atk" | "atk_per_type", "ex") => Domain::ExAtk,
+        ("atk", "odious") => Domain::OdiousAtk,
+        ("atk", "elemental") => Domain::ElementalAtk,
+        ("atk" | "stamina" | "enmity", _) => Domain::NormalAtk,
+        ("hp" | "hp_per_type", _) => Domain::Hp,
+        ("double_attack_rate" | "da_per_type", _) => Domain::DoubleAttackRate,
+        ("triple_attack_rate" | "ta_per_type", _) => Domain::TripleAttackRate,
+        ("critical_rate", _) => Domain::CriticalRate,
+        ("crit_damage", _) => Domain::CriticalDamage,
+        ("damage_cap" | "cap_per_type", _) => Domain::DamageCap,
+        ("echo", _) => Domain::BonusDamage,
+        ("supplemental", _) => Domain::SupplementalDamage,
+        ("normal_amp" | "damage_amp", _) => Domain::DamageAmplified,
+        ("def_ignore", _) => Domain::DefIgnored,
+        ("aura_boost", "normal") => Domain::NormalSkillBoost,
+        ("aura_boost", "omega") => Domain::OmegaSkillBoost,
+        ("aura_boost", _) => Domain::OdiousSkillBoost,
+        ("advantage", _) => Domain::ElementalAdvantage,
+        ("ougi_damage", _) => Domain::ChargeAttackDamage,
+        ("ougi_damage_cap", _) => Domain::ChargeAttackDamageCap,
+        ("ougi_supplemental", _) => Domain::ChargeAttackSupplemental,
+        ("ougi_echo", _) => Domain::ChargeAttackBonusDamage,
+        ("chain_cap", _) => Domain::ChainBurstCap,
+        ("skill_damage_cap", _) => Domain::SkillDamageCap,
+        ("skill_amp", _) => Domain::SkillDamageAmplified,
+        ("healing", _) => Domain::HealingCap,
+        ("def" | "defense", _) => Domain::Defense,
+        ("debuff_resistance", _) => Domain::DebuffResistance,
+        ("charge_gain", _) => Domain::ChargeBarGain,
+        ("sabre_atk", _) => Domain::SpecialtyAtk,
+        ("sabre_hp", _) => Domain::SpecialtyHp,
+        _ => Domain::Other,
+    }
+}
+
+/// How sure the evaluator's own number is, as `report.rs` labels it.
+fn certainty(domain: Domain) -> Certainty {
+    match domain {
+        Domain::DamageCap => Certainty::Estimate,
+        Domain::BonusDamage => Certainty::UpperBound,
+        _ => Certainty::Stated,
+    }
+}
+
+/// The Details row that shows a domain's total.
+fn label(domain: Domain) -> Option<&'static str> {
+    Some(match domain {
+        Domain::NormalAtk => "Normal ATK",
+        Domain::OmegaAtk => "Omega ATK",
+        Domain::ExAtk => "EX ATK",
+        Domain::OdiousAtk => "Odious ATK",
+        Domain::ElementalAtk => "Elemental ATK",
+        Domain::Hp => "Max HP modifier",
+        Domain::DoubleAttackRate => "Double attack rate incl. base",
+        Domain::TripleAttackRate => "Triple attack rate incl. base",
+        Domain::DamageCap => "Damage cap (estimate)",
+        Domain::DamageAmplified => "Amplification",
+        Domain::BonusDamage => "Bonus damage (upper bound)",
+        Domain::DefIgnored => "DEF ignored",
+        Domain::SupplementalDamage => "Supplemental damage",
+        _ => return None,
+    })
+}
+
+impl SourceKind {
+    pub(super) fn summon(slot: usize) -> Self {
+        match slot { 0 => Self::MainSummon, 1 => Self::SupportSummon, _ => Self::SubSummon }
+    }
+    /// Pieces of one group compete for the same place.
+    fn group(self) -> u8 {
+        match self {
+            Self::Weapon | Self::MainSummon | Self::SupportSummon => 0,
+            Self::SubSummon => 1,
+            Self::Reserve => 2,
+            Self::Class | Self::Character => 3,
+            Self::Encounter => 4,
+        }
+    }
+}
+
+fn unit(domain: Domain) -> Unit {
+    match domain {
+        Domain::SupplementalDamage | Domain::ChargeAttackSupplemental => Unit::Damage,
+        Domain::SkillHits | Domain::MultiHitAttacks => Unit::Hits,
+        Domain::Dispel => Unit::Skills,
+        Domain::Debuffs => Unit::Statuses,
+        _ => Unit::Percent,
+    }
+}
+
+fn stated(b: &Bonus) -> Amount {
+    let unit = if b.formula.is_some() { Unit::Coefficient }
+        else if b.stat.ends_with("_per_type") { Unit::PercentPerWeapon }
+        else { unit(named(&b.stat, &b.group)) };
+    Amount { value: b.value, unit }
+}
+
+fn why(off: Off) -> Reason {
+    match off {
+        Off::Element => Reason::OtherElement,
+        Off::Advantage => Reason::NoElementalAdvantage,
+        Off::SkillBoost => Reason::SkillBoostTooLow,
+        Off::Weaker => Reason::StrongerSameKind,
+        Off::NothingCounted => Reason::NothingToCount,
+        Off::FullHp => Reason::FullHp,
+        Off::NoCritical => Reason::NoCriticalRate,
+    }
+}
+
+fn recipients(kind: RecipientKind) -> Recipients {
+    let party = [Subject { kind: SourceKind::Class, position: None }].into_iter()
+        .chain((0..3).map(|n| Subject { kind: SourceKind::Character, position: Some(n) }));
+    let members = if matches!(kind, RecipientKind::ElementAllies | RecipientKind::Party) { party.collect() } else { vec![] };
+    Recipients { kind, members }
+}
+
+fn condition(kind: ConditionKind, detail: &str, state: ConditionState) -> Condition {
+    let subject = (!detail.is_empty()).then(|| detail.to_string());
+    let operator = (subject.is_some() && kind != ConditionKind::Text).then_some(Operator::Is);
+    Condition { kind, subject, operator, threshold: None, unit: None, state }
+}
+
+fn threshold(kind: ConditionKind, operator: Operator, threshold: f64, state: ConditionState) -> Condition {
+    Condition { kind, subject: None, operator: Some(operator), threshold: Some(threshold), unit: Some(Unit::Percent), state }
+}
+
+/// The conditions of a weapon skill or aura, checked with the evaluator's own gate.
+fn conditions(b: &Bonus, element: Element, gate: Option<&Gate>, off: Option<Off>) -> Vec<Condition> {
+    use ConditionKind as K;
+    let state = |met: bool| if met { ConditionState::Met } else { ConditionState::NotMet };
+    let checked = |part: &str| gate.map_or(ConditionState::Unverified, |g| state(g.fails(part).is_none()));
+    let mut list: Vec<_> = b.condition.as_deref().unwrap_or("").split(';').filter(|p| !p.is_empty()).map(|part| {
+        let (name, rest) = part.split_once(':').unwrap_or((part, ""));
+        match name {
+            "element" => condition(K::Element, rest, state(engine::applies_to_element(b, element))),
+            "advantage" => condition(K::ElementalAdvantage, "", checked(part)),
+            "boost_at_least" => match rest.parse() {
+                Ok(n) => threshold(K::SkillBoost, Operator::AtLeast, n, checked(part)),
+                Err(_) => condition(K::Text, part, checked(part)),
+            },
+            "weapon_type" => condition(K::WeaponType, rest, state(off != Some(Off::NothingCounted))),
+            "family" => condition(K::SkillFamily, rest, state(off != Some(Off::NothingCounted))),
+            "unique" => condition(K::SameSkillOnce, rest, state(off != Some(Off::Weaker))),
+            "fixed" => condition(K::NotBoosted, "", ConditionState::Met),
+            "specialty" => condition(K::Specialty, rest, ConditionState::Unverified),
+            // The confirmed input states these. The evaluator takes them as they are.
+            _ => condition(K::Text, part, ConditionState::Assumed),
+        }
+    }).collect();
+    match b.stat.as_str() {
+        "stamina" => list.push(threshold(K::Hp, Operator::Is, 100., ConditionState::Assumed)),
+        "enmity" => list.push(threshold(K::Hp, Operator::Below, 100., ConditionState::NotMet)),
+        _ => {}
+    }
+    list
+}
+
+/// An effect of which nothing is evaluated yet.
+fn effect(source: Source, domain: Option<Domain>, key: impl Into<String>) -> Effect {
+    Effect {
+        id: 0, source, domain, detail: None, status: Status::Unevaluated, reason: None, outranked_by: vec![], stated: None, counted: None, credit: None,
+        recipients: recipients(RecipientKind::Unknown), conditions: vec![], timing: Timing::Unknown,
+        certainty: Certainty::Unverified, influence: Influence::None, key: key.into(),
+    }
+}
+
+impl Effect {
+    fn set(mut self, status: Status, reason: Option<Reason>) -> Self {
+        (self.status, self.reason) = (status, reason);
+        self
+    }
+    /// Evaluated, with nothing to add.
+    fn nothing(mut self, reason: Reason) -> Self {
+        self.counted = Some(0.);
+        self.set(Status::Inactive, Some(reason))
+    }
+    fn counts(mut self, amount: f64) -> Self {
+        (self.counted, self.credit) = (Some(amount), Some(Credit::Amount));
+        self.set(Status::Active, None)
+    }
+}
+
+/// A weapon skill or aura, with what the evaluator did with it.
+fn passive(source: Source, b: &Bonus, element: Element, gate: Option<&Gate>, what: Option<Applied>) -> Effect {
+    let off = match what { Some(Applied::Off(off)) => Some(off), _ => None };
+    let own = named(&b.stat, &b.group);
+    let d = match what { Some(Applied::Added(total, _)) => domain(total), _ => own };
+    let mut e = effect(source, Some(d), format!("{}:{}", b.stat, b.group));
+    if d == Domain::Other || matches!(b.stat.as_str(), "stamina" | "enmity") { e.detail = Some(b.stat.clone()); }
+    e.stated = Some(stated(b));
+    e.recipients = recipients(RecipientKind::ElementAllies);
+    e.conditions = conditions(b, element, gate, off);
+    e.timing = Timing::Passive;
+    e.certainty = if b.stat == "enmity" { Certainty::Estimate } else { certainty(d) };
+    match what {
+        // Current HP is an input here, not something the evaluator knows.
+        Some(Applied::Added(_, v)) if matches!(b.stat.as_str(), "stamina" | "enmity") => e.counts(v).set(Status::Conditional, None),
+        Some(Applied::Added(_, v)) => e.counts(v),
+        // At another HP it would count.
+        Some(Applied::Off(Off::FullHp)) => e.nothing(Reason::FullHp).set(Status::Conditional, Some(Reason::FullHp)),
+        Some(Applied::Off(off)) => e.nothing(why(off)),
+        Some(Applied::NoRule) | None => e.set(Status::Unsupported, Some(Reason::NoRule)),
+    }
+}
+
+/// Records what the evaluator did, in its own words.
+#[derive(Default)]
+struct Log {
+    weapons: HashMap<(usize, usize), Applied>,
+    auras: HashMap<usize, Applied>,
+    totals: Vec<(Total, f64, f64, f64)>,
+    gate: Option<Gate>,
+}
+impl engine::Trace for Log {
+    fn weapon(&mut self, weapon: usize, effect: usize, what: Applied) {
+        let old = self.weapons.insert((weapon, effect), what);
+        debug_assert!(old.is_none(), "reported twice: {old:?} and {what:?}");
+    }
+    fn aura(&mut self, aura: usize, what: Applied) {
+        let old = self.auras.insert(aura, what);
+        debug_assert!(old.is_none(), "reported twice: {old:?} and {what:?}");
+    }
+    fn total(&mut self, total: Total, base: f64, sum: f64, value: f64) {
+        self.totals.push((total, base, sum, value));
+    }
+    fn gate(&mut self, gate: Gate) { self.gate = Some(gate); }
+}
+
+/// The team the search chose, with everything its rank came from.
+pub(super) struct Chosen<'a> {
+    pub raid: &'a Encounter,
+    pub job: &'a Job,
+    pub class: &'a Class,
+    pub mc: Tools,
+    pub front: [Pick<'a>; 3],
+    pub reserve: [&'a str; 2],
+    pub gear: &'a Gear<'a>,
+    pub ca: bool,
+    pub plan: Plan,
+    pub strategy: Strategy,
+    /// As the search ranked it.
+    pub rank: [i64; 11],
+    pub notices: Vec<Notice>,
+}
+
+/// Tools of the party that a mechanic can be removed from.
+type Kit = [Tools; 4];
+
+/// A tool: its mechanic, whether the evaluator reads it, its amount, and who receives it.
+struct Tool {
+    domain: Domain,
+    found: bool,
+    amount: Option<f64>,
+    to: RecipientKind,
+    charge: bool,
+}
+
+fn tools(t: &Tools) -> [Tool; 13] {
+    use RecipientKind::*;
+    let tool = |domain, found, amount: Option<u16>, to, charge| Tool { domain, found, amount: amount.map(f64::from), to, charge };
+    [
+        tool(Domain::SkillHits, t.hits > 0, Some(t.hits), Foe, false),
+        tool(Domain::Dispel, t.dispels > 0, Some(t.dispels), Foe, false),
+        tool(Domain::PartyChargeBar, t.bar > 0, Some(t.bar), Party, true),
+        tool(Domain::PartyChargeAttackDamage, t.ca_up, None, Party, true),
+        tool(Domain::OwnChargeAttackDamage, t.ca_self, None, Own, true),
+        tool(Domain::InstantCharge, t.instant, None, Own, true),
+        tool(Domain::PartyMultiattack, t.multi, None, Party, false),
+        tool(Domain::GuaranteedTripleAttack, t.triple, None, Own, false),
+        tool(Domain::MultiHitAttacks, t.split > 1, Some(t.split), Own, false),
+        tool(Domain::PartyBonusDamage, t.echo, None, Party, false),
+        tool(Domain::OwnBonusDamage, t.personal_echo, None, Own, false),
+        tool(Domain::BonusDamageOnTripleAttacks, t.triple_echo, None, Party, false),
+        tool(Domain::PartyHealing, t.heal, None, Party, false),
+    ]
+}
+
+/// These tools without one mechanic.
+fn without(mut t: Tools, domain: Domain) -> Tools {
+    match domain {
+        Domain::SkillHits => t.hits = 0,
+        Domain::Dispel => t.dispels = 0,
+        Domain::Debuffs => t.debuffs = 0,
+        Domain::PartyChargeBar => t.bar = 0,
+        Domain::PartyChargeAttackDamage => t.ca_up = false,
+        Domain::OwnChargeAttackDamage => t.ca_self = false,
+        Domain::InstantCharge => t.instant = false,
+        Domain::PartyMultiattack => t.multi = false,
+        Domain::GuaranteedTripleAttack => t.triple = false,
+        Domain::MultiHitAttacks => t.split = 0,
+        Domain::PartyBonusDamage => t.echo = false,
+        Domain::OwnBonusDamage => t.personal_echo = false,
+        Domain::BonusDamageOnTripleAttacks => t.triple_echo = false,
+        Domain::Protection => t.protect = false,
+        Domain::PartyHealing => t.heal = false,
+        _ => {}
+    }
+    t
+}
+
+impl Catalog {
+    /// Everything that is known about how this team was evaluated.
+    pub(super) fn explain(&self, c: &Chosen) -> Evaluation {
+        let weapons: Vec<&GridWeapon> = c.gear.hand_and_subs.iter().map(|x| x.1).collect();
+        let (auras, places) = self.auras(c);
+        let ctx = self.context(c.raid, c.class, self.summon_atk(&c.gear.summons), auras);
+        let mut log = Log::default();
+        let grid = engine::trace(&weapons, &ctx, &mut log);
+        // Anything the evaluator didn't report would look unsupported.
+        debug_assert_eq!(log.weapons.len(), weapons.iter().map(|w| w.bonuses.len()).sum::<usize>());
+        debug_assert_eq!(log.auras.len(), ctx.auras.len());
+        debug_assert!((grid.raw_per_hit - c.gear.grid.raw_per_hit).abs() <= 1e-6 * grid.raw_per_hit.abs(), "not the setup the search ranked");
+
+        debug_assert_eq!(self.influence(c, &weapons, &ctx, &log, &[c.mc, c.front[0].tools, c.front[1].tools, c.front[2].tools], Domain::Other), Influence::None);
+        let mut influence = BTreeMap::new();
+        let mut effects = Vec::new();
+        let gate = log.gate.as_ref();
+        for (i, (copy, w)) in c.gear.hand_and_subs.iter().enumerate() {
+            let source = Source { kind: SourceKind::Weapon, position: Some(i), id: copy.id.clone(), name: w.name.clone(), ability: None };
+            let chosen = w.key_slots.iter().zip(&w.chosen).filter_map(|((_, options), n)| options.get(*n));
+            let selected: Vec<_> = chosen.clone().flat_map(|o| o.bonuses.iter().map(|_| o.name.clone())).collect();
+            for (j, b) in w.bonuses.iter().enumerate() {
+                let mut e = passive(source.clone(), b, self.element, gate, log.weapons.get(&(i, j)).copied());
+                if self.charge_skill(b) {
+                    // The search only asks whether there is one.
+                    e = if c.ca { e.set(Status::Active, None) } else { e.nothing(Reason::ChargeAttacksOff) };
+                    if c.ca { e.credit = Some(Credit::Presence); }
+                }
+                // The effects of selected skills come after those of the fixed ones.
+                e.source.ability = selected.get(j.wrapping_sub(w.fixed.len())).cloned();
+                effects.push(e);
+            }
+            for option in chosen.filter(|o| o.bonuses.is_empty()) {
+                let source = Source { ability: Some(option.name.clone()), ..source.clone() };
+                effects.push(effect(source, None, "").set(Status::Unevaluated, Some(Reason::NothingRead)));
+            }
+            if let Some(configured) = self.configured.get(&copy.uid) {
+                // Its skills were chosen by the player, so the pack's list doesn't describe them.
+                for e in effects.iter_mut().filter(|e: &&mut Effect| e.source.position == Some(i)) { e.key.insert_str(0, "configured:"); }
+                effects.extend(self.configured_effects(c, &source, configured));
+            }
+        }
+        for (i, (b, place)) in ctx.auras.iter().zip(&places).enumerate() {
+            let Some(slot) = *place else { continue };
+            let mut what = log.auras.get(&i).copied();
+            // HP auras are added next to the grid's own total.
+            if self.adds_hp(b) { what = Some(Applied::Added(Total::Hp, b.value)); }
+            effects.push(passive(self.summon_source(c, slot), b, self.element, gate, what));
+        }
+        self.sub_auras(c, gate, &mut effects);
+        self.encounter_boost(c, &mut effects);
+        self.party(c, &mut effects);
+
+        let mut domains: Vec<_> = log.totals.iter().map(|&(total, base, mut sum, mut value)| {
+            if total == Total::Hp { (sum, value) = (sum + c.gear.grid.hp - value, c.gear.grid.hp); }
+            let domain = domain(total);
+            DomainCoverage {
+                domain, unit: Some(unit(domain)), total: Some(value + 0.), base: Some(base), before_limit: Some(sum + 0.), over_limit: None, reason: None, label: None, certainty: certainty(domain),
+                influence: Influence::None, coverage: Coverage::NoKnownGaps, counts: Counts::default(),
+            }
+        }).collect();
+        let kit = [c.mc, c.front[0].tools, c.front[1].tools, c.front[2].tools];
+        let summary = Summary::new(c.front, c.mc);
+        let charge = |n: u16| if c.ca { f64::from(n) } else { 0. };
+        for (domain, total) in [
+            (Domain::ElementalAdvantage, c.gear.advantage),
+            (Domain::SkillHits, summary.hits.into()), (Domain::Dispel, summary.dispels.into()), (Domain::Debuffs, summary.debuffs as f64),
+            (Domain::PartyChargeBar, charge(summary.bar)), (Domain::StartingChargeBar, charge(c.gear.starting_bar)),
+            (Domain::MultiHitAttacks, summary.split.into()),
+        ] {
+            if effects.iter().any(|e: &Effect| e.domain == Some(domain)) {
+                domains.push(DomainCoverage {
+                    domain, unit: Some(unit(domain)), total: Some(total), base: Some(0.), before_limit: Some(total), over_limit: None, reason: None, label: None,
+                    certainty: Certainty::Unverified, influence: Influence::None, coverage: Coverage::NoKnownGaps, counts: Counts::default(),
+                });
+            }
+        }
+        for d in &mut domains {
+            if d.domain == Domain::ElementalAdvantage || d.domain == Domain::StartingChargeBar { d.certainty = Certainty::Stated; }
+        }
+        for e in &mut effects {
+            let (Some(domain), Some(Credit::Amount | Credit::Presence)) = (e.domain, e.credit) else { continue };
+            e.influence = *influence.entry(domain).or_insert_with(|| self.influence(c, &weapons, &ctx, &log, &kit, domain));
+        }
+        for d in &mut domains {
+            d.influence = *influence.entry(d.domain).or_insert_with(|| self.influence(c, &weapons, &ctx, &log, &kit, d.domain));
+        }
+
+        let mut result = Evaluation {
+            version: VERSION,
+            reference: Reference {
+                hp: ctx.hp * 100., moment: Moment::WholeKit, elemental_advantage: gate.is_some_and(|g| g.fails("advantage").is_none()),
+                charge_attacks: c.ca,
+            },
+            effects, domains, assets: self.pieces(c), checks: checks(c, &summary),
+            coverage: Coverage::None, counts: Counts::default(), unassigned: 0, list_complete: false,
+            notices: c.notices.clone(),
+            outside: vec![
+                Outside::CharacterAtk, Outside::CharacterHp, Outside::DamageForecast, Outside::EnemyDefense, Outside::EnemyActions,
+                Outside::SummonCalls, Outside::ChargeAttackEffects, Outside::SkillTiming, Outside::Position,
+            ],
+        };
+        result.summarize();
+        result
+    }
+
+    /// The auras in the order the search gives them to the evaluator, and the summon each is from.
+    fn auras(&self, c: &Chosen) -> (Vec<Bonus>, Vec<Option<usize>>) {
+        let (mut auras, mut places) = (Vec::new(), Vec::new());
+        for slot in 0..2 {
+            for b in &self.slot(c.gear.summons[slot], slot).main {
+                auras.push(b.clone());
+                places.push(Some(slot));
+            }
+        }
+        auras.extend(self.shared_auras(c.raid, c.gear.sub_cap, c.gear.family_count, c.gear.reserve_boost));
+        places.resize(auras.len(), None);
+        (auras, places)
+    }
+
+    fn summon_source(&self, c: &Chosen, slot: usize) -> Source {
+        let kind = SourceKind::summon(slot);
+        let id = c.gear.summons[slot];
+        Source { kind, position: Some(slot), id: id.into(), name: self.slot(id, slot).name.clone(), ability: None }
+    }
+
+    fn sub_auras(&self, c: &Chosen, gate: Option<&Gate>, effects: &mut Vec<Effect>) {
+        let mut taken = BTreeSet::new();
+        for slot in 2..c.gear.summons.len() {
+            for b in &self.summons[c.gear.summons[slot]].sub {
+                let e = passive(self.summon_source(c, slot), b, self.element, gate, None);
+                effects.push(match (self.sub_total(b), b.stat.as_str()) {
+                    (None, _) if !engine::applies_to_element(b, self.element) => e.nothing(Reason::OtherElement),
+                    (None, _) => e,
+                    (Some(value), stat) if value == [c.gear.sub_cap, c.gear.sub_hp, c.gear.advantage][SUB_AURAS.iter().position(|s| *s == stat).unwrap()]
+                        && taken.insert(stat) => e.counts(value),
+                    _ => e.set(Status::Unevaluated, Some(Reason::StackingNotEstablished)),
+                });
+            }
+        }
+    }
+
+    fn encounter_boost(&self, c: &Chosen, effects: &mut Vec<Effect>) {
+        let (Some(family), Some(amount)) = (&c.raid.family, c.raid.boost) else { return };
+        let source = Source { kind: SourceKind::Encounter, position: None, id: String::new(), name: String::new(), ability: None };
+        let mut e = effect(source, Some(Domain::OmegaSkillBoost), "encounter");
+        e.stated = Some(Amount { value: amount.into(), unit: Unit::Percent });
+        e.recipients = recipients(RecipientKind::ElementAllies);
+        e.timing = Timing::Passive;
+        e.certainty = Certainty::Stated;
+        let counts = c.gear.family_count > 0;
+        e.conditions = vec![condition(ConditionKind::SkillFamily, family, if counts { ConditionState::Met } else { ConditionState::NotMet })];
+        effects.push(if counts { e.counts(amount.into()) } else { e.nothing(Reason::NothingToCount) });
+    }
+
+    /// Class, front line and reserve skills.
+    fn party(&self, c: &Chosen, effects: &mut Vec<Effect>) {
+        let mut taken = BTreeSet::new();
+        let best = Summary::new(c.front, c.mc);
+        let class = Source { kind: SourceKind::Class, position: None, id: c.job.id.clone(), name: c.class.name.clone(), ability: None };
+        let class_skills = c.class.own.iter().chain(c.job.skills.iter().map(|s| &c.class.options[s])).map(|s| (&class, s));
+        let members = [0, 1, 2].map(|i| Source {
+            kind: SourceKind::Character, position: Some(i), id: c.front[i].id.into(), name: c.front[i].actor.name.clone(), ability: None,
+        });
+        let front_skills = members.iter().zip(&c.front).flat_map(|(source, p)| p.actor.skills.iter().map(move |s| (source, s)));
+        for (source, s) in class_skills.chain(front_skills) {
+            self.skill(c, &best, source, s, &mut taken, effects);
+        }
+        for (n, id) in c.reserve.iter().enumerate() {
+            let Some(actor) = self.facts.actors.get(*id) else { continue };
+            for s in &actor.skills {
+                let source = Source {
+                    kind: SourceKind::Reserve, position: Some(3 + n), id: (*id).into(), name: actor.name.clone(), ability: Some(s.name.clone()),
+                };
+                let new = |domain, value: u16, timing| Effect {
+                    stated: Some(Amount { value: value.into(), unit: Unit::Percent }), recipients: recipients(RecipientKind::Party),
+                    timing, certainty: Certainty::Stated, ..effect(source.clone(), Some(domain), s.source.clone())
+                };
+                // The strongest of each counts. Two of the same strength count once.
+                let count = |e: Effect, value: u16, used: u16, first: bool| if value == used && first { e.counts(value.into()) }
+                    else { e.set(Status::Unevaluated, Some(Reason::StackingNotEstablished)) };
+                if s.starting_bar > 0 {
+                    let e = new(Domain::StartingChargeBar, s.starting_bar, Timing::BattleStart);
+                    effects.push(if !c.ca { e.nothing(Reason::ChargeAttacksOff) } else {
+                        let first = s.starting_bar == c.gear.starting_bar && taken.insert("starting bar".into());
+                        count(e, s.starting_bar, c.gear.starting_bar, first)
+                    });
+                }
+                if s.family_passive > 0 {
+                    let own = Some(s.family.as_str()) == engine::omega_family(self.element);
+                    let held = c.gear.hand_and_subs.iter().any(|(_, w)| w.families.contains(&s.family));
+                    let mut e = new(Domain::OmegaSkillBoost, s.family_passive, Timing::Passive);
+                    e.recipients = recipients(RecipientKind::ElementAllies);
+                    e.conditions = vec![condition(ConditionKind::SkillFamily, &s.family, if own && held { ConditionState::Met } else { ConditionState::NotMet })];
+                    effects.push(if !own { e.nothing(Reason::OtherElement) } else if !held { e.nothing(Reason::NothingToCount) } else {
+                        let first = s.family_passive == c.gear.reserve_boost && taken.insert("reserve boost".into());
+                        count(e, s.family_passive, c.gear.reserve_boost, first)
+                    });
+                }
+            }
+        }
+    }
+
+    /// One skill of the class or a front line member, read with the search's own `Tools::read`.
+    fn skill(&self, c: &Chosen, best: &Summary, source: &Source, s: &Skill, taken: &mut BTreeSet<String>, effects: &mut Vec<Effect>) {
+        let before = effects.len();
+        let source = Source { ability: Some(s.name.clone()), ..source.clone() };
+        let support = s.source.contains(":support:");
+        let new = |domain, to| {
+            let mut e = effect(source.clone(), Some(domain), s.source.clone());
+            e.recipients = recipients(to);
+            if to == RecipientKind::Own { e.recipients.members.push(Subject { kind: source.kind, position: source.position }); }
+            if support {
+                (e.timing, e.certainty) = (Timing::Passive, Certainty::Stated);
+            } else {
+                e.timing = Timing::SkillUse;
+                e.conditions = vec![condition(ConditionKind::SkillUse, "", ConditionState::Unverified)];
+            }
+            e
+        };
+        let usable = |mut e: Effect, amount: Option<f64>| {
+            e.stated = amount.map(|value| Amount { value, unit: unit(e.domain.unwrap()) });
+            e.counted = amount;
+            e.credit = Some(if amount.is_some() { Credit::Amount } else { Credit::Presence });
+            e.set(if support { Status::Active } else { Status::Conditional }, None)
+        };
+        let read = Tools::read(std::iter::once(s), c.raid.foe);
+        for tool in tools(&read).into_iter().filter(|t| t.found) {
+            let mut e = usable(new(tool.domain, tool.to), tool.amount);
+            let most = match tool.domain {
+                Domain::PartyChargeBar => Some(best.bar),
+                Domain::MultiHitAttacks => Some(best.split),
+                _ => None,
+            };
+            if tool.charge && !c.ca {
+                e.credit = None;
+                e = e.nothing(Reason::ChargeAttacksOff);
+            } else if most.is_some_and(|most| tool.amount != Some(most.into()) || !taken.insert(format!("{:?}", tool.domain))) {
+                (e.credit, e.counted) = (None, None);
+                e = e.set(Status::Unevaluated, Some(Reason::StackingNotEstablished));
+            }
+            effects.push(e);
+        }
+        if read.protect {
+            let mut e = usable(new(Domain::Protection, RecipientKind::Party), None);
+            if !s.protect { e.detail = serde_json::to_value(c.raid.foe).ok().and_then(|v| Some(v.as_str()?.to_string())); }
+            effects.push(e);
+        }
+        for cut in s.cuts.iter().filter(|cut| **cut != c.raid.foe) {
+            let mut e = new(Domain::Protection, RecipientKind::Party);
+            e.detail = serde_json::to_value(cut).ok().and_then(|v| Some(v.as_str()?.to_string()));
+            effects.push(e.nothing(Reason::OtherElement));
+        }
+        for name in &s.debuffs {
+            let mut e = new(Domain::Debuffs, RecipientKind::Foe);
+            e.detail = Some(name.clone());
+            effects.push(if !DEBUFFS.contains(&name.as_str()) { e.set(Status::Unsupported, Some(Reason::NoRule)) }
+                else if taken.insert(format!("debuff {name}")) { usable(e, Some(1.)) }
+                else { e.set(Status::Unevaluated, Some(Reason::SameStatusCountedOnce)) });
+        }
+        for (domain, value) in [(Domain::StartingChargeBar, s.starting_bar), (Domain::OmegaSkillBoost, s.family_passive)] {
+            if value > 0 {
+                let mut e = new(domain, RecipientKind::Party);
+                e.stated = Some(Amount { value: value.into(), unit: Unit::Percent });
+                effects.push(e.set(Status::Unsupported, Some(Reason::FrontLineNotCounted)));
+            }
+        }
+        if let Some(grant) = &s.grant {
+            let target = c.front.iter().position(|p| p.id == grant.target);
+            for (domain, counts) in grant.gives() {
+                let mut e = new(domain, RecipientKind::Named);
+                e.recipients.members.extend(target.map(|n| Subject { kind: SourceKind::Character, position: Some(n) }));
+                e.conditions = vec![condition(ConditionKind::Text, &grant.condition, ConditionState::Assumed)];
+                let charge = domain != Domain::GuaranteedTripleAttack;
+                effects.push(if !counts { e.set(Status::Unsupported, Some(Reason::NoRule)) }
+                    else if charge && !c.ca { e.nothing(Reason::ChargeAttacksOff) }
+                    else { usable(e, None).set(Status::Conditional, None) });
+            }
+        }
+        for o in &s.observations {
+            let mut e = new(Domain::ConfirmedDetail, RecipientKind::Unknown);
+            e.detail = Some(o.label.clone());
+            e.stated = Some(Amount { value: o.value, unit: match o.unit.as_str() {
+                "hits" => Unit::Hits, "damage" => Unit::Damage, "activations" => Unit::Activations, "use" => Unit::Uses, "buff" => Unit::Buffs, _ => Unit::Percent,
+            } });
+            e.credit = Some(Credit::Reported);
+            e.conditions = vec![condition(ConditionKind::Text, &o.condition, ConditionState::Assumed)];
+            effects.push(e.set(Status::Conditional, None));
+        }
+        if effects.len() == before {
+            effects.push(effect(source, None, s.source.clone()).set(Status::Unevaluated, Some(Reason::NothingRead)));
+        }
+    }
+
+    /// Selected options of a configured copy that sit next to the grid's totals.
+    fn configured_effects(&self, c: &Chosen, source: &Source, configured: &progression::Configured) -> Vec<Effect> {
+        let (mc, places) = self.sabre_users(c.class, &c.front);
+        let mut members: Vec<_> = places.into_iter().map(|n| Subject { kind: SourceKind::Character, position: Some(n) }).collect();
+        if mc { members.insert(0, Subject { kind: SourceKind::Class, position: None }); }
+        configured.effects.iter().filter(|(stat, _)| !progression::GRID_STATS.contains(&stat.as_str())).map(|(stat, &value)| {
+            let e = passive(source.clone(), &bonus(stat, "other", value), self.element, None, None);
+            if !stat.starts_with("sabre_") { return e; }
+            let met = !members.is_empty();
+            let mut e = e;
+            e.recipients = Recipients { kind: RecipientKind::Named, members: members.clone() };
+            e.conditions = vec![condition(ConditionKind::Specialty, "sabre", if met { ConditionState::Met } else { ConditionState::NotMet })];
+            if met { e.counts(value) } else { e.nothing(Reason::NoRecipient) }
+        }).collect()
+    }
+
+    /// Asks the evaluator for this team's rank again, without anything of one mechanic.
+    fn influence(&self, c: &Chosen, weapons: &[&GridWeapon], ctx: &Context, log: &Log, kit: &Kit, removed: Domain) -> Influence {
+        let rank = |gear: &Gear, kit: &Kit| {
+            let mut front = c.front;
+            for (p, t) in front.iter_mut().zip(&kit[1..]) { p.tools = *t; }
+            self.rank(c.raid, c.class, &front, &Summary::new(front, kit[0]), self.paired(&front, kit[0], c.ca), gear, c.ca, c.plan)
+        };
+        let mut gear = c.gear.clone();
+        let mut changed = kit.map(|t| without(t, removed));
+        match removed {
+            Domain::StartingChargeBar => gear.starting_bar = 0,
+            Domain::ElementalAdvantage => gear.advantage = 0.,
+            Domain::ChargeAttackDamage => gear.ca_weapon = false,
+            Domain::SpecialtyAtk => gear.dominion = gear.dominion.map(|(_, hp)| (0., hp)),
+            Domain::SpecialtyHp => gear.dominion = gear.dominion.map(|(atk, _)| (atk, 0.)),
+            _ => if let Some(total) = log.totals.iter().map(|t| t.0).find(|t| domain(*t) == removed) {
+                changed = *kit;
+                let gone = |what: Option<&Applied>| matches!(what, Some(Applied::Added(t, _)) if *t == total);
+                let weapons: Vec<GridWeapon> = weapons.iter().enumerate().map(|(i, w)| GridWeapon {
+                    bonuses: w.bonuses.iter().enumerate().filter(|(j, _)| !gone(log.weapons.get(&(i, *j)))).map(|(_, b)| b.clone()).collect(),
+                    ..(*w).clone()
+                }).collect();
+                let auras = ctx.auras.iter().enumerate().filter(|(i, _)| !gone(log.auras.get(i))).map(|(_, b)| b.clone()).collect();
+                let foe = ctx.foe.filter(|_| total != Total::Elemental);
+                gear.grid = engine::evaluate(&weapons.iter().collect::<Vec<_>>(), &Context { auras, foe, ..ctx.clone() });
+                gear.grid.hp = if total == Total::Hp { 0. } else { gear.grid.hp + self.extra_hp(&ctx.auras, gear.sub_hp) };
+            },
+        }
+        match rank(&gear, &changed).filter(|_| has_attack(&gear.grid)) {
+            None => Influence::Required,
+            Some(after) if after != (c.strategy, c.rank) => Influence::Ranking,
+            _ => Influence::None,
+        }
+    }
+
+    /// The selected pieces, in the order of the result.
+    fn pieces(&self, c: &Chosen) -> Vec<AssetCoverage> {
+        let piece = |kind, position, id: &str, name: &str| AssetCoverage {
+            kind, position, id: id.into(), name: name.into(), copy_uid: None, standing: None, coverage: Coverage::None, counts: Counts::default(), gaps: vec![],
+        };
+        let mut list = vec![piece(SourceKind::Class, None, &c.job.id, &c.class.name)];
+        list[0].gaps.push(AssetGap::ClassPassivesNotListed);
+        list.extend(c.front.iter().enumerate().map(|(i, p)| piece(SourceKind::Character, Some(i), p.id, &p.actor.name)));
+        list.extend(c.reserve.iter().enumerate().map(|(i, id)| piece(SourceKind::Reserve, Some(3 + i), id, &self.facts.actors[*id].name)));
+        list.extend(c.gear.hand_and_subs.iter().enumerate().map(|(i, (copy, w))| AssetCoverage {
+            copy_uid: (self.facts.interactions || self.personal).then(|| copy.uid.to_string()), ..piece(SourceKind::Weapon, Some(i), &copy.id, &w.name)
+        }));
+        list.extend((0..c.gear.summons.len()).map(|slot| {
+            let s = self.summon_source(c, slot);
+            piece(s.kind, s.position, &s.id, &s.name)
+        }));
+        list
+    }
+}
+
+fn checks(c: &Chosen, summary: &Summary) -> Vec<Check> {
+    let raid = c.raid;
+    let mut list = Vec::new();
+    let mut add = |kind, needed: Option<f64>, available: Option<f64>, unit, state, required, clause: Option<&String>| list.push(Check {
+        kind, needed, available, unit, state, required, clause: clause.cloned(), effects: vec![],
+        by: match kind {
+            CheckKind::Guard => vec![Domain::Protection, Domain::PartyHealing],
+            CheckKind::SkillHits | CheckKind::SkillHitsInOneTurn => vec![Domain::SkillHits],
+            CheckKind::Debuffs | CheckKind::DebuffsInOneTurn => vec![Domain::Debuffs],
+            CheckKind::DispelsInOneTurn => vec![Domain::Dispel],
+            // The same choice `window_tool` makes.
+            CheckKind::ChargeAttacksOrSkillsInOneTurn if c.strategy == Strategy::Charge => vec![
+                Domain::PartyChargeBar, Domain::PartyChargeAttackDamage, Domain::OwnChargeAttackDamage, Domain::InstantCharge,
+            ],
+            CheckKind::NormalOrSkillHitsInOneTurn if c.strategy == Strategy::Normal => vec![
+                Domain::PartyMultiattack, Domain::GuaranteedTripleAttack, Domain::MultiHitAttacks, Domain::PartyBonusDamage,
+                Domain::OwnBonusDamage, Domain::BonusDamageOnTripleAttacks,
+            ],
+            CheckKind::ChargeAttacksOrSkillsInOneTurn | CheckKind::NormalOrSkillHitsInOneTurn => vec![Domain::SkillHits],
+            _ => vec![],
+        },
+    });
+    let tools = |needed: f64, available: f64| if available >= needed { CheckState::ToolsAvailable } else { CheckState::ToolsShort };
+    if raid.party_pressure {
+        // The search refuses a front line with neither, so there is always one here.
+        let state = if summary.protection || summary.heal { CheckState::ToolsAvailable } else { CheckState::ToolsShort };
+        add(CheckKind::Guard, None, None, None, state, true, None);
+    }
+    if let Some(w) = &raid.window {
+        let (hits, dispels, debuffs) = (f64::from(summary.hits), f64::from(summary.dispels), summary.debuffs as f64);
+        let (kind, available, unit) = match w.focus {
+            Focus::SkillDamage => (CheckKind::SkillHitsInOneTurn, Some(hits), Some(Unit::Hits)),
+            Focus::Debuff => (CheckKind::DebuffsInOneTurn, Some(debuffs), Some(Unit::Statuses)),
+            Focus::Dispel => (CheckKind::DispelsInOneTurn, Some(dispels), Some(Unit::Skills)),
+            // Either of two things meets these, and they have no common unit.
+            Focus::ChargeOrSkill => (CheckKind::ChargeAttacksOrSkillsInOneTurn, None, None),
+            Focus::NormalOrSkill => (CheckKind::NormalOrSkillHitsInOneTurn, None, None),
+        };
+        let needed = w.target.map(f64::from);
+        // The search asked for at least one fitting tool.
+        let state = match (needed, available) { (Some(n), Some(a)) => tools(n, a), _ => CheckState::ToolsAvailable };
+        add(kind, needed, available, unit, state, true, Some(&w.clause));
+    }
+    if let Some(clause) = &raid.unverified_window {
+        add(CheckKind::UnreadRequirement, None, None, None, CheckState::NotEvaluated, false, Some(clause));
+    }
+    if let Some(n) = raid.hits {
+        add(CheckKind::SkillHits, Some(n.into()), Some(summary.hits.into()), Some(Unit::Hits), tools(n.into(), summary.hits.into()), false, None);
+    }
+    if let Some(n) = raid.debuffs {
+        add(CheckKind::Debuffs, Some(n as f64), Some(summary.debuffs as f64), Some(Unit::Statuses), tools(n as f64, summary.debuffs as f64), false, None);
+    }
+    if let Some(n) = raid.ca_damage {
+        let state = if c.ca { CheckState::NotEvaluated } else { CheckState::Unavailable };
+        add(CheckKind::ChargeAttackDamage, Some(n as f64), None, Some(Unit::Damage), state, false, None);
+    }
+    if let Some(n) = raid.skill_reduction {
+        add(CheckKind::SkillDamageReduced, Some(n.into()), None, Some(Unit::Percent), CheckState::RaidEffect, false, None);
+    }
+    if let (Some(family), Some(_)) = (&raid.family, raid.boost) {
+        add(CheckKind::WeaponSkillBoost, None, Some(c.gear.family_count as f64), Some(Unit::Weapons), CheckState::RaidEffect, false, Some(family));
+    }
+    for risk in &raid.unmodelled {
+        add(CheckKind::OtherRaidEffect, None, None, None, CheckState::NotEvaluated, false, Some(risk));
+    }
+    list
+}
+
+/// What the pack lists for characters and weapons beyond what reaches the evaluator.
+#[derive(Default)]
+pub struct Index {
+    characters: HashMap<String, Vec<Listed>>,
+    /// Skill name with one of its effects, or without any if none was read.
+    weapons: HashMap<String, Vec<(String, Option<Bonus>)>>,
+}
+
+struct Listed {
+    key: String,
+    name: String,
+    support: bool,
+    charge_attack: bool,
+    delayed: bool,
+}
+
+impl Index {
+    /// For the given items, or for all of them.
+    pub(super) fn load(game: &Connection, only: Option<&[String]>) -> crate::Result<Self> {
+        let mut index = Self::default();
+        let ids: Vec<Option<&String>> = only.map_or(vec![None], |ids| ids.iter().map(Some).collect());
+        // Support skill 0 is the placeholder for extended masteries.
+        // One comparison per statement, so that a single item is looked up and not searched for.
+        let of = |column: &str| if only.is_some() { format!("{column}=?1") } else { "?1 IS NULL".into() };
+        let mut query = game.prepare(&format!("SELECT character_id,kind,ix,name,COALESCE(cooldown,'') FROM character_skills
+            WHERE NOT (kind='support' AND ix=0) AND {} ORDER BY character_id,kind DESC,ix,variant", of("character_id")))?;
+        for id in &ids {
+            let mut rows = query.query([id])?;
+            while let Some(r) = rows.next()? {
+                let (id, kind): (String, String) = (r.get(0)?, r.get(1)?);
+                let list = index.characters.entry(id.clone()).or_default();
+                let charge_attack = kind == "ougi";
+                let key = format!("{id}:{kind}:{}", r.get::<_, i64>(2)?);
+                // The first row of a slot is the one the facts are made from.
+                if list.iter().any(|l| l.key == key || (charge_attack && l.charge_attack)) { continue; }
+                list.push(Listed {
+                    key, name: r.get(3)?, support: kind == "support", charge_attack,
+                    delayed: r.get::<_, String>(4)?.to_lowercase().contains("cooldown at start of battle"),
+                });
+            }
+        }
+        // The latest skill of each slot, as the evaluator takes them. Selectable slots replace theirs.
+        let mut query = game.prepare(&format!("SELECT s.weapon_id,s.slot,s.name,e.stat,e.modifier_group,e.value_json,e.condition,w.max_uncap
+            FROM weapon_skills s JOIN weapons w ON w.id=s.weapon_id LEFT JOIN effects e ON e.source_kind='weapon_skill'
+            AND e.source_id=s.weapon_id||':'||s.slot||':'||s.unlock_level
+            WHERE {} AND lower(COALESCE(s.icon,'')) NOT LIKE '%blank%'
+            AND NOT EXISTS(SELECT 1 FROM weapon_skill_options o WHERE o.weapon_id=s.weapon_id AND o.ix=s.slot)
+            AND s.unlock_level=(SELECT max(o.unlock_level) FROM weapon_skills o WHERE o.weapon_id=s.weapon_id AND o.slot=s.slot)
+            ORDER BY s.weapon_id,s.slot,e.id", of("s.weapon_id")))?;
+        for id in &ids {
+            let mut rows = query.query([id])?;
+            while let Some(r) = rows.next()? {
+                let level = engine::skill_level_for_uncap(r.get(7)?);
+                let b = match r.get::<_, Option<String>>(3)? {
+                    Some(stat) => engine::bonus_from_json(&stat, &r.get::<_, String>(4)?, &r.get::<_, String>(5)?, level, r.get(6)?),
+                    None => None,
+                };
+                index.weapons.entry(r.get(0)?).or_default().push((r.get(2)?, b));
+            }
+        }
+        Ok(index)
+    }
+}
+
+impl Evaluation {
+    /// Names weapon skills, and lists what the pack has for these pieces that never reached the
+    /// evaluator. `withheld` are abilities a copy's state doesn't grant.
+    pub(super) fn complete(&mut self, index: &Index, element: Element, withheld: &BTreeMap<String, Vec<(String, AbilityGap)>>) {
+        for piece in &self.assets {
+            let source = |ability: &str| Source {
+                kind: piece.kind, position: piece.position, id: piece.id.clone(), name: piece.name.clone(), ability: Some(ability.into()),
+            };
+            match piece.kind {
+                SourceKind::Weapon => {
+                    let Some(listed) = index.weapons.get(&piece.id) else { continue };
+                    if self.effects.iter().any(|e| (e.source.kind, e.source.position) == (piece.kind, piece.position) && e.key.starts_with("configured:")) { continue; }
+                    let mut named = vec![false; listed.len()];
+                    for e in self.effects.iter_mut().filter(|e| (e.source.kind, e.source.position) == (piece.kind, piece.position) && e.source.ability.is_none()) {
+                        let same: Vec<_> = listed.iter().enumerate().filter(|(n, (_, b))| !named[*n] && b.as_ref().is_some_and(|b|
+                            engine::applies_to_element(b, element) && e.key == format!("{}:{}", b.stat, b.group))).collect();
+                        // A copy with a lower skill level has another value, and then only one skill can be meant.
+                        let found = same.iter().find(|(_, (_, b))| b.as_ref().map(|b| b.value) == e.stated.map(|s| s.value))
+                            .or_else(|| same.first().filter(|_| same.len() == 1));
+                        if let Some((n, (name, _))) = found {
+                            named[*n] = true;
+                            e.source.ability = Some(name.clone());
+                        }
+                    }
+                    for (name, b) in listed {
+                        self.effects.push(match b {
+                            None => effect(source(name), None, "").set(Status::Unevaluated, Some(Reason::NothingRead)),
+                            // A second skill for another element. The evaluator isn't even given these.
+                            Some(b) if !engine::applies_to_element(b, element) => passive(source(name), b, element, None, Some(Applied::Off(Off::Element))),
+                            Some(_) => continue,
+                        });
+                    }
+                }
+                SourceKind::Character | SourceKind::Reserve => {
+                    let known = |key: &str| self.effects.iter().any(|e| e.key == key && e.source.position == piece.position && e.source.kind == piece.kind);
+                    let gaps = withheld.get(&piece.id);
+                    let new: Vec<_> = index.characters.get(&piece.id).into_iter().flatten()
+                        // Out of the front line only support skills can do anything.
+                        .filter(|l| (piece.kind == SourceKind::Character || l.support) && !known(&l.key))
+                        .map(|l| {
+                            let gap = gaps.and_then(|g| g.iter().find(|(key, _)| *key == l.key)).map(|g| g.1);
+                            let mut e = effect(source(&l.name), None, l.key.clone());
+                            e.timing = if l.support { Timing::Passive } else if l.charge_attack { Timing::Unknown } else { Timing::SkillUse };
+                            match gap {
+                                Some(AbilityGap::Locked(level)) => {
+                                    e.detail = Some(level.to_string());
+                                    e.set(Status::Inactive, Some(Reason::NotUnlocked))
+                                }
+                                Some(AbilityGap::UnlockNotProven) => e.set(Status::Unevaluated, Some(Reason::UnlockNotProven)),
+                                Some(AbilityGap::Ambiguous) => e.set(Status::Unevaluated, Some(Reason::AmbiguousSource)),
+                                None if l.delayed => e.set(Status::Unevaluated, Some(Reason::DelayedAtStart)),
+                                None => e.set(Status::Unevaluated, Some(Reason::NothingRead)),
+                            }
+                        }).collect();
+                    self.effects.extend(new);
+                }
+                _ => {}
+            }
+        }
+        self.summarize();
+    }
+
+    /// Adds what the aura text of a summon has beyond the credited effects.
+    pub(super) fn add_aura(&mut self, slot: usize, aura: &Aura, element: Element) {
+        let Some(piece) = self.assets.iter_mut().find(|a| a.position == Some(slot)
+            && matches!(a.kind, SourceKind::MainSummon | SourceKind::SupportSummon | SourceKind::SubSummon)) else { return };
+        let source = Source { kind: piece.kind, position: piece.position, id: piece.id.clone(), name: piece.name.clone(), ability: None };
+        for b in &aura.withheld {
+            let mut e = passive(source.clone(), b, element, None, None).set(Status::Unevaluated, Some(Reason::UnclearText));
+            e.certainty = Certainty::Unverified;
+            // What it applies to is exactly what isn't clear.
+            e.recipients = recipients(RecipientKind::Unknown);
+            e.conditions.clear();
+            self.effects.push(e);
+        }
+        match aura.text {
+            AuraText::Unread => self.effects.push(effect(source, None, "").set(Status::Unevaluated, Some(Reason::NothingRead))),
+            AuraText::NotListed => piece.gaps.push(if slot < 2 { AssetGap::AuraNotListed } else { AssetGap::SubAuraNotListed }),
+            AuraText::Read => {}
+        }
+        self.summarize();
+    }
+
+    /// Marks counted auras whose text doesn't plainly support them. Only the wiki sample counts these.
+    pub(super) fn review_aura(&mut self, slot: usize, aura: &Aura) {
+        for e in self.effects.iter_mut().filter(|e| e.source.position == Some(slot)
+            && matches!(e.source.kind, SourceKind::MainSummon | SourceKind::SupportSummon | SourceKind::SubSummon)) {
+            if aura.withheld.iter().any(|b| e.key == format!("{}:{}", b.stat, b.group) && e.stated.is_some_and(|s| s.value == b.value)) {
+                e.certainty = Certainty::Unverified;
+                e.reason = e.reason.or(Some(Reason::UnclearText));
+            }
+        }
+        self.add_aura(slot, &Aura { text: aura.text, effects: vec![], withheld: vec![] }, Element::Any);
+    }
+
+    /// Adds which copy it is, how its state is known, and what its profile leaves out.
+    pub(super) fn add_limits(&mut self, kinds: &[SourceKind], position: usize, uid: i64, standing: Standing, limits: &[Limit]) {
+        let Some(piece) = self.assets.iter_mut().find(|a| a.position == Some(position) && kinds.contains(&a.kind)) else { return };
+        (piece.copy_uid, piece.standing) = (Some(uid.to_string()), Some(standing));
+        piece.gaps.extend(limits.iter().filter_map(|l| match l {
+            Limit::TranscendenceUnknown => Some(AssetGap::TranscendenceNotRecorded),
+            Limit::PlusMarksNotModelled => Some(AssetGap::PlusMarksNotEvaluated),
+            Limit::AwakeningNotModelled => Some(AssetGap::AwakeningNotEvaluated),
+            Limit::ExtrasNotModelled => Some(AssetGap::ExtrasNotEvaluated),
+            // These describe the source. They leave nothing of this copy out.
+            Limit::TranscendenceNotSupported | Limit::LevelNotStated => None,
+        }));
+        self.summarize();
+    }
+
+    /// Names the effects that count instead of others, and those behind each check.
+    fn link(&mut self) {
+        let used = |e: &Effect| matches!(e.credit, Some(Credit::Amount | Credit::Presence));
+        // Copies of one skill, or skills that count the same weapons.
+        let same = |a: &Effect, b: &Effect| {
+            let of = |e: &Effect| e.conditions.iter().filter(|c| matches!(c.kind, ConditionKind::SameSkillOnce | ConditionKind::WeaponType
+                | ConditionKind::SkillFamily)).map(|c| (c.kind, c.subject.clone())).collect::<Vec<_>>();
+            let stat = |e: &Effect| e.key.trim_start_matches("configured:").split(':').next().map(str::to_string);
+            stat(a) == stat(b) && of(a) == of(b)
+        };
+        let links: Vec<Vec<usize>> = self.effects.iter().map(|e| {
+            if !matches!(e.reason, Some(Reason::StrongerSameKind | Reason::StackingNotEstablished | Reason::SameStatusCountedOnce)) { return vec![]; }
+            self.effects.iter().filter(|w| used(w) && w.domain == e.domain && w.detail == e.detail && w.source.kind.group() == e.source.kind.group()
+                && (e.reason != Some(Reason::StrongerSameKind) || same(w, e))).map(|w| w.id).collect()
+        }).collect();
+        for (e, link) in self.effects.iter_mut().zip(links) { e.outranked_by = link; }
+        for check in &mut self.checks {
+            check.effects = self.effects.iter().filter(|e| if check.kind == CheckKind::WeaponSkillBoost { e.source.kind == SourceKind::Encounter }
+                else { used(e) && e.domain.is_some_and(|d| check.by.contains(&d)) }).map(|e| e.id).collect();
+        }
+    }
+
+    /// Brings order, counts and coverage in line with the effects.
+    fn summarize(&mut self) {
+        self.effects.sort_by(|a, b| (a.source.kind, a.source.position).cmp(&(b.source.kind, b.source.position)).then_with(|| {
+            // The catalog gives weapon skills in no fixed order. Everything else keeps its own.
+            if a.source.kind != SourceKind::Weapon { return std::cmp::Ordering::Equal; }
+            let value = |e: &Effect| e.stated.map_or(0., |s| s.value);
+            (&a.source.ability, &a.key).cmp(&(&b.source.ability, &b.key)).then(value(a).total_cmp(&value(b)))
+        }));
+        for (n, e) in self.effects.iter_mut().enumerate() { e.id = n; }
+        self.link();
+        for piece in &mut self.assets {
+            let own = self.effects.iter().filter(|e| (e.source.kind, e.source.position) == (piece.kind, piece.position));
+            let gaps = piece.gaps.iter().filter(|g| **g != AssetGap::SubAuraNotListed).count();
+            (piece.counts, piece.coverage) = cover(own, gaps);
+        }
+        let mut known: BTreeSet<_> = self.domains.iter().map(|d| d.domain).collect();
+        // Boosts to odious skills have no rule, and that is worth saying without any such skill too.
+        for domain in self.effects.iter().filter_map(|e| e.domain).chain([Domain::OdiousSkillBoost]) {
+            if known.insert(domain) {
+                self.domains.push(DomainCoverage {
+                    domain, unit: None, total: None, base: None, before_limit: None, over_limit: None, reason: None, label: None, certainty: Certainty::Unverified,
+                    influence: self.effects.iter().filter(|e| e.domain == Some(domain)).map(|e| e.influence).min().unwrap_or(Influence::None),
+                    coverage: Coverage::None, counts: Counts::default(),
+                });
+            }
+        }
+        for d in &mut self.domains {
+            let own = || self.effects.iter().filter(|e| e.domain == Some(d.domain));
+            (d.counts, d.coverage) = cover(own(), 0);
+            d.over_limit = d.before_limit.zip(d.total).map(|(before, total)| (before - total).max(0.));
+            d.label = label(d.domain);
+            if d.total.is_none() {
+                let used = own().any(|e| e.credit.is_some());
+                d.reason = if used { Some(Reason::AmountNotEvaluated) } else { own().find_map(|e| e.reason).or(Some(Reason::NoRule)) };
+                if own().next().is_none() { d.coverage = Coverage::None; }
+            }
+        }
+        self.domains.sort_by_key(|d| d.domain);
+        let gaps = self.assets.iter().flat_map(|a| &a.gaps).filter(|g| **g != AssetGap::SubAuraNotListed).count();
+        (self.counts, self.coverage) = cover(self.effects.iter(), gaps);
+        self.unassigned = self.effects.iter().filter(|e| e.domain.is_none()).count();
+    }
+}

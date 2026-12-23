@@ -1,6 +1,19 @@
 # P5 recommendation contract
 
-P5.1a uses the [C1 snapshot](inventory.md) integrated at `18f4cfb`. Neutral snapshot resolution (P5.1a), progression assumptions (P5.1b) and headless personal recommendations (P5.1c) are implemented and not yet used by the app. The remaining policy describes planned work.
+P5.1a uses the [C1 snapshot](inventory.md) integrated at `18f4cfb`. Neutral snapshot resolution (P5.1a), progression assumptions (P5.1b) and headless personal recommendations (P5.1c) are implemented, [accepted](#p51-acceptance) and not yet used by the app. [Evaluation evidence](#p52-evaluation-evidence) (P5.2) is implemented and awaits review. The remaining policy describes planned work.
+
+## P5.1 acceptance
+
+P5.1 is formally accepted at `8361ce89080e7196e7e650fd30d52fcab90f4e3e`, after Astra's independent review of that commit.
+
+These controls are permanent. A later change has to keep them, or explain and agree why not:
+
+- The core suite with its ignored tests, including the comparisons with an exact search: 360 answers on water, 378 across the seven encounters, and the expansion set.
+- [check_p51](../pipeline/tools/check_p51.py) for progression and [check_p51c](../pipeline/tools/check_p51c.py) for personal recommendations.
+- The P4.0 to P4.3 replays and [P4.4.1](p441-search.md), against the pinned inputs.
+- A p95 of at most 100 ms for mixed Inventories and 250 ms with every SSR item.
+
+The search is bounded, and that is accepted as documented: what each stage leaves out is under [What a refusal guarantees](#what-a-refusal-guarantees), and what never reaches the ranking under [Bounds](#bounds). `SearchLimited` says nothing about the Inventory, and a found team isn't proven to be the best one.
 
 ## P5.1a runtime boundary
 
@@ -199,6 +212,84 @@ Tests compare answers with an exact search on small Inventories with eight or ni
 
 These are targeted checks of legality and evidence. The 72 Inventory scenarios and 120 search comparisons under Qualification have not been run, and nothing here measures how good a team is.
 
+## P5.2 evaluation evidence
+
+A result carries `evaluation`: what SIERO counted for the chosen team, what it didn't, and what it can't say. [evaluation.rs](../crates/siero-core/src/composition/evaluation.rs) describes every field and code. Personal recommendations, the desktop sample and the P4 test inventories have it. The headless P4 tools leave it out, so their output stays byte-identical.
+
+It changes no choice. It follows the evaluator and has no rules of its own:
+
+- `engine::evaluate` and the evidence are one function. `engine::trace` reports what happens to each weapon skill and aura at the point where it is counted or dropped.
+- Character and class skills go through the search's own `Tools::read`, one skill at a time.
+- `influence` comes from ranking the team again with the search's own rank function.
+
+### Effects
+
+| Status | Meaning | `counted` |
+| --- | --- | --- |
+| `active` | Evaluated, and it counts | The contribution, or `null` if only its presence is used |
+| `inactive` | Evaluated, and the setup itself rules it out: another element, charge attacks off, a stronger copy. `reason` says which | 0, or `null` for an ability the copy hasn't unlocked |
+| `conditional` | It depends on something that changes in battle, such as HP or using a skill | The contribution at the `reference`, or `null`. Enmity at full HP is 0 |
+| `unsupported` | Known, and no rule evaluates it | `null` |
+| `unevaluated` | Something is there, and what it does here wasn't established | `null` |
+
+`reference` says what these refer to: HP in percent, elemental advantage, charge attacks on or off, and the whole kit instead of a particular turn.
+
+- `stated` is the number in the source. `counted` is what it added after boosts, thresholds and stacking, before a limit on the total. A 14.5% ATK skill can count 33.35%. A `null` is never a zero.
+- `credit` says how it was used: with its `amount`, only as `presence` (charge attack damage skills, party buffs), or `reported` without being part of any comparison.
+- `conditions` have a kind, a subject or a threshold with operator and unit, and a state: `met`, `not_met`, `assumed` (full HP) or `unverified` (using a skill). Only the kind `text` holds prose, from the source or the confirmed input.
+- `recipients` have a scope and the members it stands for.
+- `id` is the effect's place in the list and only valid within the result. `outranked_by` lists the effects that count instead of this one.
+- `certainty` separates stated numbers from estimates, upper bounds and numbers whose application isn't verified.
+- `influence` belongs to a mechanic, not to one effect. `required` means the evaluator refuses this team without everything of that mechanic, `ranking` that it ranks it differently, and `none` that nothing changes. No other team or item is compared. What a single weapon is worth belongs to P5.4.
+
+`stacking_not_established` and `same_status_counted_once` describe SIERO, not the game. SIERO counts the strongest sub aura of a kind, and whether they add up in game isn't settled. Only `stronger_same_kind` rests on a documented rule.
+
+### Completeness
+
+There are no percentages. Every level has counts per status and a coverage:
+
+| Coverage | Meaning |
+| --- | --- |
+| `no_known_gaps` | Everything that was read is evaluated. **It doesn't mean complete.** A skill or aura can have clauses that nobody has read, and the pack doesn't mark those. `documented` in the pack only means that a number came from a source text |
+| `partial` | Something is unsupported, unevaluated, missing, or used without its amount |
+| `none` | Nothing about it is evaluated |
+
+- **Assets:** each selected piece, with `gaps` for what is missing about it as a whole. `sub_aura_not_listed` doesn't lower the coverage, because the pack doesn't say whether the summon has one. Personal results add the Inventory copy (`copy_uid`, as text) and its `standing`: confirmed, assumed, upgrade or unresolved.
+- **Domains:** one entry per mechanic, with `base`, `before_limit` and `total`. `base` plus every `counted` of that domain is `before_limit`. `over_limit` is what the limit takes away. `total` is `null` if there is no number, with the reason. `label` names the Details row with the same number.
+- **Composition:** the counts, `unassigned` and `outside`. `unassigned` is the number of effects nobody could assign to a mechanic. While it isn't 0, no domain is known to be complete. `list_complete` is always `false`, because the pack never proves that it lists everything a piece does. `outside` lists what no result covers at all, such as character ATK and HP, summon calls and enemy actions.
+
+`checks` has the raid's requirements with the number needed and available. `tools_available` counts what the kit lists. Timing and success stay unverified. `effects` lists what supplies them. A `needed` of `null` never means "none", and a requirement the pack doesn't list isn't proof that the raid has none. Which teams are refused, and why, hasn't changed.
+
+`notices` has one code for every sentence in `limits`, in the same order, with the pieces and the number it is about. The two are only ever added together.
+
+A result without `evaluation`, such as a Proven team, reports nothing about completeness. That isn't "nothing missing".
+
+### Changing it
+
+`version` rises when a field or code changes meaning, is renamed or is removed. A new skill rule belongs in `engine::trace` or `Tools::read`, and the evidence follows. Then write the contract again, and give everything new a [disposition](details-presentation.md#p5-safeguard-no-silent-omissions):
+
+```powershell
+cmd /c "cargo run --locked --release -p siero-core --example recommend -- --contract > src\lib\evaluation.contract.ts"
+node scripts/check-presentation.mjs
+```
+
+A test fails if the file is out of date, if the pack has a stat without a name, or if a result's effects don't add up to the totals in Details.
+
+### Verified
+
+- 840 stored personal requests and 42 app results are the same as at `8361ce8`, apart from `evaluation`. P4.0 to P4.3 and P4.4.1 (167 of 167) replay unchanged, and `check_p51c` gives the same 83 teams and 22 refusals.
+- For real teams in all seven encounters and three strategies, from different parts of the catalog, every total equals its base plus the listed contributions and matches Details. The same holds for the desktop sample and the confirmed P4 copies.
+- Tests cover each status, locked and unproven abilities, unclear auras, presence without an amount, and all three kinds of influence. Every effect that lost to another names it, and every tool count of a check is the sum of the effects listed for it.
+- With every SSR item, medians rose by up to 5 ms and p95 was 39 to 66 ms. Nine locked weapons had a p95 of 22 to 44 ms and refused searches took at most 48 ms. The desktop paths take 2 to 4 ms longer, and loading the rules once 20 to 50 ms longer. The evidence is at most 56 KB per result.
+
+### Limits
+
+- Most character abilities are `nothing_read`. Many do something SIERO doesn't read, and the pack can't tell which mechanic it belongs to.
+- The pack's ability lists have gaps. The build kept one row where several shared a slot, which dropped 104 rows of 49 characters.
+- The pack lists no class passives. Classes always carry that gap.
+- On the desktop sample, a selectable weapon skill for another element is reported as `nothing_read`, because the loader drops it before the evaluator. The sample also counts auras whose text doesn't plainly support them. Those are marked `unverified` with `unclear_text`.
+- The interface doesn't show any of this yet.
+
 ## Progression and readiness
 
 Resolve confirmed ownership and physical copies from the read-only Inventory snapshot. For an owned character, weapon or summon with no progression observations, ordinarily assume its applicable maximum supported progression. Missing routine observations alone must not exclude an otherwise evaluable asset. For partial observations, fill only compatible gaps using validated rules. Preserve explicit lower states for current readiness and evaluate upgrades separately.
@@ -213,10 +304,10 @@ Report assumptions, necessary upgrades, beneficial improvements and unresolved r
 
 ## Delivery order
 
-- P5.1a — Neutral snapshot resolution.
-- P5.1b — Confirmed mechanical resolution and explicit progression assumptions.
-- P5.1c — Headless personal recommendations.
-- P5.2 — Evaluation transparency, completeness and presentation safeguards before substantial mechanical expansion.
+- P5.1a — Neutral snapshot resolution. Accepted.
+- P5.1b — Confirmed mechanical resolution and explicit progression assumptions. Accepted.
+- P5.1c — Headless personal recommendations. Accepted.
+- P5.2 — Evaluation transparency, completeness and presentation safeguards before substantial mechanical expansion. Implemented, awaiting review.
 - P5.3 — Equipment correctness, progression and summon expansion.
 - P5.4 — Individual equipment reasoning, alternatives and upgrade requirements.
 - P5.5 — Character, class and encounter intelligence.

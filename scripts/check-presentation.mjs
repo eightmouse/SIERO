@@ -1,0 +1,83 @@
+// Everything the engine can report needs an entry in src/lib/presentation.ts.
+//   node scripts/check-presentation.mjs [--decided] [responses.json ...]
+// Response files hold app results as { name: { Ok: result } }, like the ones check_p44 writes.
+// With --decided, entries that are still pending fail too.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import contract from "../src/lib/evaluation.contract.ts";
+import { CODES, FIELDS, LABELS, NAMED_LABELS } from "../src/lib/presentation.ts";
+import { contributor, kindOf } from "../src/lib/stats.ts";
+
+const args = process.argv.slice(2);
+const files = args.filter((a) => a !== "--decided");
+const problems = new Set();
+
+function same(what, engine, listed) {
+  for (const x of engine) if (!listed.includes(x)) problems.add(`No disposition for the ${what} "${x}"`);
+  for (const x of listed) if (!engine.includes(x)) problems.add(`The engine has no ${what} "${x}"`);
+}
+same("field", contract.fields, Object.keys(FIELDS));
+same("label", contract.labels, Object.keys(LABELS));
+same("group", Object.keys(contract.codes), Object.keys(CODES));
+for (const [name, codes] of Object.entries(contract.codes)) same(name, codes, Object.keys(CODES[name] ?? {}));
+
+/** The disposition of a label has to agree with what Details really does with it. */
+function checkLabel(label) {
+  const shown = LABELS[label] ?? NAMED_LABELS.find(([pattern]) => pattern.test(label))?.[1];
+  if (!shown) return problems.add(`No disposition for the label "${label}"`);
+  const stat = kindOf(label)?.id ?? (contributor({ label, value: 1 }) && "boost");
+  if (shown.stat !== stat) problems.add(`Details shows "${label}" as ${stat ?? "nothing"}, and its disposition says ${shown.stat ?? "otherwise"}`);
+}
+[...contract.labels, ...contract.named_labels].forEach(checkLabel);
+
+/** Which codes a field of the evaluation uses. */
+const ENUMS = {
+  "effects[].status": "Status", "effects[].reason": "Reason", "effects[].domain": "Domain", "effects[].credit": "Credit",
+  "effects[].timing": "Timing", "effects[].certainty": "Certainty", "effects[].influence": "Influence",
+  "effects[].source.kind": "SourceKind", "effects[].stated.unit": "Unit",
+  "effects[].recipients.kind": "RecipientKind", "effects[].recipients.members[].kind": "SourceKind",
+  "effects[].conditions[].kind": "ConditionKind", "effects[].conditions[].state": "ConditionState",
+  "effects[].conditions[].operator": "Operator", "effects[].conditions[].unit": "Unit",
+  "domains[].domain": "Domain", "domains[].unit": "Unit", "domains[].certainty": "Certainty", "domains[].influence": "Influence",
+  "domains[].coverage": "Coverage", "domains[].reason": "Reason",
+  "assets[].kind": "SourceKind", "assets[].coverage": "Coverage", "assets[].gaps[]": "AssetGap", "assets[].standing": "Standing",
+  "checks[].kind": "CheckKind", "checks[].unit": "Unit", "checks[].state": "CheckState",
+  "notices[].code": "NoticeCode", "notices[].subjects[].kind": "SourceKind",
+  "reference.moment": "Moment", "coverage": "Coverage", "outside[]": "Outside",
+};
+for (const field of Object.keys(ENUMS)) assert(contract.fields.includes(`evaluation.${field}`), field);
+
+function walk(value, at) {
+  if (Array.isArray(value)) return value.forEach((v) => walk(v, `${at}[]`));
+  if (value && typeof value === "object") return Object.entries(value).forEach(([k, v]) => walk(v, at ? `${at}.${k}` : k));
+  // A missing object, such as `stated`, has no fields to list.
+  if (value === null && contract.fields.some((f) => f.startsWith(`${at}.`))) return;
+  if (!contract.fields.includes(at)) problems.add(`The contract doesn't list the field ${at}`);
+  const name = at.startsWith("evaluation.") && ENUMS[at.slice("evaluation.".length)];
+  if (name && value !== null && !contract.codes[name].includes(value)) problems.add(`The contract doesn't list ${name}.${value}`);
+}
+/** What isn't evaluated never looks like a zero. */
+function checkEvaluation(evaluation, limits) {
+  if (evaluation.version !== contract.version) problems.add(`Version ${evaluation.version} isn't the contract's ${contract.version}`);
+  if (evaluation.notices.length !== limits.length) problems.add("A limitation has no notice");
+  for (const e of evaluation.effects) {
+    const open = e.status === "unsupported" || e.status === "unevaluated";
+    if (open && (e.counted !== null || !e.reason)) problems.add(`${e.status} with a number or without a reason`);
+    if (e.status === "inactive" && (!e.reason || (e.counted !== 0 && e.reason !== "not_unlocked"))) problems.add("inactive without a zero or a reason");
+  }
+}
+let results = 0;
+for (const file of files) {
+  for (const { Ok: result } of Object.values(JSON.parse(readFileSync(file, "utf8")))) {
+    if (!result) continue;
+    results += 1;
+    walk(result, "");
+    result.details.forEach((d) => checkLabel(d.label));
+    if (result.evaluation) checkEvaluation(result.evaluation, result.limits);
+  }
+}
+assert(!files.length || results > 0, "The given files hold no results");
+const pending = [FIELDS, ...Object.values(CODES)].flatMap(Object.values).filter((d) => d === "pending").length;
+if (args.includes("--decided") && pending) problems.add(`${pending} entries are still pending`);
+assert.equal(problems.size, 0, [...problems].join("\n"));
+console.log(`Every field, code and label has a disposition. ${pending} are pending. ${results} results checked.`);

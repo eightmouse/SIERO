@@ -3,7 +3,7 @@ use crate::composition::assumptions::{Gap, POLICY};
 use crate::inventory::{Change, Copy as Owned, Items, Store};
 use serde_json::{json, Value};
 
-const ELEMENTS: [(&str, &str, &str, &str); 6] = [
+pub(in crate::composition) const ELEMENTS: [(&str, &str, &str, &str); 6] = [
     ("fire", "wind", "tiamat-aura-omega-impossible", "Fire"),
     ("water", "fire", "atum-impossible", "Water"),
     ("earth", "water", "leviathan-mare-omega-impossible", "Earth"),
@@ -81,12 +81,12 @@ fn game(n: usize) -> Connection {
     db
 }
 
-fn setup(n: usize) -> (Store, Rules) {
+pub(in crate::composition) fn setup(n: usize) -> (Store, Rules) {
     let db = game(n);
     (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap())
 }
 
-fn own(store: &mut Store, kind: Kind, id: &str, changes: Value) -> Owned {
+pub(in crate::composition) fn own(store: &mut Store, kind: Kind, id: &str, changes: Value) -> Owned {
     let held = store.snapshot().unwrap().copies.iter().filter(|c| c.kind == kind && c.item_id == id).count();
     let row = store.add(kind, id, held as u32).unwrap().row;
     if changes == json!({}) { return row; }
@@ -94,13 +94,13 @@ fn own(store: &mut Store, kind: Kind, id: &str, changes: Value) -> Owned {
 }
 
 /// Enough for one team: c1 to c6, two copies each of w1 to w5, and s1 to s7.
-fn enough(store: &mut Store) {
+pub(in crate::composition) fn enough(store: &mut Store) {
     for i in 1..=6 { own(store, Kind::Character, &format!("c{i}"), json!({})); }
     for i in 0..10 { own(store, Kind::Weapon, &format!("w{}", i / 2 + 1), json!({})); }
     for i in 1..=7 { own(store, Kind::Summon, &format!("s{i}"), json!({})); }
 }
 
-fn ask(n: usize) -> Request {
+pub(in crate::composition) fn ask(n: usize) -> Request {
     Request {
         raid: ELEMENTS[n].2.into(), plan: Plan::Auto, progression: Progression::Obtainable,
         jobs: vec![Job { id: "j".into(), skills: vec!["J1".into()] }],
@@ -109,7 +109,7 @@ fn ask(n: usize) -> Request {
     }
 }
 
-fn run(rules: &Rules, store: &Store, request: &Request) -> std::result::Result<Box<Recommendation>, Box<Refusal>> {
+pub(in crate::composition) fn run(rules: &Rules, store: &Store, request: &Request) -> std::result::Result<Box<Recommendation>, Box<Refusal>> {
     recommend(rules, &store.snapshot().unwrap(), request).unwrap()
 }
 fn refused(rules: &Rules, store: &Store, request: &Request) -> Reason {
@@ -390,7 +390,7 @@ fn equal_inputs_give_equal_results_and_every_change_shows() {
     assert_ne!(changed.inventory_content, before.inventory_content);
 }
 
-fn pack() -> Connection {
+pub(in crate::composition) fn pack() -> Connection {
     Connection::open_with_flags(std::env::var_os("SIERO_PACK").unwrap(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()
 }
 
@@ -489,7 +489,7 @@ fn reported_summon_effects_are_withheld_and_sound_ones_beside_them_are_kept() {
 }
 
 /// The fixture with other base skills: one list per character, "S1" and so on.
-fn setup_with(n: usize, skills: &[(&str, Value)], weapons: &str) -> (Store, Rules) {
+pub(in crate::composition) fn setup_with(n: usize, skills: &[(&str, Value)], weapons: &str) -> (Store, Rules) {
     let db = game(n);
     for i in 1..=7 {
         let id = format!("c{i}");
@@ -513,7 +513,7 @@ const ONE_CHARGE_USER: fn() -> [(&'static str, Value); 3] = || [
     ("c1", json!({"instant": true, "bar": 20})), ("c2", json!({"protect": true})), ("c3", json!({"debuffs": ["blind"]})),
 ];
 /// A second skill for w6, the weapon with the least ATK.
-fn w6(stat: &str, value: f64) -> String {
+pub(in crate::composition) fn w6(stat: &str, value: f64) -> String {
     format!("INSERT INTO weapon_skills(weapon_id,slot,name,icon) VALUES ('w6',2,'Second','i');
         INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,certainty) VALUES ('weapon_skill','w6:2:0','{stat}','normal',
         '{{\"unit\":\"%\",\"levels\":[1,10,15],\"values\":[{value},{value},{value}]}}','documented')")
@@ -880,7 +880,7 @@ fn refusals_agree_with_an_exact_search() {
 }
 
 /// Any element: five or more characters, weapons in order, and the eight summons with the most ATK.
-fn real(db: &Connection, element: &str, characters: &[&str], weapons: &[&str]) -> Store {
+pub(in crate::composition) fn real(db: &Connection, element: &str, characters: &[&str], weapons: &[&str]) -> Store {
     let mut store = Store::temporary(Items::load(db).unwrap()).unwrap();
     for id in characters { own(&mut store, Kind::Character, id, json!({})); }
     for id in weapons { own(&mut store, Kind::Weapon, id, json!({})); }
@@ -888,7 +888,7 @@ fn real(db: &Connection, element: &str, characters: &[&str], weapons: &[&str]) -
     for id in query.query_map([element], |r| r.get::<_, String>(0)).unwrap() { own(&mut store, Kind::Summon, &id.unwrap(), json!({})); }
     store
 }
-fn real_request(db: &Connection, facts: &Facts, raid: &str, element: &str, class: &str, plan: Plan, locks: u32) -> Request {
+pub(in crate::composition) fn real_request(db: &Connection, facts: &Facts, raid: &str, element: &str, class: &str, plan: Plan, locks: u32) -> Request {
     let friend = match element { "fire" => "Shiva", "water" => "Europa", "earth" => "Godsworn Alexiel", "wind" => "Grimnir", "light" => "Metatron", _ => "Sariel" };
     let id = db.query_row("SELECT id FROM summons WHERE name=?1 AND rarity='SSR' AND element=?2", [friend, element], |r| r.get(0)).unwrap();
     Request {
@@ -898,7 +898,7 @@ fn real_request(db: &Connection, facts: &Facts, raid: &str, element: &str, class
         sub_aura_slots: true, support: Some(Support { id, uncap: 4 }), required_weapons: (1..=locks).collect(),
     }
 }
-fn real_facts(db: &Connection) -> Facts {
+pub(in crate::composition) fn real_facts(db: &Connection) -> Facts {
     let json: String = db.query_row("SELECT value FROM meta WHERE key='composition'", [], |r| r.get(0)).unwrap();
     Catalog::read_facts(db, &json).unwrap()
 }

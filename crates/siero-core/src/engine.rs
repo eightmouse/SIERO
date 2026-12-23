@@ -104,7 +104,7 @@ fn max_level(uncap: u32) -> i64 {
     match uncap { 0..=3 => 100, 4 => 150, 5 => 200, _ => 250 }
 }
 
-fn bonus_from_json(stat: &str, group: &str, json: &str, sl: u32, condition: Option<String>) -> Option<Bonus> {
+pub(crate) fn bonus_from_json(stat: &str, group: &str, json: &str, sl: u32, condition: Option<String>) -> Option<Bonus> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let cap = v.get("cap").and_then(|c| c.as_f64());
     if let Some(f) = v.get("formula").and_then(|f| f.as_str()) {
@@ -517,26 +517,122 @@ pub(crate) fn applies_to_element(a: &Bonus, element: Element) -> bool {
     })
 }
 
+/// A total the evaluator adds effects to, in percent unless noted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Total {
+    NormalAtk,
+    OmegaAtk,
+    ExAtk,
+    OdiousAtk,
+    Elemental,
+    Hp,
+    DoubleAttack,
+    TripleAttack,
+    CriticalRate,
+    /// Extra damage of a critical hit.
+    CriticalDamage,
+    DamageCap,
+    BonusDamage,
+    /// Flat damage.
+    Supplemental,
+    Amplify,
+    DefIgnore,
+    NormalBoost,
+    OmegaBoost,
+}
+
+/// Why an effect the evaluator knows adds nothing here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Off {
+    Element,
+    Advantage,
+    /// The boost to weapon skills is below what the skill asks for.
+    SkillBoost,
+    /// Another effect of the same kind counts instead.
+    Weaker,
+    /// Nothing in the grid matches what it counts.
+    NothingCounted,
+    FullHp,
+    /// Changes critical hits, and the grid has no critical rate.
+    NoCritical,
+}
+
+/// What became of one effect.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Applied {
+    /// Added this much, after boosts and before the total's own limit.
+    Added(Total, f64),
+    Off(Off),
+    /// The evaluator has no rule for it. This is not a zero.
+    NoRule,
+}
+
+/// Follows an evaluation from inside, so that a report never has to work the rules out again.
+/// Each effect is reported exactly once.
+pub trait Trace {
+    fn weapon(&mut self, _weapon: usize, _effect: usize, _what: Applied) {}
+    fn aura(&mut self, _aura: usize, _what: Applied) {}
+    /// A total: the part every character has, everything added to it, and what is left after its limit.
+    fn total(&mut self, _total: Total, _base: f64, _sum: f64, _value: f64) {}
+    fn gate(&mut self, _gate: Gate) {}
+}
+impl Trace for () {}
+
+/// The setup that conditions are checked against.
+#[derive(Debug, Clone, Copy)]
+pub struct Gate {
+    element: Element,
+    advantage: bool,
+    /// The larger of the two boosts to weapon skills.
+    boost: f64,
+}
+
+impl Gate {
+    /// Why one part of a condition fails. `None` if it holds or isn't checked here.
+    pub(crate) fn fails(&self, part: &str) -> Option<Off> {
+        if part == "advantage" { return (!self.advantage).then_some(Off::Advantage); }
+        part.strip_prefix("boost_at_least:")
+            .is_some_and(|n| n.parse::<f64>().map_or(true, |n| !(self.boost >= n))).then_some(Off::SkillBoost)
+    }
+
+    fn off(&self, b: &Bonus) -> Option<Off> {
+        if !applies_to_element(b, self.element) { return Some(Off::Element); }
+        b.condition.as_deref()?.split(';').find_map(|p| self.fails(p))
+    }
+}
+
 pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
+    trace(grid, ctx, &mut ())
+}
+
+/// [`evaluate`], reporting what each effect did.
+pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdown {
     let mut b = Breakdown::default();
     let applies = |a: &Bonus| applies_to_element(a, ctx.element);
     // Weapon skills are boosted by summon auras and by Exalto-type weapon skills.
-    for w in grid {
-        for x in w.bonuses.iter().filter(|x| x.stat == "aura_boost" && applies(x)) {
-            match x.group.as_str() {
-                "normal" => b.weapon_boost_normal += x.value,
-                "omega" => b.weapon_boost_omega += x.value,
-                _ => {}
-            }
+    let boosts = |x: &Bonus| match (x.stat.as_str(), x.group.as_str()) {
+        ("aura_boost", "normal") if applies(x) => Some(Total::NormalBoost),
+        ("aura_boost", "omega") if applies(x) => Some(Total::OmegaBoost),
+        _ => None,
+    };
+    for (i, w) in grid.iter().enumerate() {
+        for (j, x) in w.bonuses.iter().enumerate() {
+            let Some(total) = boosts(x) else { continue };
+            if total == Total::NormalBoost { b.weapon_boost_normal += x.value } else { b.weapon_boost_omega += x.value }
+            t.weapon(i, j, Applied::Added(total, x.value));
         }
     }
     let boost = |group: &str| -> f64 {
         ctx.auras.iter().filter(|a| applies(a) && a.stat == "aura_boost" && a.group == group).map(|a| a.value).sum::<f64>() / 100.0
     };
+    let from_weapons = (b.weapon_boost_normal, b.weapon_boost_omega);
     // Exalto boosts stack across copies up to their caps (wiki: Optimus 90%, Omega 100%).
     b.weapon_boost_normal = b.weapon_boost_normal.min(90.0);
     b.weapon_boost_omega = b.weapon_boost_omega.min(100.0);
-    let (normal_boost, omega_boost) = (boost("normal") + b.weapon_boost_normal / 100.0, boost("omega") + b.weapon_boost_omega / 100.0);
+    let from_auras = (boost("normal"), boost("omega"));
+    let (normal_boost, omega_boost) = (from_auras.0 + b.weapon_boost_normal / 100.0, from_auras.1 + b.weapon_boost_omega / 100.0);
+    t.total(Total::NormalBoost, 0.0, from_auras.0 * 100.0 + from_weapons.0, normal_boost * 100.0);
+    t.total(Total::OmegaBoost, 0.0, from_auras.1 * 100.0 + from_weapons.1, omega_boost * 100.0);
     let mut normal = 0.0;
     let mut omega = 0.0;
     let mut odious = 0.0;
@@ -546,23 +642,21 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
     let mut crit_rate = 0.0;
     let mut crit_amp = 0.0;
     let mut amp = 0.0;
-    let mut per_type: HashMap<String, (f64, f64)> = HashMap::new(); // type -> (sum per weapon, cap)
+    let mut crit_skills: Vec<(usize, usize, f64)> = Vec::new();
+    // type -> (per weapon, cap, the skill it comes from)
+    let mut per_type: HashMap<String, (f64, f64, Option<(usize, usize)>)> = HashMap::new();
     let has_advantage = matches!((ctx.foe, ctx.element.advantage()), (Some(f), Some(strong)) if f == strong);
     // Skills that only switch on at a high enough Omega/Optimus/Taboo boost.
     let top_boost = normal_boost.max(omega_boost) * 100.0;
-    let gated_off = |b: &Bonus| -> bool {
-        !applies(b) || b.condition.as_deref().map_or(false, |c| c.split(';').any(|p| {
-            (p == "advantage" && !has_advantage) ||
-            p.strip_prefix("boost_at_least:").is_some_and(|n| n.parse::<f64>().map_or(true, |n| !(top_boost >= n)))
-        }))
-    };
+    let gate = Gate { element: ctx.element, advantage: has_advantage, boost: top_boost };
+    t.gate(gate);
     let mut hp = 0.0;
     // Key skills (Ultima keys, Opus pendulums/chains) of the same name don't stack:
     // only the strongest copy of each counts.
     let mut best_unique: HashMap<(String, String), f64> = HashMap::new();
     for w in grid {
         for x in &w.bonuses {
-            if gated_off(x) { continue; }
+            if gate.off(x).is_some() { continue; }
             if let Some(tag) = x.condition.as_deref().and_then(|c| c.split(';').find(|p| p.starts_with("unique:"))) {
                 let e = best_unique.entry((tag.to_string(), x.stat.clone())).or_insert(f64::MIN);
                 *e = e.max(x.value);
@@ -573,16 +667,21 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
     // Weapon bonus damage doesn't add up: passive effects sit on an A side or a B side and
     // only the strongest of each applies (gbf.wiki, Bonus Damage). Which side a weapon is on
     // isn't published, so the two strongest count: the best case, two different sides.
-    let mut echoes: Vec<f64> = Vec::new();
-    for w in grid {
+    let mut echoes: Vec<(f64, (usize, usize))> = Vec::new();
+    for (i, w) in grid.iter().enumerate() {
         b.unread_skills += w.unread_skills;
-        for bonus in &w.bonuses {
-            if gated_off(bonus) {
+        for (j, bonus) in w.bonuses.iter().enumerate() {
+            // Boosts to weapon skills are counted above.
+            let counted = boosts(bonus).is_some();
+            let mut report = |what: Applied| if !counted { t.weapon(i, j, what) };
+            if let Some(why) = gate.off(bonus) {
+                report(Applied::Off(why));
                 continue;
             }
             if let Some(tag) = bonus.condition.as_deref().and_then(|c| c.split(';').find(|p| p.starts_with("unique:"))) {
                 let key = (tag.to_string(), bonus.stat.clone());
                 if bonus.value < best_unique[&key] || !used_unique.insert(key) {
+                    report(Applied::Off(Off::Weaker));
                     continue;
                 }
             }
@@ -603,42 +702,55 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
                 b.specialty.push(SpecialtyBonus { types, stat: bonus.stat.clone(), group: bonus.group.clone(), value: v, share });
                 v *= share;
             }
+            let mut add = |total: Total, sum: &mut f64, v: f64| {
+                *sum += v;
+                report(Applied::Added(total, v));
+            };
             match (bonus.stat.as_str(), bonus.group.as_str()) {
-                ("atk", "normal") => normal += v,
-                ("atk", "omega") => omega += v,
-                ("atk", "odious") => odious += v,
-                ("atk", "ex") => ex += v,
+                ("atk", "normal") => add(Total::NormalAtk, &mut normal, v),
+                ("atk", "omega") => add(Total::OmegaAtk, &mut omega, v),
+                ("atk", "odious") => add(Total::OdiousAtk, &mut odious, v),
+                ("atk", "ex") => add(Total::ExAtk, &mut ex, v),
                 ("stamina", g) => {
                     b.stamina += v;
-                    if g == "omega" { omega += v } else { normal += v }
+                    if g == "omega" { add(Total::OmegaAtk, &mut omega, v) } else { add(Total::NormalAtk, &mut normal, v) }
                 }
                 ("enmity", g) => {
                     let e = v * (1.0 - ctx.hp); // proportional to missing HP (estimate)
                     b.enmity += e;
-                    if g == "omega" { omega += e } else { normal += e }
+                    let (total, sum) = if g == "omega" { (Total::OmegaAtk, &mut omega) } else { (Total::NormalAtk, &mut normal) };
+                    *sum += e;
+                    report(if ctx.hp < 1.0 { Applied::Added(total, e) } else { Applied::Off(Off::FullHp) });
                 }
-                ("double_attack_rate", _) => da += v,
-                ("triple_attack_rate", _) => ta += v,
-                ("hp", _) => hp += v,
-                ("critical_rate", _) => crit_rate += v,
-                ("crit_damage", _) => crit_amp += v,
-                ("echo", _) => echoes.push(v),
-                ("damage_cap", _) => b.damage_cap += v,
-                ("supplemental", _) => b.supplemental += v,
-                ("normal_amp" | "damage_amp", _) => amp += v,
-                ("def_ignore", _) => b.def_ignore += v,
+                ("double_attack_rate", _) => add(Total::DoubleAttack, &mut da, v),
+                ("triple_attack_rate", _) => add(Total::TripleAttack, &mut ta, v),
+                ("hp", _) => add(Total::Hp, &mut hp, v),
+                ("critical_rate", _) => add(Total::CriticalRate, &mut crit_rate, v),
+                ("crit_damage", _) => {
+                    crit_amp += v;
+                    crit_skills.push((i, j, v));
+                }
+                ("echo", _) => echoes.push((v, (i, j))),
+                ("damage_cap", _) => add(Total::DamageCap, &mut b.damage_cap, v),
+                ("supplemental", _) => add(Total::Supplemental, &mut b.supplemental, v),
+                ("normal_amp" | "damage_amp", _) => add(Total::Amplify, &mut amp, v),
+                ("def_ignore", _) => add(Total::DefIgnore, &mut b.def_ignore, v),
                 ("atk_per_type" | "cap_per_type" | "hp_per_type" | "da_per_type" | "ta_per_type", _) => {
                     // key: what is counted ("weapon_type:sabre" or "family:ironflame's") and the stat
                     if let Some(c) = bonus.condition.as_deref().and_then(|s| s.split(';').find(|c| c.starts_with("weapon_type:") || c.starts_with("family:"))) {
-                        let e = per_type.entry(format!("{}|{c}", bonus.stat)).or_insert((0.0, bonus.cap.unwrap_or(80.0)));
-                        e.0 = e.0.max(bonus.value); // the strongest skill of a kind applies, per weapon counted
+                        let e = per_type.entry(format!("{}|{c}", bonus.stat)).or_insert((0.0, bonus.cap.unwrap_or(80.0), None));
+                        // the strongest skill of a kind applies, per weapon counted
+                        let weaker = if bonus.value > e.0 { e.0 = bonus.value; e.2.replace((i, j)) } else { Some((i, j)) };
+                        if let Some((i, j)) = weaker { t.weapon(i, j, Applied::Off(Off::Weaker)); }
+                    } else {
+                        report(Applied::NoRule);
                     }
                 }
-                _ => {}
+                _ => report(Applied::NoRule),
             }
         }
     }
-    for (key, (per, cap)) in &per_type {
+    for (key, (per, cap, from)) in &per_type {
         let (stat, what) = key.split_once('|').unwrap_or(("", ""));
         let count = if let Some(t) = what.strip_prefix("weapon_type:") {
             grid.iter().filter(|w| w.weapon_type == t).count()
@@ -646,23 +758,40 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
             grid.iter().filter(|w| w.families.iter().any(|x| x == f)).count()
         } else { 0 } as f64;
         let v = (per * count.min(10.0)).min(*cap);
-        match stat {
-            "atk_per_type" => ex += v,
-            "cap_per_type" => b.damage_cap += v,
-            "hp_per_type" => hp += v,
-            "da_per_type" => da += v,
-            "ta_per_type" => ta += v,
-            _ => {}
+        let total = match stat {
+            "atk_per_type" => { ex += v; Total::ExAtk }
+            "cap_per_type" => { b.damage_cap += v; Total::DamageCap }
+            "hp_per_type" => { hp += v; Total::Hp }
+            "da_per_type" => { da += v; Total::DoubleAttack }
+            _ => { ta += v; Total::TripleAttack }
+        };
+        if let Some((i, j)) = *from {
+            t.weapon(i, j, if count > 0.0 { Applied::Added(total, v) } else { Applied::Off(Off::NothingCounted) });
         }
     }
-    for a in &ctx.auras {
-        if gated_off(a) { continue; }
-        match (a.stat.as_str(), a.group.as_str()) {
-            ("atk", "normal") => normal += a.value,
-            ("atk", "elemental") => b.elemental += a.value,
-            ("damage_cap", _) => b.damage_cap += a.value,
-            _ => {}
+    for (i, j, v) in crit_skills {
+        t.weapon(i, j, if crit_rate > 0.0 { Applied::Added(Total::CriticalDamage, v) } else { Applied::Off(Off::NoCritical) });
+    }
+    for (i, a) in ctx.auras.iter().enumerate() {
+        if let Some(total) = boosts(a) {
+            t.aura(i, Applied::Added(total, a.value));
+            continue;
         }
+        if let Some(why) = gate.off(a) {
+            t.aura(i, Applied::Off(why));
+            continue;
+        }
+        let (total, sum) = match (a.stat.as_str(), a.group.as_str()) {
+            ("atk", "normal") => (Total::NormalAtk, &mut normal),
+            ("atk", "elemental") => (Total::Elemental, &mut b.elemental),
+            ("damage_cap", _) => (Total::DamageCap, &mut b.damage_cap),
+            _ => {
+                t.aura(i, Applied::NoRule);
+                continue;
+            }
+        };
+        *sum += a.value;
+        t.aura(i, Applied::Added(total, a.value));
     }
     let advantage = match (ctx.foe, ctx.element.advantage()) {
         (Some(f), Some(strong)) if f == strong => 50.0,
@@ -673,6 +802,7 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
     b.omega = omega;
     b.odious = odious;
     b.ex = ex;
+    let (all_cap, all_ignore) = (b.damage_cap, b.def_ignore);
     b.damage_cap = b.damage_cap.min(20.0 + 50.0); // weapon DMG cap tops out; summons/others add on top (rough)
     b.def_ignore = b.def_ignore.min(50.0);
     b.amplify = amp;
@@ -689,12 +819,26 @@ pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
     b.capped_per_hit = normal_soft_cap(raw / cap) * cap * mult(b.amplify) + b.supplemental;
     let (pta, pda) = (b.triple_attack / 100.0, b.double_attack / 100.0);
     b.expected_hits = 3.0 * pta + 2.0 * (1.0 - pta) * pda + (1.0 - pta) * (1.0 - pda);
-    echoes.sort_by(|a, b| b.partial_cmp(a).unwrap());
-    b.echo = echoes.iter().take(2).sum();
+    echoes.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+    b.echo = echoes.iter().take(2).map(|e| e.0).sum();
+    for (n, (v, (i, j))) in echoes.into_iter().enumerate() {
+        t.weapon(i, j, if n < 2 { Applied::Added(Total::BonusDamage, v) } else { Applied::Off(Off::Weaker) });
+    }
     b.per_turn = b.capped_per_hit * b.expected_hits * mult(b.echo);
     // Staying alive on full auto: max HP counts, with diminishing returns past +80%.
     b.hp = hp;
     b.score = b.per_turn * (1.0 + ctx.survival_weight * (hp.max(0.0).min(80.0) / 80.0));
+    for (total, base, sum, value) in [
+        (Total::NormalAtk, 0.0, normal, normal), (Total::OmegaAtk, 0.0, omega, omega), (Total::ExAtk, 0.0, ex, ex),
+        (Total::OdiousAtk, 0.0, odious, odious), (Total::Elemental, advantage, b.elemental, b.elemental), (Total::Hp, 0.0, hp, hp),
+        (Total::DoubleAttack, 6.5, 6.5 + da, b.double_attack), (Total::TripleAttack, 3.0, 3.0 + ta, b.triple_attack),
+        (Total::CriticalRate, 0.0, crit_rate, crit_rate.min(100.0)), (Total::CriticalDamage, 50.0, 50.0 + crit_amp, 50.0 + crit_amp),
+        (Total::DamageCap, 0.0, all_cap, b.damage_cap), (Total::BonusDamage, 0.0, b.echo, b.echo),
+        (Total::Supplemental, 0.0, b.supplemental, b.supplemental), (Total::Amplify, 0.0, amp, amp),
+        (Total::DefIgnore, 0.0, all_ignore, b.def_ignore),
+    ] {
+        t.total(total, base, sum, value);
+    }
     b
 }
 

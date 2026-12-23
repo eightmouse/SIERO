@@ -25,6 +25,18 @@ pub(super) struct Observation {
     pub condition: String,
 }
 
+impl Grant {
+    /// What the recipient gets from `bind`, and whether that counts.
+    pub(super) fn gives(&self) -> Vec<(evaluation::Domain, bool)> {
+        use evaluation::Domain::*;
+        match self.effect {
+            Effect::Charge => vec![(InstantCharge, true), (OwnChargeAttackDamage, true)],
+            Effect::Triple => vec![(GuaranteedTripleAttack, true)],
+            Effect::Recast => vec![(SkillReuse, false)],
+        }
+    }
+}
+
 // Resolve a chosen recipient inside each proposed frontline, before scoring.
 // A recipient already providing the same capability still counts only once.
 pub(super) fn bind(front: &mut [Pick; 3]) -> bool {

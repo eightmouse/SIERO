@@ -68,11 +68,14 @@ pub fn recommend(game: &Connection, json: &str, raid: &str, plan: Plan) -> Resul
     if !info.plans.contains(&plan) {
         return Err("This strategy is unavailable for the selected encounter.".into());
     }
-    let catalog = Catalog::from_facts(game, facts, element)?;
+    let catalog = Catalog { explain: true, ..Catalog::from_facts(game, facts, element)? };
     let owned = sample_collection(game).map_err(|e| e.to_string())?;
     let inventory = sample(&catalog, &owned)?;
     let mut build = catalog.build_for(&inventory, raid, plan != Plan::Normal, Search::Bounded, plan)?;
-    build.limits.push("Wiki test inventory at pack levels. Two class packages, shortlisted reserves, fixed stat summons and a borrowed support aura.".into());
+    let mut limits = Caveats::default();
+    limits.push(N::WikiTestInventory, "Wiki test inventory at pack levels. Two class packages, shortlisted reserves, fixed stat summons and a borrowed support aura.");
+    build.add_limits(limits);
+    complete(game, &mut build, element, true).map_err(|e| e.to_string())?;
     Ok(Recommendation { element, build, inventory_label: None })
 }
 
@@ -90,10 +93,30 @@ pub fn preview(game: &Connection, bundle: &[serde_json::Value], raid: &str, plan
         return Err("Missing confirmed interactions or unsupported plan.".into());
     }
     let request: Confirmed = serde_json::from_value(entry["request"].clone()).map_err(|e| e.to_string())?;
-    let catalog = Catalog::from_facts(game, facts, element)?;
+    let catalog = Catalog { explain: true, ..Catalog::from_facts(game, facts, element)? };
     let mut build = catalog.prepare_for(game, request, plan, Search::Bounded)?()?;
     build.limits.insert(0, "P4 test inventory with fixture progression, locked weapons and borrowed support. Proven teams use the separate wiki sample.".into());
+    if let Some(e) = &mut build.evaluation { e.notices.insert(0, evaluation::Notice::new(N::ConfirmedTestInventory, &[], None)); }
+    complete(game, &mut build, element, false).map_err(|e| e.to_string())?;
     Ok(Recommendation { element, build, inventory_label: Some(TEST_LABEL) })
+}
+
+/// Adds what the pack lists for the selected pieces. The wiki sample counts aura numbers straight
+/// from the pack, so those are compared with their text too.
+fn complete(game: &Connection, build: &mut Build, element: Element, sample: bool) -> crate::Result<()> {
+    let Some(evaluation) = &mut build.evaluation else { return Ok(()) };
+    let picks = &build.selections;
+    let ids: Vec<_> = picks.characters.iter().chain(&picks.weapons).map(|s| s.id.clone()).collect();
+    if sample {
+        for (slot, s) in picks.summons.iter().enumerate() {
+            let (main, sub): (Option<String>, Option<String>) =
+                game.query_row("SELECT aura,sub_aura FROM summons WHERE id=?1", [&s.id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let (role, text) = if slot < 2 { ("main", main) } else { ("sub", sub) };
+            evaluation.review_aura(slot, &aura::Aura::read(&text.unwrap_or_default(), engine::summon_auras(game, &s.id, role)?));
+        }
+    }
+    evaluation.complete(&evaluation::Index::load(game, Some(&ids))?, element, &BTreeMap::new());
+    Ok(())
 }
 
 fn sample(c: &Catalog, have: &Collection) -> Result<Inventory> {

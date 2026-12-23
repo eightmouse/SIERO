@@ -4,14 +4,15 @@
 //! resolved copies reach the search: there is no sample collection and no catalog maximum to
 //! fall back on. What the Inventory doesn't record comes with the request. See docs/p5-contract.md.
 
-use super::assumptions::{Asset, Assets, Basis, JobGap, Limit, Mechanics, Profile, Rules, Setting, State, Unsupported};
+use super::assumptions::{AbilityGap, Asset, Assets, Basis, JobGap, Limit, Mechanics, Profile, Rules, Setting, State, Unsupported};
 use super::aura::Aura;
+use super::evaluation::SourceKind;
 use super::*;
 use crate::inventory::{Kind, Snapshot};
 use std::cmp::Reverse;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 /// Which state of a copy may be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -392,6 +393,7 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request) 
         sabre: BTreeSet::new(),
         personal: true,
         subs,
+        explain: true,
     };
     Ok(Prepared { catalog, inventory, support, jobs, refused, reserves_pruned })
 }
@@ -498,7 +500,10 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     prefer_ready(&mut build, &assets, element, rules, request);
     let picks = &build.selections;
     let (mut unclear, mut unknown) = (BTreeSet::new(), Vec::new());
-    if !support.aura.withheld.is_empty() { unclear.insert(support.name.as_str()); }
+    let mut evaluation = build.evaluation.take();
+    let mut withheld: BTreeMap<String, Vec<(String, AbilityGap)>> = BTreeMap::new();
+    if let Some(e) = &mut evaluation { e.add_aura(1, &support.aura, element); }
+    if !support.aura.withheld.is_empty() { unclear.insert((support.name.as_str(), 1)); }
     for (a, outcome) in assets.assets.iter().zip(&mut pool.outcomes) {
         if *outcome != Outcome::NotChosen { continue; }
         let c = &a.candidate;
@@ -510,34 +515,56 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
         };
         if let (Some(position), Some((profile, standing))) = (position, usable(&a.state, request.progression)) {
             *outcome = Outcome::Selected { position, standing };
-            if profile.limits.contains(&Limit::TranscendenceUnknown) { unknown.push(picks.characters[position].name.as_str()); }
-            if let Mechanics::Summon { main, sub, .. } = &profile.mechanics {
-                let aura = if position == 0 { main } else { sub };
-                if !aura.withheld.is_empty() { unclear.insert(picks.summons[position].name.as_str()); }
+            if profile.limits.contains(&Limit::TranscendenceUnknown) { unknown.push((picks.characters[position].name.as_str(), position)); }
+            if let Some(e) = &mut evaluation {
+                e.add_limits(match c.kind {
+                    Kind::Character => &[SourceKind::Character, SourceKind::Reserve],
+                    Kind::Weapon => &[SourceKind::Weapon],
+                    Kind::Summon => &[SourceKind::MainSummon, SourceKind::SubSummon],
+                }, position, c.uid, standing, &profile.limits);
+            }
+            match &profile.mechanics {
+                Mechanics::Summon { main, sub, .. } => {
+                    let aura = if position == 0 { main } else { sub };
+                    if !aura.withheld.is_empty() { unclear.insert((picks.summons[position].name.as_str(), position)); }
+                    if let Some(e) = &mut evaluation { e.add_aura(position, aura, element); }
+                }
+                Mechanics::Character { withheld: gaps, .. } => { withheld.insert(c.item_id.clone(), gaps.clone()); }
+                Mechanics::Weapon(_) => {}
             }
         }
     }
-    let mut limits = vec![
-        format!("Needs a friend with {} at {} stars.", support.name, support.support.uncap),
-        "Characters count with their base abilities. Later enhancements are left out.".to_string(),
-        "Sub summons are shortlisted, with one copy of each. Other choices may work.".to_string(),
-    ];
-    for s in &picks.characters[..3] {
+    let mut limits = Caveats::default();
+    limits.about(N::FriendSummonNeeded, &[(SourceKind::SupportSummon, 1)], Some(support.support.uncap.into()),
+        format!("Needs a friend with {} at {} stars.", support.name, support.support.uncap));
+    limits.push(N::BaseAbilitiesOnly, "Characters count with their base abilities. Later enhancements are left out.");
+    limits.push(N::SubSummonsShortlisted, "Sub summons are shortlisted, with one copy of each. Other choices may work.");
+    for (n, s) in picks.characters[..3].iter().enumerate() {
         if !build.evidence.iter().any(|e| matches!(e, Evidence::Skill { actor_id, .. } if *actor_id == s.id)) {
-            limits.push(format!("{} has no skill that this evaluation reads. Anyone could take that place.", s.name));
+            limits.about(N::NoReadableSkill, &[(SourceKind::Character, n)], None,
+                format!("{} has no skill that this evaluation reads. Anyone could take that place.", s.name));
         }
     }
-    if pruned.reserves { limits.push("Only the three strongest reserve passives were compared.".into()); }
+    if pruned.reserves { limits.push(N::ReservesShortlisted, "Only the three strongest reserve passives were compared."); }
     if !unknown.is_empty() {
-        limits.push(format!("Counted at 5 stars, because it isn't recorded whether they are transcended: {}.", unknown.join(", ")));
+        let subjects: Vec<_> = unknown.iter().map(|(_, n)| (if *n < 3 { SourceKind::Character } else { SourceKind::Reserve }, *n)).collect();
+        let names: Vec<_> = unknown.iter().map(|(name, _)| *name).collect();
+        limits.about(N::TranscendenceNotRecorded, &subjects, None,
+            format!("Counted at 5 stars, because it isn't recorded whether they are transcended: {}.", names.join(", ")));
     }
     if !unclear.is_empty() {
-        limits.push(format!("Some aura effects are left out because their conditions are unclear: {}.", unclear.into_iter().collect::<Vec<_>>().join(", ")));
+        let subjects: Vec<_> = unclear.iter().map(|(_, n)| (SourceKind::summon(*n), *n)).collect();
+        let names: BTreeSet<_> = unclear.iter().map(|(name, _)| *name).collect();
+        limits.about(N::AuraTextUnclear, &subjects, None,
+            format!("Some aura effects are left out because their conditions are unclear: {}.", names.into_iter().collect::<Vec<_>>().join(", ")));
     }
     let empty = 8 - picks.summons.len();
     if empty > 0 {
-        limits.push(format!("{empty} sub aura {} empty.", if empty == 1 { "slot is" } else { "slots are" }));
+        limits.about(N::SubAuraSlotsEmpty, &[], Some(empty as f64),
+            format!("{empty} sub aura {} empty.", if empty == 1 { "slot is" } else { "slots are" }));
     }
-    build.limits.extend(limits);
+    if let Some(e) = &mut evaluation { e.complete(&rules.index, element, &withheld); }
+    build.evaluation = evaluation;
+    build.add_limits(limits);
     Ok(Ok(Box::new(Recommendation { identity, element, build, support, pruned, assets: reviewed(assets, pool.outcomes), refused_jobs: refused })))
 }
