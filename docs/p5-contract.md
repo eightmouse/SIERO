@@ -422,9 +422,58 @@ Report assumptions, necessary upgrades, beneficial improvements and unresolved r
 - P5.2 — Evaluation transparency, completeness and presentation safeguards before substantial mechanical expansion. Accepted.
 - P5.3 — [Equipment correctness, progression and summon expansion](#p53-equipment-and-progression). In progress.
 - P5.4 — Individual equipment reasoning, alternatives and upgrade requirements.
-- P5.5 — Character, class and encounter intelligence.
+- P5.5 — Character, class and encounter intelligence, including [owned character alternatives](#owned-character-alternatives-p55).
 - P5.6 — Integrated desktop and personal Inventory qualification.
-- P5.7 — Proposed Progression Advisor. Accepted in principle, subject to separate implementation authorization.
+- P5.7 — Progression Advisor: [unowned characters](#unowned-character-suggestions-p57) and [equipment](#equipment-suggestions-p57). Required for the first public alpha. Implementation needs its own authorization.
+
+## Alternatives and progression advice
+
+Required before the first public alpha. None of it is part of P5.3.
+
+### Owned character alternatives (P5.5)
+
+"Others you could use" in Reasoning becomes functional. For each selected character it lists up to three characters the player owns, judged inside the same composition. Each comes with a short explanation of what changes: encounter requirements, its responsibilities in the team, interactions, offense and defense, utility, consistency and fit with the strategy. An alternative doesn't have to be stronger. A workable one with another advantage or trade-off counts. Places stay empty when nothing supported fits.
+
+### Unowned character suggestions (P5.7)
+
+The same three places can also show characters the player doesn't own, if one shows a real improvement or opens a strategy in this composition. A tier ranking alone is no reason. They are future opportunities if obtained. The wording never encourages spending or implies that they can be guaranteed. They look different from owned ones, preferably with a gray portrait and a short note.
+
+### Equipment suggestions (P5.7)
+
+Replacements are judged in the actual grid and composition, and linked to a verified source. Three kinds stay apart:
+
+- a direct upgrade of the current setup
+- another configuration that opens a different strategy
+- a configuration for one encounter that rewards it
+
+Newer equipment isn't assumed to be better. A weapon with a meaningful improvement gets an indicator, with the reason, the replacement and where it comes from. Where the encounter to farm is supported, SIERO checks whether the Inventory can produce a workable composition for it. That is never a promise of a clear.
+
+**Omega and Odious.** Odious equipment isn't the successor of Omega. It can open strategies that an element's Omega equipment offers little for, such as charge attacks in fire. Both are judged by encounter, strategy and Inventory, and a player can move from one to the other in steps where that works. Changes that only pay off together are judged together, so no single step is recommended that weakens the grid. Odious encounters that reward Odious equipment need their exact requirements, conditions and values from a source first.
+
+### What it depends on
+
+| Area | Needed | Today |
+| --- | --- | --- |
+| Data | Sources linked to raids by ID | `sources` has a text for 2,860 of 2,996 weapons. 112 of them contain the name of a raid in the pack. Nothing links them |
+| Data | What each Odious encounter rewards, with counts, conditions and values | Not in the pack |
+| Data | Values for Odious skills that count weapons, such as Vitiation and Execration | Text only. 44 of the 54 Odious skills have an effect |
+| Data | Which characters can still be obtained, and how | `sources` has a text for 1,014 of 1,030 characters |
+| Engine | Odious weapons admitted: limits per grid, family boosts (Exalto), conditions and caps | Refused as a series. The evaluator has Odious totals |
+| Engine | One composition judged again with one member or a set of weapons replaced | P5.2 can take a mechanic out of a chosen team, but not replace a piece. P5.4 starts with single pieces |
+| Engine | Hypothetical items marked as such through the whole result | Every selected item has to be an owned copy, apart from the support summon |
+| Engine | The farmed encounter is supported | Seven encounters are, none of them Odious. More need my approval |
+| Engine | Enough character abilities read | Most are `nothing_read`. Data Engineering's recovery comes first |
+| Interface | Separate looks for usable alternatives, future characters, direct upgrades, other grids and farming advice, inside the appraisal and Reasoning. No separate dashboard | The three places exist |
+
+**P5.3 already provides** resolved copies with their own progression, conditions in weapon skills, additive stacking with shared limits, and conditional or unavailable values that are never counted. Odious weapons will need the same rules. **P5.5 needs first** the replacement evaluation from P5.4 and readable abilities.
+
+### Accepted when
+
+- Ownership and equipment rules hold. A hypothetical piece is never shown as usable now.
+- Every suggestion names a measured benefit or a real strategic difference. A working setup stays when the alternative doesn't improve it.
+- Replacements that only work together are never offered one by one.
+- Sources and encounter requirements are verified.
+- Whatever SIERO can't evaluate about a suggestion is said with it.
 
 ## Qualification
 
