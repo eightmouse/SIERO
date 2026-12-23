@@ -5,7 +5,7 @@
 //! never merged. Nothing here is written to the Inventory or accepted as a confirmed P4 profile.
 //! See docs/p5-contract.md.
 
-use super::aura::Aura;
+use super::aura::{Aura, AuraText};
 use super::runtime::{Candidate, Disposition, Observation, Resolution, RuntimeCatalog};
 use super::*;
 use crate::inventory::{Field, Kind, SkillLevel, Transcendence};
@@ -120,7 +120,7 @@ pub enum Unsupported {
     Rarity,
     Element,
     Transcended,
-    /// Every value in the pack belongs to a finished transcendence.
+    /// Every value in the pack belongs to a finished transcendence, and no reviewed value exists below it.
     OnlyTranscendedValues,
     Series(String),
     SelectableSkills,
@@ -215,6 +215,8 @@ pub struct Rules {
     stones: HashMap<String, std::result::Result<Stone, Vec<Unsupported>>>,
     /// Name and element.
     summons: HashMap<String, (String, Element)>,
+    /// Summons whose lower stages come from reviewed evidence instead of the pack.
+    staged: HashMap<String, stages::Stages>,
     choices: HashMap<String, Vec<Choice>>,
     pub(super) index: evaluation::Index,
 }
@@ -358,7 +360,7 @@ impl Rules {
                 (atk <= 0., Unsupported::NoAttack),
             ].into_iter().filter_map(|(found, reason)| found.then_some(reason)).collect();
             let aura = |role: &str, text: Option<String>| -> crate::Result<Aura> {
-                Ok(Aura::read(&text.unwrap_or_default(), engine::summon_auras(game, &id, role)?))
+                Ok((if role == "sub" { Aura::read_sub } else { Aura::read })(&text.unwrap_or_default(), engine::summon_auras(game, &id, role)?))
             };
             let stone = if why.is_empty() {
                 Ok(Stone { top: r.get(3)?, atk, main: aura("main", r.get(5)?)?, sub: aura("sub", r.get(6)?)? })
@@ -368,7 +370,7 @@ impl Rules {
             }
             stones.insert(id, stone);
         }
-        Ok(Self { catalog: RuntimeCatalog::load(game)?, facts, kits, arms, stones, summons, choices, index: evaluation::Index::load(game, None)? })
+        Ok(Self { catalog: RuntimeCatalog::load(game)?, facts, kits, arms, stones, summons, staged: stages::load(), choices, index: evaluation::Index::load(game, None)? })
     }
 
     /// Every selectable skill the catalog lists for a weapon, for later comparison. Never a default.
@@ -394,13 +396,11 @@ impl Rules {
         self.summons.get(id).map(|s| s.0.as_str())
     }
 
-    /// Name, element, the one supported uncap, and the reviewed ATK and main aura.
-    #[allow(clippy::type_complexity)]
-    pub(super) fn support(&self, id: &str) -> Option<(&str, Element, u32, std::result::Result<(f64, &Aura), &[Unsupported]>)> {
-        let (name, element) = self.summons.get(id)?;
-        let stone = self.stones.get(id)?;
-        let top = stone.as_ref().map_or(0, |s| s.top);
-        Some((name, *element, top, stone.as_ref().map(|s| (s.atk, &s.main)).map_err(Vec::as_slice)))
+    /// The main aura of a summon a friend lends at this uncap, or the uncaps that have one.
+    pub(super) fn support(&self, id: &str, uncap: u32) -> std::result::Result<std::result::Result<Aura, Vec<u32>>, Vec<Unsupported>> {
+        if let Some(s) = self.staged.get(id) { return Ok(s.aura(uncap).ok_or_else(|| s.stars())); }
+        let stone = self.stones.get(id).ok_or(vec![Unsupported::MissingFromFacts])?.as_ref().map_err(Vec::clone)?;
+        Ok(if stone.top == uncap { Ok(stone.main.clone()) } else { Err(vec![stone.top]) })
     }
 
     /// One encounter, some classes, and the given characters with only the given abilities.
@@ -458,6 +458,7 @@ impl Rules {
         let (Disposition::PendingRules { uid }, Some(catalog_max)) = (&c.disposition, c.catalog_max_uncap) else {
             return State::Withheld;
         };
+        let staged = self.staged.get(&c.item_id).filter(|_| c.kind == Kind::Summon);
         let missing = vec![Unsupported::MissingFromFacts];
         let unsupported = match c.kind {
             Kind::Character => match self.kits.get(&c.item_id) {
@@ -467,6 +468,7 @@ impl Rules {
                 Some(_) => None,
             },
             Kind::Weapon => self.arms.get(&c.item_id).map_or(Some(missing), |a| a.as_ref().err().cloned()),
+            Kind::Summon if staged.is_some() => None,
             Kind::Summon => self.stones.get(&c.item_id).map_or(Some(missing), |s| s.as_ref().err().cloned()),
         };
         if let Some(why) = unsupported {
@@ -476,6 +478,10 @@ impl Rules {
         // Only a finished one gets here. Its values aren't reviewed, and it is never lowered.
         if matches!(seen.transcendence, Observation::Confirmed(t) if t != Transcendence::None) {
             return State::Unsupported(vec![Unsupported::Transcended]);
+        }
+        if let Some(stages) = staged {
+            // Nothing is assumed upwards, because no source says which level a star ends at.
+            return State::Resolved { uid: *uid, current: self.staged(c, stages).map(Box::new), potential: None };
         }
         let top = catalog_max.min(HIGHEST_STAGE) as u32;
         let conflicts = contradictions(c, top);
@@ -496,6 +502,35 @@ impl Rules {
         let potential = (!maybe_beyond || catalog_max <= HIGHEST_STAGE).then(|| self.potential(c, top))
             .filter(|best| !current.as_ref().is_ok_and(|now| now.same_state(best)));
         State::Resolved { uid: *uid, current: current.map(Box::new), potential: potential.map(Box::new) }
+    }
+
+    /// A copy with separate values per stage. Its uncap and its level both have to be confirmed.
+    fn staged(&self, c: &Candidate, stages: &stages::Stages) -> std::result::Result<Profile, Vec<Gap>> {
+        let seen = &c.observations;
+        let (uncap, level) = (number(seen.uncap), number(seen.level));
+        let mut gaps = Vec::new();
+        match uncap {
+            Observation::Confirmed(n) if stages.stars().contains(&n) => {}
+            Observation::Confirmed(n) => gaps.push(Gap::NoValuesAtUncap(n)),
+            Observation::Unverified(_) => gaps.push(Gap::Unconfirmed(Field::Uncap)),
+            Observation::Absent => if let Observation::Confirmed(n) = level { gaps.push(Gap::UncapUnknownAtLevel(n)) },
+        }
+        let stars = match uncap { Observation::Confirmed(n) => n, _ => HIGHEST_STAGE as u32 };
+        match level {
+            Observation::Confirmed(n) => if gaps.is_empty() && stages.stats(stars, n).is_none() { gaps.push(Gap::NoValuesAtLevel(n)) },
+            Observation::Unverified(_) => gaps.push(Gap::Unconfirmed(Field::Level)),
+            Observation::Absent => gaps.push(Gap::LevelCapUnknown(stars)),
+        }
+        if matches!(seen.transcendence, Observation::Unverified(t) if t != Transcendence::None) && stars == HIGHEST_STAGE as u32 {
+            gaps.push(Gap::Unconfirmed(Field::Transcendence));
+        }
+        match (uncap, level) {
+            (Observation::Confirmed(stars), Observation::Confirmed(level)) if gaps.is_empty() => {
+                let known = |value| Setting { value, basis: Basis::Confirmed };
+                Ok(self.profile(c, known(stars), Some(known(level)), None))
+            }
+            _ => Err(gaps),
+        }
     }
 
     /// What the player confirmed, with assumptions only where nothing was said.
@@ -585,9 +620,18 @@ impl Rules {
             }
             Kind::Weapon => Mechanics::Weapon(skill_level.and_then(|s| self.weapon(&c.item_id, s.value))
                 .expect("the caller checked this skill level")),
-            Kind::Summon => match &self.stones[&c.item_id] {
-                Ok(s) => Mechanics::Summon { atk: s.atk, main: s.main.clone(), sub: s.sub.clone() },
-                Err(_) => unreachable!("unsupported summons have no profile"),
+            Kind::Summon => match (self.staged.get(&c.item_id), &self.stones[&c.item_id]) {
+                (Some(s), _) => {
+                    let level = level.expect("the caller checked this level").value;
+                    Mechanics::Summon {
+                        atk: s.stats(uncap.value, level).expect("the caller checked these values").0,
+                        main: s.aura(uncap.value).expect("the caller checked this uncap"),
+                        // Whether there is one below a transcendence isn't published.
+                        sub: Aura { text: AuraText::NotListed, effects: vec![], withheld: vec![] },
+                    }
+                }
+                (None, Ok(s)) => Mechanics::Summon { atk: s.atk, main: s.main.clone(), sub: s.sub.clone() },
+                (None, Err(_)) => unreachable!("unsupported summons have no profile"),
             },
         };
         let seen = &c.observations;
@@ -596,7 +640,7 @@ impl Rules {
             (beyond, Limit::TranscendenceNotSupported),
             (beyond && uncap.value == HIGHEST_STAGE as u32 && !matches!(seen.transcendence, Observation::Confirmed(_))
                 && !matches!(uncap.basis, Basis::Upgrade { .. }), Limit::TranscendenceUnknown),
-            (c.kind == Kind::Summon, Limit::LevelNotStated),
+            (c.kind == Kind::Summon && level.is_none(), Limit::LevelNotStated),
             (!matches!(seen.plus, Observation::Absent | Observation::Confirmed(0)), Limit::PlusMarksNotModelled),
             (seen.has_unverified_awakening, Limit::AwakeningNotModelled),
             (seen.has_unverified_extras, Limit::ExtrasNotModelled),

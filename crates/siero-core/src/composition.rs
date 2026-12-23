@@ -15,6 +15,7 @@ pub mod evaluation;
 use evaluation::NoticeCode as N;
 pub mod personal;
 pub mod runtime;
+mod stages;
 mod interactions;
 mod progression;
 pub use progression::Confirmed;
@@ -290,6 +291,9 @@ pub struct Catalog {
     personal: bool,
     /// For a personal search, the stat subs and aura candidates that go with each main summon.
     subs: BTreeMap<String, [Vec<String>; 2]>,
+    /// For a personal search, the strongest boosts to normal and Omega weapon skills that a sub
+    /// summon has, and whether the listed subs reach them with every main summon.
+    most_boosts: ([f64; 2], bool),
     /// Report how the chosen team was evaluated.
     explain: bool,
 }
@@ -397,6 +401,7 @@ impl Catalog {
             sabre: BTreeSet::new(),
             personal: false,
             subs: BTreeMap::new(),
+            most_boosts: ([0.; 2], true),
             explain: false,
         })
     }
@@ -503,6 +508,8 @@ struct Gear<'a> {
     sub_cap: f64,
     sub_hp: f64,
     advantage: f64,
+    /// Boosts to normal and Omega weapon skills.
+    sub_boosts: [f64; 2],
     dominion: Option<(f64, f64)>,
 }
 impl Gear<'_> {
@@ -616,6 +623,12 @@ fn has_attack(g: &engine::Breakdown) -> bool {
 }
 /// Sub auras that count. Only the strongest of each does.
 const SUB_AURAS: [&str; 3] = ["damage_cap", "hp", "advantage"];
+/// Weapon skills that a sub aura can boost. The strongest of each counts.
+const SUB_BOOSTS: [&str; 2] = ["normal", "omega"];
+
+fn sub_boosts_of(values: [f64; 2]) -> impl Iterator<Item = Bonus> {
+    SUB_BOOSTS.into_iter().zip(values).filter(|(_, v)| *v > 0.).map(|(group, v)| bonus("aura_boost", group, v))
+}
 
 /// What a grid offers an attack route.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -659,10 +672,25 @@ impl Catalog {
     }
 
     /// The auras a grid gets besides those of the main and support summon.
-    fn shared_auras(&self, raid: &Encounter, sub_cap: f64, family_count: usize, reserve_boost: u16) -> impl Iterator<Item = Bonus> {
+    fn shared_auras(&self, raid: &Encounter, sub_cap: f64, sub_boosts: [f64; 2], family_count: usize, reserve_boost: u16) -> impl Iterator<Item = Bonus> {
         let family = (family_count > 0).then(|| bonus("aura_boost", "omega", raid.boost.unwrap_or(0) as f64));
         std::iter::once(bonus("damage_cap", "other", sub_cap)).chain(family)
             .chain(std::iter::once(bonus("aura_boost", "omega", reserve_boost as f64)))
+            .chain(sub_boosts_of(sub_boosts))
+    }
+
+    /// The strongest sub aura of each kind in `SUB_AURAS`.
+    fn strongest_subs<'a>(&'a self, subs: impl Iterator<Item = &'a str> + Clone) -> [f64; 3] {
+        SUB_AURAS.map(|stat| subs.clone().flat_map(|id| &self.summons[id].sub)
+            .filter(|b| b.stat == stat).filter_map(|b| self.sub_total(b)).fold(0.0f64, f64::max))
+    }
+
+    /// The strongest boosts to weapon skills among these sub auras. Only personal recommendations
+    /// use them. The confirmed P4 profiles keep the auras they were reviewed with.
+    fn sub_boosts<'a>(&'a self, subs: impl Iterator<Item = &'a str> + Clone) -> [f64; 2] {
+        SUB_BOOSTS.map(|group| subs.clone().filter_map(|id| self.summons.get(id)).flat_map(|s| &s.sub)
+            .filter(|b| self.personal && b.stat == "aura_boost" && b.group == group && engine::applies_to_element(b, self.element))
+            .map(|b| b.value).fold(0., f64::max))
     }
 
     /// ATK of the main summon and the four stat subs. A friend's and the aura slots don't add any.
@@ -699,7 +727,7 @@ impl Catalog {
     }
 
     /// What these weapons are worth with a main summon, as the evaluator reads them.
-    fn judge(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon], main: &Summon, atk: f64, boost: u16)
+    fn judge(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon], main: &Summon, atk: f64, boost: u16, subs: [f64; 2])
         -> (Route, engine::Breakdown)
     {
         let mut auras = main.main.clone();
@@ -708,18 +736,20 @@ impl Catalog {
             auras.push(bonus("aura_boost", "omega", raid.boost.unwrap_or(0) as f64));
         }
         auras.push(bonus("aura_boost", "omega", boost as f64));
+        auras.extend(sub_boosts_of(subs));
         let g = engine::evaluate(weapons, &self.context(raid, class, main.atk + atk, auras));
         let charge = self.any_supports_ca(weapons);
         (Route { attack: has_attack(&g), charge, double: g.double_attack > BASE_DOUBLE_ATTACK }, g)
     }
 
-    /// What these weapons offer an attack route with each main summon, the main weapon first, without a reserve passive
-    /// and with the strongest that anyone owned has.
+    /// What these weapons offer an attack route with each main summon, the main weapon first: without a
+    /// reserve passive or a boost from a sub summon, and with the strongest of each that is owned.
     fn routes(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon]) -> Vec<Route> {
         let boost = self.reserve_boost(self.facts.actors.keys().map(String::as_str), weapons);
+        let subs = self.most_boosts.0;
         inv.mains.iter().filter_map(|id| self.summons.get(id)).flat_map(|main| {
-            [Some(0), (boost > 0).then_some(boost)].into_iter().flatten()
-                .map(move |boost| self.judge(inv, raid, class, weapons, main, 0., boost).0)
+            [Some((0, [0.; 2])), (boost > 0 || subs != [0.; 2]).then_some((boost, subs))].into_iter().flatten()
+                .map(move |(boost, subs)| self.judge(inv, raid, class, weapons, main, 0., boost, subs).0)
         }).collect()
     }
 
@@ -732,18 +762,20 @@ impl Catalog {
         let passive = |id: &String| self.facts.actors.get(id).is_some_and(|a| a.skills.iter()
             .any(|s| s.family_passive > 0 && Some(s.family.as_str()) == engine::omega_family(self.element)));
         let boost = self.reserve_boost(self.facts.actors.keys().map(String::as_str), weapons);
+        let subs = self.most_boosts.0;
         let mut options: Vec<_> = setups.iter().filter_map(|setup| {
             let main = &self.summons[setup.main];
             let atk = setup.fixed.iter().map(|id| self.summons[id].atk).sum::<f64>();
-            let (route, g) = self.judge(inv, raid, class, weapons, main, atk, 0);
-            let most = if boost > 0 { self.judge(inv, raid, class, weapons, main, atk, boost).0 } else { route };
+            let (route, g) = self.judge(inv, raid, class, weapons, main, atk, 0, [0.; 2]);
+            let most = if boost > 0 || subs != [0.; 2] { self.judge(inv, raid, class, weapons, main, atk, boost, subs).0 } else { route };
             most.attack.then_some(((route, most), g.raw_per_hit * g.expected_hits, setup))
         }).collect();
         options.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.2.main.cmp(b.2.main)));
         let mut seen = BTreeSet::new();
         let (mut keep, rest): (Vec<_>, Vec<_>) = options.into_iter().partition(|o| seen.insert(o.0));
         let hidden = keep.len() > 2 || (keep.iter().any(|((route, most), ..)| route != most)
-            && self.facts.actors.keys().any(|id| passive(id) && !inv.reserves.contains_key(id)));
+            && (self.facts.actors.keys().any(|id| passive(id) && !inv.reserves.contains_key(id))
+                || !self.most_boosts.1));
         keep.extend(rest);
         keep.truncate(2);
         (keep.into_iter().map(|o| o.2).collect(), hidden)
@@ -764,10 +796,11 @@ impl Catalog {
             seen.insert(s.main.iter().filter(|b| b.stat == "aura_boost")
                 .map(|b| (&b.group, &b.condition, b.value.to_bits())).collect::<Vec<_>>())
         }).collect();
+        let subs = self.most_boosts.0;
         let double = |grid: &[Piece]| {
             let weapons: Vec<_> = grid.iter().map(|x| x.1).collect();
             let boost = self.reserve_boost(self.facts.actors.keys().map(String::as_str), &weapons);
-            mains.iter().any(|main| self.judge(inv, raid, class, &weapons, main, 0., boost).0.double)
+            mains.iter().any(|main| self.judge(inv, raid, class, &weapons, main, 0., boost, subs).0.double)
         };
         let with = |grid: &[Piece<'a>], w: Piece<'a>| [grid, &[w]].concat();
         let charge = |grid: &[Piece]| self.any_supports_ca(&grid.iter().map(|x| x.1).collect::<Vec<_>>());
@@ -841,7 +874,7 @@ impl Catalog {
     fn feasible(&self, inv: &Inventory, raid: &Encounter, ca: bool, plan: Plan) -> bool {
         let mut gear = Gear {
             hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2], grid: Default::default(),
-            ca_weapon: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., dominion: None,
+            ca_weapon: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], dominion: None,
         };
         let pool = self.candidates(inv, raid, ca, Some(3));
         let weapons = |locked: bool| inv.weapons.iter().filter(move |c| inv.locked_subs.contains(&c.uid) == locked)
@@ -969,7 +1002,23 @@ impl Catalog {
                 None => (&inv.fixed_subs, &inv.sub_options),
             };
             if fixed.contains(main) { continue; }
-            setups.push(Setup { main, fixed, subs: arrange(fixed, options)? });
+            let mut subs = arrange(fixed, options)?;
+            if self.personal {
+                // Subs in aura slots add nothing but their auras. Leave out sets that another one covers.
+                let of = |set: &[&'a String]| {
+                    let ids = fixed.iter().chain(set.iter().copied()).map(String::as_str);
+                    let ([cap, hp, advantage], [normal, omega]) = (self.strongest_subs(ids.clone()), self.sub_boosts(ids));
+                    [cap, hp, advantage, normal, omega]
+                };
+                let worth: Vec<_> = subs.iter().map(|set| of(set)).collect();
+                let covers = |a: usize, b: usize| worth[a].iter().zip(&worth[b]).all(|(x, y)| x >= y);
+                let mut n = 0..subs.len();
+                subs.retain(|_| {
+                    let own = n.next().unwrap();
+                    !(0..worth.len()).any(|other| other != own && covers(other, own) && (other < own || !covers(own, other)))
+                });
+            }
+            setups.push(Setup { main, fixed, subs });
         }
         let reserves: Vec<_> = inv
             .reserves
@@ -1140,8 +1189,8 @@ impl Catalog {
                             let mut auras = aura.main.clone();
                             auras.extend(support.main.clone());
                             let atk = self.summon_atk(&ids);
-                            let [sub_cap, sub_hp, advantage] = SUB_AURAS.map(|stat| ids[2..].iter().flat_map(|id| &self.summons[*id].sub)
-                                .filter(|b| b.stat == stat).filter_map(|b| self.sub_total(b)).fold(0.0f64, f64::max));
+                            let [sub_cap, sub_hp, advantage] = self.strongest_subs(ids[2..].iter().copied());
+                            let sub_boosts = self.sub_boosts(ids[2..].iter().copied());
                             for &reserve in &reserve_pairs {
                                 // Resolve once per loadout instead of twice per front-line triple.
                                 let reserve_names = reserve.map(|id| self.facts.actors.get(id).map_or("", |a| a.name.as_str()));
@@ -1155,7 +1204,7 @@ impl Catalog {
                                     .map(|s| s.starting_bar).max().unwrap_or(0);
                                 let boost = self.reserve_boost(reserve.into_iter(), &weapons);
                                 let mut all = auras.clone();
-                                all.extend(self.shared_auras(raid, sub_cap, family_count, boost));
+                                all.extend(self.shared_auras(raid, sub_cap, sub_boosts, family_count, boost));
                                 let ctx = self.context(raid, class, atk, all);
                                 let mut g = engine::evaluate(&weapons, &ctx);
                                 g.hp += self.extra_hp(&ctx.auras, sub_hp);
@@ -1175,6 +1224,7 @@ impl Catalog {
                                     sub_cap,
                                     sub_hp,
                                     advantage,
+                                    sub_boosts,
                                     dominion,
                                 });
                             }
@@ -1896,21 +1946,23 @@ impl Catalog {
                 .iter()
                 .filter(|b| engine::applies_to_element(b, self.element))
             {
+                let boost = SUB_BOOSTS.iter().position(|group| b.stat == "aura_boost" && b.group == *group);
                 if (b.stat == "hp" && b.value == gear.sub_hp) || (b.stat == "damage_cap" && b.value == gear.sub_cap)
-                    || (b.stat == "advantage" && b.value == gear.advantage) {
+                    || (b.stat == "advantage" && b.value == gear.advantage)
+                    || boost.is_some_and(|n| b.value == gear.sub_boosts[n]) {
                     // A tie still contributes only once.
-                    if !included.insert(&b.stat) { continue; }
+                    if !included.insert((&b.stat, boost)) { continue; }
+                    let effect = boost.map_or_else(|| b.stat.replace('_', " "), |_| format!("{} weapon skills", b.group));
                     details.push(report::aura(
-                        format!("Sub · {} · {}", summon.name, b.stat.replace('_', " ")), b,
+                        format!("Sub · {} · {effect}", summon.name), b,
                         Some(match &b.condition {
                             Some(c) => format!("Strongest matching sub aura · {c}"),
                             None => "Strongest matching sub aura".into(),
                         }),
                     ));
                     decisions.push(Evidence::Summon { id: gear.summons[i].into(), slot: i, message: format!(
-                        "{} provides the strongest recognized sub aura for {} (+{:.0}%).",
+                        "{} provides the strongest recognized sub aura for {effect} (+{:.0}%).",
                         summon.name,
-                        b.stat.replace('_', " "),
                         b.value
                     ) });
                 }
@@ -1989,6 +2041,7 @@ mod tests {
             sub_cap: 0.,
             sub_hp: 0.,
             advantage: 0.,
+            sub_boosts: [0.; 2],
             dominion: None,
         }
     }

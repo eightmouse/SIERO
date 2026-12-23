@@ -31,7 +31,7 @@ fn game() -> Connection {
         INSERT INTO summons(id,name,rarity,element,max_uncap,atk_max,aura,sub_aura) VALUES
             ('s','S','SSR','fire',4,2500,'100% boost to Fire Elemental ATK.','Something else'),
             ('p','P','SSR','fire',4,2500,'100% boost to Fire ATK (Boost rises based on turns passed).',NULL),
-            ('z','Z','SSR','fire',6,4000,NULL,NULL);
+            ('z','Z','SSR','fire',6,4000,NULL,NULL),('2040094000','Agni','SSR','fire',6,4157,NULL,NULL);
         INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,condition,certainty) VALUES
             ('summon_aura','s:main','atk','elemental','{\"value\":100}','element:fire','documented'),
             ('summon_aura','p:main','atk','elemental','{\"value\":100}','element:fire','documented');
@@ -252,6 +252,46 @@ fn transcendence_is_never_lowered_or_read_as_absent() {
     assert!(matches!(state(Kind::Summon, "z", json!({"uncap":5}), &[]), State::Unsupported(w) if w == [Unsupported::OnlyTranscendedValues]));
 }
 
+/// Agni's values below its transcendence come from the approved evidence.
+#[test]
+fn staged_summons_need_their_stars_and_level() {
+    let agni = "2040094000";
+    for (stars, level, atk, boost) in [(3, 100, 2270., 120.), (4, 150, 3213., 140.), (5, 200, 3685., 150.), (5, 150, 3213., 150.)] {
+        let (now, better) = resolved(Kind::Summon, agni, json!({"uncap": stars, "level": level, "transcendence": "none"}), &[]);
+        let now = now.unwrap();
+        let Mechanics::Summon { atk: found, main, sub } = &now.mechanics else { panic!() };
+        assert_eq!((*found, main.effects[0].value, main.effects.len()), (atk, boost, 1));
+        assert_eq!((sub.text, sub.effects.len()), (AuraText::NotListed, 0));
+        assert_eq!((now.uncap, now.level), (set(stars, Basis::Confirmed), Some(set(level, Basis::Confirmed))));
+        assert_eq!(now.limits, [Limit::TranscendenceNotSupported]);
+        assert!(better.is_none());
+    }
+    // Not saying anything about transcendence matters at 5 stars only.
+    let limits = |changes| resolved(Kind::Summon, agni, changes, &[]).0.unwrap().limits;
+    assert_eq!(limits(json!({"uncap":5,"level":200})), [Limit::TranscendenceNotSupported, Limit::TranscendenceUnknown]);
+    assert_eq!(limits(json!({"uncap":4,"level":150})), [Limit::TranscendenceNotSupported]);
+    for (changes, unverified, gaps) in [
+        (json!({}), vec![], vec![Gap::LevelCapUnknown(5)]),
+        (json!({"uncap":4}), vec![], vec![Gap::LevelCapUnknown(4)]),
+        (json!({"level":150}), vec![], vec![Gap::UncapUnknownAtLevel(150)]),
+        (json!({"uncap":2,"level":60}), vec![], vec![Gap::NoValuesAtUncap(2)]),
+        (json!({"uncap":0,"level":1}), vec![], vec![Gap::NoValuesAtLevel(1)]),
+        (json!({"uncap":5,"level":180}), vec![], vec![Gap::NoValuesAtLevel(180)]),
+        (json!({"uncap":3,"level":150}), vec![], vec![Gap::NoValuesAtLevel(150)]),
+        (json!({"uncap":5,"level":200}), vec![Field::Level], vec![Gap::Unconfirmed(Field::Level)]),
+        (json!({"uncap":5,"level":200}), vec![Field::Uncap], vec![Gap::Unconfirmed(Field::Uncap)]),
+        (json!({"uncap":5,"level":200,"transcendence":3}), vec![Field::Transcendence], vec![Gap::Unconfirmed(Field::Transcendence)]),
+    ] {
+        let (now, better) = resolved(Kind::Summon, agni, changes.clone(), &unverified);
+        assert_eq!(now.unwrap_err(), gaps, "{changes}");
+        assert!(better.is_none());
+    }
+    let rules = setup().1;
+    let boost = |uncap| rules.support(agni, uncap).unwrap().map(|a| a.effects[0].value);
+    assert_eq!([0, 3, 4, 5].map(|n| boost(n).unwrap()), [80., 120., 140., 150.]);
+    for n in [1, 2, 6] { assert_eq!(boost(n), Err(vec![0, 3, 4, 5])); }
+}
+
 #[test]
 fn selectable_skills_and_unsupported_items_stay_explicit() {
     let (_, rules) = setup();
@@ -357,8 +397,11 @@ fn real_pack_gives_owned_copies_the_values_the_engine_already_uses() {
             Mechanics::Summon { atk, main, sub } => {
                 let s = &summons[&a.candidate.item_id];
                 assert_eq!((s.stage, s.atk), (p.uncap.value, *atk));
+                let mut sub = sub.clone();
+                // The only number that comes from the text and not from the pack.
+                sub.effects.retain(|b| b.stat != "advantage");
                 // The same numbers. Which of them count is the clause rule's decision.
-                for (all, a) in [(&s.main, main), (&s.sub, sub)] {
+                for (all, a) in [(&s.main, main), (&s.sub, &sub)] {
                     let values = |list: &mut dyn Iterator<Item = &Bonus>| {
                         let mut v: Vec<_> = list.map(|b| format!("{} {} {}", b.stat, b.group, b.value)).collect();
                         v.sort();
