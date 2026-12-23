@@ -12,7 +12,8 @@ use std::collections::HashMap;
 use rusqlite::Connection;
 use serde::Serialize;
 
-use crate::engine::{apply_wiki_keys, load_boss_def, load_threats, load_weapons_for, summon_auras, Context, GridWeapon};
+use crate::engine::{apply_wiki_keys, load_boss_def, load_threats, load_weapons_for, Context, GridWeapon};
+use crate::composition::aura;
 use crate::team::{build_team, team_score};
 use crate::error::Result;
 use crate::model::Element;
@@ -200,8 +201,8 @@ pub fn compare_raid_some(game: &Connection, raid_id: &str, per_setup: usize) -> 
         let (pool_weapons, pool_members) = pools[&el].clone();
         let summon = |s: &str| serde_json::from_str::<serde_json::Value>(s).ok().and_then(|v| v["id"].as_str().map(String::from));
         let mut auras = Vec::new();
-        if let Some(id) = summon(&main) { auras.extend(summon_auras(game, &id, "main")?); }
-        if let Some(id) = summon(&support) { auras.extend(summon_auras(game, &id, "main")?); }
+        if let Some(id) = summon(&main) { auras.extend(aura::load(game, &id, "main")?.effects); }
+        if let Some(id) = summon(&support) { auras.extend(aura::load(game, &id, "main")?.effects); }
         // Full-auto setups need to survive; speed setups only care about damage.
         let survival_weight = if setup == "fa" { 0.35 } else { 0.0 };
         let threats = load_threats(game, raid_id);
@@ -366,13 +367,14 @@ impl<'a> DamageScorer<'a> {
         for id in chars.iter().take(3) {
             if let Some(m) = members.iter().find(|m| m.id == *id) { party.push(m); }
         }
-        let mut auras = Vec::new();
+        let (mut auras, mut withheld) = (Vec::new(), false);
         // main and support summon auras (the first two summon slots)
         for s in t.summons.iter().take(2) {
             let Some(id) = s.id() else { return Ok(None) };
-            let effects = summon_auras(self.game, id, "main")?;
-            if effects.is_empty() { return Ok(None); }
-            auras.extend(effects);
+            let aura = aura::load(self.game, id, "main")?;
+            if aura.effects.is_empty() { return Ok(None); }
+            withheld |= !aura.withheld.is_empty();
+            auras.extend(aura.effects);
         }
         let ctx = Context { element: el, foe: self.foe, base_atk: 9_000.0, summon_atk: 6_000.0, hp: 1.0, auras, main_types: vec![],
             enemy_def: load_boss_def(self.game, &self.raid), survival_weight: 0.0,
@@ -395,7 +397,8 @@ impl<'a> DamageScorer<'a> {
         if g.amplify > 0.0 { st.push(("Extra".into(), "Amplify".into(), pct(g.amplify), fill(g.amplify, 50.0))); }
         if g.supplemental > 0.0 { st.push(("Extra".into(), "Supplemental".into(), format!("+{:.0}", g.supplemental), fill(g.supplemental, 300_000.0))); }
         t.grid_stats = st;
-        if grid.iter().any(|w| !w.key_slots.is_empty()) || party.len() != 4 || g.unread_skills != 0 || party.iter().any(|m| m.unmodelled > 0)
+        // Part of an aura isn't established, so a damage number would leave it out unnoticed.
+        if withheld || grid.iter().any(|w| !w.key_slots.is_empty()) || party.len() != 4 || g.unread_skills != 0 || party.iter().any(|m| m.unmodelled > 0)
             || t.summons.len() < 2 || t.summons.iter().any(|s| s.id().is_none()) {
             return Ok(None);
         }
@@ -405,5 +408,106 @@ impl<'a> DamageScorer<'a> {
         }
         let damage = crate::party::evaluate_with_settings(&party, &g, ctx.enemy_def, ca, &HashMap::new());
         Ok(Some(damage.per_turn))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{evaluate, placed};
+    use std::collections::BTreeSet;
+
+    fn pack() -> crate::Database {
+        crate::Database::preview(std::path::Path::new(&std::env::var_os("SIERO_PACK").unwrap())).unwrap()
+    }
+
+    /// Selectable skills keep what their text says, like fixed ones. Every record is looked up with plain SQL.
+    #[test]
+    #[ignore = "needs SIERO_PACK"]
+    fn selectable_skills_count_only_where_their_text_allows() {
+        let db = pack();
+        let mut query = db.game().prepare("SELECT o.weapon_id,o.ix,o.key,o.name,o.description,e.stat,e.modifier_group,e.value_json,w.max_uncap
+            FROM weapon_skill_options o JOIN weapons w ON w.id=o.weapon_id
+            JOIN effects e ON e.source_kind='weapon_option' AND e.source_id=o.weapon_id||':'||o.ix||':'||o.key||':'||o.upgrade
+            WHERE lower(o.description) LIKE '%when main weapon%' OR lower(o.description) LIKE '%boost to % mc''s %'").unwrap();
+        let mut rows = query.query([]).unwrap();
+        let (mut main, mut only, mut listed) = (0, 0, BTreeSet::new());
+        while let Some(r) = rows.next().unwrap() {
+            let (id, slot, key, name): (String, u32, String, String) = (r.get(0).unwrap(), r.get(1).unwrap(), r.get(2).unwrap(), r.get(3).unwrap());
+            let text: String = r.get(4).unwrap();
+            let (stat, group, json): (String, String, String) = (r.get(5).unwrap(), r.get(6).unwrap(), r.get(7).unwrap());
+            let level = crate::engine::skill_level_for_uncap(r.get(8).unwrap());
+            let b = crate::engine::bonus_from_json(&stat, &group, &json, level, None).unwrap();
+            let limits = crate::skill_text::limits(&text, &stat, b.value);
+            let mains = text.to_lowercase().contains("when main weapon");
+            assert!(limits.iter().any(|p| p == if mains { "main_weapon" } else { "mc_only" }), "{id} {name}: {text}");
+            if mains { main += 1 } else { only += 1 }
+            listed.insert((id, slot, key, name));
+        }
+        assert_eq!((main, only), (84, 30));
+        let mut seen = 0;
+        for element in Element::PLAYABLE {
+            for w in load_weapons_for(db.game(), element, false).unwrap() {
+                for (slot, options) in &w.key_slots {
+                    for o in options.iter().filter(|o| listed.contains(&(w.id.clone(), *slot, o.key.clone(), o.name.clone()))) {
+                        for b in &o.bonuses {
+                            assert!(placed(b, 1).is_some(), "{} {}", w.name, o.name);
+                            seen += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen >= 84, "{seen}");
+        // Dancer's Humanity used to give the whole party 30% DA from any slot.
+        let all = load_weapons_for(db.game(), Element::Water, false).unwrap();
+        let dagger = all.iter().find(|w| w.id == "1040114700").unwrap();
+        let (slot, options) = dagger.key_slots.iter().enumerate().find_map(|(n, (_, o))| Some((n, o.iter().position(|k| k.name == "Dancer's Humanity")?))).unwrap();
+        let mut chosen = vec![usize::MAX; dagger.key_slots.len()];
+        let bare = dagger.with_choice(chosen.clone());
+        chosen[slot] = options;
+        let dancer = dagger.with_choice(chosen);
+        assert!(dancer.bonuses.len() > bare.bonuses.len());
+        let ctx = Context { element: Element::Water, foe: None, base_atk: 9_000., summon_atk: 6_000., hp: 1., auras: vec![], main_types: vec![],
+            enemy_def: 10., survival_weight: 0., party_specialties: vec![], threats: load_threats(db.game(), "atum-impossible") };
+        for (with, without) in [([&bare, &dancer], [&bare, &bare]), ([&dancer, &bare], [&bare, &bare])] {
+            assert_eq!(evaluate(&with, &ctx).double_attack, evaluate(&without, &ctx).double_attack);
+        }
+    }
+
+    /// Proven teams count of an aura what personal teams count.
+    #[test]
+    #[ignore = "needs SIERO_PACK"]
+    fn proven_teams_count_only_what_an_aura_states() {
+        let db = pack();
+        let read = |id: &str| {
+            let a = aura::load(db.game(), id, "main").unwrap();
+            let list = |v: Vec<crate::engine::Bonus>| v.into_iter().map(|b| (b.stat, b.group, b.value)).collect::<Vec<_>>();
+            (list(a.effects), list(a.withheld))
+        };
+        let one = |stat: &str, group: &str, value: f64| vec![(stat.to_string(), group.to_string(), value)];
+        // Qilin: "50% boost to all Elemental ATK. [...] 25% boost to skill damage cap."
+        assert_eq!(read("2040158000"), (one("atk", "elemental", 50.), one("damage_cap", "other", 25.)));
+        // Bahamut Unchained: "40% boost to ATK." The text doesn't say which kind.
+        assert_eq!(read("2040131000"), (vec![], one("atk", "normal", 40.)));
+        // Agni's boost to weapon skills has no limits.
+        let (agni, left) = read("2040094000");
+        assert!(agni.iter().any(|(stat, group, _)| (stat.as_str(), group.as_str()) == ("aura_boost", "normal")) && left.is_empty());
+
+        // With Qilin as friend summon: three Pillardrivers give 7% each at skill level 15, and Qilin nothing.
+        let teams = db.proven_teams("diaspora-impossible", usize::MAX).unwrap();
+        let team = teams.iter().find(|t| t.title == "2T Spartan").unwrap();
+        let cap = team.grid_stats.iter().find(|s| s.1 == "DMG cap").unwrap();
+        assert_eq!((cap.2.as_str(), team.damage), ("+21%", None));
+        // A main aura with nothing established leaves no totals, not totals without it.
+        let mut hidden = 0;
+        for raid in ["bennu-impossible", "belial-impossible", "diaspora-impossible"] {
+            for t in db.proven_teams(raid, usize::MAX).unwrap() {
+                let mains: Vec<_> = t.summons.iter().take(2).filter_map(|s| s.id()).map(|id| aura::load(db.game(), id, "main").unwrap()).collect();
+                if mains.iter().any(|a| a.effects.is_empty()) { assert!(t.grid_stats.is_empty(), "{raid} {}", t.title); hidden += 1; }
+                if mains.iter().any(|a| !a.withheld.is_empty()) { assert_eq!(t.damage, None); }
+            }
+        }
+        assert!(hidden > 0);
     }
 }

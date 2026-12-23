@@ -16,7 +16,7 @@ use std::collections::HashMap;
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-2";
+pub const POLICY: &str = "p5.3-3";
 
 /// The highest stage any reviewed rule covers. A finished transcendence counts as 6 in the pack.
 const HIGHEST_STAGE: i64 = 5;
@@ -391,11 +391,8 @@ impl Rules {
                 (r.get::<_, i64>(3)? > HIGHEST_STAGE, Unsupported::OnlyTranscendedValues),
                 (atk <= 0., Unsupported::NoAttack),
             ].into_iter().filter_map(|(found, reason)| found.then_some(reason)).collect();
-            let aura = |role: &str, text: Option<String>| -> crate::Result<Aura> {
-                Ok((if role == "sub" { Aura::read_sub } else { Aura::read })(&text.unwrap_or_default(), engine::summon_auras(game, &id, role)?))
-            };
             let stone = if why.is_empty() {
-                Ok(Stone { top: r.get(3)?, atk, main: aura("main", r.get(5)?)?, sub: aura("sub", r.get(6)?)? })
+                Ok(Stone { top: r.get(3)?, atk, main: aura::load(game, &id, "main")?, sub: aura::load(game, &id, "sub")? })
             } else { Err(why) };
             if let Ok(element) = serde_json::from_value(r.get::<_, String>(2)?.into()) {
                 summons.insert(id.clone(), (r.get(7)?, element));

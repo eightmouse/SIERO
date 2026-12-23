@@ -61,11 +61,18 @@ fn next_number(text: &str) -> usize {
     percent - text[..percent].bytes().rev().take_while(|b| b.is_ascii_digit() || *b == b'.').count()
 }
 
+/// "25% boost to Fire MC's ATK." names no other recipient. Its further sentences don't either.
+fn only_mcs(lower: &str) -> bool {
+    !lower.contains("allies") && lower.match_indices(" mc's ").any(|(at, _)| {
+        lower[..at].rsplit_once("boost to").is_some_and(|(_, element)| element.split_whitespace().count() <= 1)
+    })
+}
+
 /// The limits on one effect, as condition parts.
 pub(crate) fn limits(text: &str, stat: &str, value: f64) -> Vec<String> {
     let lower = text.to_lowercase();
     let main = lower.contains("when main weapon");
-    let mc = lower.contains("(mc only)") || lower.trim_start().starts_with("mc only");
+    let mc = lower.contains("(mc only)") || lower.trim_start().starts_with("mc only") || only_mcs(&lower);
     let mut parts = Vec::new();
     if main { parts.push("main_weapon".to_string()); }
     if mc { parts.push("mc_only".to_string()); }
@@ -133,6 +140,21 @@ mod tests {
         assert_eq!(of("When main weapon: 5% boost to all allies' critical hit DMG cap.", "damage_cap", 5.), "main_weapon;battle:critical hit DMG cap");
         assert_eq!(of("10% Bonus Wind DMG effect to wind allies against foes with Bounty effect", "echo", 10.), "battle:against foes with Bounty effect");
         assert_eq!(of("Boost to wind allies' multiattack rate based on turns passed.", "double_attack_rate", 0.25), "battle:based on turns passed");
+    }
+
+    #[test]
+    fn a_boost_to_the_main_character_stays_with_them() {
+        let of = |text: &str, stat: &str, value: f64| limits(text, stat, value).join(";");
+        let first = "25% boost to Fire MC's ATKMultiplier: EX. \n15% Bonus Destruction DMG effect.";
+        assert_eq!(of(first, "atk", 25.), "mc_only");
+        // No recipient of its own, in a skill that names only the main character.
+        assert_eq!(of(first, "echo", 15.), "mc_only");
+        assert_eq!(of("7% boost to MC's charge bar gain.", "charge_gain", 7.), "mc_only");
+        let godstrike = |who: &str| format!("10% boost to Water {who} normal attack damage cap, supplement normal attack damage (Damage cap: 20,000).");
+        assert_eq!(of(&godstrike("MC's"), "damage_cap", 10.), "mc_only");
+        assert_eq!(of(&godstrike("allies'"), "damage_cap", 10.), "");
+        // The main character's HP decides the size here, and everyone gets it.
+        assert_eq!(of("Big boost to all allies' ATK based on how low MC's HP is.", "atk", 18.), "");
     }
 
     #[test]

@@ -333,6 +333,11 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
             options.entry(w).or_default().entry(ix).or_default().entry(key).or_default().push((up, lvl, name));
         }
     }
+    let mut option_texts: HashMap<String, String> = HashMap::new();
+    {
+        let mut s = game.prepare("SELECT weapon_id||':'||ix||':'||key||':'||upgrade, COALESCE(description, '') FROM weapon_skill_options")?;
+        for r in s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))? { let (source, text) = r?; option_texts.insert(source, text); }
+    }
     let mut option_effects: HashMap<String, Vec<(String, String, String, Option<String>)>> = HashMap::new();
     {
         let mut s = game.prepare("SELECT source_id, stat, modifier_group, value_json, condition FROM effects WHERE source_kind = 'weapon_option'")?;
@@ -395,10 +400,7 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
                 }
             };
             let mut bonus = bonus;
-            for part in crate::skill_text::limits(texts.get(src).map_or("", String::as_str), stat, bonus.value) {
-                if bonus.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p == part)) { continue; }
-                bonus.condition = Some(match bonus.condition.take() { Some(c) => format!("{c};{part}"), None => part });
-            }
+            limit(&mut bonus, texts.get(src));
             if !slot_names.get(&(id.clone(), slot.clone())).map_or(false, |ns| ns.iter().any(|n| boostable_family(n))) {
                 mark_fixed(&mut bonus);
             }
@@ -426,10 +428,12 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
                     let ups = &slots[ix][key];
                     let Some((up, _, oname)) = ups.iter().filter(|(_, l, _)| *l <= lvl_cap).max_by_key(|(u, _, _)| *u) else { continue };
                     let mut bonuses = Vec::new();
-                    for (stat, group, json, cond) in option_effects.get(&format!("{id}:{ix}:{key}:{up}")).map(|v| v.as_slice()).unwrap_or(&[]) {
+                    let source = format!("{id}:{ix}:{key}:{up}");
+                    for (stat, group, json, cond) in option_effects.get(&source).map(|v| v.as_slice()).unwrap_or(&[]) {
                         let (ok, extra) = keep(cond);
                         if ok {
                             if let Some(mut b) = bonus_from_json(stat, group, json, sl, extra) {
+                                limit(&mut b, option_texts.get(&source));
                                 if !boostable_family(oname) { mark_fixed(&mut b); }
                                 bonuses.push(b);
                             }
@@ -481,6 +485,14 @@ pub(crate) fn omega_family(element: Element) -> Option<&'static str> {
 pub fn boostable_family(skill_name: &str) -> bool {
     let n = skill_name.to_lowercase();
     FAMILIES.iter().any(|f| n.starts_with(f))
+}
+
+/// Adds what the skill's text limits to the condition, for fixed and selectable skills alike.
+fn limit(b: &mut Bonus, text: Option<&String>) {
+    for part in crate::skill_text::limits(text.map_or("", String::as_str), &b.stat, b.value) {
+        if b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p == part)) { continue; }
+        b.condition = Some(match b.condition.take() { Some(c) => format!("{c};{part}"), None => part });
+    }
 }
 
 /// Tags a Normal/Omega bonus as one auras and Exalto don't boost.
@@ -1041,7 +1053,8 @@ pub fn apply_wiki_keys(w: &GridWeapon, codes: &[String]) -> GridWeapon {
     w.with_choice(chosen)
 }
 
-/// Main-summon aura bonuses for a summon, from the pack.
+/// The numbers the pack read from an aura, without what limits them. To evaluate a team, use
+/// `composition::aura::load`, which checks them against the text.
 pub fn summon_auras(game: &Connection, summon_id: &str, kind: &str) -> Result<Vec<Bonus>> {
     let mut s = game.prepare(
         "SELECT stat, modifier_group, value_json, condition FROM effects WHERE source_kind = 'summon_aura' AND source_id = ?1",

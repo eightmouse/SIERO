@@ -26,6 +26,14 @@ pub enum AuraText {
     Read,
 }
 
+/// One aura of a summon (`main` or `sub`) with only what its text states. Generated and Proven
+/// teams both evaluate this.
+pub(crate) fn load(game: &Connection, summon: &str, role: &str) -> crate::Result<Aura> {
+    let column = if role == "sub" { "sub_aura" } else { "aura" };
+    let text: Option<String> = game.query_row(&format!("SELECT {column} FROM summons WHERE id=?1"), [summon], |r| r.get(0))?;
+    Ok((if role == "sub" { Aura::read_sub } else { Aura::read })(&text.unwrap_or_default(), engine::summon_auras(game, summon, role)?))
+}
+
 #[derive(Debug, PartialEq)]
 struct Stated {
     value: f64,

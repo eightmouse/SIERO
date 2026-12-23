@@ -36,8 +36,13 @@ SEARCH_53 = {
     "fire": "637c90d6a6e642fa7d75731f9f87928f725ac460c7a06209ee60979aedaef4e9",
     "light": "4e8d1e302ee007650a38dc0e41e52340337ce837f23aebd1737bb69b1e3de214",
     "water": "d2b8dfccdd47fa9a4fc120c2fd032a61d69159509bc5e7d107ca3cc381975b57",
-    "wind": "b83ca806862df89a00989186cec59cc1365d17e2849ec9610f8f4ff853a58c6b",
+    "wind": "5b3432a80fd13de805142212b59d0a4ed99a5c2ac0202e2fa76381cba9f8c653",
 }
+
+
+# Same teams with a lower damage number, and nothing else. A skill that is only for the main character
+# ("10% boost to MC's debuff success rate.", stored as critical damage) no longer counts for the party.
+CORRECTED = {("wind", "alternate_main"): 155976813, ("wind", "expanded"): 155976813}
 
 
 def fingerprint(data):
@@ -240,7 +245,11 @@ def main():
                 assert new[key] == old[key], (el, key)
             for name, answer in old["results"].items():
                 candidate = new["results"][name]
-                if "Ok" in answer:
+                if (el, name) in CORRECTED:
+                    new_rank, old_rank = candidate["Ok"]["priority"], answer["Ok"]["priority"]
+                    assert new_rank[9] == CORRECTED[el, name] and new_rank[:9] + new_rank[10:] == old_rank[:9] + old_rank[10:], (el, name)
+                    assert candidate["Ok"]["selections"] == answer["Ok"]["selections"], (el, name)
+                elif "Ok" in answer:
                     assert candidate["Ok"]["priority"] >= answer["Ok"]["priority"], (el, name)
                     assert not any("Search limit reached" in s for s in candidate["Ok"]["limits"])
                 else:

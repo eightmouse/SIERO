@@ -44,7 +44,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-2`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-3`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -337,7 +337,7 @@ New codes: the reasons `side_not_published` and `stacking_not_evaluated`, and th
 
 ## P5.3 equipment and progression
 
-Four checkpoints, each committed and reviewable on its own. P5.3 is done when all four pass and the permanent controls still hold. A result that changes on purpose is listed with its reason.
+Five checkpoints, each committed and reviewable on its own. P5.3 is done when all five pass and the permanent controls still hold. A result that changes on purpose is listed with its reason.
 
 | Checkpoint | Scope | Accepted when |
 | --- | --- | --- |
@@ -345,6 +345,7 @@ Four checkpoints, each committed and reviewable on its own. P5.3 is done when al
 | B. Summons | The twelve Omega and Optimus summons by stage. Sub auras that the source plainly states | Every value matches the approved evidence. Unpublished stages and levels are refused, not guessed |
 | C. Weapon progression | Reviewed Grand weapons. Atma and Ultima Swords of every element with skills the player states | Values match D2.2 or the item's own catalog row. Missing, locked and disputed skills are refused |
 | D. Statistics | Numbers in Details that follow from supported inputs | Each has a documented formula and an independent control. Anything without its inputs stays `null` |
+| E. Proven teams | The aura and text rules of generated teams for Proven teams and the comparison tool | No listed effect counts where its text doesn't allow it. Recorded teams keep their pieces and order |
 
 ### A. Weapon skills
 
@@ -455,9 +456,36 @@ Neither is a character's stat or a damage estimate. These stay `null` or absent 
 | Damage per hit | Character ATK, the foe's defense per encounter, whose published values aren't linked to the evaluator, and cap reductions |
 | Damage per turn | All of the above, skill use and buffs over time |
 
+### E. Proven teams
+
+Recorded teams stay as their authors wrote them. Only the numbers SIERO adds to them follow the same rules as generated teams now. Equipment assessment found both defects.
+
+- **Summon auras.** Proven teams added every number the pack read from a main aura. They now use [`aura::load`](../crates/siero-core/src/composition/aura.rs), the reader behind personal teams, so only what the text states without conditions counts. That withholds 89 effects of 87 SSR summons.
+- **Selectable weapon skills.** They get the limits of their text like fixed skills: 84 effects need the main weapon slot, some of them for the main character only. The app never credited these, because recorded teams reach its evaluation without their selected skills. An earlier version of these notes said it did. The comparison tool and the team builder behind it (`compare.rs`, `team.rs`) did.
+- **"MC's".** "25% boost to Fire MC's ATK" and similar texts now reach the main character only, in fixed skills too: 30 effects of selectable skills and 20 of fixed ones. If such a skill has another sentence without a recipient, that one is withheld as well.
+
+A main aura without anything established leaves the grid totals empty, as an unread aura always did. If only part of it is established, the totals leave the rest out and there is no damage number.
+
+**What changed on purpose**
+
+- All 778 Proven teams of the 50 raids keep their pieces, notes and order. None had a damage number before, and none has one now.
+- 53 show other totals. 43 of them show none now, mostly teams with Ewiyar or Belial as main summon. The other 10 have Qilin, whose 25% is for the skill damage cap and counted as damage cap.
+- Comparison tool, 61 teams: 37 of our grids chose other weapons or skills. Kengo's Divinity, 50% bonus damage for the main character at 100% charge bar, lost its place 27 times.
+- Personal teams: the 840 stored requests give the same answers. The app's 21 sample results are identical.
+- P4.0: one wind team in two controls has 12.5% expected critical bonus instead of 12.95%. The pack stores Aetherial Bow's "10% boost to MC's debuff success rate" as critical damage. `CORRECTED` in `check_p40` allows exactly this. P4.1 to P4.4.1 are unchanged.
+
+**Controls.** `selectable_skills_count_only_where_their_text_allows` looks up all 114 records with plain SQL. `proven_teams_count_only_what_an_aura_states` checks named auras and a recorded team against hand-written numbers.
+
+**Still open**
+
+- Most of the 87 summons say only "140% boost to Wind ATK". The text doesn't say whether that is Normal or Elemental ATK, and the pack files it under Normal. A source for the kind would bring these totals back. Data Engineering owns it.
+- Others depend on turns, the front line, weapon groups or a mode. They need rules, not data.
+- The confirmed path and the app's sample teams still search with the pack's aura numbers and compare them with the text afterwards. No main aura or stat of the 21 sample results counts without support. Using the new reader there would drop the withheld effects from the evidence and change accepted P4.0 results, so I left it.
+- Selectable skills of a recorded team aren't evaluated in the app.
+
 ### Verified
 
-- All 161 core tests, including the ones that need the pack. The P4.0 to P4.4.1 replays pass on the pinned pack.
+- All 164 core tests, including the ones that need the pack. The P4.0 to P4.4.1 replays pass on the pinned pack.
 - `check_p51c` on 315 personal requests, with ownership, legality and both new rows checked against the pack.
 - [`check_p53`](../pipeline/tools/check_p53.py) on the seven encounters with hand-written numbers: two copies of a Grand weapon at different skill levels, a sword with stated skills, at most one sword, and an Omega summon owned at 4 stars and borrowed at 3.
 - p95 with every SSR item was 38 to 75 ms, next to 39 to 59 ms for the accepted P5.2 build in the same run. The limit is 250 ms. Mixed Inventories had 26 ms, with a limit of 100 ms. Nine locked weapons had 26 to 36 ms.
@@ -467,10 +495,9 @@ Neither is a character's stat or a damage estimate. These stay `null` or absent 
 - **Required or optional upgrades:** results still say which selected copies are used above their confirmed state, and nothing about whether the team needs that. Only judging the team again without the upgrade can show it, which starts in P5.4.
 - Weapons and ordinary summons have values for their highest stage only. Finished transcendence is unsupported.
 - Two uses of the summon evidence go beyond what its approval names, and need mine: ATK of an owned copy at an exact confirmed level, and keeping the values with the engine instead of the pack.
-- Two older defects credit too much. Neither is fixed, and neither reaches personal recommendations. Equipment assessment found them:
-  - **E1:** a selectable weapon skill's text limits aren't read. 84 effects say main weapon or main character only. Proven teams use them. Atma and Ultima Swords stated for a personal team take their values from D2.2 instead.
-  - **E2:** Proven teams and the confirmed path read summon auras without the clause rule. 89 main aura effects of 87 SSR summons count in Proven teams and are withheld in personal teams.
 - The Inventory can't record a sword's skills, so only a request can state them. The interface has no input for it.
+
+Yngwie's charge attack depends on Tough Guy mode. The condition comes from a marker in the ability data, never from a rule for one character in the engine. The corrected ability data is integrated with the character mechanics in P5.5.
 
 Not part of P5.3: what one piece of equipment is worth (P5.4), character and encounter mechanics (P5.5), the missing ability rows, catalog promotion and interface work.
 
