@@ -116,6 +116,7 @@ fn complete(game: &Connection, build: &mut Build, element: Element, sample: bool
         }
     }
     evaluation.complete(&evaluation::Index::load(game, Some(&ids))?, element, &BTreeMap::new());
+    build.match_details();
     Ok(())
 }
 

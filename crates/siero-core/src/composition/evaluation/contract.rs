@@ -22,7 +22,7 @@ fn sample() -> desktop::Recommendation {
         domains: vec![DomainCoverage {
             domain: Domain::Hp, unit: Some(Unit::Percent), total: amount, base: amount, before_limit: amount, over_limit: amount,
             reason: Some(Reason::NoRule), label: label(Domain::Hp), certainty: Certainty::Stated,
-            influence: Influence::None, coverage: Coverage::Partial, counts: Counts::default(),
+            influence: Influence::None, coverage: Coverage::Partial, counts: Counts::default(), number: None,
         }],
         assets: vec![AssetCoverage {
             kind: SourceKind::Weapon, position: Some(0), id: "id".into(), name: "name".into(), copy_uid: Some("1".into()),

@@ -241,9 +241,19 @@ It changes no choice. It follows the evaluator and has no rules of its own:
 - `recipients` have a scope and the members it stands for.
 - `id` is the effect's place in the list and only valid within the result. `outranked_by` lists the effects that count instead of this one.
 - `certainty` separates stated numbers from estimates, upper bounds and numbers whose application isn't verified.
-- `influence` belongs to a mechanic, not to one effect. `required` means the evaluator refuses this team without everything of that mechanic, `ranking` that it ranks it differently, and `none` that nothing changes. No other team or item is compared. What a single weapon is worth belongs to P5.4.
+- `influence` belongs to a mechanic, not to one effect. `required` means the evaluator refuses this team without everything of that mechanic, `ranking` that it ranks it differently, and `none` that nothing changes. Weaker and suppressed effects are removed too, so they can't take over and hide what the mechanic does. An effect that isn't used has `none`, whatever its mechanic does. No other team or item is compared. What a single weapon is worth belongs to P5.4.
 
-`stacking_not_established` and `same_status_counted_once` describe SIERO, not the game. SIERO counts the strongest sub aura of a kind, and whether they add up in game isn't settled. Only `stronger_same_kind` rests on a documented rule.
+Status and conditions never contradict each other: an `active` effect has no condition that is unmet or unverified, and a `conditional` one names what it depends on.
+
+Several reasons say why something else counts instead. Only the first is a rule of the game. The others describe SIERO, so those effects are `unevaluated` with a `counted` of `null`, and they lower the coverage:
+
+| Reason | Meaning |
+| --- | --- |
+| `stronger_same_kind` | By a documented rule only the strongest applies, such as key skills of the same name |
+| `side_not_published` | Bonus damage counts once per side, and the source doesn't say which side a weapon is on. SIERO counts the two strongest, the best case |
+| `stacking_not_evaluated` | SIERO counts only the strongest skill that counts weapons of one kind. For Voltage and Wrath the source says that ATK from several copies adds up to 80%, so the total can be too low |
+| `stacking_not_established` | SIERO counts the strongest, such as one sub aura of a kind. Whether they add up in game isn't settled |
+| `same_status_counted_once` | Each status counts once for the raid's requirement |
 
 ### Completeness
 
@@ -256,7 +266,14 @@ There are no percentages. Every level has counts per status and a coverage:
 | `none` | Nothing about it is evaluated |
 
 - **Assets:** each selected piece, with `gaps` for what is missing about it as a whole. `sub_aura_not_listed` doesn't lower the coverage, because the pack doesn't say whether the summon has one. Personal results add the Inventory copy (`copy_uid`, as text) and its `standing`: confirmed, assumed, upgrade or unresolved.
-- **Domains:** one entry per mechanic, with `base`, `before_limit` and `total`. `base` plus every `counted` of that domain is `before_limit`. `over_limit` is what the limit takes away. `total` is `null` if there is no number, with the reason. `label` names the Details row with the same number.
+- **Domains:** one entry per mechanic, with `base`, `before_limit` and `total`. `base` plus every `counted` of that domain is `before_limit`. `over_limit` is what the limit takes away. `label` names the Details row with the same number, which is empty when `total` is `null`. How to read a total:
+
+| Case | `total` | `coverage` | `certainty` |
+| --- | --- | --- | --- |
+| Nothing listed, or evaluated without giving anything | 0 | `no_known_gaps` | The evaluator's own |
+| Only effects that weren't evaluated | `null`, with a `reason` | `none` | `unverified` |
+| Evaluated and other effects, or a base rate and other effects | The evaluated part | `partial` | The least certain that counts |
+| Conditional or approximate | The number at the `reference` | By its effects | `estimate`, `upper_bound` or `unverified`. `counts.conditional` says how many depend on the battle |
 - **Composition:** the counts, `unassigned` and `outside`. `unassigned` is the number of effects nobody could assign to a mechanic. While it isn't 0, no domain is known to be complete. `list_complete` is always `false`, because the pack never proves that it lists everything a piece does. `outside` lists what no result covers at all, such as character ATK and HP, summon calls and enemy actions.
 
 `checks` has the raid's requirements with the number needed and available. `tools_available` counts what the kit lists. Timing and success stay unverified. `effects` lists what supplies them. A `needed` of `null` never means "none", and a requirement the pack doesn't list isn't proof that the raid has none. Which teams are refused, and why, hasn't changed.
@@ -276,17 +293,31 @@ node scripts/check-presentation.mjs
 
 A test fails if the file is out of date, if the pack has a stat without a name, or if a result's effects don't add up to the totals in Details.
 
+### Corrections after review
+
+Version 3 corrects contradictions in the evidence. No choice or ranking changed.
+
+- Effects that weren't evaluated produced totals of 0 that looked stated, such as Charlotta's Apostle of Justice in the front line.
+- Redundant copies hid the influence of a mechanic: ten God Incoming (60% bonus damage) and ten Leviathan Gaze Mare (20% EX ATK).
+- The bonus damage of Zeta's Arvess Resonance was `active` without a condition. It is `conditional` on a triple attack now, and names the element's allies.
+- Extra bonus damage and weapon-counting skills claimed a documented stacking rule.
+- Critical damage skills name the critical rate they need, and the total leaves them out without one.
+
+New codes: the reasons `side_not_published` and `stacking_not_evaluated`, and the conditions `triple_attack` and `critical_rate`. The fields are the same.
+
 ### Verified
 
-- 840 stored personal requests and 42 app results are the same as at `8361ce8`, apart from `evaluation`. P4.0 to P4.3 and P4.4.1 (167 of 167) replay unchanged, and `check_p51c` gives the same 83 teams and 22 refusals.
+- 840 stored personal requests and 42 app results are the same as at `8361ce8`, apart from `evaluation`. P4.4.1 (167 of 167) and `check_p51c` (83 teams, 22 refusals) replay unchanged. P4.0 to P4.3 were last replayed before version 3.
 - For real teams in all seven encounters and three strategies, from different parts of the catalog, every total equals its base plus the listed contributions and matches Details. The same holds for the desktop sample and the confirmed P4 copies.
 - Tests cover each status, locked and unproven abilities, unclear auras, presence without an amount, and all three kinds of influence. Every effect that lost to another names it, and every tool count of a check is the sum of the effects listed for it.
 - With every SSR item, medians rose by up to 5 ms and p95 was 39 to 66 ms. Nine locked weapons had a p95 of 22 to 44 ms and refused searches took at most 48 ms. The desktop paths take 2 to 4 ms longer, and loading the rules once 20 to 50 ms longer. The evidence is at most 56 KB per result.
+- The corrections of version 3 take no measurable time. Medians moved by less than 3 ms in either direction. p95 was 22 ms for mixed Inventories, 36 to 56 ms with every SSR item, and up to 87 ms for nine locked weapons in Celeste, where the build before them took up to 100 ms in the same runs.
 
 ### Limits
 
 - Most character abilities are `nothing_read`. Many do something SIERO doesn't read, and the pack can't tell which mechanic it belongs to.
 - The pack's ability lists have gaps. The build kept one row where several shared a slot, which dropped 104 rows of 49 characters.
+- An effect is only as precise as the pack. God Incoming's 30% bonus damage needs it as the MC's main weapon and a foe with Glaciate, and the pack keeps neither condition.
 - The pack lists no class passives. Classes always carry that gap.
 - On the desktop sample, a selectable weapon skill for another element is reported as `nothing_read`, because the loader drops it before the evaluator. The sample also counts auras whose text doesn't plainly support them. Those are marked `unverified` with `unclear_text`.
 - The interface doesn't show any of this yet.

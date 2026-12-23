@@ -599,6 +599,14 @@ impl Build {
         self.limits.extend(caveats.text);
         if let Some(e) = &mut self.evaluation { e.notices.extend(caveats.notices); }
     }
+
+    /// Leaves out totals in Details that the evaluation has no number for.
+    fn match_details(&mut self) {
+        let Some(e) = &self.evaluation else { return };
+        for label in e.domains.iter().filter(|d| d.total.is_none()).filter_map(|d| d.label) {
+            for row in self.details.iter_mut().filter(|r| r.label == label) { row.value = None; }
+        }
+    }
 }
 
 /// Every compared grid needs a boost to ATK.

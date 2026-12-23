@@ -24,6 +24,16 @@ fn audit(build: &Build) -> Seen {
         }
         assert_eq!(e.credit == Some(Credit::Amount), e.counted.is_some() && e.reason != Some(Reason::FullHp) && e.status != Status::Inactive, "{e:?}");
         assert!(std::ptr::eq(&v.effects[e.id], e));
+        // Status, conditions and mechanic say the same.
+        let is = |state| e.conditions.iter().any(|c| c.state == state);
+        match e.status {
+            Status::Active => assert!(!is(ConditionState::NotMet) && !is(ConditionState::Unverified), "{e:?}"),
+            Status::Conditional => assert!(is(ConditionState::NotMet) || is(ConditionState::Unverified) || is(ConditionState::Assumed), "{e:?}"),
+            _ => {}
+        }
+        for (domain, kind) in [(Domain::BonusDamageOnTripleAttacks, ConditionKind::TripleAttack), (Domain::CriticalDamage, ConditionKind::CriticalRate)] {
+            if e.domain == Some(domain) && e.reason != Some(Reason::UnclearText) { assert!(e.conditions.iter().any(|c| c.kind == kind), "{e:?}"); }
+        }
         if let Some(d) = &e.detail {
             assert!(match d.kind {
                 DetailKind::Stat => DETAIL_STATS.contains(&d.value.as_str()),
@@ -33,7 +43,8 @@ fn audit(build: &Build) -> Seen {
             }, "{e:?}");
         }
         // Whatever lost names what counts instead.
-        let lost = matches!(e.reason, Some(Reason::StrongerSameKind | Reason::StackingNotEstablished | Reason::SameStatusCountedOnce));
+        let lost = matches!(e.reason, Some(Reason::StrongerSameKind | Reason::StackingNotEstablished
+            | Reason::SideNotPublished | Reason::StackingNotEvaluated | Reason::SameStatusCountedOnce));
         assert_eq!(lost, !e.outranked_by.is_empty(), "{e:?}");
         assert!(e.outranked_by.iter().all(|&n| v.effects[n].domain == e.domain && v.effects[n].credit.is_some()));
         assert!(used || e.influence == Influence::None, "{e:?}");
@@ -56,13 +67,23 @@ fn audit(build: &Build) -> Seen {
             assert!(total <= before + 1e-6, "{d:?}");
         }
         assert_eq!(d.total.is_some(), d.unit.is_some());
+        let own = || v.effects.iter().filter(|e| e.domain == Some(d.domain));
+        // What isn't evaluated never makes a number, and is never lost behind one.
+        if own().next().is_some() && own().all(|e| e.counted.is_none()) {
+            assert!(d.total.is_none_or(|_| d.base != Some(0.)), "{d:?}");
+        }
+        let open = own().any(|e| matches!(e.status, Status::Unsupported | Status::Unevaluated));
+        if d.total.is_some() { assert_eq!(d.coverage, if open { Coverage::Partial } else { Coverage::NoKnownGaps }, "{d:?}"); }
+        else { assert_eq!(d.certainty, Certainty::Unverified, "{d:?}"); }
+        if own().all(|e| matches!(e.status, Status::Unsupported | Status::Unevaluated)) && d.base.is_none() { assert_eq!(d.coverage, Coverage::None, "{d:?}"); }
+        assert!(own().all(|e| e.credit != Some(Credit::Amount) || e.certainty <= d.certainty), "{d:?}");
     }
     let mut rows = 0;
     for d in &v.domains {
         assert_eq!((d.total.is_none(), d.over_limit.is_none()), (d.reason.is_some(), d.total.is_none()), "{d:?}");
         let Some(label) = d.label else { continue };
-        let shown = build.details.iter().find(|s| s.label == label).unwrap().value.unwrap();
-        assert!((shown - d.total.unwrap()).abs() < 1e-6, "{label} {shown} {d:?}");
+        let shown = build.details.iter().find(|s| s.label == label).unwrap().value;
+        assert!(match (shown, d.total) { (Some(a), Some(b)) => (a - b).abs() < 1e-6, (a, b) => a == b }, "{label} {shown:?} {d:?}");
         rows += 1;
     }
     assert_eq!(rows, 13);
@@ -271,4 +292,135 @@ fn configured_copies_account_for_everything_too() {
             audit(&desktop::preview(&db, &bundle, raid, plan).unwrap().build);
         }
     }
+}
+
+fn total(build: &Build, domain: Domain) -> &DomainCoverage {
+    build.evaluation.as_ref().unwrap().domains.iter().find(|d| d.domain == domain).unwrap()
+}
+
+/// A water team with a second weapon skill next to the usual ones. Three copies of it with `more`.
+fn with_second(stat: &str, value: f64, more: &str) -> Build {
+    let (mut store, rules) = setup_with(1, &[
+        ("c1", json!({"instant": true, "ca_up": true, "bar": 20})), ("c2", json!({"protect": true})), ("c3", json!({"debuffs": ["blind"]})),
+    ], &format!("{};{more}", w6(stat, value)));
+    enough(&mut store);
+    let copies = if more.is_empty() { 1 } else { 3 };
+    let required_weapons = (0..copies).map(|_| own(&mut store, Kind::Weapon, "w6", json!({})).uid as u32).collect();
+    answer(&rules, &store, &Request { required_weapons, ..ask(1) }).0.build
+}
+
+#[test]
+fn only_what_was_evaluated_makes_a_total() {
+    // Nothing listed: a zero that stands for something.
+    let build = with_second("supplemental", 5., "");
+    let none = total(&build, Domain::DefIgnored);
+    assert_eq!((none.total, none.coverage, none.certainty), (Some(0.), Coverage::NoKnownGaps, Certainty::Stated));
+    let flat = total(&build, Domain::SupplementalDamage);
+    assert_eq!((flat.total, flat.coverage, flat.unit), (Some(5.), Coverage::NoKnownGaps, Some(Unit::Damage)));
+    // Evaluated, and it gives nothing at full HP or without critical hits.
+    let build = with_second("crit_damage", 20., "");
+    let [crit] = find(&build, SourceKind::Weapon, Domain::CriticalDamage)[..] else { panic!() };
+    assert_eq!((crit.status, crit.counted, crit.reason), (Status::Inactive, Some(0.), Some(Reason::NoCriticalRate)));
+    assert_eq!((crit.conditions.last().unwrap().kind, crit.conditions.last().unwrap().state), (ConditionKind::CriticalRate, ConditionState::NotMet));
+    assert_eq!(total(&build, Domain::CriticalDamage).coverage, Coverage::NoKnownGaps);
+
+    // The same mechanics with one more effect that no rule covers. The totals are what the
+    // evaluator reported, so only the effects differ.
+    let mut v = *with_second("double_attack_rate", 10., "").evaluation.unwrap();
+    let unread = |domain| effect(Source { kind: SourceKind::MainSummon, position: Some(0), id: "s1".into(), name: "s1".into(), ability: None }, Some(domain), "x")
+        .set(Status::Unsupported, Some(Reason::NoRule));
+    for domain in [Domain::DamageCap, Domain::DoubleAttackRate, Domain::TripleAttackRate] { v.effects.push(unread(domain)); }
+    v.summarize();
+    v.summarize();
+    let of = |domain| { let d = v.domains.iter().find(|d| d.domain == domain).unwrap(); (d.total, d.base, d.reason, d.coverage, d.certainty) };
+    // Unsupported only, supported and unsupported, and a base rate with something unsupported.
+    assert_eq!(of(Domain::DamageCap), (None, None, Some(Reason::NoRule), Coverage::None, Certainty::Unverified));
+    assert_eq!(of(Domain::DoubleAttackRate), (Some(16.5), Some(6.5), None, Coverage::Partial, Certainty::Stated));
+    assert_eq!(of(Domain::TripleAttackRate), (Some(3.), Some(3.), None, Coverage::Partial, Certainty::Stated));
+}
+
+#[test]
+fn a_mechanic_is_removed_with_everything_that_could_replace_it() {
+    // Every copy counts its kind of weapon, and one of them is enough for the whole amount.
+    let counting = "UPDATE effects SET stat='atk_per_type',modifier_group='ex',condition='weapon_type:sabre',value_json='{\"value\":8,\"cap\":80,\"unit\":\"%\"}' WHERE source_id LIKE 'w%:2:0';
+        UPDATE weapons SET weapon_type='sabre'";
+    let build = with_second("atk", 8., counting);
+    let ex = find(&build, SourceKind::Weapon, Domain::ExAtk);
+    assert_eq!((ex.len(), ex.iter().filter(|e| e.credit.is_some()).count()), (3, 1));
+    assert_eq!(total(&build, Domain::ExAtk).influence, Influence::Ranking);
+    // It counts, and this strategy has no use for it.
+    let build = with_second("double_attack_rate", 10., "");
+    let [da] = find(&build, SourceKind::Weapon, Domain::DoubleAttackRate)[..] else { panic!() };
+    assert_eq!((build.strategy.as_str(), da.status, da.influence), ("Charge Attack", Status::Active, Influence::None));
+}
+
+// Charlotta, Altair and Isaac, or Zeta, Octavia and Katalina, each with two reserves that do nothing.
+const CHARLOTTA: [&str; 5] = ["3040010000", "3040001000", "3040327000", "3040064000", "3040088000"];
+const ZETA: [&str; 5] = ["3040323000", "3040644000", "3040054000", "3040064000", "3040088000"];
+
+/// Ten copies of one real weapon, all locked in.
+fn ten(db: &Connection, name: &str) -> Build {
+    let (rules, facts) = (Rules::load(db).unwrap(), real_facts(db));
+    let id: String = db.query_row("SELECT id FROM weapons WHERE name=?1 AND rarity='SSR'", [name], |r| r.get(0)).unwrap();
+    let characters: Vec<String> = db.prepare("SELECT id FROM characters WHERE rarity='SSR' AND element='water' ORDER BY id").unwrap()
+        .query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+    let store = real(db, "water", &characters.iter().map(String::as_str).collect::<Vec<_>>(), &[id.as_str(); 10]);
+    let weapon: String = db.query_row("SELECT weapon_type FROM weapons WHERE id=?1", [&id], |r| r.get(0)).unwrap();
+    let class = facts.classes.iter().find(|(_, c)| c.weapons.contains(&weapon)).unwrap().0;
+    let request = Request { progression: Progression::Obtainable, ..real_request(db, &facts, "atum-impossible", "water", class, Plan::Normal, 0) };
+    answer(&rules, &store, &request).0.build
+}
+
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn redundant_copies_never_hide_what_a_mechanic_does() {
+    let db = pack();
+    // Two of ten count. The other eight may be on the other side, so nothing rules them out.
+    let build = ten(&db, "God Incoming");
+    let echo = find(&build, SourceKind::Weapon, Domain::BonusDamage);
+    let (used, left): (Vec<&Effect>, Vec<&Effect>) = echo.into_iter().partition(|e| e.credit.is_some());
+    assert_eq!((used.len(), left.len()), (2, 8));
+    assert!(used.iter().all(|e| e.counted == Some(30.) && e.influence == Influence::Ranking && e.certainty == Certainty::UpperBound));
+    assert!(left.iter().all(|e| (e.status, e.reason, e.counted) == (Status::Unevaluated, Some(Reason::SideNotPublished), None)
+        && e.outranked_by == [used[0].id, used[1].id]));
+    let d = total(&build, Domain::BonusDamage);
+    assert_eq!((d.total, d.influence, d.certainty, d.coverage), (Some(60.), Influence::Ranking, Certainty::UpperBound, Coverage::Partial));
+
+    let build = ten(&db, "Leviathan Gaze Mare");
+    let ex = find(&build, SourceKind::Weapon, Domain::ExAtk);
+    assert_eq!((ex.len(), ex.iter().filter(|e| e.credit.is_some()).count()), (10, 1));
+    assert!(ex.iter().all(|e| e.credit.is_some() || (e.status, e.reason) == (Status::Unevaluated, Some(Reason::StackingNotEvaluated))));
+    let d = total(&build, Domain::ExAtk);
+    assert_eq!((d.total, d.influence, d.coverage), (Some(20.), Influence::Ranking, Coverage::Partial));
+}
+
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn real_support_skills_are_reported_as_they_work() {
+    let db = pack();
+    let (rules, facts) = (Rules::load(&db).unwrap(), real_facts(&db));
+    let grid: Vec<String> = db.prepare("SELECT id FROM weapons WHERE rarity='SSR' AND element='water' AND weapon_type<>'boost' ORDER BY id").unwrap()
+        .query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+    let grid: Vec<&str> = grid.iter().map(String::as_str).collect();
+    // The number of statuses counts only ones the evaluator knows.
+    assert!(facts.actors.values().flat_map(|a| &a.skills).flat_map(|s| &s.debuffs).all(|d| DEBUFFS.contains(&d.as_str())));
+    let team = |party: &[&str], plan| {
+        let store = real(&db, "water", party, &grid);
+        let request = Request { progression: Progression::Obtainable, ..real_request(&db, &facts, "atum-impossible", "water", "100301_sw", plan, 0) };
+        answer(&rules, &store, &request).0.build
+    };
+    // Charlotta in the front line. Her boost is counted from the reserve only.
+    let build = team(&CHARLOTTA, Plan::Charge);
+    let [bar] = find(&build, SourceKind::Character, Domain::StartingChargeBar)[..] else { panic!("{:?}", build.front) };
+    assert_eq!((bar.source.id.as_str(), bar.stated.unwrap().value, bar.status, bar.counted), ("3040010000", 5., Status::Unsupported, None));
+    let d = total(&build, Domain::StartingChargeBar);
+    assert_eq!((d.total, d.reason, d.coverage, d.certainty), (None, Some(Reason::FrontLineNotCounted), Coverage::None, Certainty::Unverified));
+    // Zeta's Arvess Resonance: her own triple attacks are certain, the bonus damage needs one.
+    let build = team(&ZETA, Plan::Normal);
+    let effects = &build.evaluation.as_ref().unwrap().effects;
+    let of = |domain| effects.iter().find(|e| e.source.id == "3040323000" && e.domain == Some(domain)).unwrap();
+    assert_eq!(of(Domain::GuaranteedTripleAttack).status, Status::Active);
+    let bonus = of(Domain::BonusDamageOnTripleAttacks);
+    assert_eq!((bonus.status, bonus.credit, bonus.recipients.kind), (Status::Conditional, Some(Credit::Presence), RecipientKind::ElementAllies));
+    assert_eq!(bonus.conditions, [condition(ConditionKind::TripleAttack, "", ConditionState::Unverified)]);
 }

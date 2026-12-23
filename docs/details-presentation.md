@@ -59,12 +59,12 @@ Requested by the owner on 22 December 2026 and implemented in P5.2. Every statis
 - The engine writes [evaluation.contract.ts](../src/lib/evaluation.contract.ts), the list of everything an app result can contain. A Rust test fails when it is out of date.
 - [presentation.ts](../src/lib/presentation.ts) has a disposition for each entry. The Team Building Engineer drafted it from what the interface does today, and UI/UX owns it from here. It only describes the interface and isn't loaded by the app.
 - `pending` means that nobody has decided yet. It is separate from `hidden`, which is a decision with a reason.
-- `npm run check` fails on a missing entry. `node scripts/check-presentation.mjs` also fails when a label's disposition disagrees with what `stats.ts` really shows. With result files as arguments, it checks real responses and that nothing unevaluated has a number. With `--decided`, it fails while anything is pending. P5.6 needs that to pass.
+- `npm run check` fails on a missing entry. `node scripts/check-presentation.mjs` also fails when a label's disposition disagrees with what `stats.ts` really shows. With result files as arguments, it checks real responses: nothing unevaluated has a number, no total rests on unevaluated effects alone, and status and conditions agree. With `--decided`, it fails while anything is pending. P5.6 needs that to pass.
 - Proven summaries (`grid_stats`) are outside this. Their unknown labels are shown with the neutral icon and never dropped.
 
 A zero or inactive value is a runtime state of a known label, not a disposition.
 
-All of `evaluation` is `pending`. `limits`, `evidence` and `details` are unchanged, so nothing players see today disappears. When its place is decided:
+All of `evaluation` is `pending`. `limits`, `evidence` and `details` are unchanged, so nothing players see today disappears. The one exception is a Details total that only rests on unevaluated effects. It has no value now, and shows "—" instead of 0. When its place is decided:
 
 - Details keeps calculated statistics, and Reasoning keeps explanations. `domains` fits the first, `checks`, `assets`, `notices` and `outside` the second. Conditional effects can go in Details.
 - Never show `null` as 0. Don't call a build or piece complete because of `no_known_gaps`, and don't turn the counts into a percentage.

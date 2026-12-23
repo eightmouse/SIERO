@@ -50,6 +50,8 @@ export default {
       "specialty",
       "skill_use",
       "level",
+      "triple_attack",
+      "critical_rate",
       "text"
     ],
     "ConditionState": [
@@ -196,6 +198,8 @@ export default {
       "amount_not_evaluated",
       "front_line_not_counted",
       "stacking_not_established",
+      "side_not_published",
+      "stacking_not_evaluated",
       "same_status_counted_once",
       "unclear_text",
       "nothing_read",
@@ -445,5 +449,5 @@ export default {
       "enmity"
     ]
   },
-  "version": 2
+  "version": 3
 } as const;

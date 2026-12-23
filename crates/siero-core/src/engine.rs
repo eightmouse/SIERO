@@ -548,8 +548,12 @@ pub enum Off {
     Advantage,
     /// The boost to weapon skills is below what the skill asks for.
     SkillBoost,
-    /// Another effect of the same kind counts instead.
+    /// By a documented rule, another effect of the same kind counts instead.
     Weaker,
+    /// Beyond the two bonus damage effects that count, while the side of each isn't known.
+    SideUnknown,
+    /// Only the strongest skill of this kind is read. Whether copies add up isn't evaluated.
+    OthersNotRead,
     /// Nothing in the grid matches what it counts.
     NothingCounted,
     FullHp,
@@ -643,8 +647,8 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
     let mut crit_amp = 0.0;
     let mut amp = 0.0;
     let mut crit_skills: Vec<(usize, usize, f64)> = Vec::new();
-    // type -> (per weapon, cap, the skill it comes from)
-    let mut per_type: HashMap<String, (f64, f64, Option<(usize, usize)>)> = HashMap::new();
+    // type -> (per weapon, cap, every such skill with the one that counts last)
+    let mut per_type: HashMap<String, (f64, f64, Vec<(usize, usize)>)> = HashMap::new();
     let has_advantage = matches!((ctx.foe, ctx.element.advantage()), (Some(f), Some(strong)) if f == strong);
     // Skills that only switch on at a high enough Omega/Optimus/Taboo boost.
     let top_boost = normal_boost.max(omega_boost) * 100.0;
@@ -738,10 +742,12 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
                 ("atk_per_type" | "cap_per_type" | "hp_per_type" | "da_per_type" | "ta_per_type", _) => {
                     // key: what is counted ("weapon_type:sabre" or "family:ironflame's") and the stat
                     if let Some(c) = bonus.condition.as_deref().and_then(|s| s.split(';').find(|c| c.starts_with("weapon_type:") || c.starts_with("family:"))) {
-                        let e = per_type.entry(format!("{}|{c}", bonus.stat)).or_insert((0.0, bonus.cap.unwrap_or(80.0), None));
-                        // the strongest skill of a kind applies, per weapon counted
-                        let weaker = if bonus.value > e.0 { e.0 = bonus.value; e.2.replace((i, j)) } else { Some((i, j)) };
-                        if let Some((i, j)) = weaker { t.weapon(i, j, Applied::Off(Off::Weaker)); }
+                        let e = per_type.entry(format!("{}|{c}", bonus.stat)).or_insert((0.0, bonus.cap.unwrap_or(80.0), Vec::new()));
+                        // Only the strongest skill of a kind counts here, per weapon counted. That is
+                        // simpler than the game: Voltage and Wrath copies add up to a shared limit
+                        // (gbf.wiki, Template:WpnSkillVoltage and WpnSkillWrath).
+                        let last = e.2.len().saturating_sub(1);
+                        if bonus.value > e.0 { e.0 = bonus.value; e.2.push((i, j)) } else { e.2.insert(last, (i, j)) }
                     } else {
                         report(Applied::NoRule);
                     }
@@ -750,7 +756,7 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
             }
         }
     }
-    for (key, (per, cap, from)) in &per_type {
+    for (key, (per, cap, skills)) in &per_type {
         let (stat, what) = key.split_once('|').unwrap_or(("", ""));
         let count = if let Some(t) = what.strip_prefix("weapon_type:") {
             grid.iter().filter(|w| w.weapon_type == t).count()
@@ -765,8 +771,12 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
             "da_per_type" => { da += v; Total::DoubleAttack }
             _ => { ta += v; Total::TripleAttack }
         };
-        if let Some((i, j)) = *from {
-            t.weapon(i, j, if count > 0.0 { Applied::Added(total, v) } else { Applied::Off(Off::NothingCounted) });
+        for (n, &(i, j)) in skills.iter().rev().enumerate() {
+            t.weapon(i, j, match n {
+                _ if count <= 0.0 => Applied::Off(Off::NothingCounted),
+                0 => Applied::Added(total, v),
+                _ => Applied::Off(Off::OthersNotRead),
+            });
         }
     }
     for (i, j, v) in crit_skills {
@@ -822,17 +832,19 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
     echoes.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
     b.echo = echoes.iter().take(2).map(|e| e.0).sum();
     for (n, (v, (i, j))) in echoes.into_iter().enumerate() {
-        t.weapon(i, j, if n < 2 { Applied::Added(Total::BonusDamage, v) } else { Applied::Off(Off::Weaker) });
+        t.weapon(i, j, if n < 2 { Applied::Added(Total::BonusDamage, v) } else { Applied::Off(Off::SideUnknown) });
     }
     b.per_turn = b.capped_per_hit * b.expected_hits * mult(b.echo);
     // Staying alive on full auto: max HP counts, with diminishing returns past +80%.
     b.hp = hp;
     b.score = b.per_turn * (1.0 + ctx.survival_weight * (hp.max(0.0).min(80.0) / 80.0));
+    // Without critical hits there is nothing to add to.
+    let crit_damage = if crit_rate > 0.0 { 50.0 + crit_amp } else { 50.0 };
     for (total, base, sum, value) in [
         (Total::NormalAtk, 0.0, normal, normal), (Total::OmegaAtk, 0.0, omega, omega), (Total::ExAtk, 0.0, ex, ex),
         (Total::OdiousAtk, 0.0, odious, odious), (Total::Elemental, advantage, b.elemental, b.elemental), (Total::Hp, 0.0, hp, hp),
         (Total::DoubleAttack, 6.5, 6.5 + da, b.double_attack), (Total::TripleAttack, 3.0, 3.0 + ta, b.triple_attack),
-        (Total::CriticalRate, 0.0, crit_rate, crit_rate.min(100.0)), (Total::CriticalDamage, 50.0, 50.0 + crit_amp, 50.0 + crit_amp),
+        (Total::CriticalRate, 0.0, crit_rate, crit_rate.min(100.0)), (Total::CriticalDamage, 50.0, crit_damage, crit_damage),
         (Total::DamageCap, 0.0, all_cap, b.damage_cap), (Total::BonusDamage, 0.0, b.echo, b.echo),
         (Total::Supplemental, 0.0, b.supplemental, b.supplemental), (Total::Amplify, 0.0, amp, amp),
         (Total::DefIgnore, 0.0, all_ignore, b.def_ignore),

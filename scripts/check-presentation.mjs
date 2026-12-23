@@ -69,6 +69,14 @@ function checkEvaluation(evaluation, limits) {
     const open = e.status === "unsupported" || e.status === "unevaluated";
     if (open && (e.counted !== null || !e.reason)) problems.add(`${e.status} with a number or without a reason`);
     if (e.status === "inactive" && (!e.reason || (e.counted !== 0 && e.reason !== "not_unlocked"))) problems.add("inactive without a zero or a reason");
+    const is = (state) => e.conditions.some((c) => c.state === state);
+    if (e.status === "active" && (is("not_met") || is("unverified"))) problems.add("active with a condition that isn't met");
+    if (e.status === "conditional" && !(is("not_met") || is("unverified") || is("assumed"))) problems.add("conditional without a condition");
+  }
+  for (const d of evaluation.domains) {
+    const own = evaluation.effects.filter((e) => e.domain === d.domain);
+    if (d.total !== null && d.base === 0 && own.length && own.every((e) => e.counted === null)) problems.add(`${d.domain} has a total that no effect supports`);
+    if (d.total === null && (!d.reason || d.certainty !== "unverified")) problems.add(`${d.domain} has no total and no reason, or claims certainty`);
   }
 }
 let results = 0;

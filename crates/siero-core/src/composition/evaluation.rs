@@ -16,7 +16,7 @@ mod tests;
 pub use contract::contract;
 
 /// Raise this when a field or code changes meaning, is renamed or is removed.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// Enums with a list of all their codes, so the contract file can't miss one.
 macro_rules! codes {
@@ -69,6 +69,12 @@ codes! {
         FrontLineNotCounted,
         /// SIERO counts one of these. Whether they stack in game isn't established.
         StackingNotEstablished,
+        /// Only the strongest on each side applies, and the source doesn't say which side this one
+        /// is on. SIERO counts the two strongest, the best case, and can't rule this one out.
+        SideNotPublished,
+        /// SIERO counts only the strongest skill of this kind. Copies may add up in game, and for
+        /// some skills the source says so.
+        StackingNotEvaluated,
         /// Another member brings the same status, and each status is counted once.
         SameStatusCountedOnce,
         /// The source names a number, but not clearly enough who or what it applies to.
@@ -119,6 +125,10 @@ codes! {
         Specialty, SkillUse,
         /// The copy's own level.
         Level,
+        /// Works only on triple attacks.
+        TripleAttack,
+        /// Works only with a critical rate above 0.
+        CriticalRate,
         /// As worded in the source or the confirmed input.
         Text,
     }
@@ -136,7 +146,8 @@ codes! {
         /// The number or tool is listed. Whether it applies, lands or lasts isn't verified.
         Unverified,
     }
-    /// What the evaluator does without every effect of the same mechanic. It never compares single
+    /// What the evaluator does without the whole mechanic, including what would otherwise take the
+    /// place of the effects that count. Only those carry an influence. It never compares single
     /// pieces and never says that one effect decided the choice.
     Influence {
         /// It would refuse this team.
@@ -340,7 +351,9 @@ pub struct DomainCoverage {
     pub domain: Domain,
     /// Only with a `total`.
     pub unit: Option<Unit>,
-    /// What the evaluation uses, or `None` if it has no number for this mechanic.
+    /// What the evaluation uses. 0 only if nothing is listed for this mechanic, or if something
+    /// was evaluated and gives nothing. `None` if there is no number: effects that weren't
+    /// evaluated never make a zero. With partial `coverage` it stands for the evaluated part.
     pub total: Option<f64>,
     /// What every team has before its effects: base rates and elemental advantage.
     pub base: Option<f64>,
@@ -352,10 +365,23 @@ pub struct DomainCoverage {
     pub reason: Option<Reason>,
     /// The Details row with the same number.
     pub label: Option<&'static str>,
+    /// The least certain of the evaluator's own rule and the effects that count.
     pub certainty: Certainty,
     pub influence: Influence,
     pub coverage: Coverage,
     pub counts: Counts,
+    /// Base and sum, limited value and unit, as the evaluator reported them.
+    #[serde(skip)]
+    number: Option<(f64, f64, f64, Unit)>,
+}
+
+impl DomainCoverage {
+    fn new(domain: Domain, number: Option<(f64, f64, f64, Unit)>) -> Self {
+        Self {
+            domain, unit: None, total: None, base: None, before_limit: None, over_limit: None, reason: None, label: label(domain),
+            certainty: Certainty::Unverified, influence: Influence::None, coverage: Coverage::None, counts: Counts::default(), number,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -548,6 +574,8 @@ fn why(off: Off) -> Reason {
         Off::Advantage => Reason::NoElementalAdvantage,
         Off::SkillBoost => Reason::SkillBoostTooLow,
         Off::Weaker => Reason::StrongerSameKind,
+        Off::SideUnknown => Reason::SideNotPublished,
+        Off::OthersNotRead => Reason::StackingNotEvaluated,
         Off::NothingCounted => Reason::NothingToCount,
         Off::FullHp => Reason::FullHp,
         Off::NoCritical => Reason::NoCriticalRate,
@@ -649,6 +677,13 @@ fn passive(source: Source, b: &Bonus, element: Element, gate: Option<&Gate>, wha
     e.stated = Some(stated(b));
     e.recipients = recipients(RecipientKind::ElementAllies);
     e.conditions = conditions(b, element, gate, off);
+    if b.stat == "crit_damage" {
+        e.conditions.push(condition(ConditionKind::CriticalRate, "", match what {
+            Some(Applied::Added(..)) => ConditionState::Met,
+            Some(Applied::Off(Off::NoCritical)) => ConditionState::NotMet,
+            _ => ConditionState::Unverified,
+        }));
+    }
     e.timing = Timing::Passive;
     e.certainty = if b.stat == "enmity" { Certainty::Estimate } else { certainty(d) };
     match what {
@@ -657,6 +692,8 @@ fn passive(source: Source, b: &Bonus, element: Element, gate: Option<&Gate>, wha
         Some(Applied::Added(_, v)) => e.counts(v),
         // At another HP it would count.
         Some(Applied::Off(Off::FullHp)) => e.nothing(Reason::FullHp).set(Status::Conditional, Some(Reason::FullHp)),
+        // Left out by the evaluator, not by the game.
+        Some(Applied::Off(off @ (Off::SideUnknown | Off::OthersNotRead))) => e.set(Status::Unevaluated, Some(why(off))),
         Some(Applied::Off(off)) => e.nothing(why(off)),
         Some(Applied::NoRule) | None => e.set(Status::Unsupported, Some(Reason::NoRule)),
     }
@@ -729,7 +766,7 @@ fn tools(t: &Tools) -> [Tool; 13] {
         tool(Domain::MultiHitAttacks, t.split > 1, Some(t.split), Own, false),
         tool(Domain::PartyBonusDamage, t.echo, None, Party, false),
         tool(Domain::OwnBonusDamage, t.personal_echo, None, Own, false),
-        tool(Domain::BonusDamageOnTripleAttacks, t.triple_echo, None, Party, false),
+        tool(Domain::BonusDamageOnTripleAttacks, t.triple_echo, None, ElementAllies, false),
         tool(Domain::PartyHealing, t.heal, None, Party, false),
     ]
 }
@@ -813,10 +850,7 @@ impl Catalog {
         let mut domains: Vec<_> = log.totals.iter().map(|&(total, base, mut sum, mut value)| {
             if total == Total::Hp { (sum, value) = (sum + c.gear.grid.hp - value, c.gear.grid.hp); }
             let domain = domain(total);
-            DomainCoverage {
-                domain, unit: Some(unit(domain)), total: Some(value + 0.), base: Some(base), before_limit: Some(sum + 0.), over_limit: None, reason: None, label: None, certainty: certainty(domain),
-                influence: Influence::None, coverage: Coverage::NoKnownGaps, counts: Counts::default(),
-            }
+            DomainCoverage::new(domain, Some((base, sum + 0., value + 0., unit(domain))))
         }).collect();
         let kit = [c.mc, c.front[0].tools, c.front[1].tools, c.front[2].tools];
         let summary = Summary::new(c.front, c.mc);
@@ -828,14 +862,8 @@ impl Catalog {
             (Domain::MultiHitAttacks, summary.split.into()),
         ] {
             if effects.iter().any(|e: &Effect| e.domain == Some(domain)) {
-                domains.push(DomainCoverage {
-                    domain, unit: Some(unit(domain)), total: Some(total), base: Some(0.), before_limit: Some(total), over_limit: None, reason: None, label: None,
-                    certainty: Certainty::Unverified, influence: Influence::None, coverage: Coverage::NoKnownGaps, counts: Counts::default(),
-                });
+                domains.push(DomainCoverage::new(domain, Some((0., total, total, unit(domain)))));
             }
-        }
-        for d in &mut domains {
-            if d.domain == Domain::ElementalAdvantage || d.domain == Domain::StartingChargeBar { d.certainty = Certainty::Stated; }
         }
         for e in &mut effects {
             let (Some(domain), Some(Credit::Amount | Credit::Presence)) = (e.domain, e.credit) else { continue };
@@ -1000,6 +1028,12 @@ impl Catalog {
             }
             effects.push(e);
         }
+        if s.triple_echo {
+            // Nobody knows how often allies land one, guaranteed or not.
+            let e = effects.iter_mut().skip(before).find(|e| e.domain == Some(Domain::BonusDamageOnTripleAttacks)).unwrap();
+            e.conditions.push(condition(ConditionKind::TripleAttack, "", ConditionState::Unverified));
+            (e.status, e.certainty) = (Status::Conditional, Certainty::Unverified);
+        }
         if read.protect {
             let mut e = usable(new(Domain::Protection, RecipientKind::Party), None);
             if !s.protect { e.detail = element_detail(c.raid.foe); }
@@ -1067,7 +1101,8 @@ impl Catalog {
         }).collect()
     }
 
-    /// Asks the evaluator for this team's rank again, without anything of one mechanic.
+    /// Asks the evaluator for this team's rank again, without anything of one mechanic. What lost to
+    /// a stronger effect goes too, or it would take over and hide what the mechanic does.
     fn influence(&self, c: &Chosen, weapons: &[&GridWeapon], ctx: &Context, log: &Log, kit: &Kit, removed: Domain) -> Influence {
         let rank = |gear: &Gear, kit: &Kit| {
             let mut front = c.front;
@@ -1084,12 +1119,21 @@ impl Catalog {
             Domain::SpecialtyHp => gear.dominion = gear.dominion.map(|(atk, _)| (atk, 0.)),
             _ => if let Some(total) = log.totals.iter().map(|t| t.0).find(|t| domain(*t) == removed) {
                 changed = *kit;
-                let gone = |what: Option<&Applied>| matches!(what, Some(Applied::Added(t, _)) if *t == total);
+                let advantage = log.gate.as_ref().is_some_and(|g| g.fails("advantage").is_none());
+                let kept = |b: &Bonus, what: Option<&Applied>| {
+                    let own = match what { Some(Applied::Added(t, _)) => domain(*t), _ => named(&b.stat, &b.group) };
+                    let mut b = (own != removed).then(|| b.clone())?;
+                    // The foe's element stays a fact for everything else.
+                    if total == Total::Elemental && advantage {
+                        b.condition = b.condition.map(|c| c.split(';').filter(|p| *p != "advantage").collect::<Vec<_>>().join(";"));
+                    }
+                    Some(b)
+                };
                 let weapons: Vec<GridWeapon> = weapons.iter().enumerate().map(|(i, w)| GridWeapon {
-                    bonuses: w.bonuses.iter().enumerate().filter(|(j, _)| !gone(log.weapons.get(&(i, *j)))).map(|(_, b)| b.clone()).collect(),
+                    bonuses: w.bonuses.iter().enumerate().filter_map(|(j, b)| kept(b, log.weapons.get(&(i, j)))).collect(),
                     ..(*w).clone()
                 }).collect();
-                let auras = ctx.auras.iter().enumerate().filter(|(i, _)| !gone(log.auras.get(i))).map(|(_, b)| b.clone()).collect();
+                let auras = ctx.auras.iter().enumerate().filter_map(|(i, b)| kept(b, log.auras.get(&i))).collect();
                 let foe = ctx.foe.filter(|_| total != Total::Elemental);
                 gear.grid = engine::evaluate(&weapons.iter().collect::<Vec<_>>(), &Context { auras, foe, ..ctx.clone() });
                 gear.grid.hp = if total == Total::Hp { 0. } else { gear.grid.hp + self.extra_hp(&ctx.auras, gear.sub_hp) };
@@ -1375,9 +1419,10 @@ impl Evaluation {
             stat(a) == stat(b) && of(a) == of(b)
         };
         let links: Vec<Vec<usize>> = self.effects.iter().map(|e| {
-            if !matches!(e.reason, Some(Reason::StrongerSameKind | Reason::StackingNotEstablished | Reason::SameStatusCountedOnce)) { return vec![]; }
+            if !matches!(e.reason, Some(Reason::StrongerSameKind | Reason::StackingNotEstablished
+                | Reason::SideNotPublished | Reason::StackingNotEvaluated | Reason::SameStatusCountedOnce)) { return vec![]; }
             self.effects.iter().filter(|w| used(w) && w.domain == e.domain && w.detail == e.detail && w.source.kind.group() == e.source.kind.group()
-                && (e.reason != Some(Reason::StrongerSameKind) || same(w, e))).map(|w| w.id).collect()
+                && (!matches!(e.reason, Some(Reason::StrongerSameKind | Reason::StackingNotEvaluated)) || same(w, e))).map(|w| w.id).collect()
         }).collect();
         for (e, link) in self.effects.iter_mut().zip(links) { e.outranked_by = link; }
         for check in &mut self.checks {
@@ -1405,19 +1450,25 @@ impl Evaluation {
         // Boosts to odious skills have no rule, and that is worth saying without any such skill too.
         for domain in self.effects.iter().filter_map(|e| e.domain).chain([Domain::OdiousSkillBoost]) {
             if known.insert(domain) {
-                self.domains.push(DomainCoverage {
-                    domain, unit: None, total: None, base: None, before_limit: None, over_limit: None, reason: None, label: None, certainty: Certainty::Unverified,
-                    influence: self.effects.iter().filter(|e| e.domain == Some(domain)).map(|e| e.influence).min().unwrap_or(Influence::None),
-                    coverage: Coverage::None, counts: Counts::default(),
-                });
+                let influence = self.effects.iter().filter(|e| e.domain == Some(domain)).map(|e| e.influence).min().unwrap_or(Influence::None);
+                self.domains.push(DomainCoverage { influence, ..DomainCoverage::new(domain, None) });
             }
         }
         for d in &mut self.domains {
             let own = || self.effects.iter().filter(|e| e.domain == Some(d.domain));
             (d.counts, d.coverage) = cover(own(), 0);
-            d.over_limit = d.before_limit.zip(d.total).map(|(before, total)| (before - total).max(0.));
-            d.label = label(d.domain);
-            if d.total.is_none() {
+            // Nothing evaluated and nothing given: a 0 would only stand for what isn't known.
+            let number = d.number.filter(|(base, sum, ..)| *base != 0. || *sum != 0. || own().next().is_none() || own().any(|e| e.counted.is_some()));
+            (d.base, d.before_limit, d.total) = (number.map(|n| n.0), number.map(|n| n.1), number.map(|n| n.2));
+            d.unit = number.map(|n| n.3);
+            d.over_limit = number.map(|(_, sum, value, _)| (sum - value).max(0.));
+            d.reason = None;
+            d.certainty = if number.is_none() { Certainty::Unverified } else {
+                own().filter(|e| e.credit == Some(Credit::Amount)).map(|e| e.certainty).fold(certainty(d.domain), Ord::max)
+            };
+            // The base rates are evaluated, whatever comes on top.
+            if number.is_some() && d.coverage == Coverage::None { d.coverage = Coverage::Partial; }
+            if number.is_none() {
                 let used = own().any(|e| e.credit.is_some());
                 d.reason = if used { Some(Reason::AmountNotEvaluated) } else { own().find_map(|e| e.reason).or(Some(Reason::NoRule)) };
                 if own().next().is_none() { d.coverage = Coverage::None; }
