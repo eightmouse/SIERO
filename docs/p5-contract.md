@@ -44,7 +44,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-3`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-4`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -337,7 +337,7 @@ New codes: the reasons `side_not_published` and `stacking_not_evaluated`, and th
 
 ## P5.3 equipment and progression
 
-Five checkpoints, each committed and reviewable on its own. P5.3 is done when all five pass and the permanent controls still hold. A result that changes on purpose is listed with its reason.
+Six checkpoints, each committed and reviewable on its own. P5.3 is done when all six pass and the permanent controls still hold. A result that changes on purpose is listed with its reason.
 
 | Checkpoint | Scope | Accepted when |
 | --- | --- | --- |
@@ -346,6 +346,7 @@ Five checkpoints, each committed and reviewable on its own. P5.3 is done when al
 | C. Weapon progression | Reviewed Grand weapons. Atma and Ultima Swords of every element with skills the player states | Values match D2.2 or the item's own catalog row. Missing, locked and disputed skills are refused |
 | D. Statistics | Numbers in Details that follow from supported inputs | Each has a documented formula and an independent control. Anything without its inputs stays `null` |
 | E. Proven teams | The aura and text rules of generated teams for Proven teams and the comparison tool | No listed effect counts where its text doesn't allow it. Recorded teams keep their pieces and order |
+| F. Stamina and Enmity | Each counts in the ATK total of its own kind, with the published values | Values match the published formulas. An unknown kind counts nowhere. Generated and Proven teams share the rule |
 
 ### A. Weapon skills
 
@@ -482,14 +483,54 @@ A main aura without anything established leaves the grid totals empty, as an unr
 - Others depend on turns, the front line, weapon groups or a mode. They need rules, not data.
 - The confirmed path and the app's sample teams still search with the pack's aura numbers and compare them with the text afterwards. No main aura or stat of the 21 sample results counts without support. Using the new reader there would drop the withheld effects from the evidence and change accepted P4.0 results, so I left it.
 - Selectable skills of a recorded team aren't evaluated in the app.
-- Stamina and Enmity of an Odious skill are added to Normal ATK instead of Odious ATK. Four weapons have such a skill, and only Proven teams and the comparison tool use them. Not fixed yet. New rows of this kind stay out of the pack until it is.
+
+### F. Stamina and Enmity
+
+The engine added every Stamina and Enmity skill that wasn't Omega to Normal ATK. The wiki lists Normal, Omega, Odious and EX versions of both ([Stamina](https://gbf.wiki/Template:Weapon_Skills/Stamina), [Enmity](https://gbf.wiki/Template:Weapon_Skills/Enmity), [Damage Formula](https://gbf.wiki/Damage_Formula)). One function, `engine::attack`, now names the ATK total for ATK, Stamina and Enmity alike.
+
+- **Kind.** Each skill counts in the total of its own kind. A kind nobody stated counts nowhere and is reported as `no_rule`. Normal and Omega get the boosts to weapon skills, EX has none. Boosts to Odious skills exist too, but still aren't evaluated, and results list them as unsupported.
+- **Specialties.** The party calculation gave a boost for one weapon specialty in full to its users only for plain ATK, and took Odious for EX. It now does this for all three stats and four kinds.
+- **Small Stamina.** From skill level 11 on, Small skills grow faster than the others. The engine missed that: at level 15 they give 5.59%, not 4.91%. This also concerns Normal skills. 13 weapons have one.
+- **HP.** Stamina gives nothing below 25% HP, and Enmity follows its published curve instead of a straight line. SIERO evaluates at full HP, so no result changes. A Stamina number published for 100% HP only counts there.
+- **Limits.** The sources state no limit of their own for either stat.
+
+**What changed on purpose**
+
+| Compared with `e1439ac` | Result |
+| --- | --- |
+| 778 Proven teams | Same pieces, notes and order. Two show a lower Normal ATK: Swan Shieldsworn 336% instead of 355%, and Fighter at Zamalvoch 30% instead of 49% |
+| Comparison tool, 117 teams | Our grids keep their weapons. The recorded grid has another number in 9 teams |
+| 840 stored personal requests | Same pieces and refusals. 33 teams with a Small Stamina skill have a higher damage number |
+| 21 app samples | 19 are identical. The dark team for Auto and Charge Attack takes Scarlet Sapphire over Fudo-Kuniyuki |
+| P4.0 | Same teams. Fire and water have new digests in `check_p40`, with the Small Stamina values. P4.1 to P4.4.1 are unchanged |
+
+**Controls.** `stamina_and_enmity_follow_their_published_curves` uses numbers worked out from the wiki's formulas and its own examples. `stamina_and_enmity_count_in_the_total_of_their_kind` covers four kinds, the boosts and an unknown kind. `stamina_for_a_specialty_reaches_only_its_users` covers the party. `stamina_and_enmity_of_the_pack_count_in_their_own_total` compares every skill in the pack with the kind in its icon, and the four Odious ones by name.
+
+**The 216 withheld effects** are all skills of Ultima weapons. The right total alone doesn't make them usable:
+
+| Effects | State |
+| --- | --- |
+| 108 × Stamina of Plenum | Can go into the equipment candidate as a number for 100% HP, with its weapon specialty and without a formula. No coefficient is published |
+| 108 × Enmity of Ultio | Stay withheld. The published numbers are for 1% HP. The base value they come from isn't published |
+
+Stated sword skills in personal teams still list both and count neither.
+
+**"When main weapon" effects.** [`main_weapon_effects.json`](../crates/siero-core/fixtures/main_weapon_effects.json) names all 181 effects that belong to such skills, and the 14 that were read from other skills by mistake, with what their text says. `main_weapon_skills_give_the_effects_their_text_states` compares the pack with it record by record. The approved catalog still has the 14, and none reaches a total. When the equipment candidate is integrated:
+
+- the test has to accept only a pack with none of the 14
+- the minimum in `no_skill_of_the_pack_loses_a_limit` goes from 190 to 180
+
+**Open: how Stamina and Enmity stack within a kind.** SIERO adds them to ATK of the same kind, as the accepted P4 results do. The only source that spells this out, the [detailed formula page](https://gbf.wiki/Damage_Formula/Detailed_Damage_Formula), multiplies them as factors of their own. That page calls itself outdated. In a trial build, separate factors changed a weapon in 5 of 121 personal teams and 6 of 21 app samples. It would also change what the ATK rows of the interface mean, so it needs my decision first.
+
+The 19 supplemental skill damage effects stay deferred until Data Engineering and UI/UX agree on how to represent and show them.
 
 ### Verified
 
-- All 164 core tests, including the ones that need the pack. The P4.0 to P4.4.1 replays pass on the pinned pack.
+- All 168 core tests, including the ones that need the pack. The P4.0 to P4.4.1 replays pass on the pinned pack.
 - `check_p51c` on 315 personal requests, with ownership, legality and both new rows checked against the pack.
 - [`check_p53`](../pipeline/tools/check_p53.py) on the seven encounters with hand-written numbers: two copies of a Grand weapon at different skill levels, a sword with stated skills, at most one sword, and an Omega summon owned at 4 stars and borrowed at 3.
-- p95 with every SSR item was 38 to 75 ms, next to 39 to 59 ms for the accepted P5.2 build in the same run. The limit is 250 ms. Mixed Inventories had 26 ms, with a limit of 100 ms. Nine locked weapons had 26 to 36 ms.
+- After F, p95 with every SSR item was 55 ms and with mixed Inventories 18 ms.
+- Before E, p95 with every SSR item was 38 to 75 ms, next to 39 to 59 ms for the accepted P5.2 build in the same run. The limit is 250 ms. Mixed Inventories had 26 ms, with a limit of 100 ms. Nine locked weapons had 26 to 36 ms.
 
 ### Limits
 

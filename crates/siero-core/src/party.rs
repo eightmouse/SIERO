@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use rusqlite::Connection;
 use serde::Serialize;
 
-use crate::engine::{normal_soft_cap, Breakdown, Threats};
+use crate::engine::{attack, normal_soft_cap, Breakdown, Threats, Total};
 use crate::error::Result;
 use crate::model::Element;
 
@@ -398,23 +398,25 @@ pub fn evaluate_with_settings(members: &[&Member], grid: &Breakdown, enemy_def: 
         }
         // Specialty-locked grid boosts: full for matching members, none for the rest
         // (the grid's buckets hold them at the share it assumed).
-        let (mut g_normal, mut g_omega, mut g_ex) = (grid.normal, grid.omega, grid.ex);
+        let (mut g_normal, mut g_omega, mut g_odious, mut g_ex) = (grid.normal, grid.omega, grid.odious, grid.ex);
         for sb in &grid.specialty {
-            if sb.stat != "atk" {
+            if !matches!(sb.stat.as_str(), "atk" | "stamina" | "enmity") {
                 continue;
             }
             let reach = if m.specialty.iter().any(|t| sb.types.contains(t)) { 1.0 } else { 0.0 };
             let adj = sb.value * (reach - sb.share);
-            match sb.group.as_str() {
-                "normal" => g_normal += adj,
-                "omega" => g_omega += adj,
-                _ => g_ex += adj,
+            match attack(&sb.group) {
+                Some(Total::NormalAtk) => g_normal += adj,
+                Some(Total::OmegaAtk) => g_omega += adj,
+                Some(Total::OdiousAtk) => g_odious += adj,
+                Some(_) => g_ex += adj,
+                None => {}
             }
         }
         // Normal ATK buffs share the grid's normal bucket; the rest multiply on their own.
         let pct = |p: f64| 1.0 + p / 100.0;
         let atk = (grid.base_atk - members[0].atk + m.atk).max(1.0)
-            * pct(g_normal + normal) * pct(g_omega) * pct(grid.odious) * pct(g_ex) * pct(grid.elemental)
+            * pct(g_normal + normal) * pct(g_omega) * pct(g_odious) * pct(g_ex) * pct(grid.elemental)
             * pct(unique) * pct(assassin) * pct(crit + grid.crit);
         let raw = atk / def.max(1.0);
         let cap = cap + grid.damage_cap;
@@ -560,6 +562,28 @@ mod tests {
         assert!(manual.hits > auto.hits && manual.hit_raw > auto.hit_raw);
         assert!(manual.shares[2] > manual.shares[0]);
         assert_eq!(manual.shares[0], manual.shares[1]);
+    }
+
+    /// Boosts for one weapon specialty reach only its users, whichever ATK total they are in.
+    #[test]
+    fn stamina_for_a_specialty_reaches_only_its_users() {
+        let mut sabre = member("sabre", vec![]);
+        sabre.specialty = vec!["sabre".into()];
+        let mc = member("mc", vec![]);
+        for group in ["normal", "omega", "odious", "ex"] {
+            for stat in ["atk", "stamina"] {
+                // Half of the party uses sabres, so the grid's total holds half of the 20%.
+                let mut g = grid();
+                g.specialty = vec![crate::engine::SpecialtyBonus { types: vec!["sabre".into()], stat: stat.into(), group: group.into(), value: 20.0, share: 0.5 }];
+                let (mut none, mut full) = (grid(), grid());
+                for (b, v) in [(&mut g, 10.0), (&mut full, 20.0), (&mut none, 0.0)] {
+                    match group { "normal" => b.normal += v, "omega" => b.omega += v, "odious" => b.odious += v, _ => b.ex += v }
+                }
+                let raw = |m: &Member, g: &Breakdown| evaluate_party(&[m, m], g, 10.0).hit_raw;
+                assert!((raw(&sabre, &g) - raw(&sabre, &full)).abs() < 1e-6, "{stat} {group}");
+                assert!((raw(&mc, &g) - raw(&mc, &none)).abs() < 1e-6, "{stat} {group}");
+            }
+        }
     }
 
     #[test]

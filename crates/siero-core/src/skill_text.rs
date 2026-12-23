@@ -192,4 +192,38 @@ mod tests {
             assert!(seen >= least, "{like}: {seen}");
         }
     }
+
+    /// The effects of "when main weapon" skills one by one, so that none is lost or invented.
+    #[test]
+    #[ignore = "needs SIERO_PACK"]
+    fn main_weapon_skills_give_the_effects_their_text_states() {
+        use std::collections::BTreeSet;
+        let list: serde_json::Value = serde_json::from_str(include_str!("../fixtures/main_weapon_effects.json")).unwrap();
+        let text = |v: &serde_json::Value| v.as_str().unwrap().to_string();
+        let expected: BTreeSet<(String, String)> = list["expected"].as_object().unwrap().iter()
+            .flat_map(|(id, stats)| stats.as_array().unwrap().iter().map(|s| (id.clone(), text(s)))).collect();
+        let misread: BTreeSet<(String, String)> = list["misread"].as_array().unwrap().iter().map(|r| (text(&r["skill"]), text(&r["stat"]))).collect();
+        assert_eq!((expected.len(), misread.len()), (181, 14));
+        let db = rusqlite::Connection::open(std::env::var("SIERO_PACK").unwrap()).unwrap();
+        let mut query = db.prepare("SELECT e.source_id,e.stat,e.modifier_group,e.value_json,s.description FROM weapon_skills s JOIN weapons w ON w.id=s.weapon_id
+            JOIN effects e ON e.source_kind='weapon_skill' AND e.source_id=s.weapon_id||':'||s.slot||':'||s.unlock_level
+            WHERE w.rarity='SSR' AND lower(s.description) LIKE '%when main weapon%'").unwrap();
+        let (mut found, mut wrong) = (BTreeSet::new(), BTreeSet::new());
+        let mut rows = query.query([]).unwrap();
+        while let Some(r) = rows.next().unwrap() {
+            let (id, stat, group, json, words): (String, String, String, String, String) =
+                (r.get(0).unwrap(), r.get(1).unwrap(), r.get(2).unwrap(), r.get(3).unwrap(), r.get(4).unwrap());
+            let key = (id, stat);
+            if !misread.contains(&key) { assert!(found.insert(key)); continue; }
+            // Until it is replaced, a misread number must not reach a total, not even from the main weapon.
+            let mut b = crate::engine::bonus_from_json(&key.1, &group, &json, 15, None).unwrap();
+            b.condition = Some(limits(&words, &key.1, b.value).join(";"));
+            assert!(crate::engine::placed(&b, 0).is_some() || key.1 == "debuff_resistance", "{key:?}");
+            wrong.insert(key);
+        }
+        assert_eq!(found, expected);
+        // The approved catalog still has all 14. A corrected one has none, and one that has some lost its correction.
+        // Once the corrected equipment data is integrated, only "none" may stay here.
+        assert!(wrong.is_empty() || wrong == misread, "misread effects are back: {wrong:?}");
+    }
 }

@@ -28,14 +28,15 @@ FROZEN = {
 
 
 # Successor response fingerprints only. FROZEN remains the input to P4.1 through P4.4.
-# P5.3 changed numbers and no team: skills count only where their text lets them, and the ATK of
-# Voltage and Wrath adds up. docs/p5-contract.md lists the changes.
+# P5.3 changed numbers and no team: skills count only where their text lets them, the ATK of
+# Voltage and Wrath adds up, and Small Stamina skills have their published value above skill level 10.
+# docs/p5-contract.md lists the changes.
 SEARCH_53 = {
     "dark": "b12a3fe3a453d4419a9dac62590e7654bf57c95d81b115823c82464cb4eb211d",
     "earth": "dc4ccc7f163dc3fd684b4ac6cb52dbfc07305d78d0080cfd233e8067ffec0584",
-    "fire": "637c90d6a6e642fa7d75731f9f87928f725ac460c7a06209ee60979aedaef4e9",
+    "fire": "d18b68b42ad16d63b0b37f98d14875e289b95fb65bce7dc72a77cfbfd532add8",
     "light": "4e8d1e302ee007650a38dc0e41e52340337ce837f23aebd1737bb69b1e3de214",
-    "water": "d2b8dfccdd47fa9a4fc120c2fd032a61d69159509bc5e7d107ca3cc381975b57",
+    "water": "001a9c914300fc940fdf8a66f4b721ce5f1b389daa006696b43a33a185d73244",
     "wind": "5b3432a80fd13de805142212b59d0a4ed99a5c2ac0202e2fa76381cba9f8c653",
 }
 
