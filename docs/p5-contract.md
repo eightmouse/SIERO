@@ -573,7 +573,8 @@ Skills of one stat and one kind still add up, each with its aura: `sum × (1 + a
 - How Odious Stamina and Enmity stack. Four weapons have one: three with Stamina, one with Enmity.
 - motocal's value for Small Stamina is slightly higher than the wiki's above level 10. SIERO keeps the wiki's, which is newer.
 - Stamina and Enmity from characters, rings and awakenings are further factors. SIERO doesn't calculate character ATK, so they aren't part of this.
-- The search can miss a stronger grid. With one more weapon required, four of the five changed requests give up to 0.5% more damage. Celeste has cases with up to 55% more, and those are the same before this checkpoint. This needs its own correction.
+- The search can miss a much stronger grid. It fills eight of the ten weapon slots by weapon ATK, after preferring weapons with an ATK skill, and compares skills only for the last two. In a scratch build that also tries single swaps on the finished team, everything ranked before damage stays equal and estimated damage rises. With every SSR the median gain is 89% (up to 138%), with half of them 35% (135%) and with mixed Inventories 28% (76%). In the 121 teams of the stored requests, 44 improve, by up to 13%. With the same weapons required, this checkpoint's engine reaches the same rank or a higher one in all 83 teams of the first three groups. All 83 results already report that not every grid was compared. The gap is older than this checkpoint. It needs its own correction.
+- An earlier version of these notes gave up to 55% for Celeste. That test replaced the request's nine required weapons instead of adding to them, so the number was wrong.
 
 ### Verified
 
