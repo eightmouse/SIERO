@@ -360,9 +360,13 @@ fn too_little_of_anything_is_refused_with_the_count() {
     assert_eq!(refused(&rules, &store, &ask(1)), Reason::TooFew { kind: Kind::Summon, usable: 4, needed: 5 });
     store.restore(Kind::Summon, uid).unwrap();
     assert!(run(&rules, &store, &ask(1)).is_ok());
-    // Five characters remain, but only two of them have a tool the engine reads.
+    // Five characters remain, and only two of them have a tool the engine reads. That is enough
+    // here, and the result says so about the third.
     remove(&mut store, Kind::Character, "c3");
-    assert!(matches!(refused(&rules, &store, &ask(1)), Reason::NoTeam(why) if why[0].1.contains("three eligible characters")));
+    let r = run(&rules, &store, &ask(1)).unwrap();
+    let third = &r.build.selections.characters[2].name;
+    assert_eq!(r.build.limits.iter().filter(|l| l.contains("no skill that this evaluation reads")).count(), 1);
+    assert!(r.build.limits.iter().any(|l| l.starts_with(&format!("{third} has no skill"))));
 }
 
 #[test]
@@ -777,6 +781,11 @@ fn exact(rules: &Rules, store: &Store, request: &Request) -> bool {
     let mut pool = collect(rules, &assets, element, request.progression);
     let Ok(mut p) = prepare(rules, &mut pool, element, request) else { panic!() };
     p.inventory.jobs = p.jobs.clone();
+    // Every owned main summon, not only the ones the search tells apart.
+    p.inventory.mains = p.catalog.summons.keys().cloned().collect();
+    p.catalog.subs = p.inventory.mains.iter().map(|main| {
+        (main.clone(), [p.catalog.summons.keys().filter(|id| *id != main).take(4).cloned().collect(), vec![]])
+    }).collect();
     match p.catalog.build_for(&p.inventory, &request.raid, request.plan != Plan::Normal, Search::Exhaustive, request.plan) {
         Ok(_) => true,
         Err(why) => { assert!(!why.contains("limit"), "{why}"); false }
@@ -1019,4 +1028,240 @@ fn every_encounter_and_strategy_agrees_with_an_exact_search() {
     }
     println!("teams {found:?}, {none} refusals, {open} left open, {worse} teams rank lower than with one hand");
     assert!(found.len() > 10 && none > 50 && worse == 0);
+}
+
+#[test]
+fn main_summons_are_only_dropped_for_one_that_covers_them() {
+    let aura = |stat: &str, group: &str, value: f64, condition: &str| Bonus {
+        condition: (!condition.is_empty()).then(|| condition.to_string()), ..crate::composition::bonus(stat, group, value)
+    };
+    let kept = |list: Vec<(&str, f64, Vec<Bonus>)>| -> Vec<String> {
+        let summons: BTreeMap<_, _> = list.into_iter().map(|(id, atk, main)| {
+            (id.to_string(), Summon { name: id.into(), stage: 4, atk, main, sub: vec![] })
+        }).collect();
+        distinct_mains(&summons, Element::Earth).into_iter().cloned().collect()
+    };
+    let normal = |v| aura("atk", "normal", v, "element:earth");
+    let elemental = |v| aura("atk", "elemental", v, "element:earth|light");
+    // Every channel stays, however large the number next to it.
+    assert_eq!(kept(vec![
+        ("a", 2000., vec![elemental(70.)]), ("b", 1000., vec![normal(40.)]),
+        ("c", 1000., vec![aura("aura_boost", "omega", 140., "")]), ("d", 1000., vec![aura("aura_boost", "normal", 150., "")]),
+        // Weaker boosts stay too, because skills can switch on at a certain boost.
+        ("e", 900., vec![aura("aura_boost", "omega", 100., "")]),
+    ]), ["a", "b", "c", "d", "e"]);
+    // Covered in everything, or equal with a later ID.
+    assert_eq!(kept(vec![("a", 2000., vec![normal(50.)]), ("b", 2000., vec![normal(50.)]), ("c", 1900., vec![normal(40.)])]), ["a"]);
+    // More ATK, more HP or a condition is a reason to stay.
+    assert_eq!(kept(vec![
+        ("a", 2000., vec![normal(50.)]), ("b", 2100., vec![normal(40.)]),
+        ("c", 1000., vec![normal(40.), aura("hp", "normal", 20., "")]), ("d", 1000., vec![aura("atk", "normal", 40., "element:earth;advantage")]),
+    ]), ["a", "b", "c", "d"]);
+    // Other elements and auras without a supported boost can't lead.
+    assert!(kept(vec![("a", 1., vec![aura("atk", "normal", 50., "element:water")]), ("b", 1., vec![aura("hp", "normal", 50., "")])]).is_empty());
+}
+
+#[test]
+fn a_stronger_aura_of_another_kind_never_hides_the_one_that_works() {
+    for (n, element) in ELEMENTS.iter().enumerate() {
+        // No weapon here boosts ATK, so only a Normal ATK aura gives the grid one.
+        let hp_only = "UPDATE effects SET stat='hp' WHERE source_kind='weapon_skill';";
+        let main = |text: &str, value: u32, of: &str| format!("UPDATE summons SET aura='{value}% boost to {text}.' WHERE id='s1';
+            UPDATE effects SET modifier_group='normal', value_json='{{\"value\":{value}}}', condition='element:{of}' WHERE source_id='s1:main';");
+        for (sql, applies) in [
+            (main(&format!("{} allies'' Normal ATK", element.3), 10, element.0), true),
+            (main(&format!("{} allies'' Normal ATK", ELEMENTS[(n + 1) % 6].3), 10, ELEMENTS[(n + 1) % 6].0), false),
+            (String::new(), false),
+        ] {
+            let skills = [("c1", json!({"echo": true, "instant": true, "bar": 20})), ("c2", json!({"protect": true, "instant": true, "triple": true})), ("c3", json!({"heal": true}))];
+            for plan in [Plan::Auto, Plan::Charge, Plan::Normal] {
+                let (mut store, rules) = setup_with(n, &skills, &format!("{hp_only}{sql}"));
+                let request = Request { plan, ..locked(n, &mut store) };
+                for locks in [9, 0] {
+                    let mut request = request.clone();
+                    request.required_weapons.truncate(locks);
+                    match run(&rules, &store, &request) {
+                        Ok(r) => {
+                            check(&r, &store.snapshot().unwrap());
+                            assert!(applies && r.build.selections.summons[0].id == "s1", "{element:?} {plan:?} {locks}");
+                        }
+                        Err(e) => assert!(!applies && matches!(e.reason, Reason::NoTeam(_)), "{element:?} {plan:?} {locks} {:?}", e.reason),
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn characters_without_a_relevant_skill_can_take_a_free_place() {
+    let two = [("c1", json!({"instant": true, "bar": 20, "protect": true})), ("c2", json!({"instant": true}))];
+    for n in 0..6 {
+        let (mut store, rules) = setup_with(n, &two, "");
+        let request = Request { plan: Plan::Charge, ..locked(n, &mut store) };
+        let r = run(&rules, &store, &request).unwrap();
+        check(&r, &store.snapshot().unwrap());
+        let front = ids(&r.build.selections.characters[..3]);
+        assert!(front.contains(&"c1") && front.contains(&"c2"));
+        // One of the two isn't enough, and nobody else changes that.
+        let (mut store, rules) = setup_with(n, &two[..1], "");
+        let request = Request { plan: Plan::Charge, ..locked(n, &mut store) };
+        assert!(matches!(refused(&rules, &store, &request), Reason::NoTeam(_)));
+    }
+}
+
+/// Items in the given order. The friend, and the class with only its own skills.
+fn stock(db: &Connection, characters: &[&str], weapons: &[&str], summons: &[&str]) -> Store {
+    let mut store = Store::temporary(Items::load(db).unwrap()).unwrap();
+    for (kind, list) in [(Kind::Character, characters), (Kind::Weapon, weapons), (Kind::Summon, summons)] {
+        for id in list { own(&mut store, kind, id, json!({})); }
+    }
+    store
+}
+
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn baal_and_vohu_manah_never_hide_marduk() {
+    let db = pack();
+    let (rules, facts) = (Rules::load(&db).unwrap(), real_facts(&db));
+    // Mahira, Lennah, Cagliostro, Eustace, Yggdrasil. Ten Yggdrasil Dagger Omega.
+    let party = ["3040107000", "3040340000", "3040009000", "3040099000", "3040125000"];
+    // Marduk, Avaritia, Custos Citrullus, Forest Ranger, Allosaurus.
+    let summons = ["2040043000", "2040072000", "2040168000", "2040219000", "2040035000"];
+    let (baal, vohu_manah) = ("2040013000", "2040014000");
+    for locks in [9, 0] {
+        let mut request = real_request(&db, &facts, "leviathan-mare-omega-impossible", "earth", "130301_wa", Plan::Normal, locks);
+        request.support = Some(Support { id: baal.into(), uncap: 4 });
+        let answer = |list: &[&str]| {
+            let store = stock(&db, &party, &["1040101400"; 10], list);
+            let r = run(&rules, &store, &request).unwrap_or_else(|e| panic!("{locks} {list:?} {:?}", e.reason));
+            check(&r, &store.snapshot().unwrap());
+            assert_eq!(serde_json::to_string(&run(&rules, &store, &request).unwrap()).unwrap(), serde_json::to_string(&r).unwrap());
+            r
+        };
+        let before = answer(&summons);
+        assert_eq!(before.build.selections.summons[0].id, "2040043000");
+        for extra in [&[baal][..], &[vohu_manah], &[baal, vohu_manah]] {
+            for list in [[&summons[..], extra].concat(), [extra, &summons[..]].concat()] {
+                let after = answer(&list);
+                assert_eq!(after.build.selections.summons[0].id, "2040043000");
+                assert_eq!(ids(&after.build.selections.characters[..3]), ids(&before.build.selections.characters[..3]));
+                assert!(after.build.priority >= before.build.priority);
+            }
+        }
+        // Without a Normal ATK aura the grid has no boost, and that is certain.
+        let none: Vec<String> = db.prepare("SELECT id FROM summons s WHERE rarity='SSR' AND element='earth' AND max_uncap<5 AND NOT EXISTS
+            (SELECT 1 FROM effects WHERE source_id=s.id||':main' AND modifier_group='normal' AND stat='atk') ORDER BY atk_max DESC,id").unwrap()
+            .query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+        assert!(none.iter().any(|id| id == baal));
+        let store = stock(&db, &party, &["1040101400"; 10], &none.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(matches!(refused(&rules, &store, &request), Reason::NoTeam(_)));
+    }
+}
+
+/// Different ones, in a fixed order.
+fn some<'a>(from: &[&'a str], n: usize, next: &mut dyn FnMut(usize) -> usize) -> Vec<&'a str> {
+    let mut list = BTreeSet::new();
+    while list.len() < n { list.insert(from[next(from.len())]); }
+    list.into_iter().collect()
+}
+
+/// Small Inventories that often lack something, before and after adding items of every kind.
+fn expand(element: &str, raid: &str) {
+    let db = pack();
+    let (rules, facts) = (Rules::load(&db).unwrap(), real_facts(&db));
+    let mut seed = raid.bytes().map(usize::from).sum::<usize>();
+    let mut next = |n: usize| { seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) & 0x7fff_ffff; (seed >> 8) % n };
+    let list = |sql: &str| -> Vec<String> {
+        db.prepare(sql).unwrap().query_map([element], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    };
+    let all = list("SELECT id FROM weapons WHERE rarity='SSR' AND element=?1 ORDER BY id");
+    let summons = list("SELECT id FROM summons WHERE rarity='SSR' AND element=?1 AND max_uncap<6 ORDER BY id");
+    let store = stock(&db, &[], &all.iter().map(String::as_str).collect::<Vec<_>>(), &[]);
+    let assets = rules.resolve(rules.catalog.resolve(&store.snapshot().unwrap())).unwrap();
+    let weapons = collect(&rules, &assets, rules.encounter(raid).unwrap(), Progression::Current).weapons;
+    let weapons: Vec<&GridWeapon> = weapons.values().map(|(_, w)| w).collect();
+    let atk = |w: &GridWeapon| w.bonuses.iter().any(|b| matches!(b.stat.as_str(), "atk" | "atk_per_type" | "stamina" | "enmity"));
+    let kinds = [weapons.iter().filter(|w| !atk(w)).collect::<Vec<_>>(), weapons.iter().filter(|w| atk(w)).collect()];
+    let people: Vec<(&str, bool)> = facts.actors.iter().filter(|(_, a)| serde_json::to_value(a.element).unwrap() == element)
+        .map(|(id, a)| (id.as_str(), a.skills.is_empty())).collect();
+    let classes: Vec<_> = facts.classes.iter().filter(|(_, c)| !c.own.is_empty()).collect();
+    let (mut teams, mut gained, mut none, mut open, mut lower, mut tried) = (0, 0, 0, 0, 0, 0);
+    while tried < 14 {
+        let (class, c) = classes[next(classes.len())];
+        // Two grids in three have no ATK skill of their own.
+        let kind = &kinds[usize::from(tried % 3 == 2)];
+        let hands: Vec<_> = kind.iter().filter(|w| c.weapons.contains(&w.weapon_type)).collect();
+        if hands.is_empty() || kind.is_empty() { tried += 1; continue; }
+        tried += 1;
+        let mut grid = vec![kind[next(kind.len())].id.as_str(); 9];
+        for _ in 0..2 { grid.push(hands[next(hands.len())].id.as_str()); }
+        let skilled: Vec<_> = people.iter().filter(|p| !p.1).map(|p| p.0).collect();
+        let without: Vec<_> = people.iter().filter(|p| p.1).map(|p| p.0).collect();
+        // Luminiera needs a removal skill.
+        let dispel: Vec<_> = if element == "dark" {
+            people.iter().map(|p| p.0).filter(|id| facts.actors[*id].skills.iter().any(|s| s.dispel)).collect()
+        } else { vec![] };
+        let mut party = if tried % 2 == 0 { some(&skilled, 6, &mut next) } else { [some(&skilled, 3, &mut next), some(&without, 3, &mut next)].concat() };
+        let mut owned = some(&summons.iter().map(String::as_str).collect::<Vec<_>>(), 9, &mut next);
+        if !dispel.is_empty() {
+            let one = dispel[next(dispel.len())];
+            if !party.contains(&one) { party[0] = one; }
+        }
+        let others: Vec<_> = skilled.iter().copied().filter(|id| !party.contains(id)).collect();
+        let (extra_people, extra_summons) = (some(&others, 2, &mut next), owned.split_off(5));
+        let extra_weapons: Vec<_> = (0..3).map(|_| weapons[next(weapons.len())].id.as_str()).collect();
+        let small = stock(&db, &party, &grid, &owned);
+        let more = [
+            stock(&db, &party, &grid, &[&owned[..], &extra_summons].concat()),
+            stock(&db, &[&party[..], &extra_people].concat(), &grid, &owned),
+            stock(&db, &party, &[&grid[..], &extra_weapons].concat(), &owned),
+            stock(&db, &[&party[..], &extra_people].concat(), &[&grid[..], &extra_weapons].concat(), &[&extra_summons[..], &owned].concat()),
+        ];
+        for plan in [Plan::Auto, Plan::Charge, Plan::Normal] {
+            for locks in [9, 8] {
+                let request = real_request(&db, &facts, raid, element, class, plan, locks);
+                let mut answer = |store: &Store| {
+                    let answer = run(&rules, store, &request);
+                    let place = || format!("{raid} {class} {plan:?} {locks} {:?}", store.snapshot().unwrap().copies.iter().map(|c| c.item_id.clone()).collect::<Vec<_>>());
+                    match &answer {
+                        Ok(r) => { check(r, &store.snapshot().unwrap()); teams += 1; }
+                        Err(e) => match &e.reason {
+                            Reason::NoTeam(_) => { assert!(!exact(&rules, store, &request), "{}", place()); none += 1 }
+                            Reason::SearchLimited(_) => { open += 1; println!("open, exact {}: {}", exact(&rules, store, &request), place()) }
+                            Reason::TooFew { .. } | Reason::NoMainSummon => {}
+                            other => panic!("{other:?}"),
+                        },
+                    }
+                    (answer.map(|r| r.build.priority).map_err(|e| e.reason), place())
+                };
+                let before = answer(&small).0;
+                for store in &more {
+                    let (after, place) = answer(store);
+                    match (&before, after) {
+                        (Ok(b), Ok(a)) => if a < *b { lower += 1; println!("LOWER {b:?} {a:?} {place}") },
+                        (Ok(_), Err(e)) => panic!("lost {e:?} {place}"),
+                        (Err(_), Ok(_)) => gained += 1,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    println!("{raid}: {teams} teams, {gained} gained by adding, {none} refusals, {open} left open, {lower} lower");
+    assert!(teams > 20 && none > 20);
+}
+macro_rules! expansions { ($($name:ident $element:literal $raid:literal,)*) => { $(
+    #[test]
+    #[ignore = "needs the development game pack in SIERO_PACK"]
+    fn $name() { expand($element, $raid) }
+)* } }
+expansions! {
+    adding_items_never_costs_a_fire_team "fire" "tiamat-aura-omega-impossible",
+    adding_items_never_costs_a_water_team "water" "atum-impossible",
+    adding_items_never_costs_a_colossus_team "water" "colossus-ira-omega-impossible",
+    adding_items_never_costs_an_earth_team "earth" "leviathan-mare-omega-impossible",
+    adding_items_never_costs_a_wind_team "wind" "yggdrasil-arbos-omega-impossible",
+    adding_items_never_costs_a_light_team "light" "celeste-ater-omega-impossible",
+    adding_items_never_costs_a_dark_team "dark" "luminiera-credo-omega-impossible",
 }

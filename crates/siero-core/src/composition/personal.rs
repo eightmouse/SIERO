@@ -255,39 +255,54 @@ fn best(list: &[Bonus], element: Element, stat: &str) -> i64 {
         .map(|b| (b.value * 100.) as i64).max().unwrap_or(0)
 }
 
-/// Mains, stat subs and aura-only candidates. Bounded, so another choice could be better.
-fn shortlist(pool: &Pool, element: Element, aura_slots: bool) -> std::result::Result<[Vec<String>; 3], Reason> {
+/// Main summons that no other one matches in everything. ATK and HP auras add to different
+/// totals, so they are never weighed against each other here. Boosts to weapon skills can switch
+/// skills on, so only equal ones are compared.
+fn distinct_mains(summons: &BTreeMap<String, Summon>, element: Element) -> Vec<&String> {
+    type Effects = BTreeMap<(String, String, String), f64>;
+    let effects = |s: &Summon, boosts: bool| {
+        let mut sums = Effects::new();
+        for b in s.main.iter().filter(|b| (b.stat == "aura_boost") == boosts && engine::applies_to_element(b, element)) {
+            let condition = b.condition.as_deref().unwrap_or("").split(';').filter(|p| !p.starts_with("element:")).collect::<Vec<_>>().join(";");
+            *sums.entry((b.stat.clone(), b.group.clone(), condition)).or_insert(0.) += b.value;
+        }
+        sums
+    };
+    let valid = |s: &Summon| s.main.iter().any(|b| matches!(b.stat.as_str(), "atk" | "aura_boost") && b.value > 0. && engine::applies_to_element(b, element));
+    let all: Vec<_> = summons.iter().filter(|(_, s)| valid(s)).map(|(id, s)| (id, s.atk, effects(s, true), effects(s, false))).collect();
+    let covers = |a: &(&String, f64, Effects, Effects), b: &(&String, f64, Effects, Effects)| {
+        a.1 >= b.1 && a.2 == b.2 && a.3.keys().chain(b.3.keys()).all(|k| a.3.get(k).unwrap_or(&0.) >= b.3.get(k).unwrap_or(&0.))
+    };
+    all.iter().filter(|b| !all.iter().any(|a| a.0 != b.0 && covers(a, b) && (!covers(b, a) || a.0 < b.0))).map(|m| m.0).collect()
+}
+
+/// Every distinct main summon, with the stat subs and aura candidates that go with it. The subs
+/// are bounded, so another choice could be better. They never decide whether a team exists.
+fn shortlist(pool: &Pool, element: Element, aura_slots: bool) -> std::result::Result<BTreeMap<String, [Vec<String>; 2]>, Reason> {
     let summons = &pool.summons;
     if summons.len() < 5 {
         return Err(Reason::TooFew { kind: Kind::Summon, usable: summons.len(), needed: 5 });
     }
-    let score = |id: &String, stat: &str| best(&summons[id].main, element, stat);
-    let mut left: Vec<String> = summons.keys().cloned().collect();
-    let mut mains = Vec::new();
-    // The strongest of each kind, when enough others remain for the sub slots.
-    let spare = summons.len().saturating_sub(if aura_slots { 6 } else { 4 });
-    for stat in ["atk", "aura_boost"] {
-        let top = left.iter().filter(|id| score(id, stat) > 0).min_by_key(|id| (Reverse(score(id, stat)), id.as_str())).cloned();
-        if let Some(id) = top.filter(|_| mains.is_empty() || spare > mains.len()) {
-            left.retain(|x| *x != id);
-            mains.push(id);
-        }
-    }
+    let mains = distinct_mains(summons, element);
     if mains.is_empty() { return Err(Reason::NoMainSummon); }
-    left.sort_by_key(|id| (Reverse(summons[id].atk as i64), id.clone()));
-    let stat_subs: Vec<_> = left.drain(..4).collect();
-    let mut auras = Vec::new();
-    if aura_slots {
-        // One more HP aura than caps, because the strongest of a kind may already sit in a stat slot.
-        for stat in ["hp", "damage_cap", "hp"] {
-            let id = left.iter().min_by_key(|id| (Reverse(best(&summons[*id].sub, element, stat)), Reverse(summons[*id].atk as i64), id.as_str())).cloned();
-            if let Some(id) = id {
-                left.retain(|x| *x != id);
-                auras.push(id);
+    let mut order: Vec<&String> = summons.keys().collect();
+    order.sort_by_key(|id| (Reverse(summons[*id].atk as i64), *id));
+    Ok(mains.into_iter().map(|main| {
+        let mut left: Vec<_> = order.iter().copied().filter(|id| *id != main).cloned().collect();
+        let stat_subs: Vec<_> = left.drain(..4).collect();
+        let mut auras = Vec::new();
+        if aura_slots {
+            // One more HP aura than caps, because the strongest of a kind may already sit in a stat slot.
+            for stat in ["hp", "damage_cap", "hp"] {
+                let id = left.iter().min_by_key(|id| (Reverse(best(&summons[*id].sub, element, stat)), Reverse(summons[*id].atk as i64), id.as_str())).cloned();
+                if let Some(id) = id {
+                    left.retain(|x| *x != id);
+                    auras.push(id);
+                }
             }
         }
-    }
-    Ok([mains, stat_subs, auras])
+        (main.clone(), [stat_subs, auras])
+    }).collect())
 }
 
 /// Reserves worth asking for: the strongest passives, three at most. Everyone else can only fill
@@ -347,7 +362,7 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request) 
     for (kind, usable, needed) in [(Kind::Character, names, 5), (Kind::Weapon, pool.weapons.len(), 10)] {
         if usable < needed { return Err(Reason::TooFew { kind, usable, needed }); }
     }
-    let [mains, fixed_subs, sub_options] = shortlist(pool, element, request.sub_aura_slots)?;
+    let subs = shortlist(pool, element, request.sub_aura_slots)?;
 
     // Scope the facts to what the profiles grant. The stage check then compares the player's
     // stage with itself, and no ability beyond the profile is left to find.
@@ -360,7 +375,9 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request) 
         weapons: pool.weapons.values().map(|(copy, _)| copy.clone()).collect(),
         locked_subs: request.required_weapons.clone(),
         summons: pool.summons.iter().map(|(id, s)| (id.clone(), s.stage)).collect(),
-        mains, fixed_subs, sub_options,
+        mains: subs.keys().cloned().collect(),
+        fixed_subs: vec![],
+        sub_options: vec![],
         support: support.support.id.clone(),
         support_stage: support.support.uncap,
     };
@@ -374,6 +391,7 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request) 
         configured: BTreeMap::new(),
         sabre: BTreeSet::new(),
         personal: true,
+        subs,
     };
     Ok(Prepared { catalog, inventory, support, jobs, refused, reserves_pruned })
 }
@@ -465,7 +483,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
             }
         }
     }
-    let listed: BTreeSet<&String> = inventory.mains.iter().chain(&inventory.fixed_subs).chain(&inventory.sub_options).collect();
+    let listed: BTreeSet<&String> = catalog.subs.iter().flat_map(|(main, subs)| std::iter::once(main).chain(subs.iter().flatten())).collect();
     for (a, outcome) in assets.assets.iter().zip(&mut pool.outcomes) {
         if a.candidate.kind == Kind::Summon && *outcome == Outcome::NotChosen && !listed.contains(&a.candidate.item_id) {
             *outcome = Outcome::NotShortlisted;
@@ -502,8 +520,13 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     let mut limits = vec![
         format!("Needs a friend with {} at {} stars.", support.name, support.support.uncap),
         "Characters count with their base abilities. Later enhancements are left out.".to_string(),
-        "Summons are shortlisted, with one copy of each. Other choices may work.".to_string(),
+        "Sub summons are shortlisted, with one copy of each. Other choices may work.".to_string(),
     ];
+    for s in &picks.characters[..3] {
+        if !build.evidence.iter().any(|e| matches!(e, Evidence::Skill { actor_id, .. } if *actor_id == s.id)) {
+            limits.push(format!("{} has no skill that this evaluation reads. Anyone could take that place.", s.name));
+        }
+    }
     if pruned.reserves { limits.push("Only the three strongest reserve passives were compared.".into()); }
     if !unknown.is_empty() {
         limits.push(format!("Counted at 5 stars, because it isn't recorded whether they are transcended: {}.", unknown.join(", ")));

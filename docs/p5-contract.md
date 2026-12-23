@@ -31,7 +31,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.1c-3`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.1c-4`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -122,6 +122,12 @@ The search compares a character's stage with the one in the facts. The personal 
 
 Reserves are chosen after the front line, so they never keep anyone out of it. The search compares up to three characters with a reserve passive, plus open places. Open places go to whoever the front leaves over, fewest abilities first. Any front line therefore has legal reserves when the player owns five characters with different names. The pack has at most two reserve passives per element, so none is left out today.
 
+### Main summons
+
+ATK percentages of different kinds aren't comparable. Baal's 70% Elemental ATK says nothing about Marduk's 50% Normal ATK, and a grid without ATK skills works only with the second. So no main summon is shortlisted by percentage. One is dropped only if another has the same boosts to weapon skills and at least as much of everything else. That leaves 9 to 14 per element in the pack.
+
+The evaluator then judges each of them with every compared grid. The search keeps the strongest for each thing they make possible (an ATK boost, double attack), two in total. Each main summon has its own stat subs and aura candidates, so a summon that doesn't lead can still sit in a sub slot.
+
 ### Summon effects
 
 The pack reads numbers out of aura texts and can lose what limits them. "Skill damage cap" becomes a general cap, "Cinderella girls' ATK" becomes everyone's, and "for each weapon group" disappears. [aura.rs](../crates/siero-core/src/composition/aura.rs) credits an effect only if one complete clause states the same number, kind and recipients with nothing attached. Anything in brackets, after a heading ending in a colon, or followed by a bracket doesn't qualify. Neither does a clause that doesn't say who gets the boost, or which kind of ATK it raises.
@@ -138,22 +144,37 @@ Verified sub auras count only where the search uses them: HP and damage cap, the
 - A character that can transcend is `Confirmed` only if the player confirmed that it isn't transcended. Otherwise it still counts at 5 stars, as `Assumed`, and the result names it.
 - Between copies with the same values, one is preferred if it certainly needs no more stars, levels and skill levels than the other. These three aren't weighed against each other. An unknown value stays a range. Copies that can't be compared fall back to standing, then UID. Required copies stay, and the choice never changes the team's values.
 - `pruned` says separately whether reserves, equipment or front lines were left out.
-- A `Refusal` has a specific reason and the same outcomes. Nothing is filled in. `NoTeam` means no class package works with anything the player owns. `SearchLimited` means the search left out something that could have worked, so it shows nothing about the Inventory.
+- A `Refusal` has a specific reason and the same outcomes. Nothing is filled in. `NoTeam` means that none of the evaluated class packages works with anything the player owns, under the supported rules. `SearchLimited` means the search left out something that might have worked, so it shows nothing about the Inventory.
 
 ### Recovery
 
 The grid search keeps three hands and favors ATK. That can drop the only weapon that makes a route possible, for example Shade and Suffering, whose double attack comes from the number of staves. Two rules cover this:
 
 - With nine locked weapons there is one grid per main hand, so every hand is compared, up to the existing limit of 4,096 equipment sets per class.
-- If no team is found and something was left out, the search checks whether any three characters would work with support that the player's weapons can offer. If not, the answer is `NoTeam`. If so, it compares four grids per kind of hand: with a charge attack skill, with double attack, with both and with neither. This runs once. If it finds nothing either, the answer is `SearchLimited`.
+- If no team is found, the search checks whether any three characters could work with what the player's weapons, main summons and reserve passives can offer. If not, the answer is `NoTeam`. If so, it searches once more. This time characters without a skill that the engine reads can take a place too, and the result names them. If grids were left out, it compares four per kind of hand: with a charge attack skill, with double attack, with both and with neither.
 
 Double attack is read from `engine::evaluate`, so conditions, weapon counts, caps and boost thresholds follow the same rules as the final result. There is no separate list of effects to keep up to date. With open slots the check counts all weapons at once, which no real grid exceeds. It can therefore call for a needless second search or `SearchLimited`, but it can't rule out a grid that works.
 
 Recovery adds one weapon for double attack, or a set of weapons if only several together provide it. It looks for that set beside each main hand and can miss one that needs a different hand. The answer is then `SearchLimited`. No weapon in the pack needs a set today.
 
+### What a refusal guarantees
+
+If the second search finds nothing either, the answer is `SearchLimited` if any stage left out something relevant, and `NoTeam` otherwise. Comparing everything in one stage isn't enough.
+
+| Stage | What is left out | Effect on a refusal |
+| --- | --- | --- |
+| Characters | First search: those without a readable skill. Second: all but three of those, because they differ only by name | None |
+| Front lines | Those after 2,000,000 comparisons | `SearchLimited` |
+| Reserves | Passives after the third | `SearchLimited` if a passive changes what a grid makes possible. Otherwise it only affects ranking |
+| Main hands and grids | All but three hands, and most grids | `SearchLimited`, unless the check above rules out every team |
+| Main summons | Covered ones, and all but two per grid | `SearchLimited` if something they make possible is lost. Otherwise only ranking |
+| Sub summons | All but four by ATK and three by aura | None. They only affect ATK, HP and the damage cap |
+
+The minimum counts, class packages, required copies and the borrowed summon are part of the question. They have their own reasons.
+
 ### Bounds
 
-- Two main summons, four stat subs by ATK, three aura candidates and three reserve passives reach the search. One copy of each summon is used. Another choice could be better, and results say so.
+- Two main summons per grid, four stat subs by ATK, three aura candidates and three reserve passives reach the ranking. One copy of each summon is used. Another choice could be better, and results say so.
 - Five characters with different names, ten weapons and five summons are the minimum.
 - Characters use base abilities only. Reviewed enhancements, interactions, Grand and Ultima profiles remain on the confirmed path.
 
@@ -168,9 +189,13 @@ python -B -m pipeline.tools.check_p51c target/release/examples $root pipeline/ou
 
 It also compares all 222 credited summon effects with the clauses D2.3 separated using its own parser. D2.3 read 163 the same way. It left 59 open, such as those naming two elements, and those are complete clauses in its text too. None had a condition.
 
-With every SSR item owned (5,088 copies) and two classes, p95 was 39 to 98 ms per encounter, from snapshot to team. The spread is mostly machine load: the build before the last recovery change measured the same when run in turn. With nine locked weapons on top, p95 was 49 to 60 ms, up from 24 to 31 ms, because every hand is compared. The ceiling for expanded Inventories is 250 ms. Mixed Inventories had a p95 of 39 ms, with a ceiling of 100 ms.
+With every SSR item owned (5,088 copies) and two classes, p95 was 55 to 99 ms per encounter, from snapshot to team. The build before main summons were judged per grid measured 52 to 71 ms in turn on the same machine. With nine locked weapons on top, p95 was 25 to 64 ms. Searches that fail took at most 49 ms. The ceiling for expanded Inventories is 250 ms. Mixed Inventories had a p95 of 49 ms, with a ceiling of 100 ms.
 
-Two tests compare answers with an exact search on small Inventories with eight or nine locked weapons. On water, all 360 answers agree: 99 teams and 261 refusals. Across the seven encounters and the Auto, Charge Attack and Normal Attack strategies, all 378 agree: 252 teams and 126 refusals. In the second set, adding main hands never lost a team or lowered its rank.
+Tests compare answers with an exact search on small Inventories with eight or nine locked weapons. The exact search tries every hand, grid, character and owned main summon:
+
+- On water, all 360 answers agree: 99 teams and 261 refusals.
+- Across the seven encounters and three strategies, all 378 agree: 252 teams and 126 refusals. Adding main hands never lost a team or lowered its rank.
+- A third set starts with little, often without any ATK skill or with characters that have no readable skill. It then adds summons, characters, weapons, or all three. It gave 632 teams and 2,212 refusals. The exact search confirmed every refusal. Additions led to a team where there was none in 162 cases, and never lost one or lowered its rank.
 
 These are targeted checks of legality and evidence. The 72 Inventory scenarios and 120 search comparisons under Qualification have not been run, and nothing here measures how good a team is.
 

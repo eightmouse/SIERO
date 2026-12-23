@@ -283,6 +283,8 @@ pub struct Catalog {
     sabre: BTreeSet<String>,
     /// Holds one player's resolved copies and nothing from the catalog.
     personal: bool,
+    /// For a personal search, the stat subs and aura candidates that go with each main summon.
+    subs: BTreeMap<String, [Vec<String>; 2]>,
 }
 
 fn bonus(stat: &str, group: &str, value: f64) -> Bonus {
@@ -386,6 +388,7 @@ impl Catalog {
             configured: BTreeMap::new(),
             sabre: BTreeSet::new(),
             personal: false,
+            subs: BTreeMap::new(),
         })
     }
 }
@@ -584,6 +587,12 @@ struct Route {
     charge: bool,
     double: bool,
 }
+/// A main summon with its stat subs and the sets of aura-only subs to compare.
+struct Setup<'a> {
+    main: &'a String,
+    fixed: &'a [String],
+    subs: Vec<Vec<&'a String>>,
+}
 type Piece<'a> = (&'a CopyState, &'a GridWeapon);
 
 impl Catalog {
@@ -626,21 +635,55 @@ impl Catalog {
             .map(|s| s.family_passive).max().unwrap_or(0)
     }
 
-    /// What these weapons offer an attack route, once per main summon, as the evaluator reads
-    /// them. Every reserve passive counts, although the front line may need its owner.
-    fn routes(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon]) -> Vec<Route> {
+    /// What these weapons are worth with a main summon, as the evaluator reads them.
+    fn judge(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon], main: &Summon, atk: f64, boost: u16)
+        -> (Route, engine::Breakdown)
+    {
+        let mut auras = main.main.clone();
+        auras.extend(self.borrowed.as_ref().or_else(|| self.summons.get(&inv.support)).into_iter().flat_map(|s| s.main.clone()));
+        if self.family_count(raid, weapons) > 0 {
+            auras.push(bonus("aura_boost", "omega", raid.boost.unwrap_or(0) as f64));
+        }
+        auras.push(bonus("aura_boost", "omega", boost as f64));
+        let g = engine::evaluate(weapons, &self.context(raid, class, main.atk + atk, auras));
         let charge = weapons.iter().any(|w| self.supports_ca(w));
-        let support = self.borrowed.as_ref().or_else(|| self.summons.get(&inv.support));
-        inv.mains.iter().filter_map(|id| self.summons.get(id)).map(|main| {
-            let mut auras = main.main.clone();
-            auras.extend(support.into_iter().flat_map(|s| s.main.clone()));
-            if self.family_count(raid, weapons) > 0 {
-                auras.push(bonus("aura_boost", "omega", raid.boost.unwrap_or(0) as f64));
-            }
-            auras.push(bonus("aura_boost", "omega", self.reserve_boost(inv.reserves.keys().map(String::as_str), weapons) as f64));
-            let g = engine::evaluate(weapons, &self.context(raid, class, main.atk, auras));
-            Route { attack: g.normal + g.omega + g.ex > 0., charge, double: g.double_attack > BASE_DOUBLE_ATTACK }
+        (Route { attack: g.normal + g.omega + g.ex > 0., charge, double: g.double_attack > BASE_DOUBLE_ATTACK }, g)
+    }
+
+    /// What these weapons offer an attack route with each main summon, without a reserve passive
+    /// and with the strongest that anyone owned has.
+    fn routes(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon]) -> Vec<Route> {
+        let boost = self.reserve_boost(self.facts.actors.keys().map(String::as_str), weapons);
+        inv.mains.iter().filter_map(|id| self.summons.get(id)).flat_map(|main| {
+            [Some(0), (boost > 0).then_some(boost)].into_iter().flatten()
+                .map(move |boost| self.judge(inv, raid, class, weapons, main, 0., boost).0)
         }).collect()
+    }
+
+    /// The main summons worth comparing in this grid: the strongest for each thing they make
+    /// possible, then the next strongest. Two at most. The flag says whether something possible
+    /// was left out, or depends on a reserve passive that isn't compared.
+    fn mains<'s, 'a>(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon], setups: &'s [Setup<'a>])
+        -> (Vec<&'s Setup<'a>>, bool)
+    {
+        let passive = |id: &String| self.facts.actors.get(id).is_some_and(|a| a.skills.iter()
+            .any(|s| s.family_passive > 0 && Some(s.family.as_str()) == engine::omega_family(self.element)));
+        let boost = self.reserve_boost(self.facts.actors.keys().map(String::as_str), weapons);
+        let mut options: Vec<_> = setups.iter().filter_map(|setup| {
+            let main = &self.summons[setup.main];
+            let atk = setup.fixed.iter().map(|id| self.summons[id].atk).sum::<f64>();
+            let (route, g) = self.judge(inv, raid, class, weapons, main, atk, 0);
+            let most = if boost > 0 { self.judge(inv, raid, class, weapons, main, atk, boost).0 } else { route };
+            most.attack.then_some(((route, most), g.raw_per_hit * g.expected_hits, setup))
+        }).collect();
+        options.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.2.main.cmp(b.2.main)));
+        let mut seen = BTreeSet::new();
+        let (mut keep, rest): (Vec<_>, Vec<_>) = options.into_iter().partition(|o| seen.insert(o.0));
+        let hidden = keep.len() > 2 || (keep.iter().any(|((route, most), ..)| route != most)
+            && self.facts.actors.keys().any(|id| passive(id) && !inv.reserves.contains_key(id)));
+        keep.extend(rest);
+        keep.truncate(2);
+        (keep.into_iter().map(|o| o.2).collect(), hidden)
     }
 
     /// Complete grids that offer a charge attack skill, double attack, both, or neither. ATK
@@ -652,9 +695,16 @@ impl Catalog {
         if start.len() >= 10 { return vec![start]; }
         let mut spare: Vec<_> = unlocked.iter().copied().filter(|x| x.0.uid != hand.0.uid).collect();
         spare.sort_by_key(|(_, w)| std::cmp::Reverse((w.bonuses.iter().any(|b| b.stat == "atk"), w.atk as i64)));
+        // Only a boost to weapon skills lets a main summon change double attack.
+        let mut seen = BTreeSet::new();
+        let mains: Vec<_> = inv.mains.iter().filter_map(|id| self.summons.get(id)).filter(|s| {
+            seen.insert(s.main.iter().filter(|b| b.stat == "aura_boost")
+                .map(|b| (&b.group, &b.condition, b.value.to_bits())).collect::<Vec<_>>())
+        }).collect();
         let double = |grid: &[Piece]| {
             let weapons: Vec<_> = grid.iter().map(|x| x.1).collect();
-            self.routes(inv, raid, class, &weapons).iter().any(|r| r.double)
+            let boost = self.reserve_boost(self.facts.actors.keys().map(String::as_str), &weapons);
+            mains.iter().any(|main| self.judge(inv, raid, class, &weapons, main, 0., boost).0.double)
         };
         let with = |grid: &[Piece<'a>], w: Piece<'a>| [grid, &[w]].concat();
         [(true, false), (false, true), (true, true), (false, false)].into_iter().map(|(ca, da)| {
@@ -691,27 +741,58 @@ impl Catalog {
         }).collect()
     }
 
+    /// Characters to try in the front line. `anyone` adds those without a relevant tool, who can
+    /// still take a place that asks for nothing. They differ only by name, and a front has at
+    /// most two others to clash with, so three are enough.
+    fn candidates<'a>(&'a self, inv: &'a Inventory, raid: &Encounter, ca: bool, anyone: Option<usize>) -> Vec<Pick<'a>> {
+        let dispel_check = raid.window.as_ref().is_some_and(|w| w.focus == Focus::Dispel);
+        let mut names = BTreeSet::new();
+        inv.front.iter().filter_map(|(id, &stage)| {
+            let actor = self.actor(id, stage)?;
+            let tools = Tools::read(actor.skills.iter(), raid.foe);
+            let directed = self.facts.interactions && actor.skills.iter().any(|s| s.grant.is_some());
+            (tools.relevant(ca) || directed || (dispel_check && tools.dispels > 0)
+                || anyone.is_some_and(|most| names.len() < most && names.insert(actor.name.as_str())))
+                .then_some(Pick { id, actor, tools })
+        }).collect()
+    }
+
+    fn package<'a>(&'a self, job: &Job, raid: &Encounter) -> Option<(&'a Class, Tools)> {
+        let class = self.facts.classes.get(&job.id)?;
+        if job.skills.len() > 3
+            || !distinct(job.skills.iter().map(String::as_str))
+            || !job.skills.iter().all(|s| class.options.contains_key(s))
+            || class.own.is_empty()
+        {
+            return None;
+        }
+        Some((class, Tools::read(class.own.iter().chain(job.skills.iter().map(|s| &class.options[s])), raid.foe)))
+    }
+
     /// Whether some three characters would work with support that a grid of this Inventory may
-    /// offer, whether or not that grid was compared. `false` shows that no grid helps. With nine
-    /// locked weapons every grid is checked, even one without ATK, which another main summon could supply. Otherwise all weapons count at once, which no real
+    /// offer, whether or not that grid was compared. `false` shows that no team exists, whatever
+    /// the search left out. It covers every character, main summon and reserve passive. With nine
+    /// locked weapons every grid is checked. Otherwise all weapons count at once, which no real
     /// grid exceeds because no effect lowers another.
-    fn feasible(&self, inv: &Inventory, pool: &[Pick], jobs: &[Loadout], raid: &Encounter, ca: bool, plan: Plan) -> bool {
+    fn feasible(&self, inv: &Inventory, raid: &Encounter, ca: bool, plan: Plan) -> bool {
         let mut gear = Gear {
             hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2], grid: Default::default(),
             ca_weapon: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., dominion: None,
         };
+        let pool = self.candidates(inv, raid, ca, Some(3));
         let weapons = |locked: bool| inv.weapons.iter().filter(move |c| inv.locked_subs.contains(&c.uid) == locked)
             .filter_map(|c| self.resolved.get(&c.uid));
         let (fixed, spare): (Vec<_>, Vec<_>) = (weapons(true).collect(), weapons(false).collect());
-        jobs.iter().any(|job| {
+        inv.jobs.iter().filter_map(|job| self.package(job, raid)).any(|(class, mc)| {
             let mut offers = BTreeSet::new();
+            let mut hands = spare.iter().filter(|w| class.weapons.contains(&w.weapon_type));
             if fixed.len() == 9 {
-                for hand in spare.iter().filter(|w| job.class.weapons.contains(&w.weapon_type)) {
-                    offers.extend(self.routes(inv, raid, job.class, &[&fixed[..], &[*hand]].concat())
-                        .into_iter().map(|r| (r.charge, r.double)));
+                for hand in hands {
+                    offers.extend(self.routes(inv, raid, class, &[&fixed[..], &[*hand]].concat())
+                        .into_iter().filter(|r| r.attack).map(|r| (r.charge, r.double)));
                 }
-            } else {
-                for most in self.routes(inv, raid, job.class, &[&fixed[..], &spare].concat()) {
+            } else if hands.next().is_some() {
+                for most in self.routes(inv, raid, class, &[&fixed[..], &spare].concat()).into_iter().filter(|r| r.attack) {
                     offers.extend([(false, false), (true, false), (false, true), (true, true)].into_iter()
                         .filter(|(c, d)| (most.charge || !c) && (most.double || !d)));
                 }
@@ -722,7 +803,7 @@ impl Catalog {
                 (0..pool.len()).any(|i| (i + 1..pool.len()).any(|j| pool[j + 1..].iter().any(|&third| {
                     let front = [pool[i], pool[j], third];
                     distinct(front.iter().map(|p| p.actor.name.as_str()))
-                        && Summary::new(front, job.mc).evaluate_for(raid, &gear, ca, plan).is_some()
+                        && Summary::new(front, mc).evaluate_for(raid, &gear, ca, plan).is_some()
                 })))
             })
         })
@@ -773,28 +854,29 @@ impl Catalog {
         if eligible.len() < 10 {
             return Err("Need ten compatible, verified weapon copies".into());
         }
-        let flexible_pair = self.borrowed.is_some() && inv.fixed_subs.len() == 4;
-        if (!flexible_pair && inv.fixed_subs.len() != 5) || !distinct(inv.fixed_subs.iter().map(String::as_str)) {
-            return Err("Expected five distinct locked sub summons".into());
-        }
+        let flexible_pair = self.personal || (self.borrowed.is_some() && inv.fixed_subs.len() == 4);
         let valid = |id: &str| {
             self.summons
                 .get(id)
                 .is_some_and(|s| inv.summons.get(id) == Some(&s.stage))
         };
-        if !inv.fixed_subs.iter().all(|id| valid(id)) {
-            return Err("Missing locked summon or unsupported stage".into());
-        }
-        // Four fixed stat slots leave two unordered aura-only positions.
-        let options: Vec<_> = inv.sub_options.iter()
-            .filter(|id| valid(id) && !inv.fixed_subs.contains(id)).collect();
-        let sub_sets: Vec<Vec<&String>> = if self.personal && options.len() < 2 {
-            // Closed or empty aura slots are a fact about this player, not a missing input.
-            vec![options]
-        } else if flexible_pair {
-            pairs(&options).filter(|[a,b]| a != b).map(|p| p.to_vec()).collect()
-        } else {
-            options.into_iter().map(|s| vec![s]).collect()
+        let arrange = |fixed: &'a [String], options: &'a [String]| -> std::result::Result<Vec<Vec<&'a String>>, Miss> {
+            if (!flexible_pair && fixed.len() != 5) || !distinct(fixed.iter().map(String::as_str)) {
+                return Err("Expected five distinct locked sub summons".into());
+            }
+            if !fixed.iter().all(|id| valid(id)) {
+                return Err("Missing locked summon or unsupported stage".into());
+            }
+            // Four fixed stat slots leave two unordered aura-only positions.
+            let options: Vec<_> = options.iter().filter(|id| valid(id) && !fixed.contains(id)).collect();
+            Ok(if self.personal && options.len() < 2 {
+                // Closed or empty aura slots are a fact about this player, not a missing input.
+                vec![options]
+            } else if flexible_pair {
+                pairs(&options).filter(|[a,b]| a != b).map(|p| p.to_vec()).collect()
+            } else {
+                options.into_iter().map(|s| vec![s]).collect()
+            })
         };
         let valid_main = |s: &Summon| {
             s.main.iter().any(|b| {
@@ -806,6 +888,16 @@ impl Catalog {
         let support = self.borrowed.as_ref().or_else(|| self.summons.get(&inv.support))
             .filter(|s| s.stage == inv.support_stage && valid_main(s))
             .ok_or("Missing or unsupported friend aura")?;
+        let mut setups = Vec::new();
+        if !self.personal { arrange(&inv.fixed_subs, &inv.sub_options)?; }
+        for main in inv.mains.iter().filter(|id| valid(id) && valid_main(&self.summons[*id])) {
+            let (fixed, options) = match self.subs.get(main) {
+                Some([fixed, options]) => (fixed, options),
+                None => (&inv.fixed_subs, &inv.sub_options),
+            };
+            if fixed.contains(main) { continue; }
+            setups.push(Setup { main, fixed, subs: arrange(fixed, options)? });
+        }
         let reserves: Vec<_> = inv
             .reserves
             .iter()
@@ -822,23 +914,10 @@ impl Catalog {
             pairs(&reserves).collect()
         };
         let mut result = Vec::new();
-        let mut remaining = 4096usize;
+        let mut remaining = if self.personal && search == Search::Exhaustive { usize::MAX } else { 4096 };
         let mut grid_limited = false;
         for job in &inv.jobs {
-            let Some(class) = self.facts.classes.get(&job.id) else {
-                continue;
-            };
-            if job.skills.len() > 3
-                || !distinct(job.skills.iter().map(String::as_str))
-                || !job.skills.iter().all(|s| class.options.contains_key(s))
-                || class.own.is_empty()
-            {
-                continue;
-            }
-            let mc = Tools::read(
-                class.own.iter().chain(job.skills.iter().map(|s| &class.options[s])),
-                raid.foe,
-            );
+            let Some((class, mc)) = self.package(job, raid) else { continue };
             let unlocked: Vec<_> = eligible
                 .iter()
                 .copied()
@@ -868,7 +947,7 @@ impl Catalog {
                     self.configured.contains_key(&copy.uid).then_some(copy.uid))));
                 // Nine locked weapons leave one grid per hand, so nothing is gained by leaving any out.
                 let most = if self.personal && fixed.len() == 9 {
-                    remaining / (inv.mains.len() * sub_sets.len() * reserve_pairs.len()).max(1)
+                    remaining / (2 * setups.iter().map(|s| s.subs.len()).max().unwrap_or(1) * reserve_pairs.len()).max(1)
                 } else { 3 };
                 grid_limited |= hands.len() > most;
                 hands.truncate(most);
@@ -971,15 +1050,19 @@ impl Catalog {
                     }
                     let family_count = self.family_count(raid, &weapons);
                     let ca_weapon = weapons.iter().any(|w| self.supports_ca(w));
-                    for main in inv.mains.iter().filter(|id| valid(id) && !inv.fixed_subs.contains(id)) {
+                    let mains = if self.personal && search != Search::Exhaustive {
+                        let (mains, hidden) = self.mains(inv, raid, class, &weapons, &setups);
+                        grid_limited |= hidden;
+                        mains
+                    } else {
+                        setups.iter().collect()
+                    };
+                    for &Setup { main, fixed, ref subs } in mains {
                         let aura = &self.summons[main];
-                        if !valid_main(aura) {
-                            continue;
-                        }
-                        for subs in &sub_sets {
+                        for subs in subs {
                             if subs.contains(&main) { continue; }
                             let mut ids = vec![main.as_str(), inv.support.as_str()];
-                            ids.extend(inv.fixed_subs.iter().map(String::as_str));
+                            ids.extend(fixed.iter().map(String::as_str));
                             ids.extend(subs.iter().map(|s| s.as_str()));
                             let mut auras = aura.main.clone();
                             auras.extend(support.main.clone());
@@ -1068,6 +1151,9 @@ impl Catalog {
             }
         }
         if result.is_empty() {
+            if self.personal {
+                return Err(Miss { reason: "No main hand, weapons and summons together give a supported ATK boost.".into(), open: grid_limited });
+            }
             if grid_limited {
                 return Err(open("No legal setup found within the equipment search limit. Narrow the choices and retry."));
             }
@@ -1285,23 +1371,36 @@ impl Catalog {
     }
 
     pub fn build_for(&self, inv: &Inventory, raid_id: &str, ca: bool, search: Search, plan: Plan) -> Result<Build> {
-        self.attempt(inv, raid_id, ca, search, plan, false).map(|(build, _)| build).map_err(|miss| miss.reason)
+        self.attempt(inv, raid_id, ca, search, plan, None).map(|(build, _)| build).map_err(|miss| miss.reason)
     }
 
-    /// The bounded search, and once more with grids for each attack route if what it left out
-    /// could have made the difference.
+    /// The bounded search. If it finds nothing, checks whether a team could exist at all, and if
+    /// so searches once more with every character and, if grids were left out, with grids for
+    /// each attack route. `open` is set only if one could exist and something was left out.
     fn build_or_recover(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan) -> std::result::Result<(Build, Pruned), Miss> {
-        match self.attempt(inv, raid_id, ca, Search::Bounded, plan, false) {
-            Err(miss) if miss.open => self.attempt(inv, raid_id, ca, Search::Bounded, plan, true),
-            answer => answer,
+        let first = match self.attempt(inv, raid_id, ca, Search::Bounded, plan, None) {
+            Err(miss) => miss,
+            found => return found,
+        };
+        let raid = self.facts.raids.get(raid_id).ok_or("Unknown encounter")?;
+        if !self.feasible(inv, raid, ca, plan) { return Err(Miss { open: false, ..first }); }
+        match self.attempt(inv, raid_id, ca, Search::Bounded, plan, Some(first.open)) {
+            Err(again) => {
+                let open = first.open || again.open;
+                let mut reason = again.reason;
+                if open { reason.push_str(" The search was limited. Other configurations may work."); }
+                Err(Miss { reason, open })
+            }
+            found => found,
         }
     }
 
-    fn attempt(&self, inv: &Inventory, raid_id: &str, ca: bool, search: Search, plan: Plan, routes: bool)
+    /// `again` marks the second search, and says whether it needs grids for each attack route.
+    fn attempt(&self, inv: &Inventory, raid_id: &str, ca: bool, search: Search, plan: Plan, again: Option<bool>)
         -> std::result::Result<(Build, Pruned), Miss>
     {
         let raid = self.facts.raids.get(raid_id).ok_or("Unknown encounter")?;
-        if inv.reserves.len() > 6 || inv.jobs.len() > 4 || inv.mains.len() > 4 || inv.sub_options.len() > 4 {
+        if inv.reserves.len() > 6 || inv.jobs.len() > 4 || (inv.mains.len() > 4 && !self.personal) || inv.sub_options.len() > 4 {
             return Err("Pilot search limit. Narrow reserve, class or summon choices.".into());
         }
         if !raid.supports(self.element) {
@@ -1310,22 +1409,13 @@ impl Catalog {
         if search == Search::Exhaustive && (inv.front.len() > 24 || inv.weapons.len() > 32) {
             return Err("Exact search is limited to small controls".into());
         }
+        let anyone = if self.personal && search == Search::Exhaustive { Some(usize::MAX) } else { again.map(|_| 3) };
         let dispel_check = raid.window.as_ref().is_some_and(|w| w.focus == Focus::Dispel);
-        let pool: Vec<_> = inv
-            .front
-            .iter()
-            .filter_map(|(id, &stage)| {
-                let actor = self.actor(id, stage)?;
-                let tools = Tools::read(actor.skills.iter(), raid.foe);
-                let directed = self.facts.interactions && actor.skills.iter().any(|s| s.grant.is_some());
-                (tools.relevant(ca) || directed || (dispel_check && tools.dispels > 0))
-                    .then_some(Pick { id, actor, tools })
-            })
-            .collect();
+        let pool = self.candidates(inv, raid, ca, anyone);
         if pool.len() < 3 {
             return Err("Fewer than three eligible characters with relevant verified tools".into());
         }
-        let (mut jobs, grid_limited) = self.equipment(inv, raid, search, routes)?;
+        let (mut jobs, grid_limited) = self.equipment(inv, raid, search, again == Some(true))?;
         let prune = search != Search::Exhaustive && pool.len() > 16;
         if prune {
             for job in &mut jobs {
@@ -1448,8 +1538,8 @@ impl Catalog {
             if plan != Plan::Auto {
                 reason = "No supported team for this strategy and encounter in the available inventory. Try Auto.".into();
             }
-            let open = grid_limited && (!self.personal || self.feasible(inv, &pool, &jobs, raid, ca, plan));
-            if open {
+            let open = grid_limited;
+            if open && !self.personal {
                 reason.push_str(" Equipment search was limited. Other configurations may work.");
             }
             return Err(Miss { reason, open });
