@@ -1,6 +1,6 @@
 # P5 recommendation contract
 
-P5.1a uses the [C1 snapshot](inventory.md) integrated at `18f4cfb`. Neutral snapshot resolution (P5.1a), progression assumptions (P5.1b) and headless personal recommendations (P5.1c) are implemented, [accepted](#p51-acceptance) and not yet used by the app. [Evaluation evidence](#p52-evaluation-evidence) (P5.2) is implemented and awaits review. The remaining policy describes planned work.
+P5.1a uses the [C1 snapshot](inventory.md) integrated at `18f4cfb`. Neutral snapshot resolution (P5.1a), progression assumptions (P5.1b) and headless personal recommendations (P5.1c) are implemented, [accepted](#p51-acceptance) and not yet used by the app. [Evaluation evidence](#p52-evaluation-evidence) (P5.2) is [accepted](#p52-acceptance) too. [P5.3](#p53-equipment-and-progression) is in progress. The remaining policy describes planned work.
 
 ## P5.1 acceptance
 
@@ -212,6 +212,18 @@ Tests compare answers with an exact search on small Inventories with eight or ni
 
 These are targeted checks of legality and evidence. The 72 Inventory scenarios and 120 search comparisons under Qualification have not been run, and nothing here measures how good a team is.
 
+## P5.2 acceptance
+
+P5.2 is formally accepted at `ec6f83cd57ec1a02d6d0f96406b2d0db95a823cc`, with version 3 of the evidence contract, after Astra's independent review. These controls are permanent, next to those of P5.1:
+
+- Every total equals its base plus the listed contributions and matches Details, for real teams in all seven encounters and three strategies, the desktop sample and the confirmed P4 copies.
+- Status and conditions never contradict each other. An effect that wasn't evaluated never makes a zero.
+- Influence removes a whole mechanic, including its suppressed copies.
+- A stacking rule is only claimed where a source states it.
+- The contract file matches the code, and every code has a disposition in `scripts/check-presentation.mjs`.
+
+Open when P5.2 was accepted: Voltage and Wrath are undercounted, God Incoming is overcounted, and 104 ability rows are missing from the pack. P5.3 owns the first two. Data Engineering owns the third.
+
 ## P5.2 evaluation evidence
 
 A result carries `evaluation`: what SIERO counted for the chosen team, what it didn't, and what it can't say. [evaluation.rs](../crates/siero-core/src/composition/evaluation.rs) describes every field and code. Personal recommendations, the desktop sample and the P4 test inventories have it. The headless P4 tools leave it out, so their output stays byte-identical.
@@ -322,6 +334,19 @@ New codes: the reasons `side_not_published` and `stacking_not_evaluated`, and th
 - On the desktop sample, a selectable weapon skill for another element is reported as `nothing_read`, because the loader drops it before the evaluator. The sample also counts auras whose text doesn't plainly support them. Those are marked `unverified` with `unclear_text`.
 - The interface doesn't show any of this yet.
 
+## P5.3 equipment and progression
+
+Four checkpoints, each committed and reviewable on its own. P5.3 is done when all four pass and the permanent controls still hold. A result that changes on purpose is listed with its reason.
+
+| Checkpoint | Scope | Accepted when |
+| --- | --- | --- |
+| A. Weapon skills | Voltage and Wrath add up to their shared limit. Main weapon, main character and battle conditions stated in a skill's text apply | Independent sums for one, several and too many copies match. No skill in the pack whose text limits it is credited without that limit |
+| B. Summons | The twelve Omega and Optimus summons by stage. Sub auras that the source plainly states | Every value matches the approved evidence. Unpublished stages and levels are refused, not guessed |
+| C. Weapon progression | Reviewed Grand weapons. Atma and Ultima Swords of every element with skills the player states | Values match D2.2 or the item's own catalog row. Missing, locked and disputed skills are refused |
+| D. Statistics | Numbers in Details that follow from supported inputs | Each has a documented formula and an independent control. Anything without its inputs stays `null` |
+
+Not part of P5.3: what one piece of equipment is worth (P5.4), character and encounter mechanics (P5.5), the missing ability rows, catalog promotion and interface work.
+
 ## Progression and readiness
 
 Resolve confirmed ownership and physical copies from the read-only Inventory snapshot. For an owned character, weapon or summon with no progression observations, ordinarily assume its applicable maximum supported progression. Missing routine observations alone must not exclude an otherwise evaluable asset. For partial observations, fill only compatible gaps using validated rules. Preserve explicit lower states for current readiness and evaluate upgrades separately.
@@ -339,8 +364,8 @@ Report assumptions, necessary upgrades, beneficial improvements and unresolved r
 - P5.1a — Neutral snapshot resolution. Accepted.
 - P5.1b — Confirmed mechanical resolution and explicit progression assumptions. Accepted.
 - P5.1c — Headless personal recommendations. Accepted.
-- P5.2 — Evaluation transparency, completeness and presentation safeguards before substantial mechanical expansion. Implemented, awaiting review.
-- P5.3 — Equipment correctness, progression and summon expansion.
+- P5.2 — Evaluation transparency, completeness and presentation safeguards before substantial mechanical expansion. Accepted.
+- P5.3 — [Equipment correctness, progression and summon expansion](#p53-equipment-and-progression). In progress.
 - P5.4 — Individual equipment reasoning, alternatives and upgrade requirements.
 - P5.5 — Character, class and encounter intelligence.
 - P5.6 — Integrated desktop and personal Inventory qualification.
