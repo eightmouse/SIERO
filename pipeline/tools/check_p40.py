@@ -28,13 +28,15 @@ FROZEN = {
 
 
 # Successor response fingerprints only. FROZEN remains the input to P4.1 through P4.4.
-SEARCH_441 = {
-    "dark": "2c766f9269da6a4602a72c65826f1470d949532b52de99825634d74782f3b118",
-    "earth": "3bcc077cab70631d224a2b5338283d383c7106b7b0156f25bc2f871bc060e608",
+# P5.3 changed numbers and no team: skills count only where their text lets them, and the ATK of
+# Voltage and Wrath adds up. docs/p5-contract.md lists the changes.
+SEARCH_53 = {
+    "dark": "b12a3fe3a453d4419a9dac62590e7654bf57c95d81b115823c82464cb4eb211d",
+    "earth": "dc4ccc7f163dc3fd684b4ac6cb52dbfc07305d78d0080cfd233e8067ffec0584",
     "fire": "637c90d6a6e642fa7d75731f9f87928f725ac460c7a06209ee60979aedaef4e9",
-    "light": "5c7327d802e86025dec27d4ad82289533ef600dbcfd0a44812ff11b6b68cef36",
-    "water": "9c5908b620d4b3c89296fed9b3c5b2e53f54ff3aa554323a48931cf8a193dffe",
-    "wind": "5def099bf2d8a9aee7b9f2cd9da552f4b00717d18d66b4369dd66cf734b2af04",
+    "light": "4e8d1e302ee007650a38dc0e41e52340337ce837f23aebd1737bb69b1e3de214",
+    "water": "d2b8dfccdd47fa9a4fc120c2fd032a61d69159509bc5e7d107ca3cc381975b57",
+    "wind": "b83ca806862df89a00989186cec59cc1365d17e2849ec9610f8f4ff853a58c6b",
 }
 
 
@@ -243,7 +245,7 @@ def main():
                     assert not any("Search limit reached" in s for s in candidate["Ok"]["limits"])
                 else:
                     assert candidate == answer, (el, name)
-    expected = SEARCH_441 if args.baseline else FROZEN
+    expected = SEARCH_53 if args.baseline else FROZEN
     assert actual == expected, [el for el in actual if actual[el] != expected.get(el)]
 
 

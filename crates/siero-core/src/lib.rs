@@ -13,6 +13,7 @@ pub mod model;
 pub mod party;
 pub mod proven;
 pub mod raid_states;
+mod skill_text;
 pub mod team;
 
 pub use db::{Catalog, CatalogEntry, ConditionalSkill, Database, ItemInfo, Raid, Status, GAME_SCHEMA_VERSION};

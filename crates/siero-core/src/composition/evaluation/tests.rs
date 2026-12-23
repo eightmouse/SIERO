@@ -15,8 +15,10 @@ fn audit(build: &Build) -> Seen {
         let used = matches!(e.credit, Some(Credit::Amount | Credit::Presence));
         match e.status {
             Status::Active => assert!(used, "{e:?}"),
-            // Enmity at full HP: it can count, and here it adds nothing.
-            Status::Conditional => assert!(e.credit.is_some() || (e.counted == Some(0.) && e.reason == Some(Reason::FullHp)), "{e:?}"),
+            // Enmity at full HP can count, and here it adds nothing. What needs something else in
+            // battle has no number.
+            Status::Conditional => assert!(e.credit.is_some() || matches!((e.counted, e.reason),
+                (Some(0.), Some(Reason::FullHp)) | (None, Some(Reason::DependsOnBattle))), "{e:?}"),
             Status::Inactive => assert!(e.credit.is_none() && e.reason.is_some()
                 && e.counted == (e.reason != Some(Reason::NotUnlocked)).then_some(0.), "{e:?}"),
             // Never a zero.
@@ -72,7 +74,7 @@ fn audit(build: &Build) -> Seen {
         if own().next().is_some() && own().all(|e| e.counted.is_none()) {
             assert!(d.total.is_none_or(|_| d.base != Some(0.)), "{d:?}");
         }
-        let open = own().any(|e| matches!(e.status, Status::Unsupported | Status::Unevaluated));
+        let open = own().any(|e| matches!(e.status, Status::Unsupported | Status::Unevaluated) || e.reason == Some(Reason::DependsOnBattle));
         if d.total.is_some() { assert_eq!(d.coverage, if open { Coverage::Partial } else { Coverage::NoKnownGaps }, "{d:?}"); }
         else { assert_eq!(d.certainty, Certainty::Unverified, "{d:?}"); }
         if own().all(|e| matches!(e.status, Status::Unsupported | Status::Unevaluated)) && d.base.is_none() { assert_eq!(d.coverage, Coverage::None, "{d:?}"); }
@@ -341,13 +343,21 @@ fn only_what_was_evaluated_makes_a_total() {
 
 #[test]
 fn a_mechanic_is_removed_with_everything_that_could_replace_it() {
-    // Every copy counts its kind of weapon, and one of them is enough for the whole amount.
-    let counting = "UPDATE effects SET stat='atk_per_type',modifier_group='ex',condition='weapon_type:sabre',value_json='{\"value\":8,\"cap\":80,\"unit\":\"%\"}' WHERE source_id LIKE 'w%:2:0';
-        UPDATE weapons SET weapon_type='sabre'";
-    let build = with_second("atk", 8., counting);
+    // Every copy counts its kind of weapon. Of Vivification, one is enough for the whole amount.
+    let counting = |condition: &str, value: u32, cap: u32| format!("UPDATE effects SET stat='atk_per_type',modifier_group='ex',condition='{condition}',
+        value_json='{{\"value\":{value},\"cap\":{cap},\"unit\":\"%\"}}' WHERE source_id LIKE 'w%:2:0';
+        UPDATE weapon_skills SET name='Ironflame''s Vivification' WHERE slot=2; UPDATE weapons SET weapon_type='sabre'");
+    let build = with_second("atk", 8., &counting("family:ironflame''s", 2, 20));
     let ex = find(&build, SourceKind::Weapon, Domain::ExAtk);
     assert_eq!((ex.len(), ex.iter().filter(|e| e.credit.is_some()).count()), (3, 1));
+    assert!(ex.iter().filter(|e| e.credit.is_none()).all(|e| e.reason == Some(Reason::StackingNotEvaluated)));
     assert_eq!(total(&build, Domain::ExAtk).influence, Influence::Ranking);
+    // Of Voltage, every copy adds its own: three times 8% for each of ten sabres, up to 80%.
+    let build = with_second("atk", 8., &counting("weapon_type:sabre", 8, 80));
+    let ex = find(&build, SourceKind::Weapon, Domain::ExAtk);
+    assert!(ex.len() == 3 && ex.iter().all(|e| (e.status, e.counted) == (Status::Active, Some(80.))), "{ex:?}");
+    let d = total(&build, Domain::ExAtk);
+    assert_eq!((d.total, d.before_limit, d.over_limit, d.coverage, d.influence), (Some(80.), Some(240.), Some(160.), Coverage::NoKnownGaps, Influence::Ranking));
     // It counts, and this strategy has no use for it.
     let build = with_second("double_attack_rate", 10., "");
     let [da] = find(&build, SourceKind::Weapon, Domain::DoubleAttackRate)[..] else { panic!() };
@@ -375,16 +385,33 @@ fn ten(db: &Connection, name: &str) -> Build {
 #[ignore = "needs the development game pack in SIERO_PACK"]
 fn redundant_copies_never_hide_what_a_mechanic_does() {
     let db = pack();
-    // Two of ten count. The other eight may be on the other side, so nothing rules them out.
-    let build = ten(&db, "God Incoming");
+    // Two of three count. The third may be on the other side, so nothing rules it out.
+    let build = with_second("echo", 30., "SELECT 1");
     let echo = find(&build, SourceKind::Weapon, Domain::BonusDamage);
     let (used, left): (Vec<&Effect>, Vec<&Effect>) = echo.into_iter().partition(|e| e.credit.is_some());
-    assert_eq!((used.len(), left.len()), (2, 8));
-    assert!(used.iter().all(|e| e.counted == Some(30.) && e.influence == Influence::Ranking && e.certainty == Certainty::UpperBound));
-    assert!(left.iter().all(|e| (e.status, e.reason, e.counted) == (Status::Unevaluated, Some(Reason::SideNotPublished), None)
-        && e.outranked_by == [used[0].id, used[1].id]));
+    assert_eq!((used.len(), left.len()), (2, 1));
+    assert!(used.iter().all(|e| e.counted == Some(30.) && e.certainty == Certainty::UpperBound));
+    assert_eq!((left[0].status, left[0].reason, left[0].counted), (Status::Unevaluated, Some(Reason::SideNotPublished), None));
+    assert_eq!(left[0].outranked_by, [used[0].id, used[1].id]);
     let d = total(&build, Domain::BonusDamage);
-    assert_eq!((d.total, d.influence, d.certainty, d.coverage), (Some(60.), Influence::Ranking, Certainty::UpperBound, Coverage::Partial));
+    assert_eq!((d.total, d.certainty, d.coverage), (Some(60.), Certainty::UpperBound, Coverage::Partial));
+
+    // God Incoming: 30% as the main weapon, for the main character, against a foe with Glaciate.
+    let build = ten(&db, "God Incoming");
+    let echo = find(&build, SourceKind::Weapon, Domain::BonusDamage);
+    assert_eq!(echo.len(), 10);
+    for e in echo {
+        let main = e.source.position == Some(0);
+        let (status, reason, counted) = if main { (Status::Conditional, Reason::DependsOnBattle, None) } else { (Status::Inactive, Reason::NotMainWeapon, Some(0.)) };
+        assert_eq!((e.status, e.reason, e.counted, e.credit, e.stated.map(|a| a.value)), (status, Some(reason), counted, None, Some(30.)));
+        assert_eq!((e.recipients.kind, e.recipients.members.len()), (RecipientKind::Own, 1));
+        let conditions: Vec<_> = e.conditions.iter().map(|c| (c.kind, c.subject.as_deref(), c.state)).collect();
+        assert_eq!(conditions, [(ConditionKind::MainWeapon, None, if main { ConditionState::Met } else { ConditionState::NotMet }),
+            (ConditionKind::Text, Some("against foes with Glaciate"), ConditionState::Unverified)]);
+    }
+    let d = total(&build, Domain::BonusDamage);
+    // The nine that do nothing are evaluated, and the main weapon keeps the total partial.
+    assert_eq!((d.total, d.influence, d.coverage), (Some(0.), Influence::None, Coverage::Partial));
 
     let build = ten(&db, "Leviathan Gaze Mare");
     let ex = find(&build, SourceKind::Weapon, Domain::ExAtk);

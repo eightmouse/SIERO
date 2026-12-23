@@ -29,7 +29,8 @@ pub struct Bonus {
     /// Percent, or the formula coefficient for HP-based skills.
     pub value: f64,
     pub formula: Option<String>,
-    /// Extra requirement, e.g. "weapon_type:staff" (counts weapons of a type) or "mc_only".
+    /// Extra requirement, e.g. "weapon_type:staff" (counts weapons of a type), or a limit
+    /// from the skill's text such as "main_weapon" (see `skill_text`).
     #[serde(default)]
     pub condition: Option<String>,
     /// Upper limit for stacking effects (Voltage), in the same unit as `value`.
@@ -312,10 +313,13 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
 
     // Skill names per weapon slot, to tell which skills summon auras and Exalto can boost.
     let mut slot_names: HashMap<(String, String), Vec<String>> = HashMap::new();
+    // What each skill's text says, for the limits that its effects leave out.
+    let mut texts: HashMap<String, String> = HashMap::new();
     {
-        let mut s = game.prepare("SELECT weapon_id, slot, name FROM weapon_skills")?;
-        for r in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))? {
-            let (w, slot, name) = r?;
+        let mut s = game.prepare("SELECT weapon_id, slot, name, unlock_level, COALESCE(description, '') FROM weapon_skills")?;
+        for r in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?)))? {
+            let (w, slot, name, unlock, text) = r?;
+            texts.insert(format!("{w}:{slot}:{unlock}"), text);
             slot_names.entry((w, slot.to_string())).or_default().push(name);
         }
     }
@@ -391,6 +395,10 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
                 }
             };
             let mut bonus = bonus;
+            for part in crate::skill_text::limits(texts.get(src).map_or("", String::as_str), stat, bonus.value) {
+                if bonus.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p == part)) { continue; }
+                bonus.condition = Some(match bonus.condition.take() { Some(c) => format!("{c};{part}"), None => part });
+            }
             if !slot_names.get(&(id.clone(), slot.clone())).map_or(false, |ns| ns.iter().any(|n| boostable_family(n))) {
                 mark_fixed(&mut bonus);
             }
@@ -559,6 +567,25 @@ pub enum Off {
     FullHp,
     /// Changes critical hits, and the grid has no critical rate.
     NoCritical,
+    /// Works only from the main weapon slot.
+    NotMainWeapon,
+    /// Reaches only the main character. The totals here stand for the whole party.
+    MainCharacterOnly,
+    /// Depends on something in battle that isn't known here, such as a status of the foe.
+    Battle,
+    /// The skill's text doesn't state this number.
+    Unclear,
+}
+
+/// Why an effect doesn't count from this place in the grid. The main weapon comes first.
+/// `None` if the text limits nothing, or nothing that fails here.
+pub(crate) fn placed(b: &Bonus, place: usize) -> Option<Off> {
+    let condition = b.condition.as_deref()?;
+    let has = |found: fn(&str) -> bool| condition.split(';').any(found);
+    if place != 0 && has(|p| p == "main_weapon") { return Some(Off::NotMainWeapon); }
+    if has(|p| p == "unclear") { return Some(Off::Unclear); }
+    if has(|p| p.starts_with("battle:")) { return Some(Off::Battle); }
+    has(|p| p == "mc_only").then_some(Off::MainCharacterOnly)
 }
 
 /// What became of one effect.
@@ -605,6 +632,10 @@ impl Gate {
     }
 }
 
+/// EX ATK that Voltage, Wrath and Grand Epic skills can reach together, in percent.
+const SHARED_EX_LIMIT: f64 = 80.0;
+
+/// The first weapon of `grid` is the main weapon.
 pub fn evaluate(grid: &[&GridWeapon], ctx: &Context) -> Breakdown {
     trace(grid, ctx, &mut ())
 }
@@ -621,7 +652,7 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
     };
     for (i, w) in grid.iter().enumerate() {
         for (j, x) in w.bonuses.iter().enumerate() {
-            let Some(total) = boosts(x) else { continue };
+            let Some(total) = boosts(x).filter(|_| placed(x, i).is_none()) else { continue };
             if total == Total::NormalBoost { b.weapon_boost_normal += x.value } else { b.weapon_boost_omega += x.value }
             t.weapon(i, j, Applied::Added(total, x.value));
         }
@@ -649,6 +680,8 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
     let mut crit_skills: Vec<(usize, usize, f64)> = Vec::new();
     // type -> (per weapon, cap, every such skill with the one that counts last)
     let mut per_type: HashMap<String, (f64, f64, Vec<(usize, usize)>)> = HashMap::new();
+    // Voltage and Wrath: ATK for each weapon of a type, and what the copies add up to.
+    let mut per_weapon_ex = 0.0;
     let has_advantage = matches!((ctx.foe, ctx.element.advantage()), (Some(f), Some(strong)) if f == strong);
     // Skills that only switch on at a high enough Omega/Optimus/Taboo boost.
     let top_boost = normal_boost.max(omega_boost) * 100.0;
@@ -658,9 +691,9 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
     // Key skills (Ultima keys, Opus pendulums/chains) of the same name don't stack:
     // only the strongest copy of each counts.
     let mut best_unique: HashMap<(String, String), f64> = HashMap::new();
-    for w in grid {
+    for (i, w) in grid.iter().enumerate() {
         for x in &w.bonuses {
-            if gate.off(x).is_some() { continue; }
+            if gate.off(x).or_else(|| placed(x, i)).is_some() { continue; }
             if let Some(tag) = x.condition.as_deref().and_then(|c| c.split(';').find(|p| p.starts_with("unique:"))) {
                 let e = best_unique.entry((tag.to_string(), x.stat.clone())).or_insert(f64::MIN);
                 *e = e.max(x.value);
@@ -676,9 +709,9 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
         b.unread_skills += w.unread_skills;
         for (j, bonus) in w.bonuses.iter().enumerate() {
             // Boosts to weapon skills are counted above.
-            let counted = boosts(bonus).is_some();
+            let counted = boosts(bonus).is_some() && placed(bonus, i).is_none();
             let mut report = |what: Applied| if !counted { t.weapon(i, j, what) };
-            if let Some(why) = gate.off(bonus) {
+            if let Some(why) = gate.off(bonus).or_else(|| placed(bonus, i)) {
                 report(Applied::Off(why));
                 continue;
             }
@@ -741,11 +774,17 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
                 ("def_ignore", _) => add(Total::DefIgnore, &mut b.def_ignore, v),
                 ("atk_per_type" | "cap_per_type" | "hp_per_type" | "da_per_type" | "ta_per_type", _) => {
                     // key: what is counted ("weapon_type:sabre" or "family:ironflame's") and the stat
-                    if let Some(c) = bonus.condition.as_deref().and_then(|s| s.split(';').find(|c| c.starts_with("weapon_type:") || c.starts_with("family:"))) {
+                    let counts = bonus.condition.as_deref().and_then(|s| s.split(';').find(|c| c.starts_with("weapon_type:") || c.starts_with("family:")));
+                    if let Some(kind) = counts.and_then(|c| c.strip_prefix("weapon_type:")).filter(|_| bonus.stat == "atk_per_type") {
+                        // "Multiple copies of this skill stack additively up to a maximum of 80%", and
+                        // "Voltage, Wrath, and Grand Epic weapon skills all share the same cap"
+                        // (gbf.wiki, Template:WpnSkillVoltage and WpnSkillWrath). Ten weapons at most.
+                        let v = bonus.value * grid.iter().filter(|w| w.weapon_type == kind).take(10).count() as f64;
+                        if v > 0.0 { add(Total::ExAtk, &mut per_weapon_ex, v) } else { report(Applied::Off(Off::NothingCounted)) }
+                    } else if let Some(c) = counts {
                         let e = per_type.entry(format!("{}|{c}", bonus.stat)).or_insert((0.0, bonus.cap.unwrap_or(80.0), Vec::new()));
-                        // Only the strongest skill of a kind counts here, per weapon counted. That is
-                        // simpler than the game: Voltage and Wrath copies add up to a shared limit
-                        // (gbf.wiki, Template:WpnSkillVoltage and WpnSkillWrath).
+                        // Only the strongest skill of a kind counts here, per weapon counted. The
+                        // source doesn't say whether copies of the rest add up.
                         let last = e.2.len().saturating_sub(1);
                         if bonus.value > e.0 { e.0 = bonus.value; e.2.push((i, j)) } else { e.2.insert(last, (i, j)) }
                     } else {
@@ -779,6 +818,8 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
             });
         }
     }
+    let per_weapon_over = (per_weapon_ex - SHARED_EX_LIMIT).max(0.0);
+    ex += per_weapon_ex - per_weapon_over;
     for (i, j, v) in crit_skills {
         t.weapon(i, j, if crit_rate > 0.0 { Applied::Added(Total::CriticalDamage, v) } else { Applied::Off(Off::NoCritical) });
     }
@@ -841,7 +882,7 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
     // Without critical hits there is nothing to add to.
     let crit_damage = if crit_rate > 0.0 { 50.0 + crit_amp } else { 50.0 };
     for (total, base, sum, value) in [
-        (Total::NormalAtk, 0.0, normal, normal), (Total::OmegaAtk, 0.0, omega, omega), (Total::ExAtk, 0.0, ex, ex),
+        (Total::NormalAtk, 0.0, normal, normal), (Total::OmegaAtk, 0.0, omega, omega), (Total::ExAtk, 0.0, ex + per_weapon_over, ex),
         (Total::OdiousAtk, 0.0, odious, odious), (Total::Elemental, advantage, b.elemental, b.elemental), (Total::Hp, 0.0, hp, hp),
         (Total::DoubleAttack, 6.5, 6.5 + da, b.double_attack), (Total::TripleAttack, 3.0, 3.0 + ta, b.triple_attack),
         (Total::CriticalRate, 0.0, crit_rate, crit_rate.min(100.0)), (Total::CriticalDamage, 50.0, crit_damage, crit_damage),
@@ -1065,6 +1106,76 @@ mod tests {
         let one = evaluate(&[&a, &fam, &plain], &ctx(vec![]));
         let two = evaluate(&[&a, &fam, &fam], &ctx(vec![]));
         assert!(two.ex > one.ex, "each family weapon adds to the boost");
+    }
+
+    /// A weapon of a type with Voltage or Wrath, and nothing else.
+    fn per_weapon(id: &str, kind: &str, each: f64) -> GridWeapon {
+        let mut w = weapon(id, "ex", "atk_per_type", each);
+        w.weapon_type = kind.into();
+        w.bonuses[0].condition = Some(format!("weapon_type:{kind}"));
+        w.bonuses[0].cap = Some(80.0);
+        w
+    }
+
+    /// What the totals say for EX ATK: before the limit, and after it.
+    #[derive(Default)]
+    struct ExTotal(f64, f64);
+    impl Trace for ExTotal {
+        fn total(&mut self, total: Total, _: f64, sum: f64, value: f64) {
+            if total == Total::ExAtk { *self = ExTotal(sum, value); }
+        }
+    }
+
+    fn ex_atk(grid: &[&GridWeapon]) -> (f64, f64) {
+        let mut seen = ExTotal::default();
+        trace(grid, &ctx(vec![]), &mut seen);
+        assert_eq!(evaluate(grid, &ctx(vec![])).ex, seen.1);
+        (seen.0, seen.1)
+    }
+
+    #[test]
+    fn voltage_and_wrath_add_up_to_a_shared_limit() {
+        let (axe, bow) = (per_weapon("a", "axe", 8.0), per_weapon("b", "bow", 8.0));
+        let wrath = per_weapon("w", "axe", 2.0);
+        let mut other = weapon("x", "omega", "atk", 0.0);
+        other.weapon_type = "gun".into();
+        let grid = |axes: usize, bows: usize, wraths: usize| {
+            let mut g = vec![&axe; axes];
+            g.extend(vec![&bow; bows]);
+            g.extend(vec![&wrath; wraths]);
+            while g.len() < 10 { g.push(&other); }
+            g
+        };
+        // One copy: 8% for each axe.
+        assert_eq!(ex_atk(&grid(1, 0, 0)), (8.0, 8.0));
+        // Two copies: each counts both axes.
+        assert_eq!(ex_atk(&grid(2, 0, 0)), (32.0, 32.0));
+        // Two types: 2 axes x 8% x 2 copies, and 2 bows x 8% x 2 copies.
+        assert_eq!(ex_atk(&grid(2, 2, 0)), (64.0, 64.0));
+        // Voltage and Wrath count each other's axes: 3 axes x (8% + 8% + 2%).
+        assert_eq!(ex_atk(&grid(2, 0, 1)), (54.0, 54.0));
+        // Four copies over four axes are 128%, and three axes with three bows 144%. The limit is shared.
+        assert_eq!(ex_atk(&grid(4, 0, 0)), (128.0, 80.0));
+        assert_eq!(ex_atk(&grid(3, 3, 0)), (144.0, 80.0));
+        // Other EX ATK isn't part of that limit.
+        let plain = weapon("p", "ex", "atk", 20.0);
+        let mut g = grid(4, 0, 0);
+        g[9] = &plain;
+        assert_eq!(ex_atk(&g), (148.0, 100.0));
+    }
+
+    #[test]
+    fn a_skill_for_the_main_weapon_counts_only_there() {
+        let mut hand = weapon("h", "", "damage_cap", 10.0);
+        hand.bonuses[0].condition = Some("main_weapon".into());
+        let other = weapon("x", "omega", "atk", 0.0);
+        assert_eq!(evaluate(&[&hand, &other], &ctx(vec![])).damage_cap, 10.0);
+        assert_eq!(evaluate(&[&other, &hand], &ctx(vec![])).damage_cap, 0.0);
+        // One for the main character only, one that needs a status of the foe, and one the text doesn't state.
+        for limit in ["mc_only", "battle:against foes with Glaciate", "unclear"] {
+            hand.bonuses[0].condition = Some(format!("main_weapon;{limit}"));
+            assert_eq!(evaluate(&[&hand, &other], &ctx(vec![])).damage_cap, 0.0, "{limit}");
+        }
     }
 
     fn ctx(auras: Vec<Bonus>) -> Context {

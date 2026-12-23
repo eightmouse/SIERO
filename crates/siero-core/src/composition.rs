@@ -313,7 +313,8 @@ const ORDINARY_SERIES: [&str; 6] = ["omega", "omega rebirth", "xeno", "proven", 
 fn unsupported_skills(w: &GridWeapon) -> Vec<assumptions::Unsupported> {
     use assumptions::Unsupported::*;
     let known = |b: &Bonus| b.condition.as_deref().is_none_or(|c| c.split(';').all(|p| {
-        matches!(p, "fixed" | "advantage")
+        matches!(p, "fixed" | "advantage" | "main_weapon" | "mc_only" | "unclear")
+            || p.starts_with("battle:")
             || p.starts_with("family:")
             || p.starts_with("weapon_type:")
             || p.starts_with("boost_at_least:")
@@ -708,11 +709,11 @@ impl Catalog {
         }
         auras.push(bonus("aura_boost", "omega", boost as f64));
         let g = engine::evaluate(weapons, &self.context(raid, class, main.atk + atk, auras));
-        let charge = weapons.iter().any(|w| self.supports_ca(w));
+        let charge = self.any_supports_ca(weapons);
         (Route { attack: has_attack(&g), charge, double: g.double_attack > BASE_DOUBLE_ATTACK }, g)
     }
 
-    /// What these weapons offer an attack route with each main summon, without a reserve passive
+    /// What these weapons offer an attack route with each main summon, the main weapon first, without a reserve passive
     /// and with the strongest that anyone owned has.
     fn routes(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon]) -> Vec<Route> {
         let boost = self.reserve_boost(self.facts.actors.keys().map(String::as_str), weapons);
@@ -769,10 +770,11 @@ impl Catalog {
             mains.iter().any(|main| self.judge(inv, raid, class, &weapons, main, 0., boost).0.double)
         };
         let with = |grid: &[Piece<'a>], w: Piece<'a>| [grid, &[w]].concat();
+        let charge = |grid: &[Piece]| self.any_supports_ca(&grid.iter().map(|x| x.1).collect::<Vec<_>>());
         [(true, false), (false, true), (true, true), (false, false)].into_iter().map(|(ca, da)| {
             let (mut grid, mut free) = (start.clone(), spare.clone());
-            if ca && !grid.iter().any(|(_, w)| self.supports_ca(w)) {
-                if let Some(at) = free.iter().position(|(_, w)| self.supports_ca(w)) { grid.push(free.remove(at)); }
+            if ca && !charge(&grid) {
+                if let Some(at) = free.iter().position(|(_, w)| self.supports_ca(w, false)) { grid.push(free.remove(at)); }
             }
             if da && grid.len() < 10 && !double(&grid) {
                 if let Some(at) = free.iter().position(|&w| double(&with(&grid, w))) {
@@ -791,11 +793,11 @@ impl Catalog {
                 }
             }
             // The rest stays with ATK, without support this grid is meant to lack.
-            let (no_ca, no_da) = (!ca && !grid.iter().any(|(_, w)| self.supports_ca(w)), !da && !double(&grid));
+            let (no_ca, no_da) = (!ca && !charge(&grid), !da && !double(&grid));
             let mut skipped = Vec::new();
             for w in free {
                 if grid.len() == 10 { break; }
-                if (no_ca && self.supports_ca(w.1)) || (no_da && double(&with(&grid, w))) { skipped.push(w) } else { grid.push(w) }
+                if (no_ca && self.supports_ca(w.1, false)) || (no_da && double(&with(&grid, w))) { skipped.push(w) } else { grid.push(w) }
             }
             let rest = 10 - grid.len();
             grid.extend(skipped.into_iter().take(rest));
@@ -847,14 +849,23 @@ impl Catalog {
         let (fixed, spare): (Vec<_>, Vec<_>) = (weapons(true).collect(), weapons(false).collect());
         inv.jobs.iter().filter_map(|job| self.package(job, raid)).any(|(class, mc)| {
             let mut offers = BTreeSet::new();
-            let mut hands = spare.iter().filter(|w| class.weapons.contains(&w.weapon_type));
+            let hands = spare.iter().filter(|w| class.weapons.contains(&w.weapon_type));
             if fixed.len() == 9 {
                 for hand in hands {
-                    offers.extend(self.routes(inv, raid, class, &[&fixed[..], &[*hand]].concat())
+                    offers.extend(self.routes(inv, raid, class, &[&[*hand], &fixed[..]].concat())
                         .into_iter().filter(|r| r.attack).map(|r| (r.charge, r.double)));
                 }
-            } else if hands.next().is_some() {
-                for most in self.routes(inv, raid, class, &[&fixed[..], &spare].concat()).into_iter().filter(|r| r.attack) {
+            } else {
+                // Hands differ here only by what works from the main weapon slot.
+                let mut plain = false;
+                let hands: Vec<_> = hands.filter(|w| {
+                    let own = w.bonuses.iter().any(|b| b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p == "main_weapon")));
+                    own || !std::mem::replace(&mut plain, true)
+                }).collect();
+                for most in hands.into_iter().flat_map(|hand| {
+                    let rest = spare.iter().filter(|w| !std::ptr::eq(**w, *hand));
+                    self.routes(inv, raid, class, &std::iter::once(hand).chain(&fixed).chain(rest).copied().collect::<Vec<_>>())
+                }).filter(|r| r.attack) {
                     offers.extend([(false, false), (true, false), (false, true), (true, true)].into_iter()
                         .filter(|(c, d)| (most.charge || !c) && (most.double || !d)));
                 }
@@ -996,8 +1007,8 @@ impl Catalog {
                 // type if others can still join it.
                 let mut seen = BTreeSet::new();
                 hands.retain(|(_, w)| {
-                    let mut weapons: Vec<_> = fixed.iter().map(|x| x.1).collect();
-                    weapons.push(w);
+                    let mut weapons = vec![*w];
+                    weapons.extend(fixed.iter().map(|x| x.1));
                     seen.insert((self.routes(inv, raid, class, &weapons), (fixed.len() < 9).then_some(&w.weapon_type)))
                 });
                 hands.truncate(12);
@@ -1066,7 +1077,7 @@ impl Catalog {
                         ] {
                             if let Some((w, _)) = free
                                 .iter()
-                                .find(|(_, item)| item.bonuses.iter().any(|b| b.stat == stat))
+                                .find(|(_, item)| item.bonuses.iter().any(|b| b.stat == stat && engine::placed(b, 1).is_none()))
                             {
                                 keep.insert(w.uid);
                             }
@@ -1111,7 +1122,7 @@ impl Catalog {
                         if keys.next().is_some() { continue; }
                     }
                     let family_count = self.family_count(raid, &weapons);
-                    let ca_weapon = weapons.iter().any(|w| self.supports_ca(w));
+                    let ca_weapon = self.any_supports_ca(&weapons);
                     let mains = if self.personal && search != Search::Exhaustive {
                         let (mains, hidden) = self.mains(inv, raid, class, &weapons, &setups);
                         grid_limited |= hidden;
@@ -1388,12 +1399,17 @@ impl Summary {
 }
 
 impl Catalog {
-    fn supports_ca(&self, w: &GridWeapon) -> bool {
-        w.bonuses.iter().any(|b| self.charge_skill(b))
+    /// `main` says whether it is the main weapon.
+    fn supports_ca(&self, w: &GridWeapon, main: bool) -> bool {
+        w.bonuses.iter().any(|b| self.charge_skill(b, main))
+    }
+
+    fn any_supports_ca(&self, grid: &[&GridWeapon]) -> bool {
+        grid.iter().enumerate().any(|(n, w)| self.supports_ca(w, n == 0))
     }
 
     /// A charge attack damage skill without conditions. Only its presence is used.
-    fn charge_skill(&self, b: &Bonus) -> bool {
+    fn charge_skill(&self, b: &Bonus, main: bool) -> bool {
         b.stat == "ougi_damage"
             && b.value > 0.
             && engine::applies_to_element(b, self.element)
@@ -1401,7 +1417,7 @@ impl Catalog {
                 .as_deref()
                 .unwrap_or("")
                 .split(';')
-                .all(|p| p.is_empty() || p == "fixed" || p.starts_with("element:"))
+                .all(|p| p.is_empty() || p == "fixed" || p.starts_with("element:") || (main && p == "main_weapon"))
     }
 
     /// Whether a complementary pair exists for charge attacks and for normal attacks.
@@ -1710,8 +1726,9 @@ impl Catalog {
                     let names = gear
                         .hand_and_subs
                         .iter()
-                        .filter(|(_, w)| self.supports_ca(w))
-                        .map(|(_, w)| w.name.as_str())
+                        .enumerate()
+                        .filter(|(n, (_, w))| self.supports_ca(w, *n == 0))
+                        .map(|(_, (_, w))| w.name.as_str())
                         .collect::<Vec<_>>();
                     decisions.push(Evidence::Strategy { message: format!("CA damage support from {}.", names.join(", ")) });
                 }

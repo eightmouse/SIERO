@@ -218,7 +218,7 @@ export const CODES: { [K in keyof Codes]: Record<Codes[K][number], Disposition> 
     raid_effect: "pending",
   },
   ConditionKind: {
-    triple_attack: "pending", critical_rate: "pending",
+    triple_attack: "pending", critical_rate: "pending", main_weapon: "pending",
     level: "pending",
     element: "pending", elemental_advantage: "pending", hp: "pending", skill_boost: "pending", weapon_type: "pending",
     skill_family: "pending", same_skill_once: "pending", not_boosted: "pending", specialty: "pending",
@@ -282,6 +282,7 @@ export const CODES: { [K in keyof Codes]: Record<Codes[K][number], Disposition> 
     side_not_published: "pending", stacking_not_evaluated: "pending",
     other_element: "pending", no_elemental_advantage: "pending", skill_boost_too_low: "pending",
     stronger_same_kind: "pending", nothing_to_count: "pending", full_hp: "pending", no_critical_rate: "pending",
+    not_main_weapon: "pending", main_character_only: "pending", depends_on_battle: "pending",
     charge_attacks_off: "pending", no_recipient: "pending", not_unlocked: "pending", no_rule: "pending",
     amount_not_evaluated: "pending", front_line_not_counted: "pending", stacking_not_established: "pending",
     same_status_counted_once: "pending", unclear_text: "pending", nothing_read: "pending", unlock_not_proven: "pending",

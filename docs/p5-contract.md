@@ -44,7 +44,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.1c-4`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-1`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -263,7 +263,7 @@ Several reasons say why something else counts instead. Only the first is a rule 
 | --- | --- |
 | `stronger_same_kind` | By a documented rule only the strongest applies, such as key skills of the same name |
 | `side_not_published` | Bonus damage counts once per side, and the source doesn't say which side a weapon is on. SIERO counts the two strongest, the best case |
-| `stacking_not_evaluated` | SIERO counts only the strongest skill that counts weapons of one kind. For Voltage and Wrath the source says that ATK from several copies adds up to 80%, so the total can be too low |
+| `stacking_not_evaluated` | SIERO counts only the strongest skill that counts weapons of one kind, such as Vivification or the HP of Wrath. The source doesn't say whether copies add up, so the total can be too low |
 | `stacking_not_established` | SIERO counts the strongest, such as one sub aura of a kind. Whether they add up in game isn't settled |
 | `same_status_counted_once` | Each status counts once for the raid's requirement |
 
@@ -329,7 +329,7 @@ New codes: the reasons `side_not_published` and `stacking_not_evaluated`, and th
 
 - Most character abilities are `nothing_read`. Many do something SIERO doesn't read, and the pack can't tell which mechanic it belongs to.
 - The pack's ability lists have gaps. The build kept one row where several shared a slot, which dropped 104 rows of 49 characters.
-- An effect is only as precise as the pack. God Incoming's 30% bonus damage needs it as the MC's main weapon and a foe with Glaciate, and the pack keeps neither condition.
+- An effect is only as precise as the pack and the skill's own text. See [A. Weapon skills](#a-weapon-skills).
 - The pack lists no class passives. Classes always carry that gap.
 - On the desktop sample, a selectable weapon skill for another element is reported as `nothing_read`, because the loader drops it before the evaluator. The sample also counts auras whose text doesn't plainly support them. Those are marked `unverified` with `unclear_text`.
 - The interface doesn't show any of this yet.
@@ -344,6 +344,31 @@ Four checkpoints, each committed and reviewable on its own. P5.3 is done when al
 | B. Summons | The twelve Omega and Optimus summons by stage. Sub auras that the source plainly states | Every value matches the approved evidence. Unpublished stages and levels are refused, not guessed |
 | C. Weapon progression | Reviewed Grand weapons. Atma and Ultima Swords of every element with skills the player states | Values match D2.2 or the item's own catalog row. Missing, locked and disputed skills are refused |
 | D. Statistics | Numbers in Details that follow from supported inputs | Each has a documented formula and an independent control. Anything without its inputs stays `null` |
+
+### A. Weapon skills
+
+**Voltage and Wrath.** Each copy adds its ATK for every weapon of its type, up to ten weapons. All copies share a limit of 80% EX ATK, across weapon types. Other EX ATK is outside that limit. Source: gbf.wiki, `Template:WpnSkillVoltage` and `Template:WpnSkillWrath`. Grand Epic shares the limit in game, and the pack has no numbers for it.
+
+Four Axe Voltage II over four axes are 4 × 4 × 8% = 128%, so 80% counts: the domain has 128 `before_limit` and 48 `over_limit`. The HP, DA and TA of Wrath and everything of Vivification stay at the strongest copy, because the source doesn't say whether copies add up.
+
+**Limits in a skill's text.** The pack keeps a skill's numbers and loses some of its conditions. [skill_text.rs](../crates/siero-core/src/skill_text.rs) reads them from the skill's text when weapons load, so the approved pack is unchanged.
+
+| The text says | In the evidence | Counts |
+| --- | --- | --- |
+| When main weapon | Condition `main_weapon` | Only from the main weapon slot. Elsewhere `inactive` with `not_main_weapon` |
+| MC only | Recipient `own`, the class | `unsupported` with `main_character_only`. SIERO's totals stand for the whole party |
+| Against foes with a status, on a triple attack, while a buff is active and the like | Condition `text` with the wording | `conditional` with `depends_on_battle`, and `counted` is `null` |
+| Another number, or none for this stat | Recipients `unknown` if nothing else is said | `unevaluated` with `unclear_text`. The pack read Excess Voltage as Voltage from its name |
+
+A conditional effect without a number is a gap, so its domain is at most `partial`. The weapon itself stays usable for its ATK and its other skills. A test looks for each limit again in every SSR weapon skill of the pack with a plain text search: 237 effects have one.
+
+`no_team` still means no supported build. A team that existed only because of a limited skill is refused.
+
+**What changed on purpose**
+
+- P4.0: no team changed. God Incoming and similar skills no longer add 20% bonus damage (dark, earth, water, wind), 56% DA and 25% TA (dark) or 5% damage cap (water). Voltage copies add 4 to 8% EX ATK (light). `SEARCH_53` in `check_p40` pins the new responses.
+- P4.1 to P4.4.1: no change.
+- 840 stored personal requests: 30 kept their team with other numbers, 10 chose other weapons, and 2 are now refused. Those two took double attacks for the whole party from a skill that is only for the main character.
 
 Not part of P5.3: what one piece of equipment is worth (P5.4), character and encounter mechanics (P5.5), the missing ability rows, catalog promotion and interface work.
 

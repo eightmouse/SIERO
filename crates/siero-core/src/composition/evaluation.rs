@@ -72,9 +72,15 @@ codes! {
         /// Only the strongest on each side applies, and the source doesn't say which side this one
         /// is on. SIERO counts the two strongest, the best case, and can't rule this one out.
         SideNotPublished,
-        /// SIERO counts only the strongest skill of this kind. Copies may add up in game, and for
-        /// some skills the source says so.
+        /// SIERO counts only the strongest skill of this kind. The source doesn't say whether copies
+        /// add up.
         StackingNotEvaluated,
+        /// Works only from the main weapon slot, and this one is elsewhere.
+        NotMainWeapon,
+        /// Reaches only the main character, and SIERO's totals stand for the whole party.
+        MainCharacterOnly,
+        /// Depends on something in battle that SIERO doesn't evaluate, such as a status of the foe.
+        DependsOnBattle,
         /// Another member brings the same status, and each status is counted once.
         SameStatusCountedOnce,
         /// The source names a number, but not clearly enough who or what it applies to.
@@ -123,6 +129,8 @@ codes! {
         /// Auras and weapons that boost weapon skills don't raise this one.
         NotBoosted,
         Specialty, SkillUse,
+        /// Works only from the main weapon slot.
+        MainWeapon,
         /// The copy's own level.
         Level,
         /// Works only on triple attacks.
@@ -434,12 +442,14 @@ impl Counts {
     }
 }
 
-/// Counts and coverage of some effects. An effect used without its amount is a gap too.
+/// Counts and coverage of some effects. An effect used without its amount is a gap too, and so is
+/// one that depends on the battle and has no number.
 fn cover<'a>(effects: impl Iterator<Item = &'a Effect>, gaps: usize) -> (Counts, Coverage) {
     let (mut counts, mut open) = (Counts::default(), gaps);
     for e in effects {
         counts.add(e.status);
-        open += usize::from(matches!(e.status, Status::Unsupported | Status::Unevaluated) || e.credit == Some(Credit::Presence));
+        open += usize::from(matches!(e.status, Status::Unsupported | Status::Unevaluated) || e.credit == Some(Credit::Presence)
+            || (e.status == Status::Conditional && e.counted.is_none()));
     }
     let known = counts.active + counts.inactive + counts.conditional;
     (counts, match (open, known) { (0, _) => Coverage::NoKnownGaps, (_, 0) => Coverage::None, _ => Coverage::Partial })
@@ -579,6 +589,10 @@ fn why(off: Off) -> Reason {
         Off::NothingCounted => Reason::NothingToCount,
         Off::FullHp => Reason::FullHp,
         Off::NoCritical => Reason::NoCriticalRate,
+        Off::NotMainWeapon => Reason::NotMainWeapon,
+        Off::MainCharacterOnly => Reason::MainCharacterOnly,
+        Off::Battle => Reason::DependsOnBattle,
+        Off::Unclear => Reason::UnclearText,
     }
 }
 
@@ -616,7 +630,9 @@ fn conditions(b: &Bonus, element: Element, gate: Option<&Gate>, off: Option<Off>
     use ConditionKind as K;
     let state = |met: bool| if met { ConditionState::Met } else { ConditionState::NotMet };
     let checked = |part: &str| gate.map_or(ConditionState::Unverified, |g| state(g.fails(part).is_none()));
-    let mut list: Vec<_> = b.condition.as_deref().unwrap_or("").split(';').filter(|p| !p.is_empty()).map(|part| {
+    let mut list: Vec<_> = b.condition.as_deref().unwrap_or("").split(';')
+        // Who receives it, and a number the text doesn't state, are no conditions.
+        .filter(|p| !p.is_empty() && !matches!(*p, "mc_only" | "unclear")).map(|part| {
         let (name, rest) = part.split_once(':').unwrap_or((part, ""));
         match name {
             "element" => condition(K::Element, rest, state(engine::applies_to_element(b, element))),
@@ -630,6 +646,8 @@ fn conditions(b: &Bonus, element: Element, gate: Option<&Gate>, off: Option<Off>
             "unique" => condition(K::SameSkillOnce, rest, state(off != Some(Off::Weaker))),
             "fixed" => condition(K::NotBoosted, "", ConditionState::Met),
             "specialty" => condition(K::Specialty, rest, ConditionState::Unverified),
+            "main_weapon" => condition(K::MainWeapon, "", gate.map_or(ConditionState::Unverified, |_| state(off != Some(Off::NotMainWeapon)))),
+            "battle" => condition(K::Text, rest, ConditionState::Unverified),
             // The confirmed input states these. The evaluator takes them as they are.
             _ => condition(K::Text, part, ConditionState::Assumed),
         }
@@ -675,7 +693,10 @@ fn passive(source: Source, b: &Bonus, element: Element, gate: Option<&Gate>, wha
     let mut e = effect(source, Some(d), format!("{}:{}", b.stat, b.group));
     if d == Domain::Other || matches!(b.stat.as_str(), "stamina" | "enmity") { e.detail = detail(DetailKind::Stat, &b.stat); }
     e.stated = Some(stated(b));
-    e.recipients = recipients(RecipientKind::ElementAllies);
+    let has = |part: &str| b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p == part));
+    e.recipients = if has("mc_only") {
+        Recipients { kind: RecipientKind::Own, members: vec![Subject { kind: SourceKind::Class, position: None }] }
+    } else { recipients(if has("unclear") { RecipientKind::Unknown } else { RecipientKind::ElementAllies }) };
     e.conditions = conditions(b, element, gate, off);
     if b.stat == "crit_damage" {
         e.conditions.push(condition(ConditionKind::CriticalRate, "", match what {
@@ -693,7 +714,9 @@ fn passive(source: Source, b: &Bonus, element: Element, gate: Option<&Gate>, wha
         // At another HP it would count.
         Some(Applied::Off(Off::FullHp)) => e.nothing(Reason::FullHp).set(Status::Conditional, Some(Reason::FullHp)),
         // Left out by the evaluator, not by the game.
-        Some(Applied::Off(off @ (Off::SideUnknown | Off::OthersNotRead))) => e.set(Status::Unevaluated, Some(why(off))),
+        Some(Applied::Off(off @ (Off::SideUnknown | Off::OthersNotRead | Off::Unclear))) => e.set(Status::Unevaluated, Some(why(off))),
+        Some(Applied::Off(Off::Battle)) => e.set(Status::Conditional, Some(Reason::DependsOnBattle)),
+        Some(Applied::Off(Off::MainCharacterOnly)) => e.set(Status::Unsupported, Some(Reason::MainCharacterOnly)),
         Some(Applied::Off(off)) => e.nothing(why(off)),
         Some(Applied::NoRule) | None => e.set(Status::Unsupported, Some(Reason::NoRule)),
     }
@@ -817,7 +840,7 @@ impl Catalog {
             let selected: Vec<_> = chosen.clone().flat_map(|o| o.bonuses.iter().map(|_| o.name.clone())).collect();
             for (j, b) in w.bonuses.iter().enumerate() {
                 let mut e = passive(source.clone(), b, self.element, gate, log.weapons.get(&(i, j)).copied());
-                if self.charge_skill(b) {
+                if self.charge_skill(b, i == 0) {
                     // The search only asks whether there is one.
                     e = if c.ca { e.set(Status::Active, None) } else { e.nothing(Reason::ChargeAttacksOff) };
                     if c.ca { e.credit = Some(Credit::Presence); }
