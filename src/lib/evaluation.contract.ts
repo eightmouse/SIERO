@@ -83,6 +83,14 @@ export default {
       "ex_atk",
       "odious_atk",
       "elemental_atk",
+      "normal_stamina",
+      "omega_stamina",
+      "ex_stamina",
+      "odious_stamina",
+      "normal_enmity",
+      "omega_enmity",
+      "ex_enmity",
+      "odious_enmity",
       "hp",
       "double_attack_rate",
       "triple_attack_rate",
@@ -201,6 +209,7 @@ export default {
       "stacking_not_established",
       "side_not_published",
       "stacking_not_evaluated",
+      "stacking_not_published",
       "not_main_weapon",
       "main_character_only",
       "depends_on_battle",
@@ -457,5 +466,5 @@ export default {
       "enmity"
     ]
   },
-  "version": 3
+  "version": 4
 } as const;

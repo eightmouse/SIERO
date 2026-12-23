@@ -14,7 +14,7 @@ pub(in crate::composition) const ELEMENTS: [(&str, &str, &str, &str); 6] = [
 
 /// Seven characters c1 to c7, where c7 can transcend. Weapons w1 to w6 with one curve each, and k
 /// with selectable skills. Summons s1 to s8, and x with a main aura that needs something.
-fn game(n: usize) -> Connection {
+pub(in crate::composition) fn game(n: usize) -> Connection {
     let (element, foe, raid, name) = ELEMENTS[n];
     let db = Connection::open_in_memory().unwrap();
     db.execute_batch(include_str!("../../../schema/game.sql")).unwrap();

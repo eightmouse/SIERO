@@ -89,6 +89,20 @@ fn audit(build: &Build) -> Seen {
         rows += 1;
     }
     assert_eq!(rows, 13);
+    // Stamina, Enmity and the combined modifier multiply the domains.
+    let shown = |label: &str| build.details.iter().find(|s| s.label == label).unwrap().value;
+    let factor = |list: &[Domain]| list.iter().map(|d| v.domains.iter().find(|x| x.domain == *d).unwrap().total).try_fold(1., |all, t| Some(all * (1. + t? / 100.)));
+    let mut product = factor(&[Domain::NormalAtk, Domain::OmegaAtk, Domain::ExAtk, Domain::OdiousAtk, Domain::ElementalAtk]);
+    for (label, list) in [("Stamina", [Domain::NormalStamina, Domain::OmegaStamina, Domain::ExStamina]),
+        ("Enmity (estimate)", [Domain::NormalEnmity, Domain::OmegaEnmity, Domain::ExEnmity])] {
+        let own = factor(&list);
+        if let (Some(a), Some(b)) = (shown(label), own) { assert!((a - (b - 1.) * 100.).abs() < 1e-6, "{label} {a} {b}"); }
+        product = product.zip(shown(label)).map(|(p, s)| p * (1. + s / 100.));
+    }
+    // Only personal results have the combined row.
+    if let Some(row) = build.details.iter().find(|s| s.label == "Combined ATK modifier") {
+        assert!(match (row.value, product) { (Some(a), Some(b)) => (a / 100. + 1. - b).abs() < 1e-6, (a, b) => a == b }, "{row:?} {product:?}");
+    }
     let s = &build.selections;
     let of = |kinds: &[SourceKind]| v.assets.iter().filter(|a| kinds.contains(&a.kind)).map(|a| a.id.clone()).collect::<Vec<_>>();
     let ids = |list: &[Selection]| list.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
@@ -450,4 +464,37 @@ fn real_support_skills_are_reported_as_they_work() {
     let bonus = of(Domain::BonusDamageOnTripleAttacks);
     assert_eq!((bonus.status, bonus.credit, bonus.recipients.kind), (Status::Conditional, Some(Credit::Presence), RecipientKind::ElementAllies));
     assert_eq!(bonus.conditions, [condition(ConditionKind::TripleAttack, "", ConditionState::Unverified)]);
+}
+
+/// Two types of Stamina, one skill whose stacking isn't published, and that skill alone.
+#[test]
+fn stamina_of_several_types_multiplies_and_an_unpublished_one_is_no_zero() {
+    let team = |groups: &[&str]| {
+        let (mut store, _) = setup(0);
+        enough(&mut store);
+        let db = game(0);
+        for (n, group) in groups.iter().enumerate() {
+            for i in 1..=5 {
+                let slot = n + 2;
+                db.execute_batch(&format!("INSERT INTO weapon_skills(weapon_id,slot,name,icon) VALUES ('w{i}',{slot},'Second','i');
+                    INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,certainty) VALUES
+                    ('weapon_skill','w{i}:{slot}:0','stamina','{group}','{{\"unit\":\"%\",\"levels\":[1,10,15],\"values\":[2,2,2]}}','documented')")).unwrap();
+            }
+        }
+        answer(&Rules::load(&db).unwrap(), &store, &ask(0)).0
+    };
+    let row = |r: &Recommendation, label: &str| r.build.details.iter().find(|s| s.label == label).unwrap().value;
+    // Ten weapons: 20% Normal and 20% EX, which is 44%. Normal and Elemental ATK are 145% and 280%.
+    for groups in [&["normal", "ex"][..], &["normal", "ex", "odious"]] {
+        let r = team(groups);
+        assert!((row(&r, "Stamina").unwrap() - 44.).abs() < 1e-9);
+        assert_eq!(row(&r, "Normal ATK"), Some(145.));
+        assert!((row(&r, "Combined ATK modifier").unwrap() - (2.45 * 3.8 * 1.44 - 1.) * 100.).abs() < 1e-9);
+        let odious = find(&r.build, SourceKind::Weapon, Domain::OdiousStamina);
+        assert_eq!(odious.len(), if groups.len() == 3 { 10 } else { 0 });
+        assert!(odious.iter().all(|e| (e.status, e.reason) == (Status::Unsupported, Some(Reason::StackingNotPublished))));
+    }
+    let r = team(&["odious"]);
+    assert_eq!((row(&r, "Stamina"), row(&r, "Combined ATK modifier"), row(&r, "Enmity (estimate)")), (None, None, Some(0.)));
+    assert_eq!(row(&r, "Normal ATK"), Some(145.));
 }

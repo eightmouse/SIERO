@@ -615,12 +615,19 @@ impl Build {
         for label in e.domains.iter().filter(|d| d.total.is_none()).filter_map(|d| d.label) {
             for row in self.details.iter_mut().filter(|r| r.label == label) { row.value = None; }
         }
+        // These rows multiply the totals of several types, so no single one decides.
+        for (stat, label) in [("stamina", "Stamina"), ("enmity", "Enmity (estimate)")] {
+            let mut own = e.effects.iter().filter(|x| x.detail.as_ref().is_some_and(|d| d.kind == evaluation::DetailKind::Stat && d.value == stat)).peekable();
+            if own.peek().is_some() && own.all(|x| x.counted.is_none()) {
+                for row in self.details.iter_mut().filter(|r| r.label == label) { row.value = None; }
+            }
+        }
     }
 }
 
 /// Every compared grid needs a boost to ATK.
 fn has_attack(g: &engine::Breakdown) -> bool {
-    g.normal + g.omega + g.ex > 0.
+    g.normal + g.omega + g.ex > 0. || g.stamina.factor() * g.enmity.factor() > 1.
 }
 /// Sub auras that count. Only the strongest of each does.
 const SUB_AURAS: [&str; 3] = ["damage_cap", "hp", "advantage"];

@@ -50,8 +50,9 @@ pub(super) fn setup(gear: &Gear, raid: &Encounter) -> Vec<Stat> {
     ] {
         row("ATK modifiers", label, Some(value), "%", Some("Full HP, equipped auras and elemental advantage"));
     }
-    for (label, value) in [("Stamina", g.stamina), ("Enmity (estimate)", g.enmity)] {
-        row("Weapon skills", label, Some(value), "%", Some("Full HP · already included in ATK"));
+    // Normal, Omega and EX multiplied.
+    for (label, all) in [("Stamina", g.stamina), ("Enmity (estimate)", g.enmity)] {
+        row("Weapon skills", label, Some((all.factor() - 1.) * 100.), "%", Some("Full HP · multiplies with ATK"));
     }
     row("Weapon skills", "Normal skill boost from weapons", Some(g.weapon_boost_normal), "%", None);
     row("Weapon skills", "Omega skill boost from weapons", Some(g.weapon_boost_omega), "%", None);
@@ -79,7 +80,7 @@ pub(super) fn aura(label: String, b: &Bonus, condition: Option<String>) -> Stat 
     Stat { group: "Summon auras", label, value: Some(b.value), unit: "%", condition }
 }
 
-const ATK_TOTALS: [&str; 5] = ["Normal ATK", "Omega ATK", "EX ATK", "Odious ATK", "Elemental ATK"];
+const ATK_FACTORS: [&str; 7] = ["Normal ATK", "Omega ATK", "EX ATK", "Odious ATK", "Elemental ATK", "Stamina", "Enmity (estimate)"];
 
 /// Two numbers that follow from others, next to the rows they belong to. `hp` is the HP of the
 /// pieces behind "Equipment ATK", or `None` if one of them isn't known.
@@ -91,13 +92,13 @@ pub(super) fn derived(rows: &mut Vec<Stat>, hp: Option<f64>) {
         group: "Setup", label: "Equipment HP".into(), value: hp, unit: "",
         condition: Some("Ten weapons, the main summon and four stat subs. Not a character's HP".into()),
     });
-    // Skills of one type add up and the types multiply.
-    let factors: Vec<_> = ATK_TOTALS.iter().map(|l| rows.iter().find(|r| r.label == *l).and_then(|r| r.value)).collect();
+    // Skills of one type add up and the types multiply. So do Stamina and Enmity.
+    let factors: Vec<_> = ATK_FACTORS.iter().map(|l| rows.iter().find(|r| r.label == *l).and_then(|r| r.value)).collect();
     let product = factors.into_iter().try_fold(1., |all, v| Some(all * (1. + v? / 100.)));
-    if let Some(n) = rows.iter().position(|r| r.label == ATK_TOTALS[4]) {
+    if let Some(n) = rows.iter().position(|r| r.label == "Elemental ATK") {
         rows.insert(n + 1, Stat {
             group: "ATK modifiers", label: "Combined ATK modifier".into(), value: product.map(|p| (p - 1.) * 100.), unit: "%",
-            condition: Some("Normal, Omega, EX, Odious and Elemental ATK multiplied. No critical hits, caps, DEF or character ATK".into()),
+            condition: Some("Normal, Omega, EX, Odious and Elemental ATK, Stamina and Enmity multiplied. No critical hits, caps, DEF or character ATK".into()),
         });
     }
 }

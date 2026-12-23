@@ -99,9 +99,9 @@ Both arrive with P5.3. The engine doesn't report them yet, so neither has an ent
 
 - **Equipment HP** goes in Details beside Equip. ATK, as "Equip. HP". It covers the same pieces as Equip. ATK: the ten weapons, the main summon and the four stat subs, without the friend's summon and the two aura slots. Its explanation says "HP of the weapons and summons. Not the character's Max HP." Max HP keeps its own place and stays "—" until it is calculated.
 - **Combined ATK modifier** appears only in the explanation that opens from an ATK total. It is never in the Details list and never called a multiplier of damage. The explanation says:
-  - "Normal, Ω, EX, Odious and elemental ATK multiplied together."
+  - "Normal, Ω, EX, Odious and elemental ATK, Stamina and Enmity multiplied together."
   - "Critical hits, damage caps, the foe's DEF and the character's own ATK aren't included. This isn't a damage estimate."
-  - "Only part of this is counted", with ◐, if any of the five totals is partial. If one isn't calculated, neither is this.
+  - "Only part of this is counted", with ◐, if any of these totals is partial. If one isn't calculated, neither is this.
 
 The Team Building Engineer confirmed both scopes on 23 December 2026. Either value is empty if one of its inputs is missing. I check the wording again when the rows arrive.
 

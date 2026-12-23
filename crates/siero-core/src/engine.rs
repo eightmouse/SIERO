@@ -197,6 +197,20 @@ pub struct SpecialtyBonus {
     pub share: f64,
 }
 
+/// Boosts of the types whose stacking is documented, %. Types multiply.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct ByType {
+    pub normal: f64,
+    pub omega: f64,
+    pub ex: f64,
+}
+
+impl ByType {
+    pub fn factor(&self) -> f64 {
+        (1.0 + self.normal / 100.0) * (1.0 + self.omega / 100.0) * (1.0 + self.ex / 100.0)
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Breakdown {
     pub base_atk: f64,
@@ -205,8 +219,9 @@ pub struct Breakdown {
     pub odious: f64,
     pub ex: f64,
     pub elemental: f64,
-    pub stamina: f64,
-    pub enmity: f64,
+    /// Stamina and Enmity multiply with ATK of their type and with each other.
+    pub stamina: ByType,
+    pub enmity: ByType,
     pub double_attack: f64,
     pub triple_attack: f64,
     pub raw_per_hit: f64,
@@ -502,15 +517,22 @@ fn mark_fixed(b: &mut Bonus) {
     }
 }
 
-/// The ATK total that ATK, Stamina and Enmity of a group belong to. gbf.wiki lists Stamina
-/// and Enmity as Normal, Omega, Odious and EX skills of their own (Template:Weapon
-/// Skills/Stamina and /Enmity, Damage Formula). `None` if the group says nothing about it.
-pub(crate) fn attack(group: &str) -> Option<Total> {
-    Some(match group {
-        "normal" => Total::NormalAtk,
-        "omega" => Total::OmegaAtk,
-        "odious" => Total::OdiousAtk,
-        "ex" => Total::ExAtk,
+/// The total that ATK, Stamina or Enmity of a group belongs to. Skills in one total add up and
+/// totals multiply: Stamina and Enmity are no part of the ATK total of their type (gbf.wiki,
+/// Damage Formula/Detailed Damage Formula; docs/p5-contract.md lists the other sources).
+/// `None` if the group is unknown, or if no source says how it stacks: Odious Stamina and Enmity.
+pub(crate) fn attack(stat: &str, group: &str) -> Option<Total> {
+    Some(match (stat, group) {
+        ("atk", "normal") => Total::NormalAtk,
+        ("atk", "omega") => Total::OmegaAtk,
+        ("atk", "odious") => Total::OdiousAtk,
+        ("atk", "ex") => Total::ExAtk,
+        ("stamina", "normal") => Total::NormalStamina,
+        ("stamina", "omega") => Total::OmegaStamina,
+        ("stamina", "ex") => Total::ExStamina,
+        ("enmity", "normal") => Total::NormalEnmity,
+        ("enmity", "omega") => Total::OmegaEnmity,
+        ("enmity", "ex") => Total::ExEnmity,
         _ => return None,
     })
 }
@@ -571,6 +593,12 @@ pub enum Total {
     OmegaAtk,
     ExAtk,
     OdiousAtk,
+    NormalStamina,
+    OmegaStamina,
+    ExStamina,
+    NormalEnmity,
+    OmegaEnmity,
+    ExEnmity,
     Elemental,
     Hp,
     DoubleAttack,
@@ -604,6 +632,8 @@ pub enum Off {
     /// Nothing in the grid matches what it counts.
     NothingCounted,
     FullHp,
+    /// No source says how it combines with the other boosts to ATK.
+    StackingNotPublished,
     /// Changes critical hits, and the grid has no critical rate.
     NoCritical,
     /// Works only from the main weapon slot.
@@ -787,17 +817,19 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
                 (stat @ ("atk" | "stamina" | "enmity"), group) => {
                     // A Stamina number without its formula is only known at full HP.
                     let known = stat != "stamina" || bonus.formula.is_some() || ctx.hp >= 1.0;
-                    let Some(total) = attack(group).filter(|_| known) else { report(Applied::NoRule); continue };
-                    match stat {
-                        "stamina" => b.stamina += v,
-                        "enmity" => b.enmity += v,
-                        _ => {}
-                    }
+                    if group == "odious" && stat != "atk" { report(Applied::Off(Off::StackingNotPublished)); continue; }
+                    let Some(total) = attack(stat, group).filter(|_| known) else { report(Applied::NoRule); continue };
                     if stat == "enmity" && ctx.hp >= 1.0 { report(Applied::Off(Off::FullHp)); continue; }
                     add(total, match total {
                         Total::NormalAtk => &mut normal,
                         Total::OmegaAtk => &mut omega,
                         Total::OdiousAtk => &mut odious,
+                        Total::NormalStamina => &mut b.stamina.normal,
+                        Total::OmegaStamina => &mut b.stamina.omega,
+                        Total::ExStamina => &mut b.stamina.ex,
+                        Total::NormalEnmity => &mut b.enmity.normal,
+                        Total::OmegaEnmity => &mut b.enmity.omega,
+                        Total::ExEnmity => &mut b.enmity.ex,
                         _ => &mut ex,
                     }, v)
                 }
@@ -906,7 +938,8 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
     b.base_atk = ctx.base_atk + ctx.summon_atk + grid.iter().map(|w| w.atk).sum::<f64>();
     let mult = |p: f64| 1.0 + p / 100.0;
     let def = ctx.enemy_def.max(1.0) * (1.0 - b.def_ignore / 100.0);
-    let raw = b.base_atk * mult(normal) * mult(omega) * mult(odious) * mult(ex) * mult(b.elemental) * mult(b.crit) / def.max(1.0);
+    let raw = b.base_atk * mult(normal) * mult(omega) * mult(odious) * mult(ex) * b.stamina.factor() * b.enmity.factor()
+        * mult(b.elemental) * mult(b.crit) / def.max(1.0);
     b.raw_per_hit = raw;
     let cap = mult(b.damage_cap);
     b.capped_per_hit = normal_soft_cap(raw / cap) * cap * mult(b.amplify) + b.supplemental;
@@ -933,6 +966,12 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
         (Total::DefIgnore, 0.0, all_ignore, b.def_ignore),
     ] {
         t.total(total, base, sum, value);
+    }
+    for (total, v) in [
+        (Total::NormalStamina, b.stamina.normal), (Total::OmegaStamina, b.stamina.omega), (Total::ExStamina, b.stamina.ex),
+        (Total::NormalEnmity, b.enmity.normal), (Total::OmegaEnmity, b.enmity.omega), (Total::ExEnmity, b.enmity.ex),
+    ] {
+        t.total(total, 0.0, v, v);
     }
     b
 }
@@ -1302,9 +1341,10 @@ mod tests {
         }
     }
 
-    /// Each kind counts in its own ATK total, and only Normal and Omega get the boosts to weapon skills.
+    /// ATK, Stamina and Enmity of each type are totals of their own, and only Normal and Omega
+    /// get the boosts to weapon skills.
     #[test]
-    fn stamina_and_enmity_count_in_the_total_of_their_kind() {
+    fn stamina_and_enmity_are_totals_of_their_own() {
         #[derive(Default)]
         struct Seen(Vec<Applied>);
         impl Trace for Seen {
@@ -1318,30 +1358,76 @@ mod tests {
             c.hp = hp;
             let mut seen = Seen::default();
             let b = trace(&[&w], &c, &mut seen);
-            ([b.normal, b.omega, b.odious, b.ex], b.stamina + b.enmity, seen.0.remove(0))
+            assert_eq!([b.normal, b.omega, b.odious, b.ex], [0.0; 4], "{stat} {group} is not ATK");
+            let all = if stat == "stamina" { b.stamina } else { b.enmity };
+            ([all.normal, all.omega, all.ex], b.stamina.factor() * b.enmity.factor(), seen.0.remove(0))
         };
-        let near = |got: [f64; 4], expected: [f64; 4]| got.iter().zip(expected).all(|(g, e)| (g - e).abs() < 0.02);
         // 65.0 at level 15 is 9.564 at full HP. 10% Enmity at half HP is 10%.
-        for (stat, hp, value) in [("stamina", 1.0, 9.564), ("enmity", 0.5, 10.0)] {
-            for (n, (group, total, boost)) in [("normal", Total::NormalAtk, 2.0), ("omega", Total::OmegaAtk, 1.5),
-                ("odious", Total::OdiousAtk, 1.0), ("ex", Total::ExAtk, 1.0)].into_iter().enumerate() {
-                let (totals, shown, what) = run(stat, group, hp);
-                let mut expected = [0.0; 4];
-                expected[n] = value * boost;
-                assert!(near(totals, expected), "{stat} {group}: {totals:?}");
-                assert_eq!(what, Applied::Added(total, totals[n]));
-                assert_eq!(shown, totals[n]);
+        for (stat, hp, value, totals) in [
+            ("stamina", 1.0, 9.564, [Total::NormalStamina, Total::OmegaStamina, Total::ExStamina]),
+            ("enmity", 0.5, 10.0, [Total::NormalEnmity, Total::OmegaEnmity, Total::ExEnmity]),
+        ] {
+            for (n, (group, boost)) in [("normal", 2.0), ("omega", 1.5), ("ex", 1.0)].into_iter().enumerate() {
+                let (got, factor, what) = run(stat, group, hp);
+                assert!((got[n] - value * boost).abs() < 0.02, "{stat} {group}: {got:?}");
+                assert!((factor - 1.0 - got[n] / 100.0).abs() < 1e-9, "{stat} {group}: only one total");
+                assert_eq!(what, Applied::Added(totals[n], got[n]));
             }
-            // A kind nobody stated is not Normal.
-            assert_eq!(run(stat, "other", hp), ([0.0; 4], 0.0, Applied::NoRule));
+            // How the Odious ones stack isn't published, and a type nobody stated is not Normal.
+            assert_eq!(run(stat, "odious", hp), ([0.0; 3], 1.0, Applied::Off(Off::StackingNotPublished)));
+            assert_eq!(run(stat, "other", hp), ([0.0; 3], 1.0, Applied::NoRule));
         }
-        assert_eq!(run("enmity", "odious", 1.0), ([0.0; 4], 0.0, Applied::Off(Off::FullHp)));
         // Stated for full HP only, as for Plenum: no guess at another HP.
         let mut plenum = weapon("p", "ex", "stamina", 17.79);
         plenum.skill_level = 15;
         let mut c = ctx(vec![]);
-        assert_eq!(evaluate(&[&plenum], &c).ex, 17.79);
+        assert_eq!(evaluate(&[&plenum], &c).stamina.ex, 17.79);
         c.hp = 0.9;
-        assert_eq!(evaluate(&[&plenum], &c).ex, 0.0);
+        assert_eq!(evaluate(&[&plenum], &c).stamina.ex, 0.0);
+    }
+
+    /// Whole multipliers. The first three are results other people published for their own
+    /// calculations. The rest is worked out by hand from the published formulas.
+    #[test]
+    fn attack_multipliers_match_published_results() {
+        // (stat, group, value, copies), (Normal aura, Omega aura, HP), multiplier
+        type Case<'a> = (&'a str, &'a [(&'a str, &'a str, f64, usize)], (f64, f64, f64), f64);
+        let cases: [Case; 10] = [
+            // Kamigame, Stamina: six Normal ATK skills of 15% under two 120% auras are 406%, and
+            // with three of them exchanged for Big Stamina at level 15 it is 640%.
+            ("six ATK", &[("atk", "normal", 15.0, 6)], (240.0, 0.0, 1.0), 4.06),
+            ("three ATK, three Stamina", &[("atk", "normal", 15.0, 3), ("stamina", "normal", 56.4, 3)], (240.0, 0.0, 1.0), 6.40),
+            // gbfcalc.com, Formula: five Omega ATK (20%) and five Omega Enmity (14.5%) at 25% HP
+            // are 472%, and adding them up would wrongly give 336%.
+            ("Omega ATK and Enmity", &[("atk", "omega", 20.0, 5), ("enmity", "omega", 14.5, 5)], (0.0, 0.0, 0.25), 4.72),
+            // 2 x 9.564% Stamina, 100% aura: 1.38256. ATK 2 x 18% likewise: 1.72.
+            ("Normal", &[("atk", "normal", 18.0, 2), ("stamina", "normal", 65.0, 2)], (100.0, 0.0, 1.0), 1.72 * 1.38256),
+            // Skills of one kind and type add up: 3 x 15.003% x 2.4, not a product of three.
+            ("Omega Stamina", &[("stamina", "omega", 56.4, 3)], (0.0, 140.0, 1.0), 2.0802),
+            // 1.36 Normal ATK, 1.300 Normal Stamina, 1.336 Omega ATK, 1.360 Omega Stamina.
+            ("both types", &[("atk", "normal", 18.0, 1), ("stamina", "normal", 56.4, 1), ("atk", "omega", 14.0, 1), ("stamina", "omega", 56.4, 1)],
+                (100.0, 140.0, 1.0), 1.36 * 1.30006 * 1.336 * 1.36007),
+            // Half HP: Big Stamina gives 3.830%, and 10% Enmity gives 10%. Two factors.
+            ("Stamina and Enmity", &[("stamina", "normal", 56.4, 1), ("enmity", "normal", 10.0, 1)], (0.0, 0.0, 0.5), 1.0383 * 1.10),
+            // No aura reaches EX.
+            ("EX", &[("atk", "ex", 20.0, 1), ("enmity", "ex", 10.0, 1), ("stamina", "ex", 56.4, 1)], (100.0, 100.0, 0.5), 1.20 * 1.10 * 1.0383),
+            ("no Enmity at full HP", &[("atk", "omega", 20.0, 1), ("enmity", "omega", 14.5, 5)], (0.0, 100.0, 1.0), 1.40),
+            // Odious ATK is a factor of its own. How Odious Stamina stacks isn't published.
+            ("Odious", &[("atk", "odious", 20.0, 1), ("stamina", "odious", 56.4, 1)], (100.0, 100.0, 1.0), 1.20),
+        ];
+        for (name, skills, (normal, omega, hp), expected) in cases {
+            let list: Vec<GridWeapon> = skills.iter().flat_map(|&(stat, group, value, copies)| (0..copies).map(move |_| {
+                let mut w = weapon("w", group, stat, value);
+                w.skill_level = 15;
+                if stat == "stamina" { w.bonuses[0].formula = Some("stamina".into()); }
+                w
+            })).collect();
+            let mut c = ctx(vec![aura("normal", normal), aura("omega", omega)]);
+            c.hp = hp;
+            let bare: Vec<GridWeapon> = list.iter().map(|w| GridWeapon { bonuses: vec![], ..w.clone() }).collect();
+            let raw = |g: &[GridWeapon]| evaluate(&g.iter().collect::<Vec<_>>(), &c).raw_per_hit;
+            let got = raw(&list) / raw(&bare);
+            assert!((got / expected - 1.0).abs() < 0.0008, "{name}: {got} instead of {expected}");
+        }
     }
 }

@@ -211,7 +211,8 @@ def main():
         for stat, label in (("atk", "Equipment ATK"), ("hp", "Equipment HP")):
             pieces = [("weapons", p["id"]) for p in s["weapons"]] + [("summons", s["summons"][n]["id"]) for n in (0, 2, 3, 4, 5)]
             assert rows[label] == sum(db.execute(f"SELECT {stat}_max FROM {t} WHERE id=?", (i,)).fetchone()[0] for t, i in pieces), (where, label)
-        combined = prod(1 + rows[f"{k} ATK"] / 100 for k in ("Normal", "Omega", "EX", "Odious", "Elemental"))
+        combined = prod(1 + rows[k] / 100 for k in (
+            "Normal ATK", "Omega ATK", "EX ATK", "Odious ATK", "Elemental ATK", "Stamina", "Enmity (estimate)"))
         assert isclose(rows["Combined ATK modifier"], (combined - 1) * 100, abs_tol=1e-6), where
         names = [p["name"] for p in s["characters"]]
         assert len(set(names)) == 5 and items["weapon"][s["weapons"][0]["id"]][4] in facts["classes"][build["class_id"]]["weapons"], where

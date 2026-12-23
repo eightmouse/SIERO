@@ -87,6 +87,14 @@ fn verdict(delta: f64, unread: u32) -> String {
 }
 
 /// A team's raw damage per turn by our formula.
+/// Whether Stamina or Enmity of this grid has a total. `None` without such a skill, and
+/// `false` if SIERO counts none of them, which is not the same as 0%.
+fn evaluated(grid: &[&GridWeapon], element: Element, stat: &str) -> Option<bool> {
+    let mut own = grid.iter().flat_map(|w| &w.bonuses).filter(|b| b.stat == stat && crate::engine::applies_to_element(b, element)).peekable();
+    own.peek()?;
+    Some(own.any(|b| crate::engine::attack(stat, &b.group).is_some()))
+}
+
 fn per_turn(grid: &[&GridWeapon], party: &[&Member], ctx: &Context) -> f64 {
     let mut c = ctx.clone();
     c.party_specialties = party.iter().map(|m| m.specialty.clone()).collect();
@@ -102,8 +110,8 @@ fn explain(grid: &[&GridWeapon], party: &[&Member], ctx: &Context) -> Vec<String
     let g = crate::engine::evaluate(grid, &c);
     let p = evaluate_party(party, &g, ctx.enemy_def);
     vec![
-        format!("grid: base {:.0} · normal {:.0}% · omega {:.0}% · ex {:.0}% · elem {:.0}% · echo {:.0}% · cap +{:.0}% · amplify {:.0}% · crit {:.0}% · per turn {:.0}",
-            g.base_atk, g.normal, g.omega, g.ex, g.elemental, g.echo, g.damage_cap, g.amplify, g.crit, g.per_turn),
+        format!("grid: base {:.0} · normal {:.0}% · omega {:.0}% · ex {:.0}% · stamina {:.0}% · elem {:.0}% · echo {:.0}% · cap +{:.0}% · amplify {:.0}% · crit {:.0}% · per turn {:.0}",
+            g.base_atk, g.normal, g.omega, g.ex, (g.stamina.factor() - 1.0) * 100.0, g.elemental, g.echo, g.damage_cap, g.amplify, g.crit, g.per_turn),
         format!("party: per turn {:.0} · team ATK normal +{:.0}% unique +{:.0}% · DA +{:.0} TA +{:.0} · echo +{:.0}% · cap +{:.0}% · DEF down {:.0}% · unread {}",
             p.per_turn, p.team_atk_normal, p.team_atk_unique, p.team_da, p.team_ta, p.echo, p.damage_cap, p.def_down, p.unmodelled),
         format!("split: normal {:.0} · C.A. {:.0} · one hit raw {:.0} → capped {:.0} · hits/turn {:.2}", p.from_normal, p.from_ougi, p.hit_raw, p.hit_capped, p.hits),
@@ -392,6 +400,14 @@ impl<'a> DamageScorer<'a> {
             ("Hits".into(), "Triple attack".into(), format!("{:.0}%", g.triple_attack), fill(g.triple_attack, 100.0)),
             ("Limits".into(), "DMG cap".into(), pct(g.damage_cap), fill(g.damage_cap, 60.0)),
         ];
+        for (stat, label, all) in [("stamina", "Stamina", g.stamina), ("enmity", "Enmity (estimate)", g.enmity)] {
+            let value = (all.factor() - 1.0) * 100.0;
+            match evaluated(&grid, el, stat) {
+                None => {}
+                Some(true) => st.push(("Attack".into(), label.into(), pct(value), fill(value, 100.0))),
+                Some(false) => st.push(("Attack".into(), label.into(), "—".into(), 0.0)),
+            }
+        }
         if g.echo > 0.0 { st.push(("Extra".into(), "Echo".into(), pct(g.echo), fill(g.echo, 100.0))); }
         if g.crit > 0.0 { st.push(("Extra".into(), "Critical".into(), pct(g.crit), fill(g.crit, 100.0))); }
         if g.amplify > 0.0 { st.push(("Extra".into(), "Amplify".into(), pct(g.amplify), fill(g.amplify, 50.0))); }
@@ -475,7 +491,8 @@ mod tests {
         }
     }
 
-    /// Every Stamina and Enmity skill of the pack states its kind, and each counts in that ATK total.
+    /// Every Stamina and Enmity skill of the pack states its kind, and each counts in the total of
+    /// that kind. The Odious ones count nowhere, because no source says how they stack.
     #[test]
     #[ignore = "needs SIERO_PACK"]
     fn stamina_and_enmity_of_the_pack_count_in_their_own_total() {
@@ -486,16 +503,17 @@ mod tests {
         let mut query = db.game().prepare("SELECT source_id,modifier_group FROM effects WHERE stat IN('stamina','enmity')").unwrap();
         for row in query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).unwrap() {
             let (id, group) = row.unwrap();
-            assert!(crate::engine::attack(&group).is_some(), "{id}: {group}");
+            assert_eq!(crate::engine::attack("stamina", &group).is_some(), group != "odious", "{id}: {group}");
+            assert!(crate::engine::attack("atk", &group).is_some(), "{id}: {group}");
             // The game's own icon names the kind too: _m_ for Omega and _k_ for Odious.
             if let Some(icon) = icons.get(&id) {
                 let kind = if icon.contains("_m_") { "omega" } else if icon.contains("_k_") { "odious" } else { "normal" };
                 assert_eq!(group, kind, "{id}: {icon}");
             }
         }
-        // The Odious ones by name. (100 / 38)^2.9 + 2.1 for the two Big skills at level 15, and Small for the harp.
-        for (id, element, hp, value) in [("1040221100", Element::Light, 1., 18.64), ("1040319900", Element::Wind, 1., 18.64),
-            ("1040818600", Element::Water, 1., 6.70), ("1040029800", Element::Fire, 0.5, 8.4)] {
+        // The Odious ones by name.
+        for (id, element, hp) in [("1040221100", Element::Light, 1.), ("1040319900", Element::Wind, 1.),
+            ("1040818600", Element::Water, 1.), ("1040029800", Element::Fire, 0.5)] {
             let weapons = load_weapons_for(db.game(), element, false).unwrap();
             let mut w = weapons.iter().find(|w| w.id == id).unwrap().clone();
             w.bonuses.retain(|b| b.stat == "stamina" || b.stat == "enmity");
@@ -503,8 +521,16 @@ mod tests {
             let ctx = Context { element, foe: None, base_atk: 9_000., summon_atk: 6_000., hp, auras: vec![], main_types: vec![],
                 enemy_def: 10., survival_weight: 0., party_specialties: vec![], threats: load_threats(db.game(), "atum-impossible") };
             let b = evaluate(&[&w], &ctx);
-            assert!((b.odious - value).abs() < 0.006, "{id}: {}", b.odious);
-            assert_eq!((b.normal, b.omega, b.ex), (0., 0., 0.), "{id}");
+            assert_eq!((b.normal, b.omega, b.ex, b.odious), (0., 0., 0., 0.), "{id}");
+            assert_eq!((b.stamina.factor(), b.enmity.factor()), (1., 1.), "{id}");
+            // Proven teams show a dash for it, and the number once another type counts.
+            let stat = w.bonuses[0].stat.clone();
+            assert_eq!(evaluated(&[&w], element, &stat), Some(false), "{id}");
+            let mut normal = w.clone();
+            normal.bonuses[0].group = "normal".into();
+            assert_eq!(evaluated(&[&w, &normal], element, &stat), Some(true), "{id}");
+            normal.bonuses.clear();
+            assert_eq!(evaluated(&[&normal], element, &stat), None, "{id}");
         }
     }
 

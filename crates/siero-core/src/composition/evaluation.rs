@@ -16,7 +16,7 @@ mod tests;
 pub use contract::contract;
 
 /// Raise this when a field or code changes meaning, is renamed or is removed.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// Enums with a list of all their codes, so the contract file can't miss one.
 macro_rules! codes {
@@ -75,6 +75,8 @@ codes! {
         /// SIERO counts only the strongest skill of this kind. The source doesn't say whether copies
         /// add up.
         StackingNotEvaluated,
+        /// No source says how it combines with the other boosts to ATK, so SIERO doesn't count it.
+        StackingNotPublished,
         /// Works only from the main weapon slot, and this one is elsewhere.
         NotMainWeapon,
         /// Reaches only the main character, and SIERO's totals stand for the whole party.
@@ -95,7 +97,9 @@ codes! {
     SourceKind { Class, Character, Reserve, Weapon, MainSummon, SupportSummon, SubSummon, Encounter }
     /// The mechanic an effect belongs to.
     Domain {
-        NormalAtk, OmegaAtk, ExAtk, OdiousAtk, ElementalAtk, Hp, DoubleAttackRate, TripleAttackRate,
+        NormalAtk, OmegaAtk, ExAtk, OdiousAtk, ElementalAtk,
+        /// Stamina and Enmity multiply with ATK of their type. The Details rows multiply the types.
+        NormalStamina, OmegaStamina, ExStamina, OdiousStamina, NormalEnmity, OmegaEnmity, ExEnmity, OdiousEnmity, Hp, DoubleAttackRate, TripleAttackRate,
         CriticalRate, CriticalDamage, DamageCap, BonusDamage, SupplementalDamage, DamageAmplified, DefIgnored,
         NormalSkillBoost, OmegaSkillBoost,
         /// A stronger elemental advantage, from a sub aura.
@@ -461,6 +465,12 @@ fn domain(total: Total) -> Domain {
         Total::OmegaAtk => Domain::OmegaAtk,
         Total::ExAtk => Domain::ExAtk,
         Total::OdiousAtk => Domain::OdiousAtk,
+        Total::NormalStamina => Domain::NormalStamina,
+        Total::OmegaStamina => Domain::OmegaStamina,
+        Total::ExStamina => Domain::ExStamina,
+        Total::NormalEnmity => Domain::NormalEnmity,
+        Total::OmegaEnmity => Domain::OmegaEnmity,
+        Total::ExEnmity => Domain::ExEnmity,
         Total::Elemental => Domain::ElementalAtk,
         Total::Hp => Domain::Hp,
         Total::DoubleAttack => Domain::DoubleAttackRate,
@@ -482,7 +492,9 @@ fn named(stat: &str, group: &str) -> Domain {
     match (stat, group) {
         ("atk", "elemental") => Domain::ElementalAtk,
         ("atk_per_type", "ex") => Domain::ExAtk,
-        ("atk" | "stamina" | "enmity", _) => engine::attack(group).map_or(Domain::Other, domain),
+        ("stamina", "odious") => Domain::OdiousStamina,
+        ("enmity", "odious") => Domain::OdiousEnmity,
+        ("atk" | "stamina" | "enmity", _) => engine::attack(stat, group).map_or(Domain::Other, domain),
         ("hp" | "hp_per_type", _) => Domain::Hp,
         ("double_attack_rate" | "da_per_type", _) => Domain::DoubleAttackRate,
         ("triple_attack_rate" | "ta_per_type", _) => Domain::TripleAttackRate,
@@ -584,6 +596,7 @@ fn why(off: Off) -> Reason {
         Off::Weaker => Reason::StrongerSameKind,
         Off::SideUnknown => Reason::SideNotPublished,
         Off::OthersNotRead => Reason::StackingNotEvaluated,
+        Off::StackingNotPublished => Reason::StackingNotPublished,
         Off::NothingCounted => Reason::NothingToCount,
         Off::FullHp => Reason::FullHp,
         Off::NoCritical => Reason::NoCriticalRate,
@@ -714,6 +727,7 @@ fn passive(source: Source, b: &Bonus, element: Element, gate: Option<&Gate>, wha
         // Left out by the evaluator, not by the game.
         Some(Applied::Off(off @ (Off::SideUnknown | Off::OthersNotRead | Off::Unclear))) => e.set(Status::Unevaluated, Some(why(off))),
         Some(Applied::Off(Off::Battle)) => e.set(Status::Conditional, Some(Reason::DependsOnBattle)),
+        Some(Applied::Off(off @ Off::StackingNotPublished)) => e.set(Status::Unsupported, Some(why(off))),
         Some(Applied::Off(Off::MainCharacterOnly)) => e.set(Status::Unsupported, Some(Reason::MainCharacterOnly)),
         Some(Applied::Off(off)) => e.nothing(why(off)),
         Some(Applied::NoRule) | None => e.set(Status::Unsupported, Some(Reason::NoRule)),

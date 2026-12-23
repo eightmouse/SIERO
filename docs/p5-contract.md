@@ -44,7 +44,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-4`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-5`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -337,7 +337,7 @@ New codes: the reasons `side_not_published` and `stacking_not_evaluated`, and th
 
 ## P5.3 equipment and progression
 
-Six checkpoints, each committed and reviewable on its own. P5.3 is done when all six pass and the permanent controls still hold. A result that changes on purpose is listed with its reason.
+Seven checkpoints, each committed and reviewable on its own. P5.3 is done when all seven pass and the permanent controls still hold. A result that changes on purpose is listed with its reason.
 
 | Checkpoint | Scope | Accepted when |
 | --- | --- | --- |
@@ -346,7 +346,8 @@ Six checkpoints, each committed and reviewable on its own. P5.3 is done when all
 | C. Weapon progression | Reviewed Grand weapons. Atma and Ultima Swords of every element with skills the player states | Values match D2.2 or the item's own catalog row. Missing, locked and disputed skills are refused |
 | D. Statistics | Numbers in Details that follow from supported inputs | Each has a documented formula and an independent control. Anything without its inputs stays `null` |
 | E. Proven teams | The aura and text rules of generated teams for Proven teams and the comparison tool | No listed effect counts where its text doesn't allow it. Recorded teams keep their pieces and order |
-| F. Stamina and Enmity | Each counts in the ATK total of its own kind, with the published values | Values match the published formulas. An unknown kind counts nowhere. Generated and Proven teams share the rule |
+| F. Stamina and Enmity | Each counts for its own kind, with the published values | Values match the published formulas. An unknown kind counts nowhere. Generated and Proven teams share the rule |
+| G. Stamina and Enmity formula | Both multiply with ATK instead of adding to it | Independent sources agree per kind. Multipliers that others published come out the same. What no source states isn't counted |
 
 ### A. Weapon skills
 
@@ -446,7 +447,7 @@ Two new Details rows, on personal results only.
 | Row | Formula | Missing when |
 | --- | --- | --- |
 | Equipment HP | HP of the ten weapons, the main summon and the four stat subs, the pieces of Equipment ATK. The support summon and aura slots give none | One piece has no HP in the source |
-| Combined ATK modifier | (1 + Normal) × (1 + Omega) × (1 + EX) × (1 + Odious) × (1 + Elemental) − 1, from the five rows above it. Skills of one type add up and types multiply, as gbf.wiki's Damage Formula says and D2.2 recorded | One of the five is missing |
+| Combined ATK modifier | (1 + Normal) × (1 + Omega) × (1 + EX) × (1 + Odious) × (1 + Elemental) × (1 + Stamina) × (1 + Enmity) − 1, from those seven rows. Skills of one type add up and types multiply, as gbf.wiki's Damage Formula says and D2.2 recorded. Stamina and Enmity joined with checkpoint G | One of the seven is missing |
 
 Neither is a character's stat or a damage estimate. These stay `null` or absent until their inputs exist:
 
@@ -486,7 +487,7 @@ A main aura without anything established leaves the grid totals empty, as an unr
 
 ### F. Stamina and Enmity
 
-The engine added every Stamina and Enmity skill that wasn't Omega to Normal ATK. The wiki lists Normal, Omega, Odious and EX versions of both ([Stamina](https://gbf.wiki/Template:Weapon_Skills/Stamina), [Enmity](https://gbf.wiki/Template:Weapon_Skills/Enmity), [Damage Formula](https://gbf.wiki/Damage_Formula)). One function, `engine::attack`, now names the ATK total for ATK, Stamina and Enmity alike.
+The engine added every Stamina and Enmity skill that wasn't Omega to Normal ATK. The wiki lists Normal, Omega, Odious and EX versions of both ([Stamina](https://gbf.wiki/Template:Weapon_Skills/Stamina), [Enmity](https://gbf.wiki/Template:Weapon_Skills/Enmity), [Damage Formula](https://gbf.wiki/Damage_Formula)). One function, `engine::attack`, now names the total for ATK, Stamina and Enmity alike. This checkpoint put Stamina and Enmity into the ATK total of their kind. Checkpoint G corrects that.
 
 - **Kind.** Each skill counts in the total of its own kind. A kind nobody stated counts nowhere and is reported as `no_rule`. Normal and Omega get the boosts to weapon skills, EX has none. Boosts to Odious skills exist too, but still aren't evaluated, and results list them as unsupported.
 - **Specialties.** The party calculation gave a boost for one weapon specialty in full to its users only for plain ATK, and took Odious for EX. It now does this for all three stats and four kinds.
@@ -504,7 +505,7 @@ The engine added every Stamina and Enmity skill that wasn't Omega to Normal ATK.
 | 21 app samples | 19 are identical. The dark team for Auto and Charge Attack takes Scarlet Sapphire over Fudo-Kuniyuki |
 | P4.0 | Same teams. Fire and water have new digests in `check_p40`, with the Small Stamina values. P4.1 to P4.4.1 are unchanged |
 
-**Controls.** `stamina_and_enmity_follow_their_published_curves` uses numbers worked out from the wiki's formulas and its own examples. `stamina_and_enmity_count_in_the_total_of_their_kind` covers four kinds, the boosts and an unknown kind. `stamina_for_a_specialty_reaches_only_its_users` covers the party. `stamina_and_enmity_of_the_pack_count_in_their_own_total` compares every skill in the pack with the kind in its icon, and the four Odious ones by name.
+**Controls.** `stamina_and_enmity_follow_their_published_curves` uses numbers worked out from the wiki's formulas and its own examples. `stamina_and_enmity_are_totals_of_their_own` covers four kinds, the boosts and an unknown kind. `stamina_for_a_specialty_reaches_only_its_users` covers the party. `stamina_and_enmity_of_the_pack_count_in_their_own_total` compares every skill in the pack with the kind in its icon, and the four Odious ones by name.
 
 **The withheld effects** are all skills of Ultima weapons. I first counted 216, but that list left out the 24 katana skills. The right total alone doesn't make them usable. Data Engineering checked the sources and agrees:
 
@@ -521,15 +522,65 @@ Stated sword skills in personal teams still list both and count neither.
 - the test has to accept only a pack with none of the 14
 - the minimum in `no_skill_of_the_pack_loses_a_limit` goes from 190 to 180
 
-**Open: how Stamina and Enmity stack within a kind.** SIERO adds them to ATK of the same kind, as the accepted P4 results do. The only source that spells this out, the [detailed formula page](https://gbf.wiki/Damage_Formula/Detailed_Damage_Formula), multiplies them as factors of their own. That page calls itself outdated. In a trial build, separate factors changed a weapon in 5 of 121 personal teams and 6 of 21 app samples. It would also change what the ATK rows of the interface mean, so it needs my decision first.
-
 The 19 supplemental skill damage effects stay deferred until Data Engineering and UI/UX agree on how to represent and show them.
+
+### G. Stamina and Enmity formula
+
+SIERO added Stamina and Enmity to ATK of the same kind. The game multiplies them, so teams with Stamina were rated too low. For Normal and Omega alike:
+
+`(1 + ATK) × (1 + Stamina) × (1 + Enmity)`
+
+Skills of one stat and one kind still add up, each with its aura: `sum × (1 + aura)`.
+
+| Source | What it says |
+| --- | --- |
+| [gbf.wiki, detailed formula](https://gbf.wiki/Damage_Formula/Detailed_Damage_Formula) | Writes ATK, Enmity and Stamina of Normal and Omega, and ATK and Enmity of EX, as separate factors. Defines a separate EX Stamina boost too, without an aura. The page calls itself old |
+| gbf.wiki, character pages such as Florence and Lelouch | Support skills stack "additively with Normal Stamina", which is a modifier of its own there |
+| [Kamigame, Stamina](https://kamigame.jp/%E3%82%B0%E3%83%A9%E3%83%96%E3%83%AB/%E3%82%B2%E3%83%BC%E3%83%A0%E7%9F%A5%E8%AD%98/%E3%82%B9%E3%82%AD%E3%83%AB-%E6%B8%BE%E8%BA%AB.html) | Stamina multiplies with Normal and Omega ATK. Normal and Omega Stamina multiply with each other. Gives a worked example |
+| [Kamigame, damage formula](https://kamigame.jp/%E3%82%B0%E3%83%A9%E3%83%96%E3%83%AB/%E6%AD%A6%E5%99%A8%E7%B7%A8%E6%88%90/%E7%81%AB%E5%8A%9B%E8%A8%88%E7%AE%97%E5%BC%8F.html), December 2026 | Stamina and Enmity are factors next to Normal, Omega, EX and elemental ATK |
+| [motocal](https://github.com/MotocalDevelopers/motocal/blob/master/src/global_logic.js), a player calculator | Multiplies the same factors in code: Normal and Omega with their auras, EX Enmity without one |
+| [gbfcalc](https://gbfcalc.com/formula) | Had added them, and corrected it in August 2026. Its formula comes from the wiki, so it only confirms the arithmetic |
+
+| Kind | Rule in SIERO | Basis |
+| --- | --- | --- |
+| Normal, Omega | Own factors for ATK, Stamina and Enmity. Auras and weapon boosts raise all three | The wiki, Kamigame and motocal |
+| EX | Own factors, never boosted | Enmity: the wiki and motocal. Stamina: only the wiki's definition |
+| Odious | ATK is a factor of its own. Stamina and Enmity aren't counted: `unsupported`, reason `stacking_not_published` | [GameWith](https://xn--bck3aza1a2if6kra4ee0hf.gamewith.jp/article/show/537534) gives Odious ATK its own category. I found no source that says how the other two stack |
+
+**HP and limits.** The value of a skill comes from the HP first, then the aura applies, then skills add up, then factors multiply. Stamina follows `(HP% / (coefficient − level))^2.9 + 2.1` from 25% HP, and Enmity `value × (1 + 2 × missing HP) × missing HP`. Kamigame's tables agree with both. No source states a limit for either total. SIERO evaluates at full HP, where Enmity adds nothing.
+
+**In the result.** This is version 4 of the evidence contract, because existing fields change their meaning. UI/UX agreed to it.
+
+- The ATK rows hold only ATK. Stamina and Enmity are new domains for each kind, such as `normal_stamina`.
+- The rows "Stamina" and "Enmity (estimate)" are the product of the Normal, Omega and EX domains, from unrounded numbers. No domain names them in `label`, because a row isn't the total of a single one.
+- A row is `null` if the team has such skills and none is counted. If only some are, it keeps its number, and the uncounted ones are listed as unsupported.
+- Proven teams get both rows when they have such a skill, with a dash if none is counted.
+
+**What changed on purpose**
+
+| Compared with checkpoint F | Result |
+| --- | --- |
+| 840 stored personal requests | The 719 refusals are the same. 5 of 121 teams change weapons, one or two each. None ranks lower, and everything ranked before damage is equal |
+| 21 app samples | 6 change one weapon for one with Stamina: three earth teams take Fourth Fork of the Fluffle, three fire teams Gold Beak |
+| P4.0 | Every element has a new digest in `check_p40`. All damage numbers with Stamina rise, and no team ranks below its P4 baseline. P4.1 to P4.4.1 pass unchanged |
+| 778 Proven teams | Same pieces, notes and order. 188 show a Stamina number and one a dash |
+| Comparison tool, 117 teams | Our grid changes in 94, and shares 4.5 instead of 4.4 of its weapons with the recorded one |
+
+**Controls.** `attack_multipliers_match_published_results` has ten whole multipliers. Three are results others published: 406% and 640% from Kamigame, whose inputs I derived from its numbers (15% per skill, two 120% auras), and 472% from gbfcalc, where I found inputs that give both of its numbers. Adding would give 406% instead of 640%, and 336% instead of 472%. The other seven are worked out by hand. `stamina_of_several_types_multiplies_and_an_unpublished_one_is_no_zero` covers the rows, and `check_p51c` recomputes the combined modifier from outside.
+
+**Still open**
+
+- How Odious Stamina and Enmity stack. Four weapons have one: three with Stamina, one with Enmity.
+- motocal's value for Small Stamina is slightly higher than the wiki's above level 10. SIERO keeps the wiki's, which is newer.
+- Stamina and Enmity from characters, rings and awakenings are further factors. SIERO doesn't calculate character ATK, so they aren't part of this.
+- The search can miss a stronger grid. With one more weapon required, four of the five changed requests give up to 0.5% more damage. Celeste has cases with up to 55% more, and those are the same before this checkpoint. This needs its own correction.
 
 ### Verified
 
-- All 168 core tests, including the ones that need the pack. The P4.0 to P4.4.1 replays pass on the pinned pack.
+- All 170 core tests, including the ones that need the pack. The P4.0 to P4.4.1 replays pass on the pinned pack.
 - `check_p51c` on 315 personal requests, with ownership, legality and both new rows checked against the pack.
 - [`check_p53`](../pipeline/tools/check_p53.py) on the seven encounters with hand-written numbers: two copies of a Grand weapon at different skill levels, a sword with stated skills, at most one sword, and an Omega summon owned at 4 stars and borrowed at 3.
+- After G, p95 with every SSR item was 84 ms and with mixed Inventories 30 ms, while other tests ran.
 - After F, p95 with every SSR item was 55 ms and with mixed Inventories 18 ms.
 - Before E, p95 with every SSR item was 38 to 75 ms, next to 39 to 59 ms for the accepted P5.2 build in the same run. The limit is 250 ms. Mixed Inventories had 26 ms, with a limit of 100 ms. Nine locked weapons had 26 to 36 ms.
 

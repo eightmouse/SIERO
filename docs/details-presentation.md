@@ -7,7 +7,7 @@ The Details window on Team shows the numbers of the selected build, in the infor
 - **Estimated damage, damage to the weak element and max HP** matter to every build but are not calculated yet. They keep their places and show `—`.
 - **Weapon skill enhancements** appear when the engine reports contributors: main and friend auras, weapons, the raid's family boost and sub ally passives. They are listed side by side and never added up, because the engine does not report the total.
 - **Weapon skill boosts** lists the modifiers that count for this build. A zero, or a bare base rate (DA 6.5%, TA 3%), means nothing was counted at full HP and is left out. The interface never says a zero means the build lacks the skill.
-- **Enmity** counts nothing at full HP, so its total cannot say whether it is relevant. It appears when an equipped weapon's own pack record applies to the build's element (`Database::enmity_skills`), as "0% at full HP" with the weapon named, or "not reported" on Proven teams, whose summary leaves enmity out. Configured copies are excluded, because the engine reports their confirmed skills.
+- **Enmity** counts nothing at full HP, so its total cannot say whether it is relevant. It appears when an equipped weapon's own pack record applies to the build's element (`Database::enmity_skills`), as "0% at full HP" with the weapon named. Proven teams report it too. Configured copies are excluded, because the engine reports their confirmed skills.
 - **Per-piece bonuses outside every total** (sabre-only ATK and HP, the chain burst DMG cap, a sub aura's bonus with elemental superiority) keep a place, with the recipients in the hover text.
 - An evaluated value and an unavailable one always look different: `null` shows `—`.
 
@@ -20,9 +20,9 @@ Reasoning explains why: skill evidence, encounter counts and their conditions, e
 | Shown | Engine label (`report.rs`) | Proven label (`compare.rs`) | Notes |
 | --- | --- | --- | --- |
 | Normal ATK | Normal ATK | Normal ATK | Includes summon normal-ATK auras, so it is not the game's "Might". |
-| Ω ATK | Omega ATK | Ω ATK | Includes omega stamina at full HP, unlike the game's "Ω Might". |
+| Ω ATK | Omega ATK | Ω ATK | Stamina and Enmity are separate. |
 | EX ATK, Od ATK, Elemental ATK | EX ATK, Odious ATK, Elemental ATK | EX ATK, —, Elemental | Elemental includes advantage. |
-| Stamina, Enmity | Stamina, Enmity (estimate) | — | Already included in the ATK rows. |
+| Stamina, Enmity | Stamina, Enmity (estimate) | Stamina, Enmity (estimate) | All types combined. Multiplies with the ATK rows and isn't part of them. |
 | DA rate, TA rate | … rate incl. base | Double attack, Triple attack | Include the base rate. |
 | HP | Max HP modifier | — | A percentage modifier, never absolute HP. |
 | DMG cap, DMG amplified, Bonus DMG, Supplemental DMG | Damage cap (estimate), Amplification, Bonus damage (upper bound), Supplemental damage | DMG cap, Amplify, Echo, Supplemental | |
@@ -44,7 +44,7 @@ These positions are in the interface now and show `—` until the evaluator repo
 2. **Estimated damage to the weak element**, or the advantage-adjusted figure with the element named.
 3. **Max HP** as an absolute value. Character HP is currently `not calculated`; the HP modifier alone is not enough.
 4. **Weapon skill enhancement totals** per group. Reported since P5.2 for normal and omega: `evaluation.domains`, `normal_skill_boost` and `omega_skill_boost`. They aren't `details` rows, and the interface doesn't show them yet. Boosts to odious skills have no rule.
-5. Optionally, weapon-skill-only totals that match the game's "Might" and "Ω Might" (excluding summon ATK auras and stamina), if a closer match to the in-game breakdown is wanted.
+5. Optionally, weapon-skill-only totals that match the game's "Might" and "Ω Might" (excluding summon ATK auras; Stamina is already separate), if a closer match to the in-game breakdown is wanted.
 
 6. **Per-effect evaluation status and completeness.** Reported since P5.2 as `evaluation` ([contract](p5-contract.md#p52-evaluation-evidence)). The interface never infers a status. Charge attack damage, skill damage cap and other effects the evaluator doesn't count are listed with their stated number and the reason. [Their place](presentation-mapping.md) is decided and not implemented yet.
 

@@ -616,8 +616,8 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     }
     if let Some(e) = &mut evaluation { e.complete(&rules.index, element, &withheld); }
     build.evaluation = evaluation;
-    report::derived(&mut build.details, hp.into_iter().sum());
     build.match_details();
+    report::derived(&mut build.details, hp.into_iter().sum());
     build.add_limits(limits);
     Ok(Ok(Box::new(Recommendation { identity, element, build, support, pruned, assets: reviewed(assets, pool.outcomes), refused_jobs: refused })))
 }

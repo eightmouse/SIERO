@@ -28,22 +28,18 @@ FROZEN = {
 
 
 # Successor response fingerprints only. FROZEN remains the input to P4.1 through P4.4.
-# P5.3 changed numbers and no team: skills count only where their text lets them, the ATK of
-# Voltage and Wrath adds up, and Small Stamina skills have their published value above skill level 10.
+# P5.3 changed numbers, and in some teams a weapon: Stamina is a factor of its own and no part of the
+# ATK totals, skills count only where their text lets them, the ATK of Voltage and Wrath adds up, and
+# Small Stamina skills have their published value above skill level 10. No team ranks lower than before.
 # docs/p5-contract.md lists the changes.
 SEARCH_53 = {
-    "dark": "b12a3fe3a453d4419a9dac62590e7654bf57c95d81b115823c82464cb4eb211d",
-    "earth": "dc4ccc7f163dc3fd684b4ac6cb52dbfc07305d78d0080cfd233e8067ffec0584",
-    "fire": "d18b68b42ad16d63b0b37f98d14875e289b95fb65bce7dc72a77cfbfd532add8",
-    "light": "4e8d1e302ee007650a38dc0e41e52340337ce837f23aebd1737bb69b1e3de214",
-    "water": "001a9c914300fc940fdf8a66f4b721ce5f1b389daa006696b43a33a185d73244",
-    "wind": "5b3432a80fd13de805142212b59d0a4ed99a5c2ac0202e2fa76381cba9f8c653",
+    "dark": "f68377e8dd1ca996f5ab28aa65b3c6eae1c6d7fbc609543ccd1e2b54de9c23f7",
+    "earth": "c17b5daf887d40141d4c0145052c0216e0df20abdb32ecbdf824672ead0f6d7c",
+    "fire": "c6b1880334ca2a56caac5ab4d093d60bb288fada07303f2303f85cf69caa1950",
+    "light": "e49aef2ff2d66bf9f64cada0d4d6e7ef60b048b1b740be167a8b3b6a4d58e5bc",
+    "water": "699c8c08b1f0ffba81b6da356a629097039c6292bb1b9f3875144e5dd90ff886",
+    "wind": "3189f5e36ef0fa5c215c6d678fc2f1bebb0dcf4c45dd3b7449fa1daa629b5d96",
 }
-
-
-# Same teams with a lower damage number, and nothing else. A skill that is only for the main character
-# ("10% boost to MC's debuff success rate.", stored as critical damage) no longer counts for the party.
-CORRECTED = {("wind", "alternate_main"): 155976813, ("wind", "expanded"): 155976813}
 
 
 def fingerprint(data):
@@ -246,11 +242,7 @@ def main():
                 assert new[key] == old[key], (el, key)
             for name, answer in old["results"].items():
                 candidate = new["results"][name]
-                if (el, name) in CORRECTED:
-                    new_rank, old_rank = candidate["Ok"]["priority"], answer["Ok"]["priority"]
-                    assert new_rank[9] == CORRECTED[el, name] and new_rank[:9] + new_rank[10:] == old_rank[:9] + old_rank[10:], (el, name)
-                    assert candidate["Ok"]["selections"] == answer["Ok"]["selections"], (el, name)
-                elif "Ok" in answer:
+                if "Ok" in answer:
                     assert candidate["Ok"]["priority"] >= answer["Ok"]["priority"], (el, name)
                     assert not any("Search limit reached" in s for s in candidate["Ok"]["limits"])
                 else:
