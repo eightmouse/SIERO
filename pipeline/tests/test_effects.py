@@ -164,3 +164,139 @@ class SecondStatTest(unittest.TestCase):
         got, _ = _read_skill(SkillIndex(parse_template("Two", self.TABLE)), "ws_skill_two_1.png", "Fire Two", "ATK and max HP")
         # Stamina is held outside Normal and Omega, and a row without numbers is no row.
         self.assertEqual([(stat, group) for stat, group, _, _ in got], [("atk", "ex"), ("hp", "ex")])
+
+
+def _table(name, stat, icons="ws_skill_x_*.png", cells="| 1.0% || 2.0% || 3.0%", tier="Big", title="Normal & Omega"):
+    return parse_template(name, f"""
+{{| class="wikitable wsmod"
+|-
+! colspan="6" class="wsmod-title" | {title}
+|-
+! class="wsmod-icon" | Icons
+! class="wsmod-tier" colspan="2" | Skill Level
+! 1 !! 10 !! 15
+|-
+! class="wsmod-icon" | {{{{WeaponSkillIconLink|icon={icons}}}}}
+! class="wsmod-tier" | {tier}
+! class="wsmod-stat" | {{{{Label|{stat}}}}}
+{cells}
+|}}
+""")
+
+
+class CellTest(unittest.TestCase):
+    """A cell's layout and notes are never its value."""
+
+    def values(self, cells):
+        return _table("Might", "Might", cells=cells)[0].values
+
+    def test_a_spanned_cell_states_its_number_for_each_column(self):
+        self.assertEqual(self.values('| colspan="3" | 5.0%'), [5.0, 5.0, 5.0])
+        self.assertEqual(self.values('| colspan="3" | -10%'), [-10.0, -10.0, -10.0])
+
+    def test_style_comments_and_prose_are_no_numbers(self):
+        self.assertEqual(self.values('| style="font-size: 1.3em;" | 12.0% || <!-- 4.0% --> || colspan="1" | See table 2.'),
+                         [12.0, None, None])
+        self.assertEqual(self.values('| {{verify|0.4%}}\n| 2.2%\n| -'), [0.4, 2.2, None])
+
+    def test_a_penalty_keeps_its_sign_and_takes_no_aura_boost(self):
+        from pipeline.siero_pipeline.effects import _read_skill
+        text = """
+{| class="wikitable wsmod"
+|-
+! class="wsmod-icon" | Icons
+! class="wsmod-tier" colspan="2" | Skill Level
+! 1 !! 10
+|-
+! class="wsmod-icon" rowspan="2" | {{WeaponSkillIconLink|icon=ws_skill_x_*.png}}
+! class="wsmod-tier" rowspan="2" | Medium
+! class="wsmod-stat" | {{Label|Might}}
+| 3.0% || 12.0%
+|-
+! class="wsmod-stat" | {{Label|DA Rate}}
+| colspan="2" | -10%
+|}
+"""
+        got = _read_skill(SkillIndex(parse_template("Haunt", text)), "ws_skill_x_4.png", "Wind's Haunt",
+                          "Medium boost to wind allies' ATK / 10% hit to double attack rate")[0]
+        self.assertEqual([(s, v["values"], c) for s, _, v, c in got],
+                         [("atk", [3.0, 12.0], "element:wind"), ("double_attack_rate", [-10.0, -10.0], "element:wind;fixed")])
+
+    def test_stamina_needs_a_formula_or_a_value_at_full_hp(self):
+        from pipeline.siero_pipeline.effects import _second
+        def stamina(label, cells, after=""):
+            text = f"""
+{{| class="wikitable wsmod"
+|-
+! class="wsmod-icon" | Icons
+! class="wsmod-tier" colspan="2" | Skill Level
+! 1 !! 10
+|-
+! class="wsmod-icon" rowspan="2" | {{{{WeaponSkillIconLink|icon=ws_skill_x_*.png}}}}
+! class="wsmod-tier" rowspan="2" | Medium
+! class="wsmod-stat" | {{{{Label|HP}}}}
+| 3.0% || 12.0%
+|-
+! class="wsmod-stat" | {label}
+{cells}
+|}}
+{after}"""
+            return [(s, v) for s, _, v in _second(parse_template("Verve", text)[0], "normal")]
+        self.assertEqual(stamina("{{Label|Stamina}} (At 100% HP)", "| - || 13.0%"),
+                         [("stamina", {"levels": [1, 10], "values": [None, 13.0], "unit": "%"})])
+        self.assertEqual(stamina("{{Label|Stamina}}", "| - || 13.0%"), [])
+        table = "identical to [[#Stamina|Stamina]] <td>(({{ #var: hp_ratio }} / (65.0 - 10))^2.9 + 2.1)</td>"
+        self.assertEqual(stamina("{{Label|Stamina}}", '| colspan="2" | See table below.', table),
+                         [("stamina", {"formula": "stamina", "coefficient": 65.0})])
+        self.assertEqual(stamina("{{Label|Stamina}}", '| colspan="2" | See table below.'), [])
+
+
+class NamedRowTest(unittest.TestCase):
+    """A name leads to a template; the skill's own text has to agree before its numbers are used."""
+
+    def read(self, rows, name, text, icon="ws_skill_job_weapon.png"):
+        from pipeline.siero_pipeline.effects import _read_skill
+        got = _read_skill(SkillIndex(rows), icon, name, text)
+        return [(stat, value.get("values", value.get("value"))) for stat, _, value, _ in got[0]] if got else []
+
+    def test_the_fourteen_main_weapon_records_stay_out(self):
+        # The records TBE's fixture lists as misread, as (skill name, own text, template that was borrowed).
+        strike = "When main weapon (MC only): ~10 Bonus Light DMG effect to a foe with Bounty"
+        onslaught = "When main weapon (MC only): At battle start and at end of turn when allies deal damage 40 or more times"
+        sapience = "When main weapon (MC only): Onmyoji Shikigami: Mizuchi 3-hit, triple attack rate"
+        records = [
+            ("Rose's Refuge", "Boost to earth allies' DEF for the first 8 turns of battle. When main weapon, reduce "
+             "all allies' DMG taken from poisoned foes", "Refuge", "Debuff Res."),
+            ("Bountiful Strike", strike, "Strike", "DMG Cap"),
+            ("Cyclonic Strike", "When main weapon (MC only): normal attacks deal 3-hit damage cap", "Strike", "DMG Cap"),
+            ("Cyclonic Strike II", "When main weapon (MC only): normal attacks deal 3-hit damage cap", "Strike", "DMG Cap"),
+            ("Electrifying Onslaught", onslaught, "Onslaught", "Bonus C.A."),
+            ("Electrifying Onslaught II", onslaught, "Onslaught", "Bonus C.A."),
+            ("Architect Battle Arts", "When main weapon (MC only): Chance to gain a random buff", "Arts", "Skill DMG Cap"),
+            *[("Exorcist's Sapience", sapience, "Sapience", "TA Rate")] * 6,  # six weapons
+        ]
+        self.assertEqual(len(records), 13)
+        for name, text, template, label in records:
+            with self.subTest(name):
+                self.assertEqual(self.read(_table(template, label, tier=""), name, text), [])
+        # The fourteenth, Excess Voltage, was read from its text: see test_voltage_needs_a_weapon_type.
+
+    def test_exact_name_text_and_size_establish_a_value(self):
+        rows = _table("Restraint", "DA Rate", tier="Small") + _table("Restraint", "DA Rate", tier="Medium",
+                                                                     cells="| 4.0% || 5.0% || 6.0%")
+        self.assertEqual(self.read(rows, "Tsunami's Restraint", "Medium boost to water allies' double attack rate"),
+                         [("double_attack_rate", [4.0, 5.0, 6.0])])
+        self.assertEqual(self.read(rows, "Tsunami's Restraint", "Boost to water allies' double attack rate"), [])
+
+    def test_a_resemblance_or_a_conflict_is_withheld(self):
+        hp = _table("Grace", "HP", tier="")
+        self.assertEqual(self.read(hp, "Saving Grace", "Cut to skill cooldowns when HP is 50% or below"), [])
+        self.assertEqual(self.read(_table("Might", "Might", tier=""), "Discipline's Might", "1000 boost to ATK"), [])
+        self.assertEqual(self.read(_table("Pact", "Dmg Supp.", title="Taboo"), "Blaze's Pact", "Supplement allies' DMG"), [])
+        self.assertEqual(self.read(_table("Arts", "Skill DMG Cap", tier=""), "Astral Arts II",
+                                   "Boost to skill damage cap based on their number of buffs."), [])
+
+    def test_a_shared_icon_goes_to_the_skills_own_template(self):
+        rows = _table("Dominion", "EX Might", tier="") + _table("Rubell", "EX Might", tier="", cells="| 4.0% || 5.0% || 6.0%")
+        self.assertEqual(self.read(rows, "Gladius Rubell", "Big boost to sabre-specialty allies' ATK", "ws_skill_x_1.png"),
+                         [("atk", [4.0, 5.0, 6.0])])

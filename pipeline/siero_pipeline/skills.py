@@ -22,7 +22,11 @@ _ICON = re.compile(r"icon=([^|}\s]+\.png)", re.I)
 _LABEL = re.compile(r"\{\{Label\|([^}|]+)", re.I)
 _LEVELS = re.compile(r"^!\s*1\s*!!(.*)$", re.M)
 _SPAN = re.compile(r'wsmod-icon"[^|\n]*rowspan\s*=\s*"(\d+)"')
-_REF = re.compile(r"<ref[^>]*/>|<ref[^>]*>.*?</ref>", re.S)
+# References and comments aren't published text, and their digits aren't values.
+_REF = re.compile(r"<!--.*?-->|<ref[^>]*/>|<ref[^>]*>.*?</ref>", re.S)
+# The layout attributes in front of a cell: style="font-size: 1.3em;" | 12.0
+_ATTRS = re.compile(r'^\s*(?:[\w-]+\s*=\s*"[^"]*"\s*;?\s*)+\|')
+_PLAIN = re.compile(r"[+-]?(?:\d[\d,]*)?\.?\d+\s*%?")
 
 
 @dataclass
@@ -36,6 +40,7 @@ class SkillRow:
     values: list[float | None] # one per level; None where unknown
     unit: str = "%"            # "%" for percentages, "" for flat numbers
     also: list[SkillRow] = field(default_factory=list)  # further stats sharing the icon cell
+    at_hp: int | None = None   # the only HP percentage the values are published for
 
     def patterns(self) -> list[re.Pattern]:
         return [re.compile("^" + re.escape(i).replace(r"\*", r"\d") + "$") for i in self.icons]
@@ -43,11 +48,26 @@ class SkillRow:
 
 def _number(cell: str) -> tuple[float | None, str]:
     cell = re.sub(r"\{\{verify\|([^}]*)\}\}", r"\1", cell, flags=re.I)
-    cell = re.sub(r"\{\{[^}]*\}\}", "", cell).strip()
-    m = re.search(r"-?\d+(?:\.\d+)?", cell.replace(",", ""))
-    if not m or cell in {"-", "?"}:
+    while (bare := re.sub(r"\{\{[^{}]*\}\}", "", cell)) != cell:
+        cell = bare
+    cell = cell.replace("'''", "").strip()
+    if not _PLAIN.fullmatch(cell):  # a cell that says anything else than one number is no value
         return None, ""
-    return float(m.group(0)), "%" if "%" in cell else ""
+    return float(cell.replace(",", "").rstrip("% ")), "%" if "%" in cell else ""
+
+
+def _cells(line: str) -> list[tuple[float | None, str]]:
+    """The values of one table line. A cell spanning columns states its value for each."""
+    out = []
+    for cell in line[1:].split("||"):
+        attributes = _ATTRS.match(cell)
+        span = 1
+        if attributes:
+            cell = cell[attributes.end():]
+            width = re.search(r'colspan\s*=\s*"(\d+)"', attributes.group(0))
+            span = int(width.group(1)) if width else 1
+        out += [_number(cell)] * span
+    return out
 
 
 def _values(chunk: str, levels: list[int]) -> tuple[list[float | None], str] | None:
@@ -55,7 +75,7 @@ def _values(chunk: str, levels: list[int]) -> tuple[list[float | None], str] | N
     lines = [l for l in chunk.splitlines() if l.startswith("|") and not l.startswith(("|-", "|}"))]
     if not lines:
         return None
-    parsed = [_number(c) for l in lines for c in l[1:].split("||")][: len(levels)]
+    parsed = [v for l in lines for v in _cells(l)][: len(levels)]
     values = [v for v, _ in parsed] + [None] * (len(levels) - len(parsed))
     return values, next((u for _, u in parsed if u), "")
 
@@ -84,10 +104,12 @@ def parse_template(name: str, wikitext: str) -> list[SkillRow]:
                         stat_line = chunk[chunk.index("wsmod-stat"):].split("\n", 1)[0]
                         found = _values(chunk, levels)
                         if found:
+                            scope = re.search(r"\(At (\d+)% HP\)", stat_line)
                             held.also.append(SkillRow(name, title, held.icons, held.tier,
-                                                      [l.strip() for l in _LABEL.findall(stat_line)], levels, *found))
+                                                      [l.strip() for l in _LABEL.findall(stat_line)], levels, *found,
+                                                      at_hp=int(scope.group(1)) if scope else None))
                 continue
-            tier_m = re.search(r'wsmod-tier"\s*\|\s*([^\n{<]*)', chunk)
+            tier_m = re.search(r'wsmod-tier"[^|\n]*\|\s*([^\n{<]*)', chunk)
             tier = tier_m.group(1).strip() if tier_m else ""
             if "wsmod-stat" in chunk:
                 stat_line = chunk[chunk.index("wsmod-stat"):].split("\n", 1)[0]
@@ -100,8 +122,24 @@ def parse_template(name: str, wikitext: str) -> list[SkillRow]:
             span = _SPAN.search(chunk)
             spanned = int(span.group(1)) - 1 if span else 0
             rows.append(held)
+    _shared_formula(text, rows)
     rows.extend(_coefficient_tables(name, text))
     return rows
+
+
+def _shared_formula(text: str, rows: list[SkillRow]) -> None:
+    """A Stamina cell that only points to a table (Verve): the published table computes every
+    cell from one Stamina coefficient, and the page says the boost is identical to Stamina's."""
+    if "identical to [[#Stamina|Stamina]]" not in text:
+        return
+    used = set(re.findall(r"\{\{\s*#var:\s*hp_ratio\s*\}\}\s*/\s*\((\d+\.\d+)\s*-\s*\d+\)\)\^2\.9", text))
+    if len(used) != 1:
+        return
+    for row in rows:
+        for other in row.also:
+            if other.labels == ["Stamina"] and not any(other.values):
+                other.levels, other.values, other.unit = [0], [float(used.pop())], "coef"
+                return
 
 
 def _coefficient_tables(name: str, text: str) -> list[SkillRow]:
@@ -117,7 +155,7 @@ def _coefficient_tables(name: str, text: str) -> list[SkillRow]:
         tiers_part = parts[parts.index(icon_part) + 1] if icon_part in parts and parts.index(icon_part) + 1 < len(parts) else ""
         tiers = [re.sub(r"\[\[[^|\]]*\|([^\]]*)\]\]", r"\1", t).strip() for t in re.findall(r"^!([^\n]*)", tiers_part, re.M)]
         coef_part = next((p for p in parts if "Coefficient" in p), "")
-        coefs = [_number(l[1:])[0] for l in coef_part.splitlines() if l.startswith("|") and not l.startswith(("|-", "|}"))]
+        coefs = [_cells(l)[0][0] for l in coef_part.splitlines() if l.startswith("|") and not l.startswith(("|-", "|}"))]
         for i, icon in enumerate(icons):
             if i < len(coefs) and coefs[i] is not None:
                 rows.append(SkillRow(name, "formula", [icon], tiers[i] if i < len(tiers) else "", [name], [0], [coefs[i]], "coef"))
@@ -133,13 +171,14 @@ class SkillIndex:
 
     def match(self, icon: str | None) -> SkillRow | None:
         """The value row for a weapon skill's icon, if any."""
+        return next(iter(self.matches(icon)), None)
+
+    def matches(self, icon: str | None) -> list[SkillRow]:
+        """Every value row whose icon patterns take this icon, in source order."""
         if not icon:
-            return None
+            return []
         icon = icon.strip().lower().replace(" ", "_")
-        for row, pats in self._compiled:
-            if any(p.match(icon) for p in pats):
-                return row
-        return None
+        return [row for row, pats in self._compiled if any(p.match(icon) for p in pats)]
 
 
 def value_at(row: SkillRow, level: int) -> float | None:
@@ -178,10 +217,10 @@ def parse_level_table(name: str, wikitext: str) -> list[SkillRow]:
             lv = re.search(r"^!\s*(\d+)\s*$", chunk.strip().split("\n")[0].strip())
             if not lv:
                 continue
-            cells = [c for l in chunk.splitlines() if l.startswith("|") and not l.startswith(("|-", "|}")) for c in l[1:].split("||")]
+            cells = [v for l in chunk.splitlines() if l.startswith("|") and not l.startswith(("|-", "|}")) for v, _ in _cells(l)]
             levels.append(int(lv.group(1)))
             for i in range(len(labels)):
-                cols[i].append(_number(cells[i])[0] if i < len(cells) else None)
+                cols[i].append(cells[i] if i < len(cells) else None)
         if not levels:
             continue
         cap = re.search(r"maximum of (\d+(?:\.\d+)?)%", text)
