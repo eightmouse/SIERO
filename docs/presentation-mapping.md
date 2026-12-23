@@ -148,6 +148,8 @@ A step is done when the script passes on all 42 results, every value matches the
 - **Grid totals.** When `grid_stats` is empty, Reasoning and Details say why (`gridGap`). The engine reports no reason, so the text only names a cause the team itself shows. In the current catalog, every other case is a main or friend's aura that SIERO can't evaluate.
 - **Placeholders.** The weights, the Full Auto stamp, the appraisal number and the fake "Saved" message are gone. A recorded team has a "Recorded Team" stamp and a line about where it comes from. The sample design in the browser preview keeps its sample content.
 
+The corrections were accepted at `80d171b` and merged at `4c5ae40` with the engine at `7e02e90`. On the merged state, the check passed with 42 results from that engine, and so did the type check and the build. The generated walkthroughs passed for the sample teams at both sizes and for the 21 P4 results at 1280×720. Six Proven compositions from the same engine were read on every Team screen, with and without grid totals. No recorded team has a damage number or keeps every piece, so those two cases were simulated. All of this ran in a browser. The desktop app itself still has to be verified before an integrated release.
+
 These are still needed. None of them is started, and each needs its own authorization:
 
 | Requirement | Who | Until then |
