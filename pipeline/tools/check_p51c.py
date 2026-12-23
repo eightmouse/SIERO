@@ -51,6 +51,10 @@ def auras(folder, root, pack, db):
         i, state = asset["candidate"]["item_id"], asset["state"]
         if "resolved" not in state:
             continue
+        if "Err" in state["resolved"]["current"]:
+            # The twelve by stage have no values without their stars and level.
+            counts["summons without a stage"] += 1
+            continue
         for role in ("main", "sub"):
             aura = state["resolved"]["current"]["Ok"]["mechanics"]["summon"][role]
             clauses = [c for p in evidence[i]["profiles"] for a in p["aura_fields"].values() if a["role"] == role
@@ -58,10 +62,11 @@ def auras(folder, root, pack, db):
             counts["withheld"] += len(aura["withheld"])
             for b in aura["effects"]:
                 counts["credited"] += 1
-                word = {"atk": "ATK", "hp": "HP", "damage_cap": "damage cap", "aura_boost": "weapon skills"}[b["stat"]]
+                word = {"atk": "ATK", "hp": "HP", "damage_cap": "damage cap", "aura_boost": "weapon skills",
+                        "advantage": "damage"}[b["stat"]]
                 same = [c for c in clauses if word in (c["raw"] or "") and re.search(rf"(?<!\d){b['value']:.0f}% boost", c["raw"], re.I)]
                 fits = [c for c in same if c["status"] == "source_stated" and c["kind"] in kinds.get((b["stat"], b["group"]), ())]
-                element = (b["condition"] or "").removeprefix("element:")
+                element = (b["condition"] or "").removeprefix("element:").removesuffix(";advantage")
                 if any(not c["conditions"] and c["value"] == b["value"] and c["recipient_element"] in (None, element) for c in fits):
                     counts["credited, D2.3 agrees"] += 1
                 elif any(c["conditions"] for c in fits) or not same:

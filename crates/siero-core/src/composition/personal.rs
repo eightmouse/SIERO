@@ -136,8 +136,8 @@ pub enum Reason {
     NoSupportGiven,
     UnknownSupport,
     SupportUnsupported(Vec<Unsupported>),
-    /// Reviewed values exist for this uncap only.
-    SupportUncap(u32),
+    /// Reviewed values exist for these uncaps only.
+    SupportUncap(Vec<u32>),
     SupportElement,
     /// No main aura effect is verified for this summon.
     SupportAura,
@@ -212,14 +212,18 @@ struct Pool {
 
 fn collect(rules: &Rules, assets: &Assets, element: Element, progression: Progression) -> Pool {
     let mut pool = Pool::default();
-    // All supported copies of a summon have the same values, so take the readiest one.
-    let mut copies: BTreeMap<&str, Vec<Ready<i64>>> = BTreeMap::new();
+    // One copy of each summon: the strongest main aura, then the most ATK. Copies with the same
+    // values are worth the same, so take the readiest of those.
+    let mut copies: BTreeMap<&str, BTreeMap<[i64; 2], Vec<Ready<i64>>>> = BTreeMap::new();
     for c in assets.assets.iter().filter(|a| a.candidate.kind == Kind::Summon) {
         if let Some((p, standing)) = usable(&c.state, progression) {
-            copies.entry(&c.candidate.item_id).or_default().push((needs(Kind::Summon, p), standing, c.candidate.uid));
+            let Mechanics::Summon { atk, main, .. } = &p.mechanics else { continue };
+            let worth = [main.effects.iter().map(|b| (b.value * 100.) as i64).sum(), *atk as i64];
+            copies.entry(&c.candidate.item_id).or_default().entry(worth).or_default().push((needs(Kind::Summon, p), standing, c.candidate.uid));
         }
     }
-    let ready: BTreeMap<&str, i64> = copies.iter().filter_map(|(id, list)| Some((*id, list[readiest(list)?].2))).collect();
+    let ready: BTreeMap<&str, i64> = copies.iter()
+        .filter_map(|(id, by_worth)| by_worth.last_key_value().and_then(|(_, list)| Some((*id, list[readiest(list)?].2)))).collect();
     for a in &assets.assets {
         let c = &a.candidate;
         let outcome = match (&a.state, usable(&a.state, progression)) {
@@ -278,7 +282,8 @@ fn distinct_mains(summons: &BTreeMap<String, Summon>, element: Element) -> Vec<&
 }
 
 /// Every distinct main summon, with the stat subs and aura candidates that go with it. The subs
-/// are bounded, so another choice could be better. They never decide whether a team exists.
+/// are bounded, so another choice could be better. The strongest boost to weapon skills can switch
+/// skills on. It is always among the aura candidates while those slots are open.
 fn shortlist(pool: &Pool, element: Element, aura_slots: bool) -> std::result::Result<BTreeMap<String, [Vec<String>; 2]>, Reason> {
     let summons = &pool.summons;
     if summons.len() < 5 {
@@ -293,14 +298,21 @@ fn shortlist(pool: &Pool, element: Element, aura_slots: bool) -> std::result::Re
         let stat_subs: Vec<_> = left.drain(..4).collect();
         let mut auras = Vec::new();
         if aura_slots {
-            // One more HP aura than caps, because the strongest of a kind may already sit in a stat slot.
-            for stat in ["hp", "damage_cap", "hp"] {
-                let id = left.iter().min_by_key(|id| (Reverse(best(&summons[*id].sub, element, stat)), Reverse(summons[*id].atk as i64), id.as_str())).cloned();
-                if let Some(id) = id {
+            let worth = |id: &String, (stat, group): (&str, &str)| summons[id].sub.iter()
+                .filter(|b| b.stat == stat && (group.is_empty() || b.group == group) && engine::applies_to_element(b, element))
+                .map(|b| (b.value * 100.) as i64).max().unwrap_or(0);
+            let mut take = |kind, more_than: i64| {
+                let id = left.iter().min_by_key(|id| (Reverse(worth(id, kind)), Reverse(summons[*id].atk as i64), id.as_str())).cloned();
+                if let Some(id) = id.filter(|id| worth(id, kind) > more_than) {
                     left.retain(|x| *x != id);
                     auras.push(id);
                 }
+            };
+            for kind in [("aura_boost", "normal"), ("aura_boost", "omega"), ("advantage", "")] {
+                take(kind, stat_subs.iter().map(|id| worth(id, kind)).max().unwrap_or(0));
             }
+            // One more HP aura than caps, because the strongest of a kind may already sit in a stat slot.
+            for kind in [("hp", ""), ("damage_cap", ""), ("hp", "")] { take(kind, -1); }
         }
         (main.clone(), [stat_subs, auras])
     }).collect())
@@ -320,14 +332,15 @@ fn bench(actors: &BTreeMap<String, Actor>, element: Element) -> (BTreeMap<String
 
 fn borrow(rules: &Rules, wanted: Option<&Support>, element: Element) -> std::result::Result<(Borrowed, Summon), Reason> {
     let wanted = wanted.ok_or(Reason::NoSupportGiven)?;
-    let (name, own, top, state) = rules.support(&wanted.id).ok_or(Reason::UnknownSupport)?;
-    let (atk, main) = state.map_err(|why| Reason::SupportUnsupported(why.to_vec()))?;
-    if own != element { return Err(Reason::SupportElement); }
-    if wanted.uncap != top { return Err(Reason::SupportUncap(top)); }
+    let name = rules.summon_name(&wanted.id).ok_or(Reason::UnknownSupport)?;
+    let main = rules.support(&wanted.id, wanted.uncap).map_err(Reason::SupportUnsupported)?;
+    if rules.element(Kind::Summon, &wanted.id) != Some(element) { return Err(Reason::SupportElement); }
+    let main = main.map_err(Reason::SupportUncap)?;
     if best(&main.effects, element, "atk") + best(&main.effects, element, "aura_boost") == 0 { return Err(Reason::SupportAura); }
     Ok((
         Borrowed { support: wanted.clone(), name: name.into(), aura: main.clone() },
-        Summon { name: name.into(), stage: top, atk, main: main.effects.clone(), sub: vec![] },
+        // It lends its aura and nothing else.
+        Summon { name: name.into(), stage: wanted.uncap, atk: 0., main: main.effects, sub: vec![] },
     ))
 }
 
@@ -382,7 +395,7 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request) 
         support: support.support.id.clone(),
         support_stage: support.support.uncap,
     };
-    let catalog = Catalog {
+    let mut catalog = Catalog {
         element, facts,
         // Both stay empty of anything the player doesn't own.
         weapons: BTreeMap::new(),
@@ -393,8 +406,12 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request) 
         sabre: BTreeSet::new(),
         personal: true,
         subs,
+        most_boosts: ([0.; 2], true),
         explain: true,
     };
+    let most = catalog.sub_boosts(catalog.summons.keys().map(String::as_str));
+    let reached = catalog.subs.values().all(|lists| catalog.sub_boosts(lists.iter().flatten().map(String::as_str)) == most);
+    catalog.most_boosts = (most, reached);
     Ok(Prepared { catalog, inventory, support, jobs, refused, reserves_pruned })
 }
 
@@ -499,7 +516,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     let pruned = Pruned { reserves: reserves_pruned, ..pruned };
     prefer_ready(&mut build, &assets, element, rules, request);
     let picks = &build.selections;
-    let (mut unclear, mut unknown) = (BTreeSet::new(), Vec::new());
+    let (mut unclear, mut unknown): (_, Vec<(&str, SourceKind, usize)>) = (BTreeSet::new(), Vec::new());
     let mut evaluation = build.evaluation.take();
     let mut withheld: BTreeMap<String, Vec<(String, AbilityGap)>> = BTreeMap::new();
     if let Some(e) = &mut evaluation { e.add_aura(1, &support.aura, element); }
@@ -515,7 +532,13 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
         };
         if let (Some(position), Some((profile, standing))) = (position, usable(&a.state, request.progression)) {
             *outcome = Outcome::Selected { position, standing };
-            if profile.limits.contains(&Limit::TranscendenceUnknown) { unknown.push((picks.characters[position].name.as_str(), position)); }
+            if profile.limits.contains(&Limit::TranscendenceUnknown) {
+                unknown.push(match c.kind {
+                    Kind::Character => (picks.characters[position].name.as_str(), if position < 3 { SourceKind::Character } else { SourceKind::Reserve }, position),
+                    Kind::Weapon => (picks.weapons[position].name.as_str(), SourceKind::Weapon, position),
+                    Kind::Summon => (picks.summons[position].name.as_str(), SourceKind::summon(position), position),
+                });
+            }
             if let Some(e) = &mut evaluation {
                 e.add_limits(match c.kind {
                     Kind::Character => &[SourceKind::Character, SourceKind::Reserve],
@@ -547,8 +570,8 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     }
     if pruned.reserves { limits.push(N::ReservesShortlisted, "Only the three strongest reserve passives were compared."); }
     if !unknown.is_empty() {
-        let subjects: Vec<_> = unknown.iter().map(|(_, n)| (if *n < 3 { SourceKind::Character } else { SourceKind::Reserve }, *n)).collect();
-        let names: Vec<_> = unknown.iter().map(|(name, _)| *name).collect();
+        let subjects: Vec<_> = unknown.iter().map(|(_, kind, n)| (*kind, *n)).collect();
+        let names: Vec<_> = unknown.iter().map(|(name, ..)| *name).collect();
         limits.about(N::TranscendenceNotRecorded, &subjects, None,
             format!("Counted at 5 stars, because it isn't recorded whether they are transcended: {}.", names.join(", ")));
     }

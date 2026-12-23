@@ -233,7 +233,7 @@ fn missing_capabilities_are_refused_and_never_assumed() {
     assert_eq!(refuse(&|r| r.jobs = vec![r.jobs[0].clone(); 5]), Reason::TooManyClasses);
     assert_eq!(refuse(&|r| r.support = None), Reason::NoSupportGiven);
     assert_eq!(refuse(&|r| r.support.as_mut().unwrap().id = "none".into()), Reason::UnknownSupport);
-    assert_eq!(refuse(&|r| r.support.as_mut().unwrap().uncap = 3), Reason::SupportUncap(4));
+    assert_eq!(refuse(&|r| r.support.as_mut().unwrap().uncap = 3), Reason::SupportUncap(vec![4]));
     // Its only main effect isn't stated on its own.
     assert_eq!(refuse(&|r| r.support.as_mut().unwrap().id = "x".into()), Reason::SupportAura);
     assert_eq!(refuse(&|r| r.required_weapons = vec![99]), Reason::RequiredWeapon(99));
@@ -263,6 +263,82 @@ fn closed_or_empty_aura_slots_stay_empty() {
     let last = store.snapshot().unwrap().copies.into_iter().rfind(|c| c.kind == Kind::Summon).unwrap();
     store.remove(last.kind, last.uid, last.revision).unwrap();
     assert_eq!(run(&rules, &store, &ask(3)).unwrap().build.selections.summons.len(), 7);
+}
+
+/// Weapons with boostable normal skills, Agni, and sub auras of several kinds.
+fn boosted() -> (Store, Rules) {
+    let sub = |id: &str, atk: i64, text: &str, effect: &str| format!("INSERT INTO summons(id,name,rarity,element,max_uncap,atk_max,aura,sub_aura)
+        VALUES ('{id}','{id}','SSR','fire',4,{atk},'','{}');{effect}", text.replace('\'', "''"));
+    let boost = |id: &str, group: &str, value: u32| format!("INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,certainty)
+        VALUES ('summon_aura','{id}:sub','aura_boost','{group}','{{\"value\":{value}}}','documented');");
+    setup_with(0, &[
+        ("c1", json!({"instant": true, "ca_up": true, "bar": 20})), ("c2", json!({"protect": true})), ("c3", json!({"debuffs": ["blind"]})),
+    ], &[
+        "UPDATE weapon_skills SET name='Fire''s Might';
+         INSERT INTO summons(id,name,rarity,element,max_uncap,atk_max) VALUES ('2040094000','Agni','SSR','fire',6,4157);".to_string(),
+        sub("b40", 10, "40% boost to Fire's, Hellfire's, and Inferno's weapon skills.", &boost("b40", "normal", 40)),
+        sub("b20", 9000, "20% boost to Fire's, Hellfire's, and Inferno's weapon skills.", &boost("b20", "normal", 20)),
+        sub("o30", 10, "30% boost to Ironflame's weapon skills.", &boost("o30", "omega", 30)),
+        sub("sun", 10, "10% boost to Fire allies' damage dealt against Wind foes.", ""),
+    ].concat())
+}
+
+#[test]
+fn a_staged_summon_is_borrowed_at_its_stars_and_owned_at_its_level() {
+    let normal = |r: &Recommendation| r.build.details.iter().find(|d| d.label == "Normal ATK").unwrap().value.unwrap();
+    let (mut store, rules) = boosted();
+    enough(&mut store);
+    // Ten normal skills of 14.5%, times one plus Agni's boost.
+    for (uncap, boost) in [(0, 80.), (3, 120.), (4, 140.), (5, 150.)] {
+        let request = Request { support: Some(Support { id: "2040094000".into(), uncap }), ..ask(0) };
+        let r = run(&rules, &store, &request).unwrap();
+        assert!((normal(&r) - 145. * (1. + boost / 100.)).abs() < 1e-9, "{uncap} {}", normal(&r));
+    }
+    for uncap in [1, 2, 6] {
+        let request = Request { support: Some(Support { id: "2040094000".into(), uncap }), ..ask(0) };
+        assert_eq!(refused(&rules, &store, &request), Reason::SupportUncap(vec![0, 3, 4, 5]));
+    }
+    // An owned one without a level can't be used. Of two that can, the stronger aura is.
+    let unknown = own(&mut store, Kind::Summon, "2040094000", json!({"uncap": 5}));
+    let low = own(&mut store, Kind::Summon, "2040094000", json!({"uncap": 3, "level": 100}));
+    let r = run(&rules, &store, &ask(0)).unwrap();
+    check(&r, &store.snapshot().unwrap());
+    assert!(matches!(outcome(&r.assets, Kind::Summon, low.uid), Outcome::Selected { position: 0, standing: Standing::Confirmed }));
+    assert_eq!(outcome(&r.assets, Kind::Summon, unknown.uid), Outcome::NoCurrentProfile);
+    assert!((normal(&r) - 145. * 2.2).abs() < 1e-9);
+    let high = own(&mut store, Kind::Summon, "2040094000", json!({"uncap": 5, "level": 200}));
+    let r = run(&rules, &store, &ask(0)).unwrap();
+    assert!(matches!(outcome(&r.assets, Kind::Summon, high.uid), Outcome::Selected { position: 0, standing: Standing::Assumed }));
+    assert_eq!(outcome(&r.assets, Kind::Summon, low.uid), Outcome::SpareSummon);
+    assert!((normal(&r) - 145. * 2.5).abs() < 1e-9);
+    assert!(r.build.limits.iter().any(|l| l.contains("whether they are transcended: Agni")), "{:?}", r.build.limits);
+}
+
+#[test]
+fn sub_auras_of_one_kind_do_not_stack_and_different_ones_do() {
+    use crate::composition::evaluation::{Domain, Reason as Why, Status};
+    let (mut store, rules) = boosted();
+    enough(&mut store);
+    let of = |r: &Recommendation, id: &str| r.build.evaluation.as_ref().unwrap().effects.iter().filter(|e| e.source.id == id)
+        .map(|e| (e.domain, e.status, e.reason, e.counted)).collect::<Vec<_>>();
+    let normal = |r: &Recommendation| r.build.details.iter().find(|d| d.label == "Normal ATK").unwrap().value.unwrap();
+    // b20 has the most ATK, so it is a stat sub. b40 still joins, and only its 40% counts.
+    for id in ["b20", "b40"] { own(&mut store, Kind::Summon, id, json!({})); }
+    let r = run(&rules, &store, &ask(0)).unwrap();
+    check(&r, &store.snapshot().unwrap());
+    assert!((normal(&r) - 145. * 1.4).abs() < 1e-9, "{}", normal(&r));
+    assert_eq!(of(&r, "b40"), [(Some(Domain::NormalSkillBoost), Status::Active, None, Some(40.))]);
+    assert_eq!(of(&r, "b20"), [(Some(Domain::NormalSkillBoost), Status::Inactive, Some(Why::StrongerSameKind), Some(0.))]);
+    let domain = r.build.evaluation.as_ref().unwrap().domains.iter().find(|d| d.domain == Domain::NormalSkillBoost).unwrap();
+    assert_eq!((domain.total, domain.base, domain.before_limit), (Some(40.), Some(0.), Some(40.)));
+    // Without open slots only the four subs with the most ATK are there.
+    let closed = Request { sub_aura_slots: false, ..ask(0) };
+    assert!((normal(&run(&rules, &store, &closed).unwrap()) - 145. * 1.2).abs() < 1e-9);
+    // A boost to damage against the weaker element is another kind, and works beside it.
+    own(&mut store, Kind::Summon, "sun", json!({}));
+    let r = run(&rules, &store, &ask(0)).unwrap();
+    assert!((normal(&r) - 145. * 1.4).abs() < 1e-9);
+    assert_eq!(of(&r, "sun"), [(Some(Domain::ElementalAdvantage), Status::Active, None, Some(10.))]);
 }
 
 #[test]

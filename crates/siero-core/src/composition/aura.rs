@@ -40,6 +40,18 @@ const NAMES: [(&str, Element); 6] = [
 ];
 
 impl Aura {
+    /// Like `read`, for a sub aura. The pack leaves out "10% boost to Fire allies' damage dealt
+    /// against Wind foes.", so that one comes from the text.
+    pub(super) fn read_sub(text: &str, read: Vec<Bonus>) -> Self {
+        let mut aura = Self::read(text, read);
+        if let Some((value, element)) = advantage(text) {
+            let name = NAMES.iter().find(|(_, e)| *e == element).unwrap().0;
+            aura.effects.push(Bonus { condition: Some(format!("element:{name};advantage")), ..bonus("advantage", "other", value) });
+            aura.text = AuraText::Read;
+        }
+        aura
+    }
+
     pub(super) fn read(text: &str, read: Vec<Bonus>) -> Self {
         let stated = statements(text);
         let status = match (text.trim().is_empty(), read.is_empty()) {
@@ -70,6 +82,17 @@ impl Aura {
         }
         Self { text: status, effects, withheld }
     }
+}
+
+/// "<n>% boost to <element> allies' damage [dealt] against <weaker element> foes", as the whole text.
+fn advantage(text: &str) -> Option<(f64, Element)> {
+    let text = text.trim().to_lowercase();
+    let (value, rest) = text.strip_suffix('.').unwrap_or(&text).split_once("% boost to ")?;
+    let (own, rest) = rest.split_once(" allies' damage ")?;
+    let foe = rest.strip_prefix("dealt ").unwrap_or(rest).strip_prefix("against ")?.strip_suffix(" foes")?;
+    let of = |name: &str| NAMES.iter().find(|(n, _)| *n == name).map(|(_, e)| *e);
+    let element = of(own)?;
+    (element.advantage() == Some(of(foe)?)).then_some((value.parse::<u32>().ok()? as f64, element))
 }
 
 /// Every clause that says everything about itself.
@@ -182,6 +205,22 @@ mod tests {
             ("150% boost to Fire's, Hellfire's, and Inferno's weapon skills.", "aura_boost", "normal", 150., None),
         ] {
             assert!(read(text, stat, group, value, condition), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_boost_against_the_weaker_element_is_read_from_the_text() {
+        for (text, element) in [
+            ("10% boost to Fire allies' damage dealt against Wind foes.", Some("element:fire;advantage")),
+            ("10% boost to Light allies' damage against Dark foes", Some("element:light;advantage")),
+            ("10% boost to Fire allies' damage dealt against Water foes.", None),
+            ("Amplify damage by 10% against non-elemental foes.", None),
+            ("10% boost to Fire allies' damage dealt against Wind foes. (Only while HP is above 50%.)", None),
+            ("Amplify Ami's damage dealt by 10%.", None),
+        ] {
+            let aura = Aura::read_sub(text, vec![]);
+            assert_eq!(aura.effects.first().and_then(|b| b.condition.as_deref()), element, "{text}");
+            assert!(aura.effects.iter().all(|b| (b.stat.as_str(), b.value) == ("advantage", 10.)));
         }
     }
 

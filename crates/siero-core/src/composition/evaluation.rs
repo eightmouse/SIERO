@@ -923,7 +923,7 @@ impl Catalog {
                 places.push(Some(slot));
             }
         }
-        auras.extend(self.shared_auras(c.raid, c.gear.sub_cap, c.gear.family_count, c.gear.reserve_boost));
+        auras.extend(self.shared_auras(c.raid, c.gear.sub_cap, c.gear.sub_boosts, c.gear.family_count, c.gear.reserve_boost));
         places.resize(auras.len(), None);
         (auras, places)
     }
@@ -934,19 +934,31 @@ impl Catalog {
         Source { kind, position: Some(slot), id: id.into(), name: self.slot(id, slot).name.clone(), ability: None }
     }
 
-    fn sub_auras(&self, c: &Chosen, gate: Option<&Gate>, effects: &mut Vec<Effect>) {
-        let mut taken = BTreeSet::new();
-        for slot in 2..c.gear.summons.len() {
-            for b in &self.summons[c.gear.summons[slot]].sub {
-                let e = passive(self.summon_source(c, slot), b, self.element, gate, None);
-                effects.push(match (self.sub_total(b), b.stat.as_str()) {
-                    (None, _) if !engine::applies_to_element(b, self.element) => e.nothing(Reason::OtherElement),
-                    (None, _) => e,
-                    (Some(value), stat) if value == [c.gear.sub_cap, c.gear.sub_hp, c.gear.advantage][SUB_AURAS.iter().position(|s| *s == stat).unwrap()]
-                        && taken.insert(stat) => e.counts(value),
-                    _ => e.set(Status::Unevaluated, Some(Reason::StackingNotEstablished)),
-                });
-            }
+    fn sub_auras<'c>(&'c self, c: &Chosen, gate: Option<&Gate>, effects: &mut Vec<Effect>) {
+        let used = |b: &Bonus| if b.stat == "aura_boost" {
+            SUB_BOOSTS.iter().position(|g| self.personal && *g == b.group).map(|n| c.gear.sub_boosts[n])
+        } else {
+            SUB_AURAS.iter().position(|s| *s == b.stat).map(|n| [c.gear.sub_cap, c.gear.sub_hp, c.gear.advantage][n])
+        };
+        let kind = |b: &'c Bonus| (b.stat.as_str(), if b.stat == "aura_boost" { b.group.as_str() } else { "" });
+        let subs: Vec<(usize, &Bonus)> = (2..c.gear.summons.len())
+            .flat_map(|slot| self.summons[c.gear.summons[slot]].sub.iter().map(move |b| (slot, b))).collect();
+        // The first effect of each kind that has the value the search used.
+        let mut taken: BTreeMap<_, &Bonus> = BTreeMap::new();
+        for &(_, b) in subs.iter().filter(|(_, b)| engine::applies_to_element(b, self.element) && used(b) == Some(b.value)) {
+            taken.entry(kind(b)).or_insert(b);
+        }
+        for (slot, b) in subs {
+            let e = passive(self.summon_source(c, slot), b, self.element, gate, None);
+            effects.push(match taken.get(&kind(b)) {
+                _ if !engine::applies_to_element(b, self.element) => e.nothing(Reason::OtherElement),
+                None => e,
+                Some(w) if std::ptr::eq(*w, b) => e.counts(b.value),
+                // "Same sub aura effects don't stack. Only the aura with the greatest effect will take
+                // effect." (gbf.wiki, Summons). An effect for other recipients may be another one.
+                Some(w) if w.condition == b.condition && w.group == b.group => e.nothing(Reason::StrongerSameKind),
+                Some(_) => e.set(Status::Unevaluated, Some(Reason::StackingNotEstablished)),
+            });
         }
     }
 

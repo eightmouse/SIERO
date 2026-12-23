@@ -97,7 +97,7 @@ Data Engineering owns these. None blocks P5.1c.
 
 1. What `atk1` to `atk5` and `aura1` to `aura5` mean, and the level cap at each stage. This opens lower uncaps for weapons and summons ([assessment](progression-evidence.md)).
 2. Whether the seven level 100 abilities need a Fate Episode.
-3. Reviewed values for finished transcendence, and for 5-star summons that can go further. This one limits teams most: the Omega and the elemental Primal summons of all six elements are in the pack only as transcended.
+3. Reviewed values for finished transcendence, for 5-star weapons and summons that can go further, and the level at which each star of the Omega and elemental Primal summons ends. [Those twelve](#b-summons) work at 3 to 5 stars once their stars and level are recorded.
 
 Selected weapon skills and class unlocks are not recorded anywhere. That is a later Inventory decision.
 
@@ -123,7 +123,7 @@ The Inventory doesn't record everything, so the request states the rest. Nothing
 | Encounter and strategy | One of the seven supported encounters. Auto, Charge or Normal |
 | Class packages and unlocks | Up to four. Each skill has to be in `unlocked`. Refused packages are listed with the reason |
 | Sub aura slots | Used only if stated as open. Closed or unfilled slots stay empty |
-| Support | One summon the player can borrow, at its reviewed uncap. It is never matched against owned copies |
+| Support | One summon the player can borrow, at an uncap with reviewed values: 0, 3, 4 or 5 stars for the [twelve by stage](#b-summons), the highest one for the rest. It is never matched against owned copies |
 | Progression | `Current` uses what the player has. `Obtainable` uses the highest supported state of each owned copy |
 | Required weapons | Optional physical copies the grid must contain |
 
@@ -147,7 +147,7 @@ The pack reads numbers out of aura texts and can lose what limits them. "Skill d
 
 Everything else goes to `withheld`. It gets no credit and doesn't influence the ranking, and other effects of the same summon still count. Withheld doesn't mean wrong. "50% boost to Wind and Light ATK" may well be a plain boost, but the text doesn't name the kind. P5.3 owns normalization and stacking. The desktop sample and older controls still use the unfiltered numbers.
 
-Verified sub auras count only where the search uses them: HP and damage cap, the strongest of each.
+Verified sub auras count only where the search uses them: HP, damage cap, boosts to normal and Omega weapon skills, and damage against the weaker element. The strongest of each counts.
 
 ### Result
 
@@ -181,13 +181,13 @@ If the second search finds nothing either, the answer is `SearchLimited` if any 
 | Reserves | Passives after the third | `SearchLimited` if a passive changes what a grid makes possible. Otherwise it only affects ranking |
 | Main hands and grids | All but three hands, and most grids | `SearchLimited`, unless the check above rules out every team |
 | Main summons | Covered ones, and all but two per grid | `SearchLimited` if something they make possible is lost. Otherwise only ranking |
-| Sub summons | All but four by ATK and three by aura | None. They only affect ATK, HP and the damage cap |
+| Sub summons | All but four by ATK and up to six by aura | `SearchLimited` if a boost to weapon skills is lost that makes something possible, which needs closed aura slots. Otherwise only ranking |
 
 The minimum counts, class packages, required copies and the borrowed summon are part of the question. They have their own reasons.
 
 ### Bounds
 
-- Two main summons per grid, four stat subs by ATK, three aura candidates and three reserve passives reach the ranking. One copy of each summon is used. Another choice could be better, and results say so.
+- Two main summons per grid, four stat subs by ATK, up to six aura candidates and three reserve passives reach the ranking. One copy of each summon is used. Another choice could be better, and results say so.
 - Five characters with different names, ten weapons and five summons are the minimum.
 - Characters use base abilities only. Reviewed enhancements, interactions, Grand and Ultima profiles remain on the confirmed path.
 
@@ -261,10 +261,10 @@ Several reasons say why something else counts instead. Only the first is a rule 
 
 | Reason | Meaning |
 | --- | --- |
-| `stronger_same_kind` | By a documented rule only the strongest applies, such as key skills of the same name |
+| `stronger_same_kind` | By a documented rule only the strongest applies, such as key skills of the same name or sub auras with the same effect |
 | `side_not_published` | Bonus damage counts once per side, and the source doesn't say which side a weapon is on. SIERO counts the two strongest, the best case |
 | `stacking_not_evaluated` | SIERO counts only the strongest skill that counts weapons of one kind, such as Vivification or the HP of Wrath. The source doesn't say whether copies add up, so the total can be too low |
-| `stacking_not_established` | SIERO counts the strongest, such as one sub aura of a kind. Whether they add up in game isn't settled |
+| `stacking_not_established` | SIERO counts the strongest. Whether they add up in game isn't settled, such as two sub auras of a kind with different recipients |
 | `same_status_counted_once` | Each status counts once for the raid's requirement |
 
 ### Completeness
@@ -370,6 +370,36 @@ A conditional effect without a number is a gap, so its domain is at most `partia
 - P4.1 to P4.4.1: no change.
 - 840 stored personal requests: 30 kept their team with other numbers, 10 chose other weapons, and 2 are now refused. Those two took double attacks for the whole party from a skill that is only for the main character.
 
+### B. Summons
+
+**The twelve by stage.** The pack has the six Omega and six elemental Primal summons only as transcended. Their lower stages come from the evidence that Data Engineering prepared and I approved, digest `66036023ff46b54d1d5e0115be0e77ea512753b2963f4dd0f90728ea2ad2422e`. [summon_stages.py](../pipeline/tools/summon_stages.py) checks it and writes [summon_stages.json](../crates/siero-core/data/summon_stages.json), which carries the digest. It ships with the engine, because the pack can't change without a promotion. It belongs in the pack at the next one.
+
+| Main aura, own element only | 0 stars | 3 stars | 4 stars | 5 stars |
+| --- | ---: | ---: | ---: | ---: |
+| Omega: boost to Omega weapon skills | 50% | 100% | 120% | 140% |
+| Primal: boost to normal weapon skills | 80% | 120% | 140% | 150% |
+
+- **Borrowed:** any of these four. It lends the aura and nothing else, so it has no ATK, HP or level. Another uncap is refused with the ones that work.
+- **Owned:** needs confirmed stars (3 to 5) and a confirmed level with a published value (100, 150 or 200). ATK is the one at that exact level. No source says which level a star ends at, so a missing level is a gap (`level_cap_unknown`) and never filled in. A level above the usual cap for the stars is refused too.
+- **Several copies:** the strongest aura is used, then the most ATK.
+- **Open:** 1 and 2 stars, transcendence, and whether an owned one has a sub aura below 6 stars. That one is `sub_aura_not_listed`, not zero.
+
+**Sub auras.** The Summons page of gbf.wiki (revision 1021454) says: "Same sub aura effects don't stack. Only the aura with the greatest effect will take effect." It says nothing about effects of another kind or for other recipients. So of two equal effects the weaker one is `inactive` with `stronger_same_kind`, and one with other recipients stays `unevaluated` with `stacking_not_established`. Different kinds count together.
+
+Personal recommendations count two more kinds. The confirmed P4 profiles keep the auras they were reviewed with.
+
+| Sub aura | Summons |
+| --- | --- |
+| 40% boost to normal weapon skills | Wilnas, Wamdus, Galleon, Ewiyar, Lu Woh, Fediel |
+| 30% boost to Omega weapon skills | Wedges of the Sky |
+| 10% boost to damage against the weaker element. The pack has no row, so it is read from the text | The Sun, The Moon, The Hanged Man, Judgement, The Star, Death |
+
+**What changed on purpose**
+
+- P4.0 to P4.4.1: nothing beyond checkpoint A.
+- 121 stored personal requests with a team: all rank higher, with the same characters and weapons. 32 use another main summon, because the sub auras change which one is best. No refusal changed its reason.
+- `SupportUncap` in a refusal lists every uncap that works.
+
 Not part of P5.3: what one piece of equipment is worth (P5.4), character and encounter mechanics (P5.5), the missing ability rows, catalog promotion and interface work.
 
 ## Progression and readiness
@@ -392,9 +422,58 @@ Report assumptions, necessary upgrades, beneficial improvements and unresolved r
 - P5.2 — Evaluation transparency, completeness and presentation safeguards before substantial mechanical expansion. Accepted.
 - P5.3 — [Equipment correctness, progression and summon expansion](#p53-equipment-and-progression). In progress.
 - P5.4 — Individual equipment reasoning, alternatives and upgrade requirements.
-- P5.5 — Character, class and encounter intelligence.
+- P5.5 — Character, class and encounter intelligence, including [owned character alternatives](#owned-character-alternatives-p55).
 - P5.6 — Integrated desktop and personal Inventory qualification.
-- P5.7 — Proposed Progression Advisor. Accepted in principle, subject to separate implementation authorization.
+- P5.7 — Progression Advisor: [unowned characters](#unowned-character-suggestions-p57) and [equipment](#equipment-suggestions-p57). Required for the first public alpha. Implementation needs its own authorization.
+
+## Alternatives and progression advice
+
+Required before the first public alpha. None of it is part of P5.3.
+
+### Owned character alternatives (P5.5)
+
+"Others you could use" in Reasoning becomes functional. For each selected character it lists up to three characters the player owns, judged inside the same composition. Each comes with a short explanation of what changes: encounter requirements, its responsibilities in the team, interactions, offense and defense, utility, consistency and fit with the strategy. An alternative doesn't have to be stronger. A workable one with another advantage or trade-off counts. Places stay empty when nothing supported fits.
+
+### Unowned character suggestions (P5.7)
+
+The same three places can also show characters the player doesn't own, if one shows a real improvement or opens a strategy in this composition. A tier ranking alone is no reason. They are future opportunities if obtained. The wording never encourages spending or implies that they can be guaranteed. They look different from owned ones, preferably with a gray portrait and a short note.
+
+### Equipment suggestions (P5.7)
+
+Replacements are judged in the actual grid and composition, and linked to a verified source. Three kinds stay apart:
+
+- a direct upgrade of the current setup
+- another configuration that opens a different strategy
+- a configuration for one encounter that rewards it
+
+Newer equipment isn't assumed to be better. A weapon with a meaningful improvement gets an indicator, with the reason, the replacement and where it comes from. Where the encounter to farm is supported, SIERO checks whether the Inventory can produce a workable composition for it. That is never a promise of a clear.
+
+**Omega and Odious.** Odious equipment isn't the successor of Omega. It can open strategies that an element's Omega equipment offers little for, such as charge attacks in fire. Both are judged by encounter, strategy and Inventory, and a player can move from one to the other in steps where that works. Changes that only pay off together are judged together, so no single step is recommended that weakens the grid. Odious encounters that reward Odious equipment need their exact requirements, conditions and values from a source first.
+
+### What it depends on
+
+| Area | Needed | Today |
+| --- | --- | --- |
+| Data | Sources linked to raids by ID | `sources` has a text for 2,860 of 2,996 weapons. 112 of them contain the name of a raid in the pack. Nothing links them |
+| Data | What each Odious encounter rewards, with counts, conditions and values | Not in the pack |
+| Data | Values for Odious skills that count weapons, such as Vitiation and Execration | Text only. 44 of the 54 Odious skills have an effect |
+| Data | Which characters can still be obtained, and how | `sources` has a text for 1,014 of 1,030 characters |
+| Engine | Odious weapons admitted: limits per grid, family boosts (Exalto), conditions and caps | Refused as a series. The evaluator has Odious totals |
+| Engine | One composition judged again with one member or a set of weapons replaced | P5.2 can take a mechanic out of a chosen team, but not replace a piece. P5.4 starts with single pieces |
+| Engine | Hypothetical items marked as such through the whole result | Every selected item has to be an owned copy, apart from the support summon |
+| Engine | The farmed encounter is supported | Seven encounters are, none of them Odious. More need my approval |
+| Engine | Enough character abilities read | Most are `nothing_read`. Data Engineering's recovery comes first |
+| Interface | Separate looks for usable alternatives, future characters, direct upgrades, other grids and farming advice, inside the appraisal and Reasoning. No separate dashboard | The three places exist |
+
+**P5.3 already provides** resolved copies with their own progression, conditions in weapon skills, additive stacking with shared limits, and conditional or unavailable values that are never counted. Odious weapons will need the same rules. **P5.5 needs first** the replacement evaluation from P5.4 and readable abilities.
+
+### Accepted when
+
+- Ownership and equipment rules hold. A hypothetical piece is never shown as usable now.
+- Every suggestion names a measured benefit or a real strategic difference. A working setup stays when the alternative doesn't improve it.
+- Replacements that only work together are never offered one by one.
+- Sources and encounter requirements are verified.
+- Whatever SIERO can't evaluate about a suggestion is said with it.
 
 ## Qualification
 
