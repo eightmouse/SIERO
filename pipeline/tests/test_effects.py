@@ -89,3 +89,47 @@ class CountSkillTest(unittest.TestCase):
         self.assertIn(("atk_per_type", "ex", {"value": 2.0, "cap": 20.0, "unit": "%"}, "family:ironflame's"), viv)
         wrath = sentence_effects("Sword's Wrath", "Boost to ATK, max HP, and multiattack rate based on how many sabres are equipped")
         self.assertIn(("atk_per_type", "ex", {"value": 2.0, "cap": 80.0, "unit": "%"}, "weapon_type:sabre"), wrath)
+
+
+class NameAndIconLimitsTest(unittest.TestCase):
+    MIGHT_ROW = """
+{| class="wikitable wsmod"
+|-
+! class="wsmod-title" | Normal
+|-
+! 1 !! 10
+|-
+! class="wsmod-icon" | {{WeaponSkillIconLink|icon=ws_skill_weapon_atk_*.png}}
+! class="wsmod-tier" | Big
+! class="wsmod-stat" | {{Label|EX Might}}
+| 6.0% || 15.0%
+|}
+"""
+
+    def read(self, icon, name, text):
+        from pipeline.siero_pipeline.effects import _read_skill
+        got = _read_skill(SkillIndex(parse_template("Dominion", self.MIGHT_ROW)), icon, name, text)
+        return [(stat, cond) for stat, _, _, cond in got[0]] if got else []
+
+    def test_a_weapon_type_digit_is_no_element(self):
+        self.assertEqual(self.read("ws_skill_weapon_atk_1.png", "Gladius Dominion", "Boost to sabre-specialty allies' ATK"),
+                         [("atk", "specialty:sabre")])
+        self.assertEqual(self.read("ws_skill_weapon_atk_1.png", "X Dominion", "Boost to wind allies' ATK"),
+                         [("atk", "element:wind")])
+
+    def test_a_race_is_withheld(self):
+        self.assertEqual(self.read("ws_skill_race_atk_1.png", "Human Animus Dominion", "Boost to Humans' and Geonoids' ATK."),
+                         [("atk", "unclear")])
+
+    def test_another_skills_number_is_dropped(self):
+        self.assertEqual(self.read("ws_skill_job_weapon.png", "Bells of Dominion", "5% boost to EXP"), [])
+        self.assertEqual(self.read("ws_skill_weapon_atk_5.png", "Mysteries of Dominion", "15% boost to staff-specialty allies' charge attack damage."),
+                         [("ougi_damage", "specialty:staff")])
+
+    def test_voltage_needs_a_weapon_type(self):
+        from pipeline.siero_pipeline.effects import sentence_effects
+        self.assertEqual(sentence_effects("Excess Voltage", "Chance to gain DA Up upon one-foe attacks."), [])
+
+    def test_normal_atk_and_hp_are_two_rows(self):
+        self.assertEqual(_aura_effects("25% boost to Water allies' Normal ATK and HP."),
+                         [("atk", "normal", 25.0, "element:water"), ("hp", "normal", 25.0, "element:water")])

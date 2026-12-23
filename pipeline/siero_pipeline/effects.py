@@ -45,6 +45,29 @@ LABEL_STATS: dict[str, tuple[str, str | None]] = {
     "Skill DMG Supp.": ("skill_supplemental", None),
 }
 
+# Words a skill's text uses for each stat. A row found by the skill's name is another skill's
+# row unless the text speaks of its stat.
+_STATED = {
+    "atk": r"\batk\b|attack(?! rate)|might", "hp": r"\bhp\b|\bvit\b", "double_attack_rate": r"double|multiattack",
+    "triple_attack_rate": r"triple|multiattack", "critical_rate": r"critical", "crit_damage": r"critical",
+    "stamina": r"\bhp\b", "enmity": r"\bhp\b", "skill_damage_cap": r"skill (dmg|damage) cap",
+    "ougi_damage_cap": r"(c\.a\.|charge attack).*cap", "ougi_damage": r"c\.a\.|charge attack", "damage_cap": r"(dmg|damage) cap",
+    "healing": r"heal", "debuff_resistance": r"debuff res", "def_ignore": r"def\b", "echo": r"bonus",
+    "supplemental": r"supplement", "skill_supplemental": r"supplement", "ougi_supplemental": r"supplement",
+    "ougi_echo": r"bonus|c\.a\.|charge attack", "normal_amp": r"amplif", "damage_amp": r"amplif|bonus|dmg",
+}
+
+# In these icons the number is a weapon type, a race or a position, never an element.
+_UNNUMBERED = re.compile(r"ws_skill_(weapon|race|numbers)_")
+
+
+def _states(desc: str | None, stat: str) -> bool:
+    text = (desc or "").lower()
+    if stat == "atk":
+        text = re.sub(r"(charge|normal|c\.a\.) attacks?", "", text)
+    return stat not in _STATED or bool(re.search(_STATED[stat], text))
+
+
 ELEMENT_DIGIT = {"1": "fire", "2": "water", "3": "earth", "4": "wind", "5": "light", "6": "dark"}
 
 
@@ -186,7 +209,8 @@ def sentence_effects(name: str, desc: str) -> list[tuple[str, str, dict, str | N
         m = re.search(r"many ([a-z]+?)s? (?:weapons )?are equipped", (desc or "").lower())
         wtype = _VOLTAGE_TYPES.get(m.group(1), m.group(1)) if m else None
         per = 8.0 if level >= 2 else 4.0
-        out.append(("atk_per_type", "ex", {"value": per, "cap": 80.0, "unit": "%"}, f"weapon_type:{wtype}" if wtype else None))
+        if wtype:  # Excess Voltage shares the name and states no weapon type or number
+            out.append(("atk_per_type", "ex", {"value": per, "cap": 80.0, "unit": "%"}, f"weapon_type:{wtype}"))
     # Vivification (Omega III): +2% EX ATK and +1% DMG cap (max 20%) per weapon in the grid
     # carrying that element's Omega family (gbf.wiki, Template:WpnSkillVivification)
     if fam == "Vivification":
@@ -245,16 +269,30 @@ def _read_skill(index: SkillIndex, icon: str, skill_name: str, desc: str):
             return r.skill == "Stamina"
         return any(l in LABEL_STATS for l in r.labels)
     row = index.match(icon)
-    if not usable(row):
+    named = not usable(row)
+    if named:
         row = by_name(index, skill_name or "")
     if usable(row):
         stats = [("stamina", None)] if row.unit == "coef" else [LABEL_STATS[l] for l in row.labels if l in LABEL_STATS]
-        digit = re.search(r"_(\d)(?:_|\.)", (icon or "").lower())
-        cond = f"element:{ELEMENT_DIGIT[digit.group(1)]}" if digit and digit.group(1) in ELEMENT_DIGIT else None
+        low = (icon or "").lower()
+        generic = named or bool(_UNNUMBERED.search(low))
+        limit = None
+        if _UNNUMBERED.search(low):
+            # The element comes from the text alone. Races and positions can't be tested, and the
+            # false element restriction no longer keeps them out.
+            el = re.search(rf"\b({'|'.join(_ELEMENTS)})[ -](?:all(?:y|ies)|element)", (desc or "").lower())
+            cond = f"element:{el.group(1)}" if el else None
+            limit = "unclear" if re.search(r"_(race|numbers)_", low) else None
+        else:
+            digit = re.search(r"_(\d)(?:_|\.)", low)
+            cond = f"element:{ELEMENT_DIGIT[digit.group(1)]}" if digit and digit.group(1) in ELEMENT_DIGIT else None
         value = ({"formula": "stamina", "coefficient": row.values[0]} if row.unit == "coef"
                  else {"levels": row.levels, "values": row.values, "unit": row.unit})
         spec = _specialty(desc)
-        return [(stat, group or icon_group(icon or ""), value, _with(cond, spec)) for stat, group in stats], f"{row.skill} {row.tier}".strip()
+        found = [(stat, group or icon_group(icon or ""), value, _with(_with(cond, spec), limit))
+                 for stat, group in stats if not generic or _states(desc, stat)]
+        if found:
+            return found, f"{row.skill} {row.tier}".strip()
     found = sentence_effects(skill_name or "", desc or "")
     spec = _specialty(desc)
     found = [(st, g, v, _with(c, spec)) for st, g, v, c in found]
@@ -327,6 +365,8 @@ def _aura_effects(text: str) -> list[tuple[str, str, float, str | None]]:
             out.append(("atk", "elemental", val, cond))
         elif re.search(r"\batk\b", rest) and "charge" not in rest:
             out.append(("atk", "normal", val, cond))
+            if re.search(r"\bnormal atk and (max )?hp$", rest):
+                out.append(("hp", "normal", val, cond))
         elif "damage cap" in rest:
             out.append(("damage_cap", "other", val, cond))
         elif "charge attack damage" in rest:
