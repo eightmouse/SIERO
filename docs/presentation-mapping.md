@@ -156,6 +156,7 @@ These are still needed. None of them is started, and each needs its own authoriz
 | --- | --- | --- |
 | Fit Proven teams to the player's own Inventory, with physical copies and the progression that matters | Team Building, with Collection Systems for the Inventory and the interface for the result | Stand-ins from the test inventory, and a count of registered copies |
 | Keep damage reported by a source apart from damage SIERO evaluates, each in its own field with its origin | Data Engineering for the source, Team Building for the evaluation | No damage is shown for Proven teams. An estimate also needs Team Building to establish that it is valid and how to present it |
+| **Required before the public alpha:** say on Proven screens when a weapon's boost isn't counted because SIERO can't rate its downside, and name the weapon and the downside | Team Building for the data in Proven results, the interface for its place | Generated teams say it under the limitations. A Proven total leaves the boost out without saying so |
 | Reasons in player terms from the engine, best as codes | Team Building | `because` rewords "wiki teams", "the wiki's own pick" and "owned option". `referenceTeam` compares the exact text "the wiki's own pick", so both change together |
 | Verify the actual desktop app | Interface | Checked in a browser with engine results. Required before an integrated release is qualified |
 
