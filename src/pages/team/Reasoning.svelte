@@ -5,6 +5,7 @@
   import { raidById } from "../../lib/raids.svelte";
   import { needName } from "../../lib/needs";
   import { kindOf } from "../../lib/stats";
+  import { condition, effect as effectWords, say } from "../../lib/words";
   import { registered } from "../../lib/owned.svelte";
   import { art } from "../../lib/art";
   import { portrait, blade } from "../../lib/fit";
@@ -164,11 +165,11 @@
     <div class="stamp" class:hidden={stamp === "waiting"} class:down={stamp === "down"}><div>{#if real}<small>RECORDED</small>TEAM<small>◆</small>{:else if build}<small>APPRAISED</small>SIERO<small>◆</small>{:else}<small>APPRAISED</small>FULL<br />AUTO<small>OK</small>{/if}</div></div>
   </div>
 
-  <div class="panel rn"><div class="pnh"><b>What this raid needs</b><span>{build ? "Whole kit, not one turn" : real ? "From its recorded teams" : "Tiamat Omega"}</span></div>
+  <div class="panel rn"><div class="pnh"><b>What this raid needs</b><span>{build ? "All skills together, not one turn" : real ? "From its recorded teams" : "Tiamat Omega"}</span></div>
     {#if report}
       <div class="needs checks">
         {#each report.needs as need, i}
-          {@const missing = need.status === "Tools fall short" || need.status === "Charge attacks off"}
+          {@const missing = need.status === "Not enough in the team" || need.status === "Charge attacks off"}
           <button class="nd" class:warn={need.status === "Not checked"} class:missing data-kind="encounter"
             aria-describedby={"need-" + i} aria-haspopup="dialog"
             onmouseenter={() => hint = i} onmouseleave={() => hint = null}
@@ -176,7 +177,7 @@
             <i aria-hidden="true">{missing ? "!" : need.status === "Not checked" ? "?" : "◆"}</i>
             <span><b>{need.label}</b>{need.status}</span>
           </button>
-        {:else}No encounter checks reported.{/each}
+        {:else}No raid conditions reported.{/each}
       </div>
       {#each report.needs as need, i}
         <div role="tooltip" id={"need-" + i} hidden={hint !== i}>{need.message}</div>
@@ -238,8 +239,8 @@
     </div>
     <button class="panel rj plan" aria-haspopup="dialog" onclick={() => openReport("plan")}>
       <b>How SIERO judged it</b>
-      <span class="stack"><i class="a">{build.strategy}</i><i class="b">Raid tools</i><i class="c">Team fit</i></span>
-      <strong>Weights unavailable ›</strong>
+      <span class="stack"><i class="a">{build.strategy}</i><i class="b">Raid conditions</i><i class="c">Team fit</i></span>
+      <strong>What SIERO looked at ›</strong>
     </button>
     <dialog bind:this={modal} aria-labelledby="appraisal-heading" closedby="any" onclose={() => section = "limits"}
       onkeydown={e => e.stopPropagation()}>
@@ -252,8 +253,8 @@
             <details data-kind={item.kind} open={i === entry}>
               <summary><b>{badge}</b> {label}</summary>
               {#if item.kind === "skill"}
-                <small>{item.skill} · {item.source}<br />{item.effects.join(", ")}</small>
-              {:else}<small>{item.message}</small>{/if}
+                <small>{item.skill} · {item.source}<br />{item.effects.map(effectWords).join(", ")}</small>
+              {:else}<small>{say(item.message)}</small>{/if}
             </details>
           {/each}
         {:else}
@@ -261,18 +262,18 @@
           {#if section === "limits"}
             <ul class="limits">{#each limitations(build) as text}<li>{text}</li>{/each}</ul>
           {:else}
-            <p>These are evaluation criteria. Individual scores and weights are unavailable.</p>
+            <p>SIERO looked at these points. It can't show yet how much each one counted.</p>
             <h3>Raid requirements</h3>
             {#each report.needs as need}<p>{need.message}</p>{/each}
             {#each build.details.filter((d) => d.group === "Encounter") as d}
-              <p>{d.label}: <b>{d.value === null ? "not checked" : `${d.value} ${d.unit}`}</b>{d.condition ? `. ${d.condition}` : ""}</p>
+              <p>{d.label}: <b>{d.value === null ? "not checked" : `${d.value} ${d.unit}`}</b>{d.condition ? `. ${condition(d.condition)}` : ""}</p>
             {/each}
           {/if}
           <h3>Strategy & team fit</h3>
           {#each report.plan as item}<p data-kind={item.kind}>{item.message}</p>{/each}
           <h3>Evaluation</h3>
           <p>{build.class} · {build.skills.join(" · ")}</p>
-          <p>{build.evaluated.toLocaleString()} compositions evaluated</p>
+          <p>{build.evaluated.toLocaleString()} teams evaluated</p>
         {/if}
       </div>
     </dialog>

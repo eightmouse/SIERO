@@ -39,6 +39,10 @@ export const ui = $state({
   covered: false,
   /** Line selected on the reasoning slip. */
   whyLine: "zeta",
+  /** The Inventory shows the account setup instead of the items. */
+  account: false,
+  /** Its page. */
+  accountPage: "classes" as "classes" | "skills",
   /** Current stage scale, for converting screen pixels to stage pixels. */
   scale: 1,
   toast: "",
@@ -52,6 +56,13 @@ export const ui = $state({
 export function go(screen: Screen) {
   ui.reveal = null;
   ui.screen = screen;
+}
+
+/** Opens the account setup next to the Inventory. */
+export function openAccount(page: typeof ui.accountPage = "classes") {
+  ui.account = true;
+  ui.accountPage = page;
+  go("collection");
 }
 
 export function setLook(look: Look) {

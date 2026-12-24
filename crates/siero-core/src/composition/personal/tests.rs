@@ -241,7 +241,7 @@ fn missing_capabilities_are_refused_and_never_assumed() {
     assert_eq!(refuse(&|r| r.raid = "other".into()), Reason::UnsupportedEncounter);
     // A class that can't hold any owned weapon.
     let bow = |r: &mut Request| { r.jobs = vec![Job { id: "bow".into(), skills: vec![] }]; r.unlocked.insert("bow:0".into()); };
-    assert!(matches!(refuse(&bow), Reason::NoTeam(why) if why[0].0 == "bow"));
+    assert!(matches!(refuse(&bow), Reason::NoTeam(why) if why[0].class == "bow"));
     // One confirmed package is enough, and the other is named.
     let mut two = ask(2);
     two.jobs.insert(0, Job { id: "bow".into(), skills: vec![] });
@@ -665,7 +665,7 @@ fn a_limited_search_and_a_missing_item_are_told_apart() {
     let (mut store, rules) = setup_with(1, &ONE_CHARGE_USER(), "");
     let request = locked(1, &mut store);
     let Reason::NoTeam(why) = refused(&rules, &store, &request) else { panic!() };
-    assert!(!why[0].1.contains("limited"), "{}", why[0].1);
+    assert!(!why[0].text.contains("limited"), "{}", why[0].text);
     // Double attack that needs a 20% boost, and two weapons that supply 10% each. Recovery
     // looks for three open places beside the main hand. No weapon in the pack needs this today.
     let weapons = second("w6", &[("double_attack_rate", json!({"value": 5}), Some("boost_at_least:20"))])
@@ -684,7 +684,7 @@ fn a_limited_search_and_a_missing_item_are_told_apart() {
             assert_eq!((picks.iter().filter(|w| *w == "w5").count(), picks.contains(&"w6".into())), (2, true));
         } else {
             // It would fit with one of the three as main hand. The search misses that and says so.
-            assert!(matches!(answer.unwrap_err().reason, Reason::SearchLimited(why) if why[0].1.contains("limited")));
+            assert!(matches!(answer.unwrap_err().reason, Reason::SearchLimited(why) if why[0].text.contains("limited")));
         }
     }
 }
@@ -1026,7 +1026,7 @@ fn exact(rules: &Rules, store: &Store, request: &Request) -> bool {
     let element = rules.encounter(&request.raid).unwrap();
     let assets = rules.resolve(rules.catalog.resolve(&store.snapshot().unwrap())).unwrap();
     let mut pool = collect(rules, &assets, element, request);
-    let Ok(mut p) = prepare(rules, &mut pool, element, request) else { panic!() };
+    let Ok(mut p) = packages(rules, request).and_then(|jobs| prepare(rules, &mut pool, element, request, jobs)) else { panic!() };
     p.inventory.jobs = p.jobs.clone();
     // Every owned main summon, not only the ones the search tells apart.
     p.inventory.mains = p.catalog.summons.keys().cloned().collect();
@@ -1526,7 +1526,7 @@ expansions! {
 }
 
 /// The fixture with Benedia, an Atma and an Ultima Sword under their real IDs.
-fn armory() -> (Store, Rules) {
+pub(in crate::composition) fn armory() -> (Store, Rules) {
     let fire = ELEMENTS.iter().position(|e| e.0 == "fire").unwrap();
     let db = game(fire);
     db.execute_batch("

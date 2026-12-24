@@ -171,7 +171,7 @@ impl Encounter {
             || (self.window.is_some() && self.unverified_window.is_none() && self.family.is_some())
     }
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Facts {
     #[serde(default)]
     interactions: bool,
@@ -182,7 +182,7 @@ struct Facts {
     raids: BTreeMap<String, Encounter>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Job {
     pub id: String,
     /// Confirmed unlocked skills in this loadout.
@@ -245,24 +245,45 @@ pub struct Build {
     pub evaluation: Option<Box<evaluation::Evaluation>>,
 }
 
+/// What kept a search from a team, for a class package. The sentence beside it says the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shortfall {
+    /// Fewer than three characters with a tool that counts here.
+    Characters,
+    /// No main hand, weapons and summons together boost ATK.
+    Equipment,
+    /// The encounter needs party protection or healing.
+    Protection,
+    /// No team for the chosen strategy. Another one may work.
+    Plan,
+    /// No attack route with the tools the encounter asks for.
+    Route,
+    /// The search ended early, before finding a team.
+    SearchLimit,
+    /// The request itself doesn't fit the search.
+    Request,
+}
+
 /// A search without a team.
 struct Miss {
     reason: String,
+    why: Shortfall,
     /// The search left options out, so this doesn't show that no team exists.
     open: bool,
 }
 impl From<&str> for Miss {
     fn from(reason: &str) -> Self {
-        Self { reason: reason.into(), open: false }
+        Self { reason: reason.into(), why: Shortfall::Request, open: false }
     }
 }
 impl From<String> for Miss {
     fn from(reason: String) -> Self {
-        Self { reason, open: false }
+        Self { reason, why: Shortfall::Request, open: false }
     }
 }
 fn open(reason: &str) -> Miss {
-    Miss { reason: reason.into(), open: true }
+    Miss { reason: reason.into(), why: Shortfall::SearchLimit, open: true }
 }
 
 /// What a search left out to stay small.
@@ -273,6 +294,7 @@ pub struct Pruned {
     pub frontline: bool,
 }
 
+#[derive(Clone)]
 struct Summon {
     name: String,
     stage: u32,
@@ -280,6 +302,7 @@ struct Summon {
     main: Vec<Bonus>,
     sub: Vec<Bonus>,
 }
+#[derive(Clone)]
 pub struct Catalog {
     element: Element,
     facts: Facts,
@@ -443,7 +466,7 @@ const DEBUFFS: [&str; 8] = ["atk down", "def down", "da down", "ta down", "debuf
 
 // These are available tools, not simultaneous casts. Count a status family
 // only once and take the strongest single charge source, never sum durations.
-#[derive(Default, Clone, Copy, Debug)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Tools {
     hits: u16,
     dispels: u16,
@@ -488,6 +511,22 @@ impl Tools {
         }
         t
     }
+    /// Has everything the other has.
+    fn covers(&self, o: &Self) -> bool {
+        self.hits >= o.hits && self.dispels >= o.dispels && self.debuffs & o.debuffs == o.debuffs
+            && self.bar >= o.bar && self.split >= o.split
+            && [(self.ca_up, o.ca_up), (self.instant, o.instant), (self.ca_self, o.ca_self), (self.echo, o.echo),
+                (self.multi, o.multi), (self.triple, o.triple), (self.protect, o.protect), (self.heal, o.heal),
+                (self.personal_echo, o.personal_echo), (self.triple_echo, o.triple_echo)].iter().all(|(a, b)| *a || !b)
+    }
+
+    /// How many different things it has.
+    fn breadth(&self) -> u32 {
+        self.debuffs.count_ones() + [self.hits > 0, self.dispels > 0, self.bar > 0, self.split > 0, self.ca_up, self.instant,
+            self.ca_self, self.echo, self.multi, self.triple, self.protect, self.heal, self.personal_echo, self.triple_echo]
+            .iter().filter(|has| **has).count() as u32
+    }
+
     // An upper bound on the first seven coordinates, before binding. Current
     // grants can add charge or triples, never hits, statuses, safety, bar or echo.
     // Allow every route with its possible assistance and all three contributors.
@@ -1065,6 +1104,26 @@ impl Catalog {
         })
     }
 
+    /// The best encounter priorities these three could reach with a class's tools, if the equipment
+    /// can open these attack routes and add this much charge bar. Whatever else depends on the
+    /// equipment counts as reached, so this is never too low. It ranks packages before a search.
+    fn promise(raid: &Encounter, front: [Pick; 3], mc: Tools, plan: Plan, open: Route, starting_bar: u16) -> Option<[i64; 9]> {
+        let mut gear = Gear {
+            hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2], grid: Default::default(),
+            ca_weapon: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], dominion: None,
+        };
+        gear.starting_bar = starting_bar;
+        let summary = Summary::new(front, mc);
+        [(true, true), (true, false), (false, true), (false, false)].into_iter()
+            .filter(|(charge, double)| (open.charge || !charge) && (open.double || !double)).filter_map(|(charge, double)| {
+            gear.ca_weapon = charge;
+            gear.grid.double_attack = BASE_DOUBLE_ATTACK + f64::from(u8::from(double));
+            let (_, rank) = summary.evaluate_for(raid, &gear, plan != Plan::Normal, plan)?;
+            // The sixth asks whether the equipment supports the strategy.
+            Some(std::array::from_fn(|i| if i == 5 { 1 } else { rank[i] }))
+        }).max()
+    }
+
     /// Fills reserve places that no passive asked for with the characters the front needs least.
     /// Decided after the front line, so a reserve never keeps anyone out of it.
     fn fill_reserves<'a>(&'a self, inv: &'a Inventory, front: &[Pick; 3], mut reserve: [&'a str; 2]) -> [&'a str; 2] {
@@ -1471,7 +1530,7 @@ impl Catalog {
         }
         if result.is_empty() {
             if self.personal {
-                return Err(Miss { reason: "No main hand, weapons and summons together give a supported ATK boost.".into(), open: grid_limited });
+                return Err(Miss { reason: "No main hand, weapons and summons together give a supported ATK boost.".into(), why: Shortfall::Equipment, open: grid_limited });
             }
             if grid_limited {
                 return Err(open("No legal setup found within the equipment search limit. Narrow the choices and retry."));
@@ -1748,7 +1807,7 @@ impl Catalog {
                 let open = first.open || again.open;
                 let mut reason = again.reason;
                 if open { reason.push_str(" The search was limited. Other configurations may work."); }
-                Err(Miss { reason, open })
+                Err(Miss { reason, why: again.why, open })
             }
             found => found,
         }
@@ -1772,7 +1831,7 @@ impl Catalog {
         let dispel_check = raid.window.as_ref().is_some_and(|w| w.focus == Focus::Dispel);
         let pool = self.candidates(inv, raid, ca, anyone);
         if pool.len() < 3 {
-            return Err("Fewer than three eligible characters with relevant verified tools".into());
+            return Err(Miss { why: Shortfall::Characters, ..Miss::from("Fewer than three eligible characters with relevant verified tools") });
         }
         let (mut jobs, grid_limited) = self.equipment(inv, raid, search, again == Some(true))?;
         let prune = search != Search::Exhaustive && pool.len() > 16;
@@ -1861,10 +1920,12 @@ impl Catalog {
                 return Err(open("Search limit reached before finding a team. Feasibility is unknown. Narrow the choices and retry."));
             }
             let mut reason = String::from("No supported build found.");
+            let mut why = Shortfall::Route;
             if raid.party_pressure
                 && !pool.iter().any(|p| p.tools.protect || p.tools.heal)
                 && !jobs.iter().any(|j| j.mc.protect || j.mc.heal)
             {
+                why = Shortfall::Protection;
                 reason.push_str(" No verified party protection or recovery.");
             } else if ca
                 && !pool.iter().any(|p| p.tools.ca_self || p.tools.instant || p.tools.ca_up)
@@ -1880,13 +1941,15 @@ impl Catalog {
                 reason.push_str(&format!(" Required tool check: {} (timing unverified).", w.clause));
             }
             if plan != Plan::Auto {
+                // Protection is missing with any strategy.
+                if why != Shortfall::Protection { why = Shortfall::Plan; }
                 reason = "No supported team for this strategy and encounter in the available inventory. Try Auto.".into();
             }
             let open = grid_limited;
             if open && !self.personal {
                 reason.push_str(" Equipment search was limited. Other configurations may work.");
             }
-            return Err(Miss { reason, open });
+            return Err(Miss { reason, why, open });
         };
         let mut found = (rank, strategy, gear.clone());
         if self.swaps && search == Search::Bounded && grid_limited {

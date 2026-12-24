@@ -225,7 +225,7 @@ export const CODES: { [K in keyof Codes]: Record<Codes[K][number], Wording> } = 
     unverified: { place: "context", words: "Not verified in battle." },
   },
   CheckKind: {
-    guard: { place: "reasoning", words: "Guard or heal" },
+    guard: { place: "reasoning", words: "Protection or healing" },
     skill_hits: { place: "reasoning", words: "Skill hits" },
     debuffs: { place: "reasoning", words: "Debuffs" },
     charge_attack_damage: { place: "reasoning", words: "C.A. DMG" },
@@ -240,8 +240,8 @@ export const CODES: { [K in keyof Codes]: Record<Codes[K][number], Wording> } = 
     other_raid_effect: { place: "reasoning", words: "Other raid effects" },
   },
   CheckState: {
-    tools_available: { place: "reasoning", words: "Tools available" },
-    tools_short: { place: "reasoning", words: "Tools fall short" },
+    tools_available: { place: "reasoning", words: "In this team" },
+    tools_short: { place: "reasoning", words: "Not enough in the team" },
     not_evaluated: { place: "reasoning", words: "Not checked" },
     unavailable: { place: "reasoning", words: "Not possible: charge attacks are off" },
     raid_effect: { place: "reasoning", words: "Raid effect" },
@@ -330,7 +330,7 @@ export const CODES: { [K in keyof Codes]: Record<Codes[K][number], Wording> } = 
     party_bonus_damage: { place: "reasoning", words: "Bonus DMG, all allies" },
     own_bonus_damage: { place: "reasoning", words: "Bonus DMG, self" },
     bonus_damage_on_triple_attacks: { place: "reasoning", words: "Bonus DMG on TA" },
-    protection: { place: "reasoning", words: "Guard" },
+    protection: { place: "reasoning", words: "Protection" },
     party_healing: { place: "reasoning", words: "Healing, all allies" },
     charge_attack_damage: { place: "details", words: "C.A. DMG" },
     charge_attack_damage_cap: { place: "details", words: "C.A. DMG cap" },
@@ -354,10 +354,10 @@ export const CODES: { [K in keyof Codes]: Record<Codes[K][number], Wording> } = 
     none: { hidden: "Not listed. It says nothing about the worth of the mechanic." },
   },
   Moment: {
-    whole_kit: { place: "reasoning", words: "Counts the whole kit, not one turn." },
+    whole_kit: { place: "reasoning", words: "Counts all skills together, not one turn." },
   },
   NoticeCode: {
-    tool_availability_only: { place: "limitations", words: "SIERO counts the tools a team brings. It doesn't check timing or whether debuffs land, and doesn't predict a clear." },
+    tool_availability_only: { place: "limitations", words: "SIERO counts the skills a team brings. It doesn't check timing or whether debuffs land, and doesn't predict a clear." },
     raid_condition_unverified: { hidden: "The need itself says so, from checks." },
     raid_condition_not_read: { hidden: "The need itself says so, from checks." },
     raid_effects_not_evaluated: { hidden: "\"Other raid effects\" says so, from checks." },

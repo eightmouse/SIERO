@@ -459,6 +459,130 @@ export default {
     "Name · human/geonoid/primal/other ex atk",
     "Name · Skill · Listed hits"
   ],
+  "personal": {
+    "Basis": [
+      "confirmed",
+      "assumed",
+      "upgrade"
+    ],
+    "Blocker": [
+      "uid_out_of_range",
+      "duplicate_copy",
+      "missing_from_inventory_catalog",
+      "missing_from_engine_catalog",
+      "not_registerable",
+      "unsupported_catalog_maximum",
+      "conflict",
+      "incomplete_transcendence",
+      "unsupported_skill_sp",
+      "unresolved_weapon_options"
+    ],
+    "ClassGap": [
+      "unknown_class",
+      "no_class_skills",
+      "too_many_skills",
+      "repeated_skill",
+      "not_an_option",
+      "unlock_not_confirmed"
+    ],
+    "Field": [
+      "uncap",
+      "transcendence",
+      "level",
+      "skill_level",
+      "plus"
+    ],
+    "Gap": [
+      "unconfirmed",
+      "no_values_at_uncap",
+      "no_values_at_level",
+      "level_cap_unknown",
+      "uncap_unknown_at_level",
+      "no_values_at_skill_level"
+    ],
+    "Limit": [
+      "transcendence_not_supported",
+      "transcendence_unknown",
+      "level_not_stated",
+      "plus_marks_not_modelled",
+      "awakening_not_modelled",
+      "extras_not_modelled"
+    ],
+    "Origin": [
+      "borrowed"
+    ],
+    "Outcome": [
+      "selected",
+      "not_chosen",
+      "not_shortlisted",
+      "spare_summon",
+      "other_element",
+      "no_current_profile",
+      "unusable"
+    ],
+    "Refusal": [
+      "unsupported_encounter",
+      "no_class_given",
+      "too_many_classes",
+      "classes",
+      "no_support_given",
+      "unknown_support",
+      "support_unsupported",
+      "support_uncap",
+      "support_element",
+      "support_aura",
+      "required_weapon",
+      "weapon_skills",
+      "too_few",
+      "no_main_summon",
+      "no_team",
+      "search_limited"
+    ],
+    "Shortfall": [
+      "characters",
+      "equipment",
+      "protection",
+      "plan",
+      "route",
+      "search_limit",
+      "request"
+    ],
+    "SkillGap": [
+      "not_stated",
+      "unknown",
+      "no_values"
+    ],
+    "Standing": [
+      "confirmed",
+      "assumed",
+      "unresolved",
+      "upgrade"
+    ],
+    "Unlock": [
+      "confirmed",
+      "not_confirmed"
+    ],
+    "Unsupported": [
+      "rarity",
+      "element",
+      "transcended",
+      "only_transcended_values",
+      "series",
+      "selectable_skills",
+      "unread_skills",
+      "no_readable_skill",
+      "skill_condition",
+      "no_attack",
+      "missing_from_facts",
+      "stated_skills"
+    ],
+    "Unusable": [
+      "skills_not_stated",
+      "unsupported",
+      "contradictory",
+      "withheld"
+    ]
+  },
   "values": {
     "element": [
       "fire",

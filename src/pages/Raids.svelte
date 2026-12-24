@@ -12,7 +12,7 @@
   import { ui } from "../lib/state.svelte";
   import { inApp, type Raid, type RaidStates } from "../lib/api";
   import ScrollRail from "../lib/components/ScrollRail.svelte";
-  import { builder, generate } from "../lib/current.svelte";
+  import { builder, generate, sampleAllowed, sourceNow, type Source } from "../lib/current.svelte";
   onMount(loadProfiles);
   const profiles = $derived(encounters.profiles);
   const message = $derived(encounters.message);
@@ -72,7 +72,7 @@
 
 <section class="screen" class:on={ui.screen === "raids"}>
   <div class="f-head">
-    <div><h2 class="ptitle">Pick a raid</h2><p>{inApp ? "Green dots mark encounters supported by the test builder." : "Everyday raids first, endgame further down. The dot shows how ready you are."}</p></div>
+    <div><h2 class="ptitle">Pick a raid</h2><p>{inApp ? "Green dots mark the raids SIERO can build a team for." : "Everyday raids first, endgame further down. The dot shows how ready you are."}</p></div>
     <div class="chips">
       {#each FILTERS as [key, label]}
         <button class="chip" class:on={filter === key} onclick={() => (filter = key)}>
@@ -105,7 +105,7 @@
     <ScrollRail target={list} right={3} />
     </div>
     {#if inApp}
-      <div class="legend"><span><span class="rd g"></span>Builder available</span><span><span class="rd x"></span>Unsupported encounter</span></div>
+      <div class="legend"><span><span class="rd g"></span>Builder available</span><span><span class="rd x"></span>Not available yet</span></div>
     {:else}
       <div class="legend"><span><span class="rd g"></span>You can clear this well</span><span><span class="rd a"></span>Workable, a few gaps</span><span><span class="rd x"></span>Not yet</span></div>
     {/if}
@@ -147,7 +147,12 @@
           <span class="tag">{groupLabel(boss.category)}</span>
         </div>
         {#if inApp}
-          <div class="ready"><b>{profile?.inventory_label ?? "Test inventory"}</b><p>{profile?.advice ?? message}</p>
+          <div class="ready"><b>{!profile ? "Builder not available" : sourceNow() === "inventory" ? "From your Inventory" : profile.inventory_label ?? "Test inventory"}</b><p>{profile?.advice.replace("alongside CA or", "alongside charge attacks or").replace("damage skills", "DMG skills") ?? message}</p>
+            {#if profile && sampleAllowed()}
+              <label>Build from (review build only) <select value={sourceNow()} disabled={builder.pending || !!ui.reveal} onchange={(e) => (builder.source = e.currentTarget.value as Source)}>
+                <option value="inventory">Your Inventory</option><option value="sample">Test inventory</option>
+              </select></label>
+            {/if}
             {#if profile?.plans.length}
               <label>Strategy <select bind:value={builder.plan} disabled={builder.pending || !!ui.reveal}>
                 {#each profile.plans as plan}<option value={plan}>{planLabel[plan]}</option>{/each}

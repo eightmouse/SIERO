@@ -1,5 +1,5 @@
 // Checks the Inventory in a private review build, through the app's own commands:
-//   node scripts/check-inventory.mjs "standalone/review/SIERO Review.exe"
+//   node scripts/check-inventory.mjs "standalone/review/SIERO Review.exe" [folder for pictures]
 // It starts and stops that build itself. The review build has its own data folder, never the
 // player's; what is in there is set aside first and put back at the end.
 import assert from "node:assert/strict";
@@ -21,9 +21,9 @@ const hash = (path) => createHash("sha256").update(readFileSync(path)).digest("h
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
 /** One running copy of the app, driven through its own page. */
-async function start(port) {
+async function start(port, web = port) {
   const app = spawn(exe, [], { stdio: "ignore", env: { ...process.env, SIERO_QUALIFICATION_DIR: undefined,
-    WEBVIEW2_USER_DATA_FOLDER: join(temp, `web${port}`), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } });
+    WEBVIEW2_USER_DATA_FOLDER: join(temp, `web${web}`), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } });
   let page;
   for (let i = 0; i < 150 && !page; i++) {
     await wait(200);
@@ -56,7 +56,12 @@ async function start(port) {
     if (!(await Promise.race([exited.then(() => true), wait(5000)]))) { app.kill(); await exited; }
     socket.close();
   };
-  return { call, run, stop, errors, status: () => run("__TAURI_INTERNALS__.invoke('status')") };
+  const picture = async (name) => {
+    if (!process.argv[3]) return;
+    const { result } = await send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(process.argv[3], `${name}.png`), Buffer.from(result.data, "base64"));
+  };
+  return { call, run, stop, errors, picture, status: () => run("__TAURI_INTERNALS__.invoke('status')") };
 }
 
 const clear = () => { for (const n of MINE) rmSync(join(data, n), { recursive: true, force: true }); };
@@ -174,22 +179,93 @@ try {
   assert.deepEqual(await app.call("list"), again);
   passed("everything is there after a kill and after a restart");
 
-  // 6. Generated teams still come from the test inventory
+  // 6. Sample teams never depend on the Inventory
   const profiles = await app.run("__TAURI_INTERNALS__.invoke('encounter_profiles')");
   const raid = Object.keys(profiles).sort()[0];
   const team = () => app.run(`__TAURI_INTERNALS__.invoke('build_team', { raid: ${JSON.stringify(raid)}, plan: 'auto' })`);
   const full = await team();
+
+  // 7. Teams from the Inventory, on the screen
+  /** Builds through the buttons, and reads what Team says. */
+  const onScreen = (id) => app.run(`(async () => {
+    const until = async (find) => { for (let i = 0; i < 100; i++) { const found = find(); if (found) return found; await new Promise((r) => setTimeout(r, 100)); } throw Error("Not on the screen: " + find); };
+    const at = (css) => document.querySelector(css), nav = (name) => [...document.querySelectorAll(".nav button")].find((b) => b.innerText.trim() === name);
+    nav("Raids").click();
+    (await until(() => at('.bs[data-id="${id}"]'))).click();
+    await new Promise((r) => setTimeout(r, 700));
+    at(".dfoot .btn").click();
+    await until(() => at(".screen.result.on") && (at(".verdict h2") && at(".encounter .mine") || at(".decline .panel h2") && !at(".decline .panel h2").innerText.startsWith("Building")));
+    await new Promise((r) => setTimeout(r, 2500));
+    return { team: at(".encounter .mine") ? at(".verdict h2").innerText : null, label: at(".encounter .inventory").innerText, refusal: at(".decline .panel h2")?.innerText ?? null, before: at(".before")?.innerText ?? null };
+  })()`);
+  const ask = (available = {}) => app.run(`__TAURI_INTERNALS__.invoke('inventory_team', { wish: ${JSON.stringify({ raid, plan: "auto", progression: "current", available })} })`);
+  await app.run("localStorage.removeItem('siero.account')");
+  // Most copies in the old file are too low to evaluate, so it can't fill a grid.
+  const few = await ask(), short = await onScreen(raid);
+  assert.equal(few.refusal?.too_few?.kind, "weapon", JSON.stringify(few.refusal));
+  assert.deepEqual([short.team, short.refusal], [null, "Not enough weapons for this fight"]);
+  await app.picture("too-few");
+  passed("an Inventory with too few usable weapons is refused with that reason");
+  // A new file with one copy of every SSR item. In the old one, copies come after a UID that the engine can't take.
   await app.stop();
   clear();
-  app = await start(9615);
+  app = await start(9618, 9614);
+  const more = catalog.filter((i) => i.rarity === "SSR").map((i) => ({ kind: i.kind, itemId: i.id, expectedCopies: 0 }));
+  await app.run(`(async () => { for (const a of ${JSON.stringify(more)}) await __TAURI_INTERNALS__.invoke("inventory_add", a); })()`);
+  await app.run("setTimeout(() => location.reload(), 50), 0");
+  await wait(3000);
+  const answer = await ask();
+  assert(answer.team, JSON.stringify(answer.refusal));
+  assert.equal(answer.personal.copies.length, (await app.call("list")).copies.length);
+  const shown = await onScreen(raid), { support, request } = answer.personal;
+  assert(shown.team?.includes(answer.team.class) && shown.label.startsWith("Your Inventory"), JSON.stringify(shown));
+  assert(answer.personal.package.class.unlock === "not_confirmed" && shown.before.replaceAll("\u00a0", " ").includes(`${support.name} ${support.uncap}★`) && shown.before.includes(answer.team.class), shown.before);
+  await app.picture("team");
+  // The player doesn't have the class: another team without it. Then they have everything the new one uses.
+  const click = (css, name) => app.run(`(async () => { [...document.querySelectorAll(${JSON.stringify(css)})].find((b) => b.innerText.trim().startsWith(${JSON.stringify(name)})).click(); await new Promise((r) => setTimeout(r, 4000)); return { team: document.querySelector(".verdict h2")?.innerText, before: document.querySelector(".before")?.innerText, stale: !!document.querySelector(".stale") }; })()`);
+  await click(".encounter .mine", "Your Inventory");
+  const rebuilt = await click("dialog[open] .ask button", "I don't");
+  const without = await ask({ classes: { unlocked: [], locked: [request.jobs[0].id] } });
+  assert(without.team.class_id !== request.jobs[0].id && rebuilt.team.includes(without.team.class), JSON.stringify(rebuilt));
+  const settled = await click(".before .yes", "I have");
+  assert.deepEqual([settled.team, settled.stale, settled.before.includes("Unlocked?")], [rebuilt.team, false, false]);
+  await app.picture("settled");
+  const filtered = await app.run(`(async () => {
+    const rest = () => new Promise((r) => setTimeout(r, 400)), button = (css, name) => [...document.querySelectorAll(css)].find((b) => b.innerText.trim().startsWith(name));
+    const shown = () => +document.querySelector(".foot span").innerText.replace(/\\D/g, "");
+    button(".nav button", "Inventory").click(); await rest();
+    button(".kinds .chip", "Weapons").click(); await rest();
+    const all = shown();
+    document.querySelector(".filter").click(); await rest();
+    button("#more-filters .grp button", "Omega").click(); await rest();
+    const some = shown();
+    document.querySelector("#more-filters .clear").click(); await rest();
+    return [all, some, shown()];
+  })()`);
+  const omega = catalog.filter((i) => i.kind === "weapon" && ["omega", "omega rebirth"].includes(i.series)).length, every = catalog.filter((i) => i.kind === "weapon").length;
+  assert.deepEqual(filtered, [every, omega, every]);
+  passed("the Inventory filter shows exactly one weapon family, and clears again");
+  assert.deepEqual(app.errors, []);
+  passed(`without any setup, ${raid} gets a team from the Inventory, and "I don't" and "I have them all" are respected`);
+
+  await app.stop();
+  clear();
+  // The same settings folder: what the player said has to outlive a restart.
+  app = await start(9615, 9614);
+  const said = await app.run("JSON.parse(localStorage['siero.account'])");
+  assert.deepEqual([said.locked.classes, said.classes], [[request.jobs[0].id], [without.team.class_id]]);
   assert.deepEqual((await app.call("list")).copies, []);
   const empty = await team();
   for (const t of [full, empty]) delete t.evaluated;
   assert.deepEqual(empty, full);
-  passed(`the generated team for ${raid} is the same with a full and an empty Inventory`);
+  const nothing = await onScreen(raid);
+  assert.deepEqual([nothing.team, nothing.refusal], [null, "Your Inventory is empty"]);
+  await app.picture("empty");
+  passed("an empty Inventory gives no team, and nothing is filled in from the sample");
+  passed(`the sample team for ${raid} is the same with a full and an empty Inventory`);
   await app.stop();
 
-  // 7. Files the app cannot use
+  // 8. Files the app cannot use
   for (const [name, state, make] of [["damaged", "unavailable", () => writeFileSync(file, "not a database ".repeat(400))],
     ["newer", "newer_database", () => { const db = new DatabaseSync(file); db.exec("CREATE TABLE future (x); PRAGMA user_version = 9;"); db.close(); }]]) {
     clear();

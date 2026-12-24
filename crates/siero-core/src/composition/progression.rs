@@ -104,7 +104,7 @@ impl Catalog {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(super) struct Configured {
     atk: u32,
     names: Vec<String>,

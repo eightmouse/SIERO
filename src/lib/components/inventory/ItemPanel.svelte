@@ -6,6 +6,7 @@
   import ElementMark from "../ElementMark.svelte";
   import ScrollRail from "../ScrollRail.svelte";
   import CopyEditor from "./CopyEditor.svelte";
+  import SwordSkills from "./SwordSkills.svelte";
   import Picture from "./Picture.svelte";
   import Stars from "./Stars.svelte";
 
@@ -85,7 +86,7 @@
         <div class="own"><b>✓ In your Inventory</b><button class="remove" aria-disabled={working} onclick={() => remove(copies[0])}>Remove from Inventory</button></div>
         {#if more}<p class="also">Also recorded: {more.text}{more.open ? " (not confirmed)" : ""}</p>{/if}
       {:else}
-      <div class="ch"><b>Your copies · {copies.length}</b>{#if !item.gone}<p>Leave a copy <i>Not specified</i> and SIERO will assume the highest progression it supports. This doesn't affect teams yet.</p>{/if}</div>
+      <div class="ch"><b>Your copies · {copies.length}</b>{#if !item.gone}<p>Leave a copy <i>Not specified</i> and SIERO assumes the highest progression it supports. Teams that use it say so.</p>{/if}</div>
       {#each copies as copy, i (copy.uid)}
         {@const p = item.gone ? copy.progression : possible(item, copy.progression)}
         {@const isOpen = open === copy.uid }
@@ -100,6 +101,7 @@
             {/if}
             {@const more = also(copy)}
             <CopyEditor {item} {copy} removing={working} onremove={() => remove(copy)} />
+            {#if item.kind === "weapon"}<SwordSkills {copy} />{/if}
             {#if more}<p class="also">Also recorded: {more.text}{more.open ? " (not confirmed)" : ""}</p>{/if}
           {/if}
         </div>

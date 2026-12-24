@@ -1,4 +1,5 @@
 /** What the interface knows of the player's Inventory: the catalog, the registered copies and the edits. */
+import { untrack } from "svelte";
 import { inventoryAdd, inventoryCatalog, inventoryList, inventoryRemove, inventoryRestore, inventoryUpdate,
   type Added, type CatalogItem, type Copy, type InventoryError, type Field, type InventoryStorage, type Kind, type Previous, type Progression } from "./inventory";
 
@@ -14,6 +15,8 @@ export const owned = $state({
   storage: null as InventoryStorage | null,
   /** Copies by item, oldest first. null when the storage cannot be read: not the same as owning nothing. */
   copies: null as Record<string, Copy[]> | null,
+  /** Goes up with every saved change, so that a team can tell that it was built before one. */
+  edits: 0,
   /** Removals that can still be undone, latest last. */
   removed: [] as Removal[],
 });
@@ -42,14 +45,19 @@ const byAge = (a: Copy, b: Copy) => { const x = BigInt(a.uid), y = BigInt(b.uid)
 
 function put(kind: Kind, id: string, rows: Copy[]) {
   if (!owned.copies) return;
+  owned.edits++;
   const key = keyOf(kind, id);
   if (rows.length) owned.copies[key] = [...rows].sort(byAge);
   else delete owned.copies[key];
 }
 const putRow = (row: Copy) => put(row.kind, row.item_id, [...copiesOf({ kind: row.kind, id: row.item_id }).filter((c) => c.uid !== row.uid), row]);
 
-export async function loadInventory() {
-  if (owned.loading || owned.ready) return;
+let loading: Promise<void> | null = null;
+/** Whoever asks during a load waits for that same one. */
+export const loadInventory = () => (loading ??= readInventory().finally(() => (loading = null)));
+async function readInventory() {
+  // Untracked: an effect that loads must not run again because the load failed.
+  if (untrack(() => owned.ready)) return;
   owned.loading = true;
   owned.failed = false;
   try {

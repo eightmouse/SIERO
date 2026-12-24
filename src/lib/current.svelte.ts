@@ -3,19 +3,35 @@
  *
  * A generated result belongs to exactly one encounter and strategy. It is shown only while
  * that pair is selected; any other selection shows the unbuilt state until the player builds.
- * Successful results stay in a session cache (the inventory is fixed for the process), so
- * returning to a pair that was already built shows that same result again.
+ * Answers stay in a session cache, so returning to a pair that was already built shows that
+ * same answer again. One from the player's Inventory also remembers what it was asked with, and
+ * is marked as outdated when the Inventory, the account or the choices have changed since.
  */
 import { untrack } from "svelte";
 import { buildTeam, inApp, provenTeams, teamNeeds, type Alt, type DisplaySlot, type Generated, type Plan, type ProvenSlot, type ProvenTeam } from "./api";
 import { ui, go } from "./state.svelte";
+import { encounters, review } from "./raids.svelte";
+import { loadInventory, owned } from "./owned.svelte";
+import { choices, loadChoices, setUnlock, unconfirmed, wishFor, type Unconfirmed } from "./account.svelte";
+import { inventoryTeam, type Personal, type Refusal, type Support } from "./personal";
 
-/** Identity of a generated result: the encounter and the strategy it was built for. */
-const keyOf = (raid: string, plan: Plan) => `${raid}\u0000${plan}`;
-const built = new Map<string, Generated>();
+export type Source = "inventory" | "sample";
+/** Identity of a generated result: the encounter, the strategy and the pieces it was built from. */
+const keyOf = (raid: string, plan: Plan, source = sourceNow()) => `${raid}\u0000${plan}\u0000${source}`;
+/** An answer to a question about the player's Inventory: a team, or a refusal. */
+interface Kept { result: Generated | null; refusal: Refusal | null; personal: Personal | null; asked: string }
+const built = new Map<string, Kept>();
 
 export const builder = $state({
   result: null as Generated | null, decline: "", pending: false, showActivity: false,
+  /** Why the Inventory gives no team. Set instead of `result`. */
+  refusal: null as Refusal | null,
+  /** What only holds for this Inventory. null for a sample team. */
+  personal: null as Personal | null,
+  /** What an Inventory answer was asked with, and the Inventory it was asked about. */
+  asked: "",
+  /** The player's own switch, in a review build only. */
+  source: null as Source | null,
   /** In the app, Party, Grid and Reasoning present the builder (its result, or the unbuilt
    *  state); false while the player looks at a proven team they chose. The browser preview
    *  keeps its sample design. */
@@ -27,21 +43,45 @@ export const builder = $state({
 let requestId = 0;
 let pendingScreen: "raids" | "think" | "team" = "raids";
 
+/** Private review builds can also build from the sample collection. The standard SIERO never does,
+ *  and the engine refuses it there as well. */
+export const sampleAllowed = () => !!review.info || pinned();
+/** The pinned qualification data has its own test inventory and an empty Inventory. */
+const pinned = () => Object.values(encounters.profiles).some((p) => !!p.inventory_label);
+export function sourceNow(): Source {
+  if (!sampleAllowed()) return "inventory";
+  return builder.source ?? (pinned() ? "sample" : "inventory");
+}
+
 /** True when the builder's result or decline belongs to the current raid and strategy. */
 export const isCurrent = () => builder.for === keyOf(ui.pick, builder.plan);
+
+/** The friend's summon the player has instead of the recommended one, by raid. Only for this session. */
+const borrowed = $state<Record<string, Support>>({});
+export const hasBorrowed = () => !!borrowed[ui.pick];
+/** Builds again around another friend's summon, or around SIERO's own pick with null. */
+export function borrow(support: Support | null) {
+  if (support) borrowed[ui.pick] = { id: support.id, uncap: support.uncap };
+  else delete borrowed[ui.pick];
+  return generate(ui.pick);
+}
+const wish = (raid: string, plan: Plan) => ({ ...wishFor(raid, plan), support: borrowed[raid] && { ...borrowed[raid] } });
+const question = (raid: string, plan: Plan) => `${owned.edits} ${JSON.stringify(wish(raid, plan))}`;
+/** The Inventory, the account or the choices changed after this answer. */
+export const isOutdated = () => !!builder.asked && isCurrent() && builder.asked !== question(ui.pick, builder.plan);
 
 export async function generate(raid: string) {
   if (builder.pending || ui.reveal) return;
   ui.pick = raid;
   if (!inApp) return go("think");
   const request = ++requestId;
-  const plan = builder.plan;
-  const key = keyOf(raid, plan);
+  const plan = builder.plan, source = sourceNow();
+  const key = keyOf(raid, plan, source);
+  const stillAsked = () => request === requestId && raid === ui.pick && plan === builder.plan && source === sourceNow();
   // Built from Team's unbuilt state: the transition plays in place.
   pendingScreen = ui.screen === "team" ? "team" : "raids";
   builder.pending = true;
-  builder.result = null;
-  builder.decline = "";
+  put(null);
   builder.for = key;
   builder.show = true;
   ui.teamTab = 0;
@@ -56,15 +96,15 @@ export async function generate(raid: string) {
     }
   }, 850);
   try {
-    const result = await buildTeam(raid, plan);
-    if (request !== requestId || raid !== ui.pick || plan !== builder.plan) return;
-    if (result.raid_id !== raid) throw new Error("Encounter changed. Build again.");
-    built.set(key, result);
-    builder.result = result;
+    const kept = source === "sample" ? { result: await buildTeam(raid, plan), refusal: null, personal: null, asked: "" } : await ask(raid, plan);
+    if (!stillAsked()) return;
+    if (kept.result && kept.result.raid_id !== raid) throw new Error("The raid changed. Build again.");
+    built.set(key, kept);
+    put(kept);
   } catch (e) {
-    if (request !== requestId || raid !== ui.pick || plan !== builder.plan) return;
+    if (!stillAsked()) return;
     built.delete(key);
-    builder.decline = String(e);
+    builder.decline = e instanceof Error ? e.message : String(e);
   } finally {
     clearTimeout(activity);
     clearTimeout(thinking);
@@ -81,6 +121,39 @@ export async function generate(raid: string) {
   }
 }
 
+function put(kept: Kept | null) {
+  builder.result = kept?.result ?? null;
+  builder.refusal = kept?.refusal ?? null;
+  builder.personal = kept?.personal ?? null;
+  builder.asked = kept?.asked ?? "";
+  builder.decline = "";
+}
+
+/** Asks for a team from the registered Inventory. Nothing else is ever tried in its place. */
+async function ask(raid: string, plan: Plan): Promise<Kept> {
+  await Promise.all([loadInventory(), loadChoices()]);
+  if (!owned.copies) throw new Error("Your Inventory can't be opened, so SIERO can't build a team from it.");
+  // Without it, the class and skills of a team have no names.
+  if (!choices.data) throw new Error("The class list couldn't be loaded, so SIERO can't build a team right now. Try again.");
+  const asked = question(raid, plan);
+  const { team, refusal, personal } = await inventoryTeam(wish(raid, plan));
+  return { result: team, refusal, personal, asked };
+}
+
+/** The player has these. The team already uses them, so it stays as it is. */
+export function haveUnlocks(all: Unconfirmed[]) {
+  const wasCurrent = !isOutdated();
+  for (const u of all) setUnlock(u.which, [u.id], "unlocked");
+  const kept = built.get(builder.for);
+  if (wasCurrent && kept) builder.asked = kept.asked = question(ui.pick, builder.plan);
+}
+/** The player doesn't have it, so SIERO looks for another team. */
+export function lackUnlock(u: Unconfirmed) {
+  setUnlock(u.which, [u.id], "locked");
+  return generate(ui.pick);
+}
+export const openUnlocks = () => unconfirmed(builder.personal);
+
 /** Stops a build in flight (its answer is ignored when it arrives). */
 function cancel() {
   requestId++;
@@ -93,8 +166,7 @@ function select(raid: string, plan: Plan) {
   if (builder.for === key) return;
   if (builder.pending) cancel();
   const kept = built.get(key) ?? null;
-  builder.result = kept;
-  builder.decline = "";
+  put(kept);
   builder.for = kept ? key : "";
 }
 
@@ -124,6 +196,7 @@ export function followRaid() {
   // A strategy change keeps the raid's proven teams but never its other strategy's result.
   $effect(() => {
     const raid = ui.pick, plan = builder.plan;
+    sourceNow();
     untrack(() => select(raid, plan));
   });
   $effect(() => {

@@ -100,6 +100,14 @@ pub enum SkillGap {
 }
 
 impl Sword {
+    /// Any skills with published values. It only stands for "the skills are stated".
+    pub fn any_skills(&self) -> Skills {
+        self.slots.keys().filter_map(|slot| {
+            let key = self.slots[slot].keys().find(|key| !self.gaps(&Skills::from([(*slot, key.to_string())])).contains(&SkillGap::NoValues(*slot)))?;
+            Some((*slot, key.clone()))
+        }).collect()
+    }
+
     pub fn gaps(&self, skills: &Skills) -> Vec<SkillGap> {
         let slots: BTreeSet<_> = self.slots.keys().chain(skills.keys()).copied().collect();
         slots.into_iter().filter_map(|slot| {

@@ -214,7 +214,7 @@ struct Stone {
 /// Everything resolution needs, read once from the pack.
 pub struct Rules {
     pub catalog: RuntimeCatalog,
-    facts: Facts,
+    pub(super) facts: Facts,
     kits: HashMap<String, Kit>,
     arms: HashMap<String, std::result::Result<Arm, Vec<Unsupported>>>,
     stones: HashMap<String, std::result::Result<Stone, Vec<Unsupported>>>,
@@ -441,6 +441,30 @@ impl Rules {
         self.summons.get(id).map(|s| s.0.as_str())
     }
 
+    /// Every summon with mechanics, and the uncaps a friend can lend it at.
+    pub(super) fn supports(&self) -> impl Iterator<Item = (&str, &str, Element, Vec<u32>)> {
+        self.summons.iter().filter_map(|(id, (name, element))| {
+            let stars = match self.staged.get(id) {
+                Some(s) => s.stars(),
+                None => vec![self.stones.get(id)?.as_ref().ok()?.top],
+            };
+            Some((id.as_str(), name.as_str(), *element, stars))
+        })
+    }
+
+    pub(super) fn summon(&self, id: &str) -> Option<&str> { self.summons.get(id).map(|(name, _)| name.as_str()) }
+
+    /// The weapons whose skills can be stated, with the skills that have published values.
+    pub(super) fn stated_skills(&self) -> impl Iterator<Item = (&str, Vec<&Choice>)> {
+        self.swords.iter().map(|(id, (sword, _))| {
+            // A skill in one slot may only lack its partner in the other.
+            let known = |c: &&Choice| u32::try_from(c.slot).is_ok_and(|slot| {
+                sword.gaps(&[(slot, c.key.clone())].into()).iter().all(|g| matches!(g, SkillGap::NotStated(_)))
+            });
+            (id.as_str(), self.choices(id).iter().filter(known).collect())
+        })
+    }
+
     /// The main aura of a summon a friend lends at this uncap, or the uncaps that have one.
     pub(super) fn support(&self, id: &str, uncap: u32) -> std::result::Result<std::result::Result<Aura, Vec<u32>>, Vec<Unsupported>> {
         if let Some(s) = self.staged.get(id) { return Ok(s.aura(uncap).ok_or_else(|| s.stars())); }
@@ -501,6 +525,20 @@ impl Rules {
 
     /// Whether the skills of this weapon can be stated.
     pub fn selectable(&self, weapon: &str) -> bool { self.swords.contains_key(weapon) }
+
+    /// What keeps a sword from being used even once its skills are stated. `None` if stating them
+    /// is all that is missing. Which skill levels have values depends on the skills, so it's left out.
+    pub(super) fn beyond_skills(&self, c: &Candidate, obtainable: bool) -> Option<State> {
+        match self.state(c, Some(&self.swords.get(&c.item_id)?.0.any_skills())) {
+            State::Resolved { potential: Some(_), .. } if obtainable => None,
+            State::Resolved { uid, current: Err(mut gaps), potential } => {
+                gaps.retain(|g| !matches!(g, Gap::NoValuesAtSkillLevel(_)));
+                (!gaps.is_empty()).then_some(State::Resolved { uid, current: Err(gaps), potential })
+            }
+            State::Resolved { .. } => None,
+            other => Some(other),
+        }
+    }
 
     /// A stated sword in a state that resolved.
     pub(super) fn configured(&self, weapon: &str, skills: &Skills, skill_level: u32) -> Option<progression::Configured> {

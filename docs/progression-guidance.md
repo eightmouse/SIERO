@@ -26,4 +26,4 @@
 | Farming opportunities | Reviewed drop sources for each item and raid, with provenance and coverage |
 | Copies and missing equipment | Teams built from the player's Inventory, the copies each one uses, and the validated effect of adding a copy |
 
-Generated teams still use the labelled test inventory. All three depend on that changing first.
+Generated teams use the player's Inventory, and say which values were confirmed or assumed and which copies they use. The lowest state a recommendation holds at, reviewed drop sources and the effect of adding a copy are still missing.

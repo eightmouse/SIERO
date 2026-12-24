@@ -218,6 +218,65 @@ Tests compare answers with an exact search on small Inventories with eight or ni
 
 These are targeted checks of legality and evidence. The 72 Inventory scenarios and 120 search comparisons under Qualification have not been run, and nothing here measures how good a team is.
 
+## Teams from the registered Inventory
+
+The app connects to the accepted P5.1c path through two commands. Search, ranking and policy are unchanged. [automatic.rs](../crates/siero-core/src/composition/personal/automatic.rs) picks the class, its skills and the support summon, and [reply.rs](../crates/siero-core/src/composition/personal/reply.rs) is what the app receives.
+
+| Command | Answer |
+| --- | --- |
+| `team_choices` | Every class, class skill, support summon and selectable weapon skill a player can state. It says nothing about the account. `counts` marks the class skills the evaluation reads. The others never change a team |
+| `inventory_team` | A team or a refusal for a `Wish`, and beside it what only holds for this Inventory |
+
+`build_team` answers from the sample collection. It works in private review builds, the pinned P4 data and development, and refuses in the standard SIERO.
+
+### What the player states
+
+The ordinary request is a raid, a strategy and `available: {}`. Nothing has to be set up first.
+
+- `available.classes` and `available.skills` each hold `unlocked` and `locked`, by class ID and by skill key. Everything in neither list is unknown. Locked ones are never used. Unknown ones are considered like unlocked ones, and the reply says that nobody confirmed them. On an equal result the option with fewer unconfirmed unlocks wins.
+- An unlocked class includes its own fixed skill, because it can't be used without it. A skill that only locked classes bring counts as locked, unless it was stated as unlocked. A skill that can be equipped on several classes isn't ruled out by a locked class.
+- `package` in the reply names the class and the equipped skills of the team, each `confirmed` or `not_confirmed`. The second is something to check or unlock, never shown as available. `same_classes` says the same about each class, and nothing about its skills.
+- `support` is the summon to borrow in the game, at the highest uncap with values. A friend's copy at a lower uncap can give less than shown. `other_supports` names up to five more that work with the same class and skills, the best one first. The rest of the team can change with them, so one of them needs its own request. All have the origin `borrowed`: none is owned, and nothing says that a friend offers it.
+- `available.supports` limits the summons to a list. The app doesn't send it.
+- `sub_aura_slots` can be left out. The slots then count as closed, and `sub_aura_slots_stated` is false.
+- A class, its skills and the support can be fixed for one request. A chosen skill that is locked is refused.
+
+Skills of Atma and Ultima Swords are stated per copy, together with the item ID. A restored backup can give a UID to another item. A statement that no longer matches is left out and listed in `ignored_weapon_skills`.
+
+### Automatic selection
+
+It only decides what to ask. The team always comes from `personal::recommend` with one explicit request, which is part of the answer, so every automatic team can be repeated as a chosen one.
+
+1. Every considered class is combined with up to three skills that the evaluation reads. A package is dropped if another one covers its tools and main weapon types and needs no more unconfirmed unlocks. Those with the same of both count as one. `same_classes` names the other classes, because the evaluation can't tell them apart.
+2. Packages are ranked by the best encounter priorities they could reach with up to 20 of the player's characters and the attack routes that the owned weapons can open.
+3. Full searches decide, four at a time and twelve at most. Each new best team shows which other packages would suit it better, and those come next.
+4. The best package is then compared with every support summon of the element, 27 at most today. A different package could suit another support better, which isn't searched.
+
+`compared` counts what was searched. `left_out` means that a package or a support summon which could do as well or better had no full search. It doesn't cover the pairings from step 4. `NoTeam` is only given if no available package and support summon could work with anything the player owns. Otherwise the answer is `SearchLimited`.
+
+The forecast in step 2 counts everything that depends on equipment as reached, so it is never below a real team. A package that is ruled out can't have better priorities with the same characters.
+
+### Checked
+
+| Check | Result |
+| --- | --- |
+| 945 stored requests before and after | Identical: 204 teams and 741 refusals. Only the shape of the two refusals with a reason per class changed |
+| Every package with every support, 48 small accounts, 3,686 combinations | All 37 automatic teams have the best result there is. The other 11 have none either way |
+| 54 larger accounts, against the class stated in the stored request | 23 better, 6 equal, none worse. The other 25 have no team either way |
+| Each automatic answer asked again as its explicit request | Same team |
+| Time with eight supports, before all of them were compared | 12 accounts of 2,037 to 4,235 copies, five runs each on a quiet machine: median 0.23 s, slowest 0.56 s. Under other load up to 0.92 s |
+| Time with nothing stated: 1,388 packages and up to 27 supports | Three accounts of 43 to 2,160 copies, three runs each: 0.11 to 0.28 s |
+
+Large accounts were only compared with one stated class, not with every package, so the best one can be missed there. `left_out` says when that is possible.
+
+### The reply
+
+- `team` has the fields of a sample result. `refusal` is one of the reasons above. Exactly one of them is set.
+- For each class package, `no_team` and `search_limited` say `why` in a code: `characters`, `equipment`, `protection`, `plan`, `route`, `search_limit` or `request`. The sentence beside it is for diagnostics.
+- `copies` has an outcome for every registered copy. `skills_not_stated` means that a sword works once the player states its skills. Whatever else keeps it out is reported first, such as an uncap without values. Weapons whose selectable skills SIERO can't use yet are `unsupported`.
+- UIDs and revisions are decimal text.
+- Every code is listed under `personal` in [evaluation.contract.ts](../src/lib/evaluation.contract.ts), which the engine writes.
+
 ## P5.2 acceptance
 
 P5.2 is formally accepted at `ec6f83cd57ec1a02d6d0f96406b2d0db95a823cc`, with version 3 of the evidence contract, after Astra's independent review. These controls are permanent, next to those of P5.1:
