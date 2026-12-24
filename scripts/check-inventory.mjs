@@ -252,8 +252,8 @@ try {
   clear();
   // The same settings folder: what the player said has to outlive a restart.
   app = await start(9615, 9614);
-  const kept = await app.run("JSON.parse(localStorage['siero.account'])");
-  assert.deepEqual([kept.locked.classes, kept.classes], [[request.jobs[0].id], [without.team.class_id]]);
+  const said = await app.run("JSON.parse(localStorage['siero.account'])");
+  assert.deepEqual([said.locked.classes, said.classes], [[request.jobs[0].id], [without.team.class_id]]);
   assert.deepEqual((await app.call("list")).copies, []);
   const empty = await team();
   for (const t of [full, empty]) delete t.evaluated;
