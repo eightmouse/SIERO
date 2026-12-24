@@ -4,7 +4,7 @@
   import { allItems, keyOf, type Item } from "../../lib/owned.svelte";
   import { borrow, builder, hasBorrowed, haveUnlocks, isOutdated, lackUnlock, openUnlocks } from "../../lib/current.svelte";
   import { className, type Unconfirmed } from "../../lib/account.svelte";
-  import { assumption, uncounted, unusable, type Personal, type Registered } from "../../lib/personal";
+  import { assumption, openCount, openWords, uncounted, unusable, type Personal, type Registered } from "../../lib/personal";
   import { openAccount } from "../../lib/state.svelte";
   import { summary } from "./basis";
 
@@ -72,7 +72,7 @@
           <ul class="ask">{#each asks as u (u.id)}<li><span>{u.name}</span><button onclick={() => haveUnlocks([u])}>I have it</button><button onclick={() => lacks(u)}>I don't</button></li>{/each}</ul>
         {/if}
         <h4>The friend's summon</h4>
-        <p>Pick {personal.support.name} {personal.support.uncap}★ as the support summon in the game. At a lower uncap, the team can be weaker. SIERO can't see your support list.
+        <p>Pick {personal.support.name} {personal.support.uncap}★ as the support summon in the game. At a lower uncap, the team can be weaker. SIERO can't see your support list.{#if personal.support.lending === "not_checked"} It also hasn't checked that the game lets friends set this one as support, so check that first.{/if}
 {#if hasBorrowed()}You picked this one. <button class="link" onclick={() => { dialog?.close(); borrow(null); }}>Use SIERO's pick</button>{/if}</p>
         {#if personal.other_supports.length}
           <p>If it isn't there, one of these works with the same class and skills. The other pieces can change. The best one comes first.</p>
@@ -81,6 +81,12 @@
         {#if personal.same_classes.length}<p>For SIERO, {personal.same_classes.map((c) => className(c.id) + (c.unlock === "not_confirmed" ? " (unlock not confirmed)" : "")).join(", ")} would do just as well here. It can't tell {personal.same_classes.length === 1 ? "it" : "them"} apart from {className(job.id)}.</p>{/if}
       {/if}
       {#if !personal.sub_aura_slots_stated}<p>You haven't said whether your sub aura summon slots are open, so they count as not open. <button class="link" onclick={() => { dialog?.close(); openAccount(); }}>Set it</button></p>{/if}
+
+      {#if personal.open_places.length}
+        <h4>Open places<em>{personal.open_places.reduce((n, o) => n + o.count, 0)}</em></h4>
+        {#each personal.open_places as o (o.kind)}<p><b>{openCount(o)}.</b> {openWords(o, builder.result?.element ?? "").join(" ")}</p>{/each}
+        <p>The team's numbers only count the places SIERO filled.</p>
+      {/if}
 
       <h4>How much was compared</h4>
       <p>{compared} {covered}
@@ -92,6 +98,11 @@
           <p>You haven't confirmed the progression of these pieces, so SIERO assumed the values below. If a copy is lower, the team is weaker than shown.</p>
           <ul class="pieces">{#each sum.assumed as c (c.kind + c.uid)}<li><span>{named(c)}</span><small>{assumption(c) || "Not confirmed"}</small></li>{/each}</ul>
         {:else}<p>None. You confirmed every piece this team uses.</p>{/if}
+        {#if sum.lowered.length}
+          <h4>Counted below what you have<em>{sum.lowered.length}</em></h4>
+          <p>SIERO can't evaluate transcendence yet, so these count at 5★. You don't need to change anything.</p>
+          <ul class="pieces">{#each sum.lowered as c (c.kind + c.uid)}<li><span>{named(c)}</span><small>5★</small></li>{/each}</ul>
+        {/if}
         {#if sum.partly.length}
           <h4>Recorded, but not counted<em>{sum.partly.length}</em></h4>
           <p>These pieces have something SIERO doesn't include in the team's numbers yet.</p>

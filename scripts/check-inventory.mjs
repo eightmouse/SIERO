@@ -202,7 +202,8 @@ try {
   await app.run("localStorage.removeItem('siero.account')");
   // Most copies in the old file are too low to evaluate, so it can't fill a grid.
   const few = await ask(), short = await onScreen(raid);
-  assert.equal(few.refusal?.too_few?.kind, "weapon", JSON.stringify(few.refusal));
+  console.log(`    the old file: ${JSON.stringify(few.refusal ?? few.personal.open_places)}`);
+  assert.equal(few.refusal?.too_few?.kind, "weapon", JSON.stringify(few.refusal ?? few.personal.open_places));
   assert.deepEqual([short.team, short.refusal], [null, "Not enough weapons for this fight"]);
   await app.picture("too-few");
   passed("an Inventory with too few usable weapons is refused with that reason");

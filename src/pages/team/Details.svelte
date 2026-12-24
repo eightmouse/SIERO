@@ -12,14 +12,17 @@
   import { enmitySkills, type ConditionalSkill } from "../../lib/api";
   import { contributor, isActive, kindOf, ORDER, type StatFamily } from "../../lib/stats";
   import { condition } from "../../lib/words";
+  import { openCount, type OpenPlaces } from "../../lib/personal";
 
   export interface Row { group: string; label: string; value: number | string | null; unit?: string; condition?: string | null }
-  let { rows, caption, element, generated, gap, weapons }: {
+  let { rows, caption, element, generated, gap, weapons, open }: {
     rows: Row[]; caption: string; element: string; generated: boolean;
     /** Why a recorded team has no totals. */
     gap: string;
     /** Equipped weapon ids whose skills the pack describes (configured copies report their own). */
     weapons: string[];
+    /** Places the team leaves open. */
+    open: OpenPlaces[];
   } = $props();
 
   const WEAK: Record<string, string> = { fire: "wind", water: "fire", earth: "water", wind: "earth", light: "dark", dark: "light" };
@@ -91,6 +94,7 @@
     </div>
   {/if}
 
+  {#if open.length}<p class="open">Only the filled places count. {open.map(openCount).join(", ")}.</p>{/if}
   <div class="boosts">
     <span class="eh">Weapon skill boosts</span>
     {#if cells.length || enmity.length}
@@ -163,5 +167,6 @@
   :global(:root[data-style$="dark"]) .cond { color: var(--gold-2); }
   .empty { color: var(--ink-2); padding: 6px 0; }
 
+  .open { padding: 8px 16px 0; font-size: 11.5px; font-weight: 650; color: var(--ink-2); }
   .foot { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 7px 16px 2px; font-size: 10px; font-weight: 650; color: var(--ink-3); }
 </style>
