@@ -169,6 +169,7 @@ One notice covers every effect that is omitted, unsupported or not evaluated. It
 | --- | --- |
 | A downside SIERO can't rate | "Some boosts from {name} aren't counted, because SIERO can't rate their downside." |
 | An amount SIERO doesn't have | "{effect} from {name} isn't included, because SIERO doesn't have its amount." It never says that no amount exists or was published |
+| Supplemental DMG that depends on the foe's max HP, as with the six Grand weapons in [the contract](p5-contract.md) | "Supplemental DMG from {name} isn't included, because it depends on the foe's max HP and SIERO can't calculate that yet." |
 | Any other effect SIERO doesn't support or didn't evaluate | Needs its own words once Team Building's data names the reason |
 
 A total can be in one of three states, and they must never look alike:
@@ -183,11 +184,11 @@ The Proven results can't tell these apart today. An unknown amount has no row at
 
 | Reason in the engine | What a player reads |
 | --- | --- |
-| `unread_skills` | "SIERO can't read all of this weapon's skills yet, so it isn't used in teams. That says nothing about how good it is." |
+| `unread_skills` | "SIERO can't evaluate all of this weapon's skills yet, so it isn't used in teams. That says nothing about how good it is." |
 | `skill_condition` | "One of this weapon's skills has a condition SIERO can't check yet, so it isn't used in teams. That says nothing about how good it is." |
-| `no_readable_skill` | "SIERO can't read any skill of this weapon yet, so it isn't used in teams. That says nothing about how good it is." |
+| `no_readable_skill` | "SIERO can't evaluate any skill of this weapon yet, so it isn't used in teams. That says nothing about how good it is." |
 
-A weapon with `no_readable_skill` gets that sentence only, even if it has another of these reasons. The evaluation contract doesn't carry these reasons yet.
+A weapon with `no_readable_skill` gets that sentence only, even if it has another of these reasons. The evaluation contract doesn't carry these reasons for weapons yet. Its notice `no_readable_skill` is a separate one, about a character in the team.
 
 ## Keeping it current
 
