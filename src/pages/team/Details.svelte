@@ -11,6 +11,7 @@
   import ElementMark from "../../lib/components/ElementMark.svelte";
   import { enmitySkills, type ConditionalSkill } from "../../lib/api";
   import { contributor, isActive, kindOf, ORDER, type StatFamily } from "../../lib/stats";
+  import { condition } from "../../lib/words";
 
   export interface Row { group: string; label: string; value: number | string | null; unit?: string; condition?: string | null }
   let { rows, caption, element, generated, gap, weapons }: {
@@ -36,7 +37,7 @@
       const unit = row.unit === "%" ? "%" : row.unit ? ` ${row.unit}` : "";
       const text = row.value === null ? "—" : typeof row.value === "string" ? row.value : (kind?.qualifier ?? "") + number.format(row.value) + unit;
       out.push({ key: row.label, order: ORDER.indexOf(kind?.id ?? ""), short: kind?.short ?? row.label, icon: kind?.id ?? "other", family: kind?.family ?? "other",
-        text, missing: row.value === null, condition: row.condition ?? "", full: row.label, wide: !!kind?.wide });
+        text, missing: row.value === null, condition: row.condition ? condition(row.condition) : "", full: row.label, wide: !!kind?.wide });
     }
     const rank = (c: Cell) => { return c.order < 0 ? ORDER.length : c.order; };
     return out.sort((a, b) => rank(a) - rank(b));
@@ -84,7 +85,7 @@
       <span class="eh">{#if element}<ElementMark el={element} size={14} />{/if}{cap(element) || "Grid"} weapon skill enhancements</span>
       {#each enhancements as g}
         <div class="er"><StatIcon id={g.icon} family="other" size={16} /><i>{g.name}</i>
-          {#each g.from as c}<span title={c.condition ? `Conditional: ${c.condition}` : undefined}>{c.from}{#if c.condition}<i class="cond" aria-label="conditional">◆</i>{/if}<b>{number.format(c.value)}%</b></span>{/each}
+          {#each g.from as c}<span title={c.condition ? `Conditional: ${condition(c.condition)}` : undefined}>{c.from}{#if c.condition}<i class="cond" aria-label="conditional">◆</i>{/if}<b>{number.format(c.value)}%</b></span>{/each}
         </div>
       {/each}
     </div>

@@ -80,6 +80,10 @@ The 15,376 English skill, aura and class texts in the pack settle most terms. SI
 - "Echo" becomes **Bonus DMG**. The texts use "bonus DMG" and "bonus damage" hundreds of times, and "echo" four times.
 - "Party" becomes **all allies**, and "reserve" becomes **sub ally**.
 - "Advantage" becomes **elemental superiority**.
+- "Family boost" becomes a boost to that series' weapon skills: "This raid boosts Oceansoul's weapon skills by 60%."
+- "Encounter" becomes **raid**, "actors" become **members**, and "hits per normal attack" becomes **Flurry**.
+
+The engine's sentences get their words in `src/lib/words.ts`. Numbers, names and limits stay as reported, and a sentence without words is shown as the engine wrote it. `check-presentation.mjs` fails on one.
 
 The texts are transcribed, not read from the game. None of these terms is confirmed against the English client yet.
 

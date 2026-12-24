@@ -90,7 +90,7 @@ export function isActive(value: number | string | null, kind?: StatKind): boolea
 /** A reported contributor to an element's weapon skill enhancement. */
 export interface Contributor { group: "normal" | "omega"; from: string; value: number; condition: string }
 
-/** Main and support auras, weapons, the raid's family boost and sub ally passives. Listed as
+/** Main and support auras, weapons, the raid's weapon skill boost and sub ally passives. Listed as
  *  reported, never added up: the engine does not report the total. */
 export function contributor(row: { label: string; value: number | string | null; condition?: string | null }): Contributor | undefined {
   if (typeof row.value !== "number" || !isActive(row.value)) return undefined;

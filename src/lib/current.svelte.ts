@@ -88,7 +88,7 @@ export async function generate(raid: string) {
   try {
     const kept = source === "sample" ? { result: await buildTeam(raid, plan), refusal: null, personal: null, asked: "" } : await ask(raid, plan);
     if (!stillAsked()) return;
-    if (kept.result && kept.result.raid_id !== raid) throw new Error("Encounter changed. Build again.");
+    if (kept.result && kept.result.raid_id !== raid) throw new Error("The raid changed. Build again.");
     built.set(key, kept);
     put(kept);
   } catch (e) {

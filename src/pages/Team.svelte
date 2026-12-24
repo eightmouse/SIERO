@@ -125,7 +125,7 @@
           {#if current.teams.length}<button class="btn" onclick={() => ui.teamTab = 3}>Proven teams</button>{/if}
         {:else}
           <h2>Builder not available for this raid</h2>
-          <p>The builder doesn't support <b>{picked?.name ?? "this encounter"}</b> yet, so no team is generated for it.{current.teams.length ? " Recorded setups are under Proven teams." : ""}</p>
+          <p>The builder doesn't support <b>{picked?.name ?? "this raid"}</b> yet, so no team is generated for it.{current.teams.length ? " Recorded setups are under Proven teams." : ""}</p>
           <button class="btn dark" onclick={() => go("raids")}>Choose another raid</button>
           {#if current.teams.length}<button class="btn" onclick={() => ui.teamTab = 3}>Proven teams</button>{/if}
         {/if}

@@ -8,6 +8,7 @@ import contract from "../src/lib/evaluation.contract.ts";
 import { CODES, FIELDS, LABELS, NAMED_LABELS } from "../src/lib/presentation.ts";
 import { refusalWords, WORDED } from "../src/lib/personal.ts";
 import { contributor, kindOf } from "../src/lib/stats.ts";
+import { worded } from "../src/lib/words.ts";
 
 const args = process.argv.slice(2);
 const files = args.filter((a) => a !== "--decided");
@@ -94,6 +95,8 @@ for (const file of files) {
     results += 1;
     walk(result, "");
     result.details.forEach((d) => checkLabel(d.label));
+    // The sentence about one configured copy lists its skill names.
+    for (const { kind, message } of result.evidence) if (kind !== "skill" && !worded(message) && !/ #\d+ SL\d+: /.test(message)) problems.add(`No words for the sentence "${message}"`);
     if (result.evaluation) checkEvaluation(result.evaluation, result.limits);
   }
 }

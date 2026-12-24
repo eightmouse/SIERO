@@ -1,6 +1,7 @@
 <script lang="ts">
   // Additional weapon slots: only some raids allow them (the sample raid, Tiamat Omega, doesn't).
   const ADDITIONAL = false;
+  import { condition, effect as effectWords, say } from "../../lib/words";
   import ElementMark from "../../lib/components/ElementMark.svelte";
   import { art } from "../../lib/art";
   import { blade } from "../../lib/fit";
@@ -112,11 +113,11 @@
   const explanation = $derived.by(() => {
     if (!build || !chosen) return { shared: [] as string[], copies: [] as { label: string; text: string; values: string[] }[] };
     if (chosen.kind === "summon") {
-      return { shared: build.evidence.flatMap((e) => e.kind === "summon" && e.slot === chosen.slot && e.id === chosen.id ? [e.message] : []), copies: [] };
+      return { shared: build.evidence.flatMap((e) => e.kind === "summon" && e.slot === chosen.slot && e.id === chosen.id ? [say(e.message)] : []), copies: [] };
     }
     const messages = build.evidence.flatMap((e) => (e.kind === "equipment" ? [e.message] : []));
     const shared = chosenGroup.some((m) => m.role === "Main hand")
-      ? messages.filter((m) => m.includes(` can wield ${chosen.name}.`)) : [];
+      ? messages.filter((m) => m.includes(` can wield ${chosen.name}.`)).map(say) : [];
     const configured = chosenGroup.flatMap((copy) => {
       if (copy.copy_uid == null) return [];
       const prefix = `${copy.name} #${copy.copy_uid} SL`;
@@ -124,9 +125,9 @@
       if (!message) return [];
       const label = message.slice(0, message.indexOf(": "));
       const values = build!.details.filter((row) => row.label.startsWith(label + " · ") && row.value !== null)
-        .map((row) => `${row.label.slice(label.length + 3)} ${format.format(row.value!)}${row.unit === "%" ? "%" : row.unit ? " " + row.unit : ""}`
+        .map((row) => `${effectWords(row.label.slice(label.length + 3))} ${format.format(row.value!)}${row.unit === "%" ? "%" : row.unit ? " " + row.unit : ""}`
           // Bonuses outside the grid totals say who they apply to.
-          + (row.condition && !row.condition.endsWith("Already included in the grid.") ? ` (${row.condition.replace(/\.$/, "")})` : ""));
+          + (row.condition && !row.condition.endsWith("Already included in the grid.") ? ` (${condition(row.condition).replace(/\.$/, "")})` : ""));
       return [{ label: label.slice(copy.name.length + 1).replace(/ SL(\d+)$/, " · SL $1"), text: message.slice(label.length + 2), values }];
     });
     return { shared, copies: configured };
