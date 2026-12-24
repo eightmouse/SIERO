@@ -94,13 +94,15 @@ pub fn contract() -> String {
     let mut fields = BTreeSet::new();
     paths(&serde_json::to_value(sample()).expect("plain data"), "", &mut fields);
     let mut codes = vocabulary();
-    codes.insert("Standing", vec![json!(Standing::Confirmed), json!(Standing::Assumed), json!(Standing::Unresolved), json!(Standing::Upgrade)]);
+    let personal = personal::reply::codes();
+    // The same values as in the reply, where the compiler checks that none is missing.
+    codes.insert("Standing", personal["Standing"].iter().map(|code| json!(code)).collect());
     let contract = json!({
         "version": VERSION,
         "fields": fields,
         "codes": codes,
         // What a team from the registered Inventory adds. See `personal::reply`.
-        "personal": personal::reply::codes(),
+        "personal": personal,
         // The closed sets behind an open text.
         "values": { "stat": DETAIL_STATS, "element": Element::PLAYABLE.map(element_code) },
         "labels": labels(),
