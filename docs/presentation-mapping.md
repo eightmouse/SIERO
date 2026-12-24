@@ -156,9 +156,39 @@ These are still needed. None of them is started, and each needs its own authoriz
 | --- | --- | --- |
 | Fit Proven teams to the player's own Inventory, with physical copies and the progression that matters | Team Building, with Collection Systems for the Inventory and the interface for the result | Stand-ins from the test inventory, and a count of registered copies |
 | Keep damage reported by a source apart from damage SIERO evaluates, each in its own field with its origin | Data Engineering for the source, Team Building for the evaluation | No damage is shown for Proven teams. An estimate also needs Team Building to establish that it is valid and how to present it |
-| **Required before the public alpha:** say on Proven screens when a weapon's boost isn't counted because SIERO can't rate its downside, and name the weapon and the downside | Team Building for the data in Proven results, the interface for its place | Generated teams say it under the limitations. A Proven total leaves the boost out without saying so |
+| **Required before the public alpha:** one notice on Proven screens for everything left out of a total, with the piece, the effect and the reason. See "Left out of a Proven total" | Team Building for the data in Proven results, the interface for its place | A Proven total leaves the effect out without saying so. Generated teams name weapons with an unrated downside under the limitations |
+| **Required before generated teams use the registered Inventory:** say why a registered weapon can't be used. See "Weapons SIERO can't use yet" | Team Building for the outcome and reason per copy, the interface for its place | The weapon isn't picked and nothing says why. Generated teams use the test inventory, so no player's weapon is affected |
 | Reasons in player terms from the engine, best as codes | Team Building | `because` rewords "wiki teams", "the wiki's own pick" and "owned option". `referenceTeam` compares the exact text "the wiki's own pick", so both change together |
 | Verify the actual desktop app | Interface | Checked in a browser with engine results. Required before an integrated release is qualified |
+
+### Left out of a Proven total
+
+One notice covers every effect that is omitted, unsupported or not evaluated. It isn't on a screen yet.
+
+| Reason | What a player reads |
+| --- | --- |
+| A downside SIERO can't rate | "Some boosts from {name} aren't counted, because SIERO can't rate their downside." |
+| An amount SIERO doesn't have | "{effect} from {name} isn't included, because SIERO doesn't have its amount." It never says that no amount exists or was published |
+| Supplemental DMG that depends on the foe's max HP, as with the six Grand weapons in [the contract](p5-contract.md) | "Supplemental DMG from {name} isn't included, because it depends on the foe's max HP and SIERO can't calculate that yet." |
+| Any other effect SIERO doesn't support or didn't evaluate | Needs its own words once Team Building's data names the reason |
+
+A total can be in one of three states, and they must never look alike:
+
+- **Evaluated as zero.** Everything that belongs to it was evaluated and it comes to 0. Only this reads as "0%" without a notice.
+- **Incomplete.** Something was left out. The number is what SIERO could count, and the notice says what is missing. That includes a "+0%" which is only 0 because the boost was left out.
+- **Unavailable.** Nothing could be evaluated. It reads "—", never 0 and never as a row that is silently gone.
+
+The Proven results can't tell these apart today. An unknown amount has no row at all, and a boost left out for its downside can leave "+0%". So the state has to come from the engine. The interface doesn't work it out from a missing row or a zero.
+
+### Weapons SIERO can't use yet
+
+| Reason in the engine | What a player reads |
+| --- | --- |
+| `unread_skills` | "SIERO can't evaluate all of this weapon's skills yet, so it isn't used in teams. That says nothing about how good it is." |
+| `skill_condition` | "One of this weapon's skills has a condition SIERO can't check yet, so it isn't used in teams. That says nothing about how good it is." |
+| `no_readable_skill` | "SIERO can't evaluate any skill of this weapon yet, so it isn't used in teams. That says nothing about how good it is." |
+
+A weapon with `no_readable_skill` gets that sentence only, even if it has another of these reasons. The evaluation contract doesn't carry these reasons for weapons yet. Its notice `no_readable_skill` is a separate one, about a character in the team.
 
 ## Keeping it current
 
