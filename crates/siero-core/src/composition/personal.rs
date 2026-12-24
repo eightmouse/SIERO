@@ -303,31 +303,69 @@ fn shortlist(pool: &Pool, element: Element, aura_slots: bool) -> std::result::Re
     }
     let mains = distinct_mains(summons, element);
     if mains.is_empty() { return Err(Reason::NoMainSummon); }
-    let mut order: Vec<&String> = summons.keys().collect();
-    order.sort_by_key(|id| (Reverse(summons[*id].atk as i64), *id));
     Ok(mains.into_iter().map(|main| {
-        let mut left: Vec<_> = order.iter().copied().filter(|id| *id != main).cloned().collect();
-        let stat_subs: Vec<_> = left.drain(..4).collect();
-        let mut auras = Vec::new();
-        if aura_slots {
-            let worth = |id: &String, (stat, group): (&str, &str)| summons[id].sub.iter()
-                .filter(|b| b.stat == stat && (group.is_empty() || b.group == group) && engine::applies_to_element(b, element))
-                .map(|b| (b.value * 100.) as i64).max().unwrap_or(0);
-            let mut take = |kind, more_than: i64| {
-                let id = left.iter().min_by_key(|id| (Reverse(worth(id, kind)), Reverse(summons[*id].atk as i64), id.as_str())).cloned();
-                if let Some(id) = id.filter(|id| worth(id, kind) > more_than) {
-                    left.retain(|x| *x != id);
-                    auras.push(id);
-                }
-            };
-            for kind in [("aura_boost", "normal"), ("aura_boost", "omega"), ("advantage", "")] {
-                take(kind, stat_subs.iter().map(|id| worth(id, kind)).max().unwrap_or(0));
-            }
-            // One more HP aura than caps, because the strongest of a kind may already sit in a stat slot.
-            for kind in [("hp", ""), ("damage_cap", ""), ("hp", "")] { take(kind, -1); }
-        }
-        (main.clone(), [stat_subs, auras])
+        (main.clone(), subs_beside(summons, main, element, aura_slots, |_| true).expect("five summons"))
     }).collect())
+}
+
+/// What a sub summon boosts: normal and Omega weapon skills.
+fn boosts(s: &Summon, element: Element) -> [f64; 2] {
+    SUB_BOOSTS.map(|group| s.sub.iter()
+        .filter(|b| b.stat == "aura_boost" && b.group == group && engine::applies_to_element(b, element))
+        .map(|b| b.value).fold(0., f64::max))
+}
+
+/// For every main summon, the subs that go with it if none may boost weapon skills by more than a
+/// given amount, for each amount that makes a difference. The weakest come first.
+fn weaker_subs(summons: &BTreeMap<String, Summon>, listed: &BTreeMap<String, [Vec<String>; 2]>, element: Element, aura_slots: bool)
+    -> BTreeMap<String, Vec<[Vec<String>; 2]>>
+{
+    let steps = [0, 1].map(|group| {
+        let mut all: Vec<f64> = summons.values().map(|s| boosts(s, element)[group]).chain([0.]).collect();
+        all.sort_by(f64::total_cmp);
+        all.dedup();
+        all
+    });
+    listed.iter().map(|(main, all)| {
+        let mut found: Vec<[Vec<String>; 2]> = Vec::new();
+        for normal in &steps[0] { for omega in &steps[1] {
+            let within = |s: &Summon| { let [n, o] = boosts(s, element); n <= *normal && o <= *omega };
+            if let Some(subs) = subs_beside(summons, main, element, aura_slots, within) {
+                if subs != *all && !found.contains(&subs) { found.push(subs); }
+            }
+        } }
+        (main.clone(), found)
+    }).collect()
+}
+
+/// The stat subs and aura candidates beside a main summon, from those that `may` be used. `None` if
+/// they don't fill the stat slots.
+fn subs_beside(summons: &BTreeMap<String, Summon>, main: &String, element: Element, aura_slots: bool, may: impl Fn(&Summon) -> bool)
+    -> Option<[Vec<String>; 2]>
+{
+    let mut left: Vec<_> = summons.iter().filter(|(id, s)| *id != main && may(s)).map(|(id, _)| id.clone()).collect();
+    if left.len() < 4 { return None; }
+    left.sort_by_key(|id| (Reverse(summons[id].atk as i64), id.clone()));
+    let stat_subs: Vec<_> = left.drain(..4).collect();
+    let mut auras = Vec::new();
+    if aura_slots {
+        let worth = |id: &String, (stat, group): (&str, &str)| summons[id].sub.iter()
+            .filter(|b| b.stat == stat && (group.is_empty() || b.group == group) && engine::applies_to_element(b, element))
+            .map(|b| (b.value * 100.) as i64).max().unwrap_or(0);
+        let mut take = |kind, more_than: i64| {
+            let id = left.iter().min_by_key(|id| (Reverse(worth(id, kind)), Reverse(summons[*id].atk as i64), id.as_str())).cloned();
+            if let Some(id) = id.filter(|id| worth(id, kind) > more_than) {
+                left.retain(|x| *x != id);
+                auras.push(id);
+            }
+        };
+        for kind in [("aura_boost", "normal"), ("aura_boost", "omega"), ("advantage", "")] {
+            take(kind, stat_subs.iter().map(|id| worth(id, kind)).max().unwrap_or(0));
+        }
+        // One more HP aura than caps, because the strongest of a kind may already sit in a stat slot.
+        for kind in [("hp", ""), ("damage_cap", ""), ("hp", "")] { take(kind, -1); }
+    }
+    Some([stat_subs, auras])
 }
 
 /// Reserves worth asking for: the strongest passives, three at most. Everyone else can only fill
@@ -393,6 +431,9 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request) 
         if usable < needed { return Err(Reason::TooFew { kind, usable, needed }); }
     }
     let subs = shortlist(pool, element, request.sub_aura_slots)?;
+    let weaker_subs = if pool.weapons.values().any(|(_, w)| boosts_can_decide(w)) {
+        weaker_subs(&pool.summons, &subs, element, request.sub_aura_slots)
+    } else { BTreeMap::new() };
 
     // Scope the facts to what the profiles grant. The stage check then compares the player's
     // stage with itself, and no ability beyond the profile is left to find.
@@ -423,12 +464,17 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request) 
         configured: std::mem::take(&mut pool.configured),
         personal: true,
         subs,
+        weaker_subs,
         most_boosts: ([0.; 2], true),
+        least_boosts: [0.; 2],
         explain: true,
     };
     let most = catalog.sub_boosts(catalog.summons.keys().map(String::as_str));
     let reached = catalog.subs.values().all(|lists| catalog.sub_boosts(lists.iter().flatten().map(String::as_str)) == most);
     catalog.most_boosts = (most, reached);
+    let left = |[stat, _]: &[Vec<String>; 2]| catalog.sub_boosts(stat.iter().map(String::as_str));
+    catalog.least_boosts = catalog.subs.values().chain(catalog.weaker_subs.values().flatten()).map(left)
+        .min_by(|a, b| a.iter().sum::<f64>().total_cmp(&b.iter().sum())).unwrap_or(most);
     Ok(Prepared { catalog, inventory, support, jobs, refused, reserves_pruned })
 }
 
@@ -526,7 +572,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
             }
         }
     }
-    let listed: BTreeSet<&String> = catalog.subs.iter().flat_map(|(main, subs)| std::iter::once(main).chain(subs.iter().flatten())).collect();
+    let listed: BTreeSet<&String> = catalog.subs.keys().chain(catalog.subs.values().chain(catalog.weaker_subs.values().flatten()).flatten().flatten()).collect();
     for (a, outcome) in assets.assets.iter().zip(&mut pool.outcomes) {
         if a.candidate.kind == Kind::Summon && *outcome == Outcome::NotChosen && !listed.contains(&a.candidate.item_id) {
             *outcome = Outcome::NotShortlisted;

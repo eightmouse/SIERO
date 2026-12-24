@@ -295,9 +295,14 @@ pub struct Catalog {
     personal: bool,
     /// For a personal search, the stat subs and aura candidates that go with each main summon.
     subs: BTreeMap<String, [Vec<String>; 2]>,
+    /// The same with weaker boosts to weapon skills, down to the weakest there is. More boost isn't
+    /// always better: next to a penalty it decides whether a grid has double attack.
+    weaker_subs: BTreeMap<String, Vec<[Vec<String>; 2]>>,
     /// For a personal search, the strongest boosts to normal and Omega weapon skills that a sub
     /// summon has, and whether the listed subs reach them with every main summon.
     most_boosts: ([f64; 2], bool),
+    /// The weakest ones that a full set of listed subs leaves.
+    least_boosts: [f64; 2],
     /// Report how the chosen team was evaluated.
     explain: bool,
 }
@@ -407,7 +412,9 @@ impl Catalog {
             races,
             personal: false,
             subs: BTreeMap::new(),
+            weaker_subs: BTreeMap::new(),
             most_boosts: ([0.; 2], true),
+            least_boosts: [0.; 2],
             explain: false,
         })
     }
@@ -695,6 +702,12 @@ fn at_best(w: &GridWeapon, certain: bool) -> Cow<'_, GridWeapon> {
 fn penalties(w: &GridWeapon) -> Vec<(&str, u64)> {
     w.bonuses.iter().filter(|b| b.value < 0.).map(|b| (b.stat.as_str(), b.value.to_bits())).collect()
 }
+/// Whether boosts to weapon skills can decide if a grid with this weapon has double attack. That takes
+/// a penalty, or a skill that needs a certain boost: others only give more of what they already give.
+fn boosts_can_decide(w: &GridWeapon) -> bool {
+    w.bonuses.iter().any(|b| b.stat == "double_attack_rate"
+        && (b.value < 0. || b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p.starts_with("boost_at_least:")))))
+}
 /// Double attack before its limits, which hide how far a grid is from having any.
 struct DoubleAttack(f64);
 impl engine::Trace for DoubleAttack {
@@ -711,11 +724,15 @@ struct Route {
     charge: bool,
     double: bool,
 }
-/// A main summon with its stat subs and the sets of aura-only subs to compare.
+/// Stat subs and the sets of aura-only subs to compare with them.
+type Subs<'a> = (&'a [String], Vec<Vec<&'a String>>);
+/// A main summon with its sub summons.
 struct Setup<'a> {
     main: &'a String,
     fixed: &'a [String],
     subs: Vec<Vec<&'a String>>,
+    /// Those with weaker boosts, for grids where that matters.
+    weaker: Vec<Subs<'a>>,
 }
 type Piece<'a> = (&'a CopyState, &'a GridWeapon);
 
@@ -832,6 +849,14 @@ impl Catalog {
         }).collect()
     }
 
+    /// Whether boosts to weapon skills decide if this grid has double attack.
+    fn boosts_decide(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon], main: &Summon) -> bool {
+        if !weapons.iter().any(|w| boosts_can_decide(w)) { return false; }
+        let boost = self.reserve_boost(self.facts.actors.keys().map(String::as_str), weapons);
+        let double = |boost, subs| self.judge(inv, raid, class, weapons, main, 0., boost, subs).0.double;
+        double(0, [0.; 2]) != double(boost, self.most_boosts.0)
+    }
+
     /// The main summons worth comparing in this grid: the strongest for each thing they make
     /// possible, then the next strongest. Two at most. The flag says whether something possible
     /// was left out, or depends on a reserve passive that isn't compared.
@@ -875,21 +900,24 @@ impl Catalog {
             seen.insert(s.main.iter().filter(|b| b.stat == "aura_boost")
                 .map(|b| (&b.group, &b.condition, b.value.to_bits())).collect::<Vec<_>>())
         }).collect();
-        let subs = self.most_boosts.0;
-        // The most double attack a grid gets from any main summon.
-        let rate = |grid: &[Piece]| {
-            let weapons: Vec<_> = grid.iter().map(|x| x.1).collect();
-            let boost = self.reserve_boost(self.facts.actors.keys().map(String::as_str), &weapons);
-            mains.iter().map(|main| {
-                let mut found = DoubleAttack(0.);
-                engine::trace(&weapons, &self.settings(inv, raid, class, &weapons, main, 0., boost, subs), &mut found);
-                found.0
-            }).fold(f64::MIN, f64::max)
-        };
-        let double = |grid: &[Piece]| rate(grid) > BASE_DOUBLE_ATTACK;
         let with = |grid: &[Piece<'a>], w: Piece<'a>| [grid, &[w]].concat();
         let charge = |grid: &[Piece]| self.any_supports_ca(&grid.iter().map(|x| x.1).collect::<Vec<_>>());
         [(true, false), (false, true), (true, true), (false, false)].into_iter().map(|(ca, da)| {
+            // The most double attack a grid gets from any main summon, or the least if it is meant
+            // to have none.
+            let rate = |grid: &[Piece]| {
+                let weapons: Vec<_> = grid.iter().map(|x| x.1).collect();
+                let (boost, subs) = if da {
+                    (self.reserve_boost(self.facts.actors.keys().map(String::as_str), &weapons), self.most_boosts.0)
+                } else { (0, self.least_boosts) };
+                let found = mains.iter().map(|main| {
+                    let mut found = DoubleAttack(0.);
+                    engine::trace(&weapons, &self.settings(inv, raid, class, &weapons, main, 0., boost, subs), &mut found);
+                    found.0
+                });
+                if da { found.fold(f64::MIN, f64::max) } else { found.fold(f64::MAX, f64::min) }
+            };
+            let double = |grid: &[Piece]| rate(grid) > BASE_DOUBLE_ATTACK;
             let (mut grid, mut free) = (start.clone(), spare.clone());
             if ca && !charge(&grid) {
                 if let Some(at) = free.iter().position(|(_, w)| self.supports_ca(w, false)) { grid.push(free.remove(at)); }
@@ -1181,9 +1209,8 @@ impl Catalog {
                 None => (&inv.fixed_subs, &inv.sub_options),
             };
             if fixed.contains(main) { continue; }
-            let mut subs = arrange(fixed, options)?;
-            if self.personal {
-                // Subs in aura slots add nothing but their auras. Leave out sets that another one covers.
+            // Subs in aura slots add nothing but their auras. Leave out sets that another one covers.
+            let distinct_sets = |fixed: &'a [String], mut subs: Vec<Vec<&'a String>>| {
                 let of = |set: &[&'a String]| {
                     let ids = fixed.iter().chain(set.iter().copied()).map(String::as_str);
                     let ([cap, hp, advantage], [normal, omega]) = (self.strongest_subs(ids.clone()), self.sub_boosts(ids));
@@ -1196,8 +1223,14 @@ impl Catalog {
                     let own = n.next().unwrap();
                     !(0..worth.len()).any(|other| other != own && covers(other, own) && (other < own || !covers(own, other)))
                 });
-            }
-            setups.push(Setup { main, fixed, subs });
+                subs
+            };
+            let mut subs = arrange(fixed, options)?;
+            if self.personal { subs = distinct_sets(fixed, subs); }
+            let weaker = self.weaker_subs.get(main).into_iter().flatten()
+                .map(|[fixed, options]| Ok((fixed.as_slice(), distinct_sets(fixed, arrange(fixed, options)?))))
+                .collect::<std::result::Result<_, Miss>>()?;
+            setups.push(Setup { main, fixed, subs, weaker });
         }
         let reserves: Vec<_> = inv
             .reserves
@@ -1216,6 +1249,8 @@ impl Catalog {
         };
         let mut result = Vec::new();
         let mut remaining = if self.personal && search == Search::Exhaustive { usize::MAX } else { 4096 };
+        // Weaker boosts have a budget of their own, so they never use up that of the other setups.
+        let mut remaining_weaker = remaining;
         let mut grid_limited = false;
         for job in &inv.jobs {
             let Some((class, mc)) = self.package(job, raid) else { continue };
@@ -1358,9 +1393,11 @@ impl Catalog {
                     } else {
                         setups.iter().collect()
                     };
-                    for &Setup { main, fixed, ref subs } in mains {
+                    for &Setup { main, fixed, ref subs, ref weaker } in mains {
                         let aura = &self.summons[main];
-                        for subs in subs {
+                        let decide = !weaker.is_empty() && self.boosts_decide(inv, raid, class, &weapons, aura);
+                        let weaker = weaker.iter().filter(|_| decide).flat_map(|(fixed, subs)| subs.iter().map(move |s| (*fixed, s, true)));
+                        'subs: for (fixed, subs, weaker) in subs.iter().map(|s| (fixed, s, false)).chain(weaker) {
                             if subs.contains(&main) { continue; }
                             let mut ids = vec![main.as_str(), inv.support.as_str()];
                             ids.extend(fixed.iter().map(String::as_str));
@@ -1376,9 +1413,12 @@ impl Catalog {
                                 if !reserve_names[0].is_empty() && reserve_names[0] == reserve_names[1] {
                                     continue;
                                 }
-                                remaining = remaining
-                                    .checked_sub(1)
-                                    .ok_or_else(|| open("Equipment search limit. Narrow reserve, hand or summon choices."))?;
+                                let budget = if weaker { &mut remaining_weaker } else { &mut remaining };
+                                match budget.checked_sub(1) {
+                                    Some(left) => *budget = left,
+                                    None if weaker => { grid_limited = true; break 'subs; }
+                                    None => return Err(open("Equipment search limit. Narrow reserve, hand or summon choices.")),
+                                }
                                 let start = reserve.iter().filter_map(|id| self.facts.actors.get(*id)).flat_map(|a| &a.skills)
                                     .map(|s| s.starting_bar).max().unwrap_or(0);
                                 let boost = self.reserve_boost(reserve.into_iter(), &weapons);
@@ -1693,7 +1733,13 @@ impl Catalog {
         };
         let raid = self.facts.raids.get(raid_id).ok_or("Unknown encounter")?;
         if !self.feasible(inv, raid, ca, plan) { return Err(Miss { open: false, ..first }); }
-        match self.attempt(inv, raid_id, ca, Search::Bounded, plan, Some(first.open)) {
+        let mut again = self.attempt(inv, raid_id, ca, Search::Bounded, plan, Some(first.open));
+        // The first search can end before it gets to the weapons. The second is then the first to
+        // look at them, and if it had to leave some out, the grids for each route are still to come.
+        if !first.open && again.as_ref().is_err_and(|miss| miss.open) {
+            again = self.attempt(inv, raid_id, ca, Search::Bounded, plan, Some(true));
+        }
+        match again {
             Err(again) => {
                 let open = first.open || again.open;
                 let mut reason = again.reason;

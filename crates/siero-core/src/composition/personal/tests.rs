@@ -1664,6 +1664,83 @@ fn equipment_hp_covers_the_pieces_of_equipment_atk_and_atk_types_multiply() {
     assert_eq!(row(&r, "Equipment HP"), None, "one unknown piece leaves no total");
 }
 
+/// A request on the real pack with one class that has Just the Cure, and a friend's summon at 4 stars.
+fn curing(db: &Connection, raid: &str, class: &str, plan: Plan, friend: &str, locks: u32) -> Request {
+    let facts = real_facts(db);
+    let c = &facts.classes[class];
+    Request {
+        raid: raid.into(), plan, progression: Progression::Current, jobs: vec![Job { id: class.into(), skills: vec!["Just the Cure".into()] }],
+        unlocked: c.own.iter().chain([&c.options["Just the Cure"]]).map(|s| s.source.clone()).collect(), sub_aura_slots: true,
+        support: Some(Support { id: friend.into(), uncap: 4 }), required_weapons: (1..=locks).collect(), weapon_skills: BTreeMap::new(),
+    }
+}
+fn owning(db: &Connection, characters: &[&str], weapons: &[&str], summons: &[&str]) -> Store {
+    let mut store = Store::temporary(Items::load(db).unwrap()).unwrap();
+    for (kind, ids) in [(Kind::Character, characters), (Kind::Weapon, weapons), (Kind::Summon, summons)] {
+        for id in ids { own(&mut store, kind, id, json!({})); }
+    }
+    store
+}
+
+/// Wamdus boosts normal weapon skills by 40% from a sub slot. Here that lifts double attack over the
+/// penalty of Ain Soph, and the charge attack team no longer works. Nobody has to equip it. It gave
+/// `NoTeam` at 426bb92.
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn a_stronger_sub_aura_never_costs_the_team() {
+    let db = pack();
+    let rules = Rules::load(&db).unwrap();
+    let wamdus = "2040413000";
+    let party = ["3040049000", "3040286000", "3040064000", "3040098000", "3040129000"];
+    let mut weapons = vec!["1040018700", "1040415200", "1040215900"];
+    weapons.extend(["1040518600"; 6]);
+    weapons.push("1040023200");
+    // Beside stronger summons Wamdus is for an aura slot. Beside weaker ones its ATK gives it a stat slot.
+    let strong = ["2040429000", "2040225000", "2040417000", "2040444000", "2040293000", "2040340000"];
+    let weak: Vec<String> = db.prepare("SELECT id FROM summons s WHERE element='water' AND rarity='SSR' AND max_uncap<6
+        AND atk_max<(SELECT atk_max FROM summons WHERE id=?1)
+        AND NOT EXISTS (SELECT 1 FROM effects e WHERE e.source_id LIKE s.id||':sub%' AND e.stat='aura_boost') ORDER BY atk_max DESC,id LIMIT 6").unwrap()
+        .query_map([wamdus], |r| r.get(0)).unwrap().map(|id| id.unwrap()).collect();
+    let weak: Vec<&str> = weak.iter().map(String::as_str).collect();
+    for (summons, slots) in [(&strong[..], true), (&weak[..], true), (&weak[..], false)] {
+        for locks in [0, 3, 8, 9] {
+            let request = Request { sub_aura_slots: slots, ..curing(&db, "colossus-ira-omega-impossible", "150301_sw", Plan::Auto, "2040225000", locks) };
+            let before = run(&rules, &owning(&db, &party, &weapons, summons), &request).unwrap();
+            let store = owning(&db, &party, &weapons, &[summons, &[wamdus]].concat());
+            let after = run(&rules, &store, &request).unwrap();
+            check(&after, &store.snapshot().unwrap());
+            assert!(after.build.priority >= before.build.priority, "{locks} required");
+            assert!(after.build.selections.summons.iter().all(|s| s.id != wamdus));
+        }
+    }
+}
+
+/// With fewer than three characters that have readable tools, the first search ends before it looks
+/// at weapons. The grids that avoid penalties still have to come. It gave `SearchLimited` at 426bb92.
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn few_readable_characters_still_get_the_grids_without_penalties() {
+    let db = pack();
+    let rules = Rules::load(&db).unwrap();
+    let party = ["3040084000", "3040158000", "3040257000", "3040302000", "3040483000", "3040579000"];
+    let weapons = ["1040803500", "1040619000", "1040900100", "1040300800", "1040313600", "1040316400", "1040217900", "1040020600", "1040217900", "1040705500"];
+    let summons = ["2040018000", "2040036000", "2040168000", "2040241000", "2040328000", "2040342000", "2040374000", "2040401000", "2040406000"];
+    let friend: String = db.query_row("SELECT id FROM summons WHERE name='Godsworn Alexiel' AND rarity='SSR' AND element='earth'", [], |r| r.get(0)).unwrap();
+    for locks in [0, 1, 3, 6] {
+        let request = curing(&db, "leviathan-mare-omega-impossible", "110301_sw", Plan::Normal, &friend, locks);
+        for spare in 0..=3 {
+            let store = owning(&db, &party, &[&weapons[..], &["1040803500"; 3][..spare]].concat(), &summons);
+            let r = run(&rules, &store, &request).unwrap();
+            check(&r, &store.snapshot().unwrap());
+        }
+        // Without its two sources of double attack nothing works, and that isn't a matter of the search.
+        if locks == 0 {
+            let plain: Vec<&str> = weapons.iter().map(|id| if ["1040619000", "1040020600"].contains(id) { "1040300800" } else { id }).collect();
+            assert!(matches!(refused(&rules, &owning(&db, &party, &plain, &summons), &request), Reason::NoTeam(_)));
+        }
+    }
+}
+
 /// Cagliostro, Mahira and Lennah, with Siegfried and Threo to spare. Only double attack from
 /// weapons gives them a normal attack route.
 const NEEDS_DOUBLE: [&str; 5] = ["3040009000", "3040107000", "3040340000", "3040025000", "3040032000"];
