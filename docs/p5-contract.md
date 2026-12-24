@@ -233,10 +233,13 @@ The app connects to the accepted P5.1c path through two commands. Search, rankin
 
 The ordinary request is a raid, a strategy and `available: {}`. Nothing has to be set up first.
 
-- `available.classes`, `available.skills` and `available.supports` are each optional. Without a list, SIERO considers everything it can evaluate. With a list it uses only what is in it, and an empty list means none.
-- `unconfirmed` in the reply names the class and skills a team uses although the player didn't say they are unlocked. They are something to check or unlock, never shown as available. An unlocked class includes its own fixed skill, because it can't be used without it.
-- `support` is the summon to borrow in the game, at the highest uncap with values. `other_supports` names up to five more that give a team with the same class and skills, the best one first. No friend has to offer any of them, and none is owned.
-- A class, its skills and the support can be fixed for one request. A chosen skill missing from a stated list is refused.
+- `available.classes` and `available.skills` each hold `unlocked` and `locked`, by class ID and by skill key. Everything in neither list is unknown. Locked ones are never used. Unknown ones are considered like unlocked ones, and the reply says that nobody confirmed them. On an equal result the option with fewer unconfirmed unlocks wins.
+- An unlocked class includes its own fixed skill, because it can't be used without it. A skill that only locked classes bring counts as locked, unless it was stated as unlocked. A skill that can be equipped on several classes isn't ruled out by a locked class.
+- `package` in the reply names the class and the equipped skills of the team, each `confirmed` or `not_confirmed`. The second is something to check or unlock, never shown as available. `same_classes` says the same about each class, and nothing about its skills.
+- `support` is the summon to borrow in the game, at the highest uncap with values. A friend's copy at a lower uncap can give less than shown. `other_supports` names up to five more that work with the same class and skills, the best one first. The rest of the team can change with them, so one of them needs its own request. All have the origin `borrowed`: none is owned, and nothing says that a friend offers it.
+- `available.supports` limits the summons to a list. The app doesn't send it.
+- `sub_aura_slots` can be left out. The slots then count as closed, and `sub_aura_slots_stated` is false.
+- A class, its skills and the support can be fixed for one request. A chosen skill that is locked is refused.
 
 Skills of Atma and Ultima Swords are stated per copy, together with the item ID. A restored backup can give a UID to another item. A statement that no longer matches is left out and listed in `ignored_weapon_skills`.
 
@@ -244,7 +247,7 @@ Skills of Atma and Ultima Swords are stated per copy, together with the item ID.
 
 It only decides what to ask. The team always comes from `personal::recommend` with one explicit request, which is part of the answer, so every automatic team can be repeated as a chosen one.
 
-1. Every considered class is combined with up to three skills that the evaluation reads. Packages covered by another one, in tools and main weapon types, are dropped. Those with the same of both count as one. `same_classes` names the other classes, because the evaluation can't tell them apart.
+1. Every considered class is combined with up to three skills that the evaluation reads. A package is dropped if another one covers its tools and main weapon types and needs no more unconfirmed unlocks. Those with the same of both count as one. `same_classes` names the other classes, because the evaluation can't tell them apart.
 2. Packages are ranked by the best encounter priorities they could reach with up to 20 of the player's characters and the attack routes that the owned weapons can open.
 3. Full searches decide, four at a time and twelve at most. Each new best team shows which other packages would suit it better, and those come next.
 4. The best package is then compared with every support summon of the element, 27 at most today. A different package could suit another support better, which isn't searched.

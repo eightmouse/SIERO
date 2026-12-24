@@ -1,7 +1,7 @@
 //! An automatic answer as the app receives it: the team in the same shape as any other, and
 //! beside it what only holds for a player's own Inventory. UIDs and revisions are decimal text.
 
-use super::automatic::{Answer, Compared, Unconfirmed};
+use super::automatic::{Answer, Compared, Unlock, Used, UsedClass};
 use super::*;
 use crate::composition::assumptions::Gap;
 use crate::composition::runtime::{Blocker, Disposition};
@@ -28,13 +28,14 @@ pub struct Personal {
     pub inventory_revision: String,
     /// The class packages, support summon and settings that were used.
     pub request: Request,
-    pub support: Option<Borrowed>,
+    pub support: Option<Lent<Borrowed>>,
     pub compared: Compared,
-    pub same_classes: Vec<String>,
-    /// The class and skills this team uses although nobody said that they are unlocked.
-    pub unconfirmed: Unconfirmed,
+    pub same_classes: Vec<UsedClass>,
+    /// The class and skills of the team, and whether the player said that they are unlocked.
+    pub package: Option<Used>,
+    pub sub_aura_slots_stated: bool,
     /// Other summons a friend could lend for this team, the best one first.
-    pub other_supports: Vec<Lent>,
+    pub other_supports: Vec<Lent<Named>>,
     /// Copies whose stated skills no longer match the registered item. They have to be stated again.
     pub ignored_weapon_skills: Vec<String>,
     pub pruned: Option<Pruned>,
@@ -139,8 +140,20 @@ fn registered(rules: &Rules, copy: Reviewed, progression: Progression) -> Regist
     Registered { kind: candidate.kind, uid: candidate.uid.to_string(), item_id: candidate.item_id, fate }
 }
 
+/// A friend's summon. It is never one of the player's, and nothing says that a friend offers it.
 #[derive(Debug, Serialize)]
-pub struct Lent {
+pub struct Lent<T> {
+    pub origin: Origin,
+    #[serde(flatten)]
+    pub summon: T,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin { Borrowed }
+
+#[derive(Debug, Serialize)]
+pub struct Named {
     #[serde(flatten)]
     pub support: Support,
     pub name: String,
@@ -148,8 +161,8 @@ pub struct Lent {
 
 impl Reply {
     pub fn new(rules: &Rules, answer: Answer) -> Self {
-        let Answer { request, compared, same_classes, unconfirmed, other_supports, ignored_weapon_skills, result } = answer;
-        let other_supports = other_supports.into_iter().map(|support| Lent { name: rules.summon(&support.id).unwrap_or_default().into(), support }).collect();
+        let Answer { request, compared, same_classes, package, sub_aura_slots_stated, other_supports, ignored_weapon_skills, result } = answer;
+        let other_supports = other_supports.into_iter().map(|support| Lent { origin: Origin::Borrowed, summon: Named { name: rules.summon(&support.id).unwrap_or_default().into(), support } }).collect();
         let ignored_weapon_skills = ignored_weapon_skills.iter().map(u32::to_string).collect();
         let progression = request.progression;
         let copies = |list: Vec<Reviewed>| list.into_iter().map(|c| registered(rules, c, progression)).collect();
@@ -160,7 +173,7 @@ impl Reply {
                     team: Some(Team { element, build }),
                     refusal: None,
                     personal: Personal {
-                        inventory_revision: identity.inventory_revision.to_string(), request, support: Some(support), compared, same_classes, unconfirmed, other_supports, ignored_weapon_skills,
+                        inventory_revision: identity.inventory_revision.to_string(), request, support: Some(Lent { origin: Origin::Borrowed, summon: support }), compared, same_classes, package, sub_aura_slots_stated, other_supports, ignored_weapon_skills,
                         pruned: Some(pruned), copies: copies(assets),
                         refused_classes: refused_jobs.into_iter().map(|(class, why)| RefusedClass { class, why }).collect(),
                     },
@@ -172,7 +185,7 @@ impl Reply {
                     team: None,
                     refusal: Some(reason),
                     personal: Personal {
-                        inventory_revision: identity.inventory_revision.to_string(), request, support: None, compared, same_classes, unconfirmed, other_supports, ignored_weapon_skills,
+                        inventory_revision: identity.inventory_revision.to_string(), request, support: None, compared, same_classes, package, sub_aura_slots_stated, other_supports, ignored_weapon_skills,
                         pruned: None, copies: copies(assets), refused_classes: vec![],
                     },
                 }
@@ -237,6 +250,8 @@ pub fn codes() -> BTreeMap<&'static str, Vec<String>> {
             Standing::Confirmed => Standing::Confirmed, Standing::Assumed => Standing::Assumed,
             Standing::Unresolved => Standing::Unresolved, Standing::Upgrade => Standing::Upgrade,
         })),
+        ("Unlock", every!(Unlock { Unlock::Confirmed => Unlock::Confirmed, Unlock::NotConfirmed => Unlock::NotConfirmed })),
+        ("Origin", every!(Origin { Origin::Borrowed => Origin::Borrowed })),
         ("Basis", every!(Basis<u32> {
             Basis::Confirmed => Basis::Confirmed, Basis::Assumed { .. } => Basis::Assumed { unverified: None }, Basis::Upgrade { .. } => Basis::Upgrade { from: 0 },
         })),
