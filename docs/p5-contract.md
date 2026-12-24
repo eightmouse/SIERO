@@ -787,7 +787,20 @@ Qualifies the equipment candidate `d596d4ff85492e88b84d6b4ca1a54432d36d2ae3f8b9f
 - Of the 57, the previous weapons rank lower with the new data in 47. In 9 they rank higher and the bounded search missed them: 8 by up to 2.9%, one by 21% (earth, half of everything, Normal Attack). That one is the -11.5% above. The other way round, the approved pack misses 8 of the candidate's grids, by up to 26.6%. So the candidate doesn't make these misses more common.
 - In the last of the 57, Aetherial Bow can't be used any more (-1.3%).
 
-**Weapons that can no longer be used.** Eight SSR weapons counted as readable only because of an effect that their text doesn't support: Last Storm Lance, Sealed Claustrum, Gotle Bell Cane, Mysterian Holy Scepter, Architect Frame, Plasma Ripper, Aetherial Bow and Sharom Bow. SIERO leaves them out instead of guessing. No weapon became usable.
+**App results.** Of the 42, the 21 on the pinned P4 pack are the same. Of the 21 sample teams, 8 have other weapons and 13 other values. `check-presentation` passes on all 42.
+
+**Proven teams.** The same 139 teams in the same order. The totals of 105 change, 169 values in all, and each one traces to a changed row of an equipped weapon:
+
+| Total | Change |
+| --- | --- |
+| Supplemental | Gone from 63 teams, new in 4 |
+| Critical | New in 23, higher in 12 |
+| Normal ATK | Higher in 30, lower in 1. The largest goes from +166% to +310%: three Executioners with 12% each, under a 300% aura |
+| Triple attack, double attack, damage cap | Higher in 21, 7 and 8 |
+
+The lost Supplemental comes from Grand weapons like Harmonia ("Supplement light allies' DMG"). The approved catalog gave them the numbers of another skill, and their own aren't published, so they are withheld. The game still has that effect. Proven screens don't say so yet, and a missing total must not be read as none.
+
+**Weapons that can no longer be used.** Eight SSR weapons counted as readable only because of an effect that their text doesn't support: Last Storm Lance, Sealed Claustrum, Gotle Bell Cane, Mysterian Holy Scepter, Architect Frame, Plasma Ripper, Aetherial Bow and Sharom Bow. SIERO leaves them out instead of guessing. No weapon became usable. No screen names the reason yet. That isn't visible while generated teams use the test inventory, and is needed before they use the player's Inventory.
 
 **Checks on the candidate**
 
@@ -807,6 +820,8 @@ The engine code is the one of K, so its P4 replays still hold. They run only on 
 
 **Before promotion**
 
+- **Data Engineering** confirmed the candidate and its source, and rebuilt the same rows from the merged code.
+- **UI/UX** still has to check the app results and Proven teams above on its screens.
 - **Build stamp.** All three Stage 1 builds carry the fixed stamp 2026-12-01, older than the approved catalog's 2026-12-22. The app would show an older version, and the stamp couldn't tell these builds apart. The successor needs its own stamp in `pack_version`, `built_at` and the two contracts that repeat it. That changes the checksum, so the owner has to approve the new one, after a check that nothing else differs.
 - Independent qualification by another provider is still deferred, for the engine and for this integration.
 
