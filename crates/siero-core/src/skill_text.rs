@@ -291,7 +291,7 @@ mod tests {
     #[ignore = "needs SIERO_PACK"]
     fn no_skill_of_the_pack_loses_a_limit() {
         let db = rusqlite::Connection::open(std::env::var("SIERO_PACK").unwrap()).unwrap();
-        for (like, part, least) in [("%when main weapon%", "main_weapon", 190), ("%(mc only)%", "mc_only", 150), ("%bonus%effect%against foes with%", "battle:", 10)] {
+        for (like, part, least) in [("%when main weapon%", "main_weapon", 156), ("%(mc only)%", "mc_only", 133), ("%bonus%effect%against foes with%", "battle:", 10)] {
             let mut query = db.prepare("SELECT s.description,e.stat,e.modifier_group,e.value_json,w.max_uncap FROM weapon_skills s JOIN weapons w ON w.id=s.weapon_id
                 JOIN effects e ON e.source_kind='weapon_skill' AND e.source_id=s.weapon_id||':'||s.slot||':'||s.unlock_level
                 WHERE w.rarity='SSR' AND lower(s.description) LIKE ?1").unwrap();
@@ -317,29 +317,21 @@ mod tests {
         let text = |v: &serde_json::Value| v.as_str().unwrap().to_string();
         let expected: BTreeSet<(String, String)> = list["expected"].as_object().unwrap().iter()
             .flat_map(|(id, stats)| stats.as_array().unwrap().iter().map(|s| (id.clone(), text(s)))).collect();
-        let misread: BTreeSet<(String, String)> = list["misread"].as_array().unwrap().iter().map(|r| (text(&r["skill"]), text(&r["stat"]))).collect();
-        assert_eq!((expected.len(), misread.len()), (181, 14));
+        let removed = |kind: &str| list[kind].as_array().unwrap().iter().map(|r| (text(&r["skill"]), text(&r["stat"]))).collect::<BTreeSet<_>>();
+        let (misread, withdrawn) = (removed("misread"), removed("withdrawn"));
+        assert_eq!((expected.len(), misread.len(), withdrawn.len()), (156, 14, 25));
         let db = rusqlite::Connection::open(std::env::var("SIERO_PACK").unwrap()).unwrap();
-        let mut query = db.prepare("SELECT e.source_id,e.stat,e.modifier_group,e.value_json,s.description FROM weapon_skills s JOIN weapons w ON w.id=s.weapon_id
+        let mut query = db.prepare("SELECT e.source_id,e.stat FROM weapon_skills s JOIN weapons w ON w.id=s.weapon_id
             JOIN effects e ON e.source_kind='weapon_skill' AND e.source_id=s.weapon_id||':'||s.slot||':'||s.unlock_level
             WHERE w.rarity='SSR' AND lower(s.description) LIKE '%when main weapon%'").unwrap();
-        let (mut found, mut wrong) = (BTreeSet::new(), BTreeSet::new());
+        let mut found = BTreeSet::new();
         let mut rows = query.query([]).unwrap();
         while let Some(r) = rows.next().unwrap() {
-            let (id, stat, group, json, words): (String, String, String, String, String) =
-                (r.get(0).unwrap(), r.get(1).unwrap(), r.get(2).unwrap(), r.get(3).unwrap(), r.get(4).unwrap());
-            let key = (id, stat);
-            if !misread.contains(&key) { assert!(found.insert(key)); continue; }
-            // Until it is replaced, a misread number must not reach a total, not even from the main weapon.
-            let mut b = crate::engine::bonus_from_json(&key.1, &group, &json, 15, None).unwrap();
-            b.condition = Some(limits(&words, &key.1, b.value).join(";"));
-            assert!(crate::engine::placed(&b, 0).is_some() || key.1 == "debuff_resistance", "{key:?}");
-            wrong.insert(key);
+            let key: (String, String) = (r.get(0).unwrap(), r.get(1).unwrap());
+            assert!(!misread.contains(&key) && !withdrawn.contains(&key), "{key:?} is back");
+            assert!(found.insert(key));
         }
         assert_eq!(found, expected);
-        // The approved catalog still has all 14. A corrected one has none, and one that has some lost its correction.
-        // Once the corrected equipment data is integrated, only "none" may stay here.
-        assert!(wrong.is_empty() || wrong == misread, "misread effects are back: {wrong:?}");
     }
 
     /// Every text is a skill of the pack.
@@ -413,7 +405,8 @@ mod tests {
         }
         let names = |kind: &str| found[kind].iter().map(String::as_str).collect::<Vec<_>>();
         assert_eq!(names("essence"), ["Duskwing Staff", "Froststar Staff", "Galvanic Lance", "Last Storm Blade", "Medusiana Floatie"]);
-        assert_eq!(names("some"), ["Asclepius Rod", "Dandelion", "Zhuque Lyrewings"]);
+        // The pack withholds the healing of Asclepius Rod, whose picture gives no size.
+        assert_eq!(names("some"), ["Dandelion", "Zhuque Lyrewings"]);
         assert_eq!(names("start"), ["Black Dragon's Maw", "Blossom Axe", "Clapotis Douleur", "Destiny Knuckles", "Forbidden Agastia", "Forbidden Agastia Mk II",
             "Fugaku Vista Bow", "Ignition Bandages", "Incomplete Polarsector", "Jackknife", "Lourde et Courte", "Mystique", "Tahar Masala", "Tiamat Arc Aura"]);
         assert_eq!(names("cost"), ["Ereshkigal", "Fang of the Dragonslayer", "Fang of the Dragonslayer Mk II", "Fire of Prometheus", "Float of Loving Bonds",
