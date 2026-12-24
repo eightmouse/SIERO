@@ -1,0 +1,408 @@
+//! Picks the class, its skills and the support summon from what the player said is available.
+//!
+//! It only decides what to ask. The answer always comes from `recommend` with one explicit
+//! request, so every automatic team can be repeated as a chosen one, and ranking stays the same.
+
+use super::*;
+use crate::composition::assumptions::Choice;
+
+/// Searches for class packages, and support summons compared. More would only take longer.
+const MOST_SEARCHES: usize = 12;
+const MOST_SUPPORTS: usize = 8;
+const AT_ONCE: usize = 4;
+/// Characters the packages are first compared with.
+const SAMPLE: usize = 20;
+
+/// What the account has, as the player stated it. Whatever is missing here counts as not available.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Available {
+    /// Unlocked classes. A class brings its own skills.
+    pub classes: BTreeSet<String>,
+    /// Unlocked class skills to equip, as the engine's source keys.
+    pub skills: BTreeSet<String>,
+    /// Summons that friends lend.
+    pub supports: Vec<Support>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wish {
+    pub raid: String,
+    pub plan: Plan,
+    pub progression: Progression,
+    pub available: Available,
+    pub sub_aura_slots: bool,
+    /// Only this class.
+    #[serde(default)]
+    pub class: Option<String>,
+    /// Only these skills, by name. They need a class.
+    #[serde(default)]
+    pub skills: Option<Vec<String>>,
+    /// Only this support summon.
+    #[serde(default)]
+    pub support: Option<Support>,
+    #[serde(default)]
+    pub required_weapons: Vec<u32>,
+    #[serde(default)]
+    pub weapon_skills: BTreeMap<u32, Skills>,
+}
+
+/// What was compared to pick them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Compared {
+    /// Packages that differ in something the evaluation reads, and how many had a full search.
+    pub packages: usize,
+    pub packages_searched: usize,
+    pub supports: usize,
+    pub supports_searched: usize,
+    /// Something that could do as well or better had no full search.
+    pub left_out: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Answer {
+    /// The request that was answered. Asking it again gives the same result.
+    pub request: Request,
+    pub compared: Compared,
+    /// Other available classes that the evaluation can't tell from the chosen one.
+    pub same_classes: Vec<String>,
+    pub result: std::result::Result<Box<Recommendation>, Box<Refusal>>,
+}
+
+/// Packages with the same main weapon types and tools.
+struct Package {
+    job: Job,
+    weapons: BTreeSet<String>,
+    tools: Tools,
+    others: Vec<String>,
+}
+
+/// Later rows first. Class IDs start with the family and the row, two digits each.
+fn row(id: &str) -> Reverse<u32> { Reverse(id.get(2..4).and_then(|n| n.parse().ok()).unwrap_or(0)) }
+
+fn unlocked(rules: &Rules, wish: &Wish) -> BTreeSet<String> {
+    let own = wish.available.classes.iter().filter_map(|id| rules.facts.classes.get(id)).flat_map(|c| &c.own).map(|s| s.source.clone());
+    own.chain(wish.available.skills.iter().cloned()).collect()
+}
+
+/// Every available package that no other one covers.
+fn offers(rules: &Rules, wish: &Wish, foe: Element, unlocked: &BTreeSet<String>) -> Vec<Package> {
+    let mut ids: Vec<_> = wish.available.classes.iter().filter(|id| wish.class.as_ref().is_none_or(|c| c == *id)).collect();
+    ids.sort_by_key(|id| (row(id), *id));
+    let mut found: BTreeMap<(BTreeSet<String>, Tools), Package> = BTreeMap::new();
+    for id in ids {
+        let Some(class) = rules.facts.classes.get(id).filter(|c| !c.own.is_empty()) else { continue };
+        let lists: Vec<Vec<&String>> = match &wish.skills {
+            Some(list) => match rules.job(id, list, unlocked) {
+                Ok(_) => vec![list.iter().collect()],
+                Err(_) => continue,
+            },
+            None => {
+                let useful: Vec<_> = class.options.iter()
+                    .filter(|(_, s)| unlocked.contains(&s.source) && Tools::read(std::iter::once(*s), foe) != Tools::default())
+                    .map(|(name, _)| name).collect();
+                // Smaller packages come first, so no skill is taken for nothing.
+                let mut lists = vec![vec![]];
+                let mut last = vec![(0, vec![])];
+                for _ in 0..3 {
+                    last = last.iter().flat_map(|(from, list)| (*from..useful.len()).map(|i| (i + 1, [&list[..], &[useful[i]]].concat()))).collect();
+                    lists.extend(last.iter().map(|(_, list)| list.clone()));
+                }
+                lists
+            }
+        };
+        let mut kept: Vec<(Tools, Vec<&String>)> = Vec::new();
+        for list in lists {
+            let tools = Tools::read(class.own.iter().chain(list.iter().map(|s| &class.options[*s])), foe);
+            if kept.iter().any(|(t, _)| t.covers(&tools)) { continue; }
+            kept.retain(|(t, _)| !tools.covers(t));
+            kept.push((tools, list));
+        }
+        let weapons: BTreeSet<_> = class.weapons.iter().cloned().collect();
+        for (tools, list) in kept {
+            match found.entry((weapons.clone(), tools)) {
+                std::collections::btree_map::Entry::Occupied(mut e) => e.get_mut().others.push(id.clone()),
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    let job = Job { id: id.clone(), skills: list.into_iter().cloned().collect() };
+                    e.insert(Package { job, weapons: weapons.clone(), tools, others: vec![] });
+                }
+            }
+        }
+    }
+    let all: Vec<_> = found.into_values().collect();
+    let covered: Vec<bool> = all.iter().enumerate().map(|(n, b)| all.iter().enumerate()
+        .any(|(m, a)| m != n && a.tools.covers(&b.tools) && a.weapons.is_superset(&b.weapons))).collect();
+    let mut list: Vec<_> = all.into_iter().zip(covered).filter(|(_, covered)| !covered).map(|(p, _)| p).collect();
+    list.sort_by(|a, b| (row(&a.job.id), &a.job.id, &a.job.skills).cmp(&(row(&b.job.id), &b.job.id, &b.job.skills)));
+    list
+}
+
+/// Runs over the items on a few threads and keeps their order.
+fn spread<T: Sync, R: Send>(items: &[T], run: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let size = items.len().div_ceil(AT_ONCE).max(1);
+    std::thread::scope(|scope| {
+        let run = &run;
+        let parts: Vec<_> = items.chunks(size).map(|part| scope.spawn(move || part.iter().map(run).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|p| p.join().expect("a search panicked")).collect()
+    })
+}
+
+struct Scout {
+    priority: Vec<i64>,
+    front: Vec<String>,
+}
+
+fn scout(catalog: &Catalog, inventory: &Inventory, job: &Job, wish: &Wish) -> Option<Scout> {
+    let inventory = Inventory { jobs: vec![job.clone()], ..inventory.clone() };
+    let (build, _) = catalog.build_or_recover(&inventory, &wish.raid, wish.plan != Plan::Normal, wish.plan).ok()?;
+    Some(Scout { priority: build.priority, front: build.selections.characters[..3].iter().map(|c| c.id.clone()).collect() })
+}
+
+/// The available support summons of this element with an aura that counts, the strongest first.
+/// If there are none, the reason of the first one that isn't just of another element.
+fn lenders(rules: &Rules, wish: &Wish, element: Element) -> std::result::Result<Vec<(Borrowed, Summon)>, Support> {
+    let mut wanted: Vec<_> = match &wish.support { Some(one) => vec![one], None => wish.available.supports.iter().collect() };
+    let mut seen = BTreeSet::new();
+    wanted.retain(|s| seen.insert((&s.id, s.uncap)));
+    let mut found = Vec::new();
+    let mut refused: Vec<(bool, &Support)> = Vec::new();
+    for s in wanted {
+        match borrow(rules, Some(s), element) {
+            Ok(b) => found.push(b),
+            Err(why) => refused.push((why == Reason::SupportElement, s)),
+        }
+    }
+    if found.is_empty() {
+        refused.sort_by_key(|r| r.0);
+        if let Some((_, s)) = refused.first() { return Err((*s).clone()); }
+    }
+    let worth = |s: &Summon| best(&s.main, element, "atk") + best(&s.main, element, "aura_boost");
+    found.sort_by(|a, b| (Reverse(worth(&a.1)), &a.0.support.id, Reverse(a.0.support.uncap)).cmp(&(Reverse(worth(&b.1)), &b.0.support.id, Reverse(b.0.support.uncap))));
+    Ok(found)
+}
+
+/// `Err` outside is a pack mismatch. A refusal is a normal answer.
+pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answer> {
+    let unlocked = unlocked(rules, wish);
+    let ask = |jobs: Vec<Job>, support: Option<Support>| Request {
+        raid: wish.raid.clone(), plan: wish.plan, progression: wish.progression, jobs, unlocked: unlocked.clone(),
+        sub_aura_slots: wish.sub_aura_slots, support,
+        required_weapons: wish.required_weapons.clone(), weapon_skills: wish.weapon_skills.clone(),
+    };
+    let answer = |request: Request, compared, same_classes| -> Result<Answer> {
+        let result = super::recommend(rules, snapshot, &request)?;
+        Ok(Answer { request, compared, same_classes, result })
+    };
+    // What to ask if nothing can be compared: the refusal then names what is wrong.
+    let named = || -> Vec<Job> {
+        let ids: Vec<_> = match &wish.class { Some(id) => vec![id], None => wish.available.classes.iter().take(4).collect() };
+        ids.into_iter().map(|id| Job { id: id.clone(), skills: wish.skills.clone().unwrap_or_default() }).collect()
+    };
+    let first_support = || wish.support.clone().or_else(|| wish.available.supports.first().cloned());
+    let Some(element) = rules.encounter(&wish.raid) else { return answer(ask(named(), first_support()), Compared::default(), vec![]) };
+    let raid = &rules.facts.raids[&wish.raid];
+    let packages = offers(rules, wish, raid.foe, &unlocked);
+    let supports = match lenders(rules, wish, element) {
+        Ok(list) => list,
+        Err(refused) => return answer(ask(named(), Some(refused)), Compared::default(), vec![]),
+    };
+    let mut compared = Compared { packages: packages.len(), supports: supports.len(), ..Compared::default() };
+    let (Some(first), Some(lender)) = (packages.first(), supports.first()) else {
+        return answer(ask(named(), first_support()), compared, vec![]);
+    };
+
+    let request = ask(vec![first.job.clone()], Some(lender.0.support.clone()));
+    let assets = rules.resolve_with(rules.catalog.resolve(snapshot), &wish.weapon_skills)?;
+    let mut pool = collect(rules, &assets, element, &request);
+    let jobs = packages.iter().map(|p| p.job.clone()).collect();
+    let Ok(Prepared { mut catalog, inventory, .. }) = prepare(rules, &mut pool, element, &request, (jobs, vec![])) else {
+        return answer(request, compared, vec![]);
+    };
+    catalog.explain = false;
+
+    // Rank the packages by what they could reach with some characters, then let full searches
+    // decide. Each found team shows which packages would suit it better, which are searched next.
+    let mut sample = catalog.candidates(&inventory, raid, wish.plan != Plan::Normal, Some(3));
+    sample.sort_by_key(|p| (Reverse(p.tools.breadth()), p.id));
+    // A front has two others at most, so a fourth character with no more than three others adds nothing.
+    let mut kept: Vec<Pick> = Vec::new();
+    for p in sample {
+        let over: BTreeSet<_> = kept.iter().filter(|k| k.tools.covers(&p.tools)).map(|k| k.actor.name.as_str()).collect();
+        if over.len() < 3 && kept.len() < SAMPLE { kept.push(p); }
+    }
+    let sample = kept;
+    let count = sample.len();
+    let fronts: Vec<[Pick; 3]> = (0..count).flat_map(|i| (i + 1..count).flat_map(move |j| (j + 1..count).map(move |k| [i, j, k])))
+        .map(|at| at.map(|i| sample[i])).filter(|f| distinct(f.iter().map(|p| p.actor.name.as_str()))).collect();
+    // What all owned weapons together could open, for some class.
+    let class = &rules.facts.classes[&first.job.id];
+    let weapons: Vec<_> = catalog.resolved.values().map(|w| at_best(w, false)).collect();
+    let weapons: Vec<&GridWeapon> = weapons.iter().map(|w| &**w).collect();
+    let route = Route {
+        attack: true,
+        charge: weapons.iter().any(|w| catalog.supports_ca(w, true)),
+        double: catalog.routes(&inventory, raid, class, &weapons).iter().any(|r| r.double),
+    };
+    let bar = catalog.facts.actors.values().flat_map(|a| &a.skills).map(|s| s.starting_bar).max().unwrap_or(0);
+    let kinds: Vec<Tools> = packages.iter().map(|p| p.tools).collect::<BTreeSet<_>>().into_iter().collect();
+    let promise = |fronts: &[[Pick; 3]]| -> Vec<Option<[i64; 9]>> {
+        let of: BTreeMap<Tools, _> = kinds.iter().copied()
+            .zip(spread(&kinds, |t| fronts.iter().filter_map(|f| Catalog::promise(raid, *f, *t, wish.plan, route, bar)).max())).collect();
+        packages.iter().map(|p| of[&p.tools]).collect()
+    };
+    let hand: Vec<i64> = packages.iter().map(|p| catalog.resolved.values()
+        .filter(|w| p.weapons.contains(&w.weapon_type)).map(|w| w.atk as i64).max().unwrap_or(-1)).collect();
+    // Packages still worth a search, the most promising first. One with the same weapon types as a
+    // searched one has to promise more than that. Before there is a team, all of them count.
+    type Hopes = Vec<Option<[i64; 9]>>;
+    let open = |hopes: &Hopes, done: &BTreeMap<usize, Option<Scout>>, least: Option<&[i64]>| -> Vec<usize> {
+        let mut order: Vec<_> = (0..packages.len()).filter(|i| hand[*i] >= 0 && !done.contains_key(i))
+            .filter(|&i| least.is_none_or(|l| hopes[i].is_some_and(|h| h[..] > *l || (h[..] == *l
+                && !done.keys().any(|&d| packages[d].weapons == packages[i].weapons && hopes[d] >= hopes[i]))))).collect();
+        order.sort_by_key(|&i| (Reverse(hopes[i]), Reverse(hand[i]), i));
+        // Different weapon types and then different classes come before variations of one class.
+        let (mut types, mut classes) = (BTreeSet::new(), BTreeSet::new());
+        let (new, rest): (Vec<_>, Vec<_>) = order.into_iter().partition(|&i| types.insert((hopes[i], &packages[i].weapons)) && classes.insert(&packages[i].job.id));
+        new.into_iter().chain(rest).collect()
+    };
+    let mut done: BTreeMap<usize, Option<Scout>> = BTreeMap::new();
+    let better = |done: &BTreeMap<usize, Option<Scout>>| done.iter().filter_map(|(i, s)| Some((s.as_ref()?.priority.clone(), Reverse(*i)))).max().map(|b| b.1 .0);
+    // What the sampled fronts promise, and what the front of the best team so far does.
+    let sampled = promise(&fronts);
+    let mut fitting = sampled.clone();
+    let everyone = catalog.candidates(&inventory, raid, wish.plan != Plan::Normal, Some(usize::MAX));
+    loop {
+        let best = better(&done).and_then(|i| done[&i].as_ref());
+        if let Some(scout) = best {
+            let front: Vec<_> = scout.front.iter().filter_map(|id| everyone.iter().find(|p| p.id == id)).copied().collect();
+            if let Ok(front) = <[Pick; 3]>::try_from(front) { fitting = promise(&[front]); }
+        }
+        let least = best.map(|s| s.priority[..9].to_vec());
+        let [a, b] = [&fitting, &sampled].map(|hopes| open(hopes, &done, least.as_deref()));
+        let both = (0..a.len().max(b.len())).flat_map(|n| [a.get(n), b.get(n)]).flatten();
+        let mut seen = BTreeSet::new();
+        let mut batch: Vec<usize> = both.copied().filter(|i| seen.insert(*i)).collect();
+        if batch.is_empty() { break; }
+        if done.len() == MOST_SEARCHES { compared.left_out = true; break; }
+        batch.truncate(AT_ONCE.min(MOST_SEARCHES - done.len()));
+        let found = spread(&batch, |i| scout(&catalog, &inventory, &packages[*i].job, wish));
+        done.extend(batch.into_iter().zip(found));
+    }
+    compared.packages_searched = done.len();
+    let chosen = better(&done);
+
+    // The other support summons, with the best package or, without a team, the most promising one.
+    let with = |lender: &(Borrowed, Summon)| {
+        let mut catalog = catalog.clone();
+        catalog.borrowed = Some(lender.1.clone());
+        let inventory = Inventory { support: lender.0.support.id.clone(), support_stage: lender.0.support.uncap, ..inventory.clone() };
+        (catalog, inventory)
+    };
+    let tried: Vec<usize> = match chosen {
+        Some(i) => vec![i],
+        None => { let mut all: Vec<_> = done.keys().copied().collect(); all.sort_by_key(|&i| (Reverse(sampled[i]), i)); all }
+    };
+    let Some(&main) = tried.first() else {
+        // No class has a main weapon to use, which the refusal explains.
+        return answer(request, compared, vec![]);
+    };
+    let others: Vec<_> = supports[1..].iter().take(MOST_SUPPORTS - 1).collect();
+    let results = spread(&others, |lender| { let (c, inv) = with(lender); scout(&c, &inv, &packages[main].job, wish) });
+    compared.supports_searched = 1 + others.len();
+    compared.left_out |= supports.len() > compared.supports_searched;
+    let mut most = chosen.and_then(|i| done[&i].as_ref()).map(|s| s.priority.clone());
+    let mut lender = &supports[0];
+    for (other, scout) in others.iter().zip(results) {
+        if let Some(s) = scout.filter(|s| most.as_ref().is_none_or(|m| s.priority > *m)) { (most, lender) = (Some(s.priority), other); }
+    }
+    let support = Some(lender.0.support.clone());
+    if most.is_some() {
+        let p = &packages[main];
+        return answer(ask(vec![p.job.clone()], support), compared, p.others.clone());
+    }
+
+    // No team. Only say that nothing works if that holds for everything available.
+    let mut classes = BTreeSet::new();
+    let (each, more): (Vec<_>, Vec<_>) = tried.iter().partition(|&&i| classes.insert(&packages[i].job.id));
+    let jobs = each.into_iter().chain(more).take(4).map(|&i| packages[i].job.clone()).collect();
+    let mut answer = answer(ask(jobs, support), compared, vec![])?;
+    if let Err(refusal) = &mut answer.result {
+        if let Reason::NoTeam(why) = &mut refusal.reason {
+            let possible = supports.iter().any(|lender| {
+                let (catalog, inventory) = with(lender);
+                spread(&packages, |p| catalog.feasible(&Inventory { jobs: vec![p.job.clone()], ..inventory.clone() }, raid, wish.plan != Plan::Normal, wish.plan))
+                    .into_iter().any(|works| works)
+            });
+            answer.compared.left_out = possible;
+            if possible { refusal.reason = Reason::SearchLimited(std::mem::take(why)); }
+        }
+    }
+    Ok(answer)
+}
+
+/// What the player can be asked about. It says nothing about what an account has.
+#[derive(Debug, Serialize)]
+pub struct Choices {
+    pub classes: Vec<ClassChoice>,
+    pub skills: Vec<SkillChoice>,
+    pub supports: Vec<SupportChoice>,
+    /// The skills that can be stated, by weapon.
+    pub weapon_skills: BTreeMap<String, Vec<Choice>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ClassChoice {
+    pub id: String,
+    pub name: String,
+    pub weapons: Vec<String>,
+    pub own: Vec<String>,
+    /// Keys of the skills it can equip.
+    pub options: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SkillChoice {
+    pub key: String,
+    pub name: String,
+    /// The evaluation reads something this skill does. The others never change a team.
+    pub counts: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SupportChoice {
+    pub id: String,
+    pub name: String,
+    pub element: Element,
+    pub uncaps: Vec<u32>,
+}
+
+pub fn choices(rules: &Rules) -> Choices {
+    let mut skills = BTreeMap::new();
+    let foes = [Element::Fire, Element::Water, Element::Earth, Element::Wind, Element::Light, Element::Dark];
+    let mut classes: Vec<_> = rules.facts.classes.iter().map(|(id, c)| {
+        for (name, s) in &c.options {
+            skills.entry(s.source.clone()).or_insert_with(|| SkillChoice {
+                key: s.source.clone(), name: name.clone(),
+                counts: foes.iter().any(|foe| Tools::read(std::iter::once(s), *foe) != Tools::default()),
+            });
+        }
+        let mut weapons = c.weapons.clone();
+        weapons.dedup();
+        ClassChoice { id: id.clone(), name: c.name.clone(), weapons, own: c.own.iter().map(|s| s.name.clone()).collect(),
+            options: c.options.values().map(|s| s.source.clone()).collect() }
+    }).collect();
+    classes.sort_by(|a, b| (row(&a.id), &a.id).cmp(&(row(&b.id), &b.id)));
+    let mut supports: Vec<_> = rules.supports().filter_map(|(id, name, element, uncaps)| {
+        let uncaps: Vec<_> = uncaps.into_iter().filter(|uncap| borrow(rules, Some(&Support { id: id.into(), uncap: *uncap }), element).is_ok()).collect();
+        (!uncaps.is_empty()).then(|| SupportChoice { id: id.into(), name: name.into(), element, uncaps })
+    }).collect();
+    supports.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+    Choices {
+        classes, skills: skills.into_values().collect(), supports,
+        weapon_skills: rules.stated_skills().map(|(id, list)| (id.into(), list.into_iter().cloned().collect())).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

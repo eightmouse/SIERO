@@ -12,6 +12,8 @@ use super::*;
 use crate::inventory::{Kind, Snapshot};
 use std::cmp::Reverse;
 
+pub mod automatic;
+pub mod reply;
 #[cfg(test)]
 pub(super) mod tests;
 
@@ -153,12 +155,20 @@ pub enum Reason {
     /// Characters count once per name, because two versions can't be in one party.
     TooFew { kind: Kind, usable: usize, needed: usize },
     NoMainSummon,
-    /// Nothing the player owns works for any class package, whatever the search left out. The
-    /// texts explain it per package.
-    NoTeam(Vec<(String, String)>),
+    /// Nothing the player owns works for any class package, whatever the search left out.
+    NoTeam(Vec<Attempt>),
     /// No team was found, but the search left options out that could have worked. This doesn't
     /// show that anything is missing from the Inventory.
-    SearchLimited(Vec<(String, String)>),
+    SearchLimited(Vec<Attempt>),
+}
+
+/// A class package that gave no team.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Attempt {
+    pub class: String,
+    pub why: Shortfall,
+    /// The engine's own sentence, for diagnostics.
+    pub text: String,
 }
 
 /// No team, and why. Nothing is filled in to reach one.
@@ -404,7 +414,10 @@ struct Prepared {
     reserves_pruned: bool,
 }
 
-fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request) -> std::result::Result<Prepared, Reason> {
+type Packages = (Vec<Job>, Vec<(String, Vec<JobGap>)>);
+
+/// The class packages the player confirmed, and those that can't be used.
+fn packages(rules: &Rules, request: &Request) -> std::result::Result<Packages, Reason> {
     if request.jobs.is_empty() { return Err(Reason::NoClassGiven); }
     if request.jobs.len() > 4 { return Err(Reason::TooManyClasses); }
     let (mut jobs, mut refused) = (Vec::new(), Vec::new());
@@ -415,6 +428,10 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request) 
         }
     }
     if jobs.is_empty() { return Err(Reason::Classes(refused)); }
+    Ok((jobs, refused))
+}
+
+fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request, (jobs, refused): Packages) -> std::result::Result<Prepared, Reason> {
     let (support, borrowed) = borrow(rules, request.support.as_ref(), element)?;
     for (n, uid) in request.required_weapons.iter().enumerate() {
         if !pool.weapons.contains_key(uid) || request.required_weapons[..n].contains(uid) || n == 9 {
@@ -555,7 +572,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
         return Ok(Err(Box::new(Refusal { identity, reason: Reason::WeaponSkills(*uid), assets: reviewed(assets, outcomes) })));
     }
     let mut pool = collect(rules, &assets, element, request);
-    let Prepared { catalog, mut inventory, support, jobs, refused, reserves_pruned } = match prepare(rules, &mut pool, element, request) {
+    let Prepared { catalog, mut inventory, support, jobs, refused, reserves_pruned } = match packages(rules, request).and_then(|jobs| prepare(rules, &mut pool, element, request, jobs)) {
         Ok(p) => p,
         Err(reason) => return Ok(Err(Box::new(Refusal { identity, reason, assets: reviewed(assets, pool.outcomes) }))),
     };
@@ -569,7 +586,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
             Ok(_) => {}
             Err(miss) => {
                 open |= miss.open;
-                failed.push((id, miss.reason));
+                failed.push(Attempt { class: id, why: miss.why, text: miss.reason });
             }
         }
     }

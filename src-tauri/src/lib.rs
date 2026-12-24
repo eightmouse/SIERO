@@ -2,11 +2,11 @@ mod inventory;
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use siero_core::inventory::{Items, Store};
 use siero_core::{Database, ItemInfo, Raid, Status};
-use siero_core::composition::{desktop, Plan};
+use siero_core::composition::{assumptions::Rules, desktop, personal::{automatic, reply::Reply}, Plan};
 use tauri::http::{Request, Response, StatusCode};
 use tauri::{Manager, State, UriSchemeContext, WebviewWindow};
 
@@ -16,6 +16,8 @@ struct AppState {
     /// Apart from the pack, so an edit never waits for a team being built.
     inventory: Mutex<Store>,
     mechanics: Option<String>,
+    /// Rules for teams from the player's own Inventory, read from the pack once.
+    rules: OnceLock<Rules>,
     /// Weapon pictures filed under another number than their catalog ID.
     pictures: std::collections::BTreeMap<String, String>,
     /// Set only in a private review build.
@@ -40,8 +42,42 @@ async fn encounter_profiles(state: State<'_, AppState>) -> Result<std::collectio
     Ok(profiles)
 }
 
+/// Reads the rules on first use. The lock on the pack is not held while a team is being built.
+fn rules(state: &AppState) -> Result<&Rules, String> {
+    if state.rules.get().is_none() {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        if state.rules.get().is_none() {
+            let _ = state.rules.set(Rules::load(db.game()).map_err(|e| e.to_string())?);
+        }
+    }
+    state.rules.get().ok_or_else(|| "The rules couldn't be read.".into())
+}
+
+/// The classes, class skills, support summons and weapon skills the player can state.
+#[tauri::command]
+async fn team_choices(state: State<'_, AppState>) -> Result<automatic::Choices, String> {
+    Ok(automatic::choices(rules(&state)?))
+}
+
+/// A team from the registered Inventory. A refusal is a normal answer, and nothing is filled in.
+#[tauri::command]
+async fn inventory_team(state: State<'_, AppState>, wish: automatic::Wish) -> Result<Reply, String> {
+    let rules = rules(&state)?;
+    // Edits stay possible while the team is being built.
+    let snapshot = state.inventory.lock().map_err(|e| e.to_string())?.snapshot().map_err(|e| e.to_string())?;
+    automatic::recommend(rules, &snapshot, &wish).map(|answer| Reply::new(rules, answer)).map_err(|e| e.to_string())
+}
+
+/// Whether this build may answer from the sample collection: private review builds, the pinned
+/// qualification and development. The player's own SIERO never does.
+fn sample_allowed(state: &AppState) -> bool {
+    cfg!(debug_assertions) || state.review.is_some() || state.preview.is_some()
+}
+
+/// A team from the sample collection, for review and regression tests.
 #[tauri::command]
 async fn build_team(state: State<'_, AppState>, raid: String, plan: Plan) -> Result<desktop::Recommendation, String> {
+    if !sample_allowed(&state) { return Err("Sample teams are only in review builds.".into()); }
     let db = state.db.lock().map_err(|e| e.to_string())?;
     match &state.preview {
         Some(bundle) => desktop::preview(db.game(), bundle, &raid, plan),
@@ -472,6 +508,7 @@ pub fn run() {
                 pictures,
                 review,
                 mechanics,
+                rules: OnceLock::new(),
                 db: Mutex::new(db),
                 inventory: Mutex::new(inventory),
                 material,
@@ -481,7 +518,7 @@ pub fn run() {
             window.show()?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status, raids, review, item_info, enmity_skills, catalog, proven_teams, team_needs, encounter_profiles, build_team, window_material, window_tint, open_link,
+        .invoke_handler(tauri::generate_handler![status, raids, review, item_info, enmity_skills, catalog, proven_teams, team_needs, encounter_profiles, build_team, team_choices, inventory_team, window_material, window_tint, open_link,
             inventory::inventory_catalog, inventory::inventory_list, inventory::inventory_add,
             inventory::inventory_update, inventory::inventory_remove, inventory::inventory_restore])
         .run(tauri::generate_context!())

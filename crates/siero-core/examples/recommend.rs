@@ -3,11 +3,12 @@
 //!     cargo run --release -p siero-core --example recommend -- <pack> [runs] < cases.json
 //!     cargo run --release -p siero-core --example recommend -- --contract
 //!
-//! The input is a list of {"copies": [{"kind", "id", "changes"}], "request"}. Every Inventory is
+//! The input is a list of {"copies": [{"kind", "id", "changes"}], "request"}, or "wish" for a team
+//! whose class and support summon are picked from what is available. Every Inventory is
 //! temporary and the pack is opened read-only. Prints one JSON answer per line with the timings
 //! in microseconds, snapshot and resolution included. The second form prints every field and code
 //! an app result can contain, for src/lib/evaluation.contract.ts.
-use siero_core::composition::{assumptions::Rules, personal};
+use siero_core::composition::{assumptions::Rules, personal::{self, automatic, reply::Reply}};
 use siero_core::inventory::{Change, Items, Kind, Store};
 use std::collections::HashMap;
 use std::time::Instant;
@@ -35,8 +36,19 @@ fn main() {
                 store.update(kind, copy.uid, copy.revision, Change::from_json(&row["changes"]).unwrap()).unwrap();
             }
         }
-        let request: personal::Request = serde_json::from_value(case["request"].clone()).unwrap();
         let mut times = Vec::new();
+        if case["wish"].is_object() {
+            let wish: automatic::Wish = serde_json::from_value(case["wish"].clone()).unwrap();
+            let mut reply = None;
+            for _ in 0..runs.max(1) {
+                let start = Instant::now();
+                reply = Some(Reply::new(&rules, automatic::recommend(&rules, &store.snapshot().unwrap(), &wish).unwrap()));
+                times.push(start.elapsed().as_micros() as u64);
+            }
+            println!("{}", serde_json::json!({ "answer": reply, "times": times }));
+            continue;
+        }
+        let request: personal::Request = serde_json::from_value(case["request"].clone()).unwrap();
         let mut answer = None;
         for _ in 0..runs.max(1) {
             let start = Instant::now();

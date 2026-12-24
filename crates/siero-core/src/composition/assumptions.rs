@@ -214,7 +214,7 @@ struct Stone {
 /// Everything resolution needs, read once from the pack.
 pub struct Rules {
     pub catalog: RuntimeCatalog,
-    facts: Facts,
+    pub(super) facts: Facts,
     kits: HashMap<String, Kit>,
     arms: HashMap<String, std::result::Result<Arm, Vec<Unsupported>>>,
     stones: HashMap<String, std::result::Result<Stone, Vec<Unsupported>>>,
@@ -439,6 +439,28 @@ impl Rules {
 
     pub(super) fn summon_name(&self, id: &str) -> Option<&str> {
         self.summons.get(id).map(|s| s.0.as_str())
+    }
+
+    /// Every summon with mechanics, and the uncaps a friend can lend it at.
+    pub(super) fn supports(&self) -> impl Iterator<Item = (&str, &str, Element, Vec<u32>)> {
+        self.summons.iter().filter_map(|(id, (name, element))| {
+            let stars = match self.staged.get(id) {
+                Some(s) => s.stars(),
+                None => vec![self.stones.get(id)?.as_ref().ok()?.top],
+            };
+            Some((id.as_str(), name.as_str(), *element, stars))
+        })
+    }
+
+    /// The weapons whose skills can be stated, with the skills that have published values.
+    pub(super) fn stated_skills(&self) -> impl Iterator<Item = (&str, Vec<&Choice>)> {
+        self.swords.iter().map(|(id, (sword, _))| {
+            // A skill in one slot may only lack its partner in the other.
+            let known = |c: &&Choice| u32::try_from(c.slot).is_ok_and(|slot| {
+                sword.gaps(&[(slot, c.key.clone())].into()).iter().all(|g| matches!(g, SkillGap::NotStated(_)))
+            });
+            (id.as_str(), self.choices(id).iter().filter(known).collect())
+        })
     }
 
     /// The main aura of a summon a friend lends at this uncap, or the uncaps that have one.
