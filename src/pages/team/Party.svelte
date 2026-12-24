@@ -19,6 +19,11 @@
   /** Its progression isn't confirmed in the Inventory. The place under SUBS already says what a sub ally is. */
   const assumed = (i: number) => !!build && isAssumed(builder.personal, "character", i);
   const asks = $derived(build ? openUnlocks() : []), lent = $derived(build && builder.personal?.support);
+  /** The names when they fit on one line. Otherwise in short: "I'm missing one" lists them all. */
+  const asking = $derived.by(() => {
+    const names = asks.map((u) => u.name).join(", "), job = asks.find((u) => u.which === "classes"), skills = asks.length - (job ? 1 : 0);
+    return names.length <= 34 || !skills ? names : `${job ? job.name + " and " : ""}${skills} skill${skills === 1 ? "" : "s"}`;
+  });
   const party: M[] = $derived(real ? [
     { code: "MC", line: build ? "mc" : undefined, name: real.class || "MC", role: build && asks.some((u) => u.which === "classes") ? "Unlock not confirmed" : real.mc_skills.slice(0, 2).join(" · ") || "Class", img: `class_${(real.class || "").toLowerCase().replace(/ /g, "_")}.png` } as M,
     ...real.slots.map((s, i): M => {
@@ -98,9 +103,9 @@
   </div>
   {#if lent}
     <div class="before card" role="group" aria-label="Before you play">
-      <p><span>Borrow from a friend</span><b>{lent.name} {lent.uncap}★</b>{#if builder.personal?.other_supports.length}<button onclick={more}>Not there?</button>{/if}</p>
+      <p><span>Borrow from a friend</span><b class="full">{lent.name}&nbsp;{lent.uncap}★</b>{#if builder.personal?.other_supports.length}<button onclick={more}>Not there?</button>{/if}</p>
       {#if asks.length}
-        <p class="asks"><span>Unlocked?</span><b title={asks.map((u) => u.name).join(", ")}>{asks.map((u) => u.name).join(", ")}</b></p>
+        <p class="asks"><span>Unlocked?</span><b class="full" title={asks.map((u) => u.name).join(", ")}>{asking}</b></p>
         <div><button class="yes" onclick={() => haveUnlocks(asks)}>{asks.length === 1 ? "I have it" : "I have them all"}</button><button onclick={() => (asks.length === 1 ? lackUnlock(asks[0]) : more())}>{asks.length === 1 ? "I don't" : "I'm missing one"}</button></div>
       {/if}
     </div>
@@ -127,6 +132,7 @@
   .acts { position: absolute; right: 40px; top: 14px; display: flex; gap: 8px; }
   .before { position: absolute; right: 40px; top: 60px; width: 340px; z-index: 3; padding: 9px 14px; font-size: 12px; }
   .before p { display: flex; align-items: baseline; gap: 8px; } .before p + p { margin-top: 4px; } .before span { flex: none; color: var(--ink-2); font-weight: 600; } .before b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 800; }
+  .before .full { white-space: normal; line-height: 1.3; }
   .before p button { margin-left: auto; flex: none; font-weight: 750; border-bottom: 2px solid var(--gold); }
   .before div { display: flex; gap: 6px; margin-top: 7px; } .before div button { padding: 4px 11px; border-radius: 8px; font-size: 11.5px; font-weight: 750; background: var(--card-2); border: 1px solid var(--edge); } .before div button:hover { border-color: var(--gold); }
   .before .yes { color: var(--btn-ink); background: var(--btn); border-color: var(--btn-edge); }
