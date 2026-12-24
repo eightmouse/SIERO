@@ -52,9 +52,12 @@ function put(kind: Kind, id: string, rows: Copy[]) {
 }
 const putRow = (row: Copy) => put(row.kind, row.item_id, [...copiesOf({ kind: row.kind, id: row.item_id }).filter((c) => c.uid !== row.uid), row]);
 
-export async function loadInventory() {
+let loading: Promise<void> | null = null;
+/** Whoever asks during a load waits for that same one. */
+export const loadInventory = () => (loading ??= readInventory().finally(() => (loading = null)));
+async function readInventory() {
   // Untracked: an effect that loads must not run again because the load failed.
-  if (untrack(() => owned.loading || owned.ready)) return;
+  if (untrack(() => owned.ready)) return;
   owned.loading = true;
   owned.failed = false;
   try {

@@ -8,6 +8,7 @@
  * Whatever isn't stated is unknown and never counts as unlocked.
  */
 import type { Copy } from "./inventory";
+import { untrack } from "svelte";
 import { teamChoices, type Choices, type Support, type SupportChoice, type Wish } from "./personal";
 import type { Plan } from "./api";
 import { raidById } from "./raids.svelte";
@@ -77,8 +78,11 @@ export const saveBattle = () => write(BATTLE_KEY, "battle", battle);
 // ---- what can be stated ----
 
 export const choices = $state({ data: null as Choices | null, loading: false, failed: false });
-export async function loadChoices() {
-  if (choices.data || choices.loading) return;
+let loadingChoices: Promise<void> | null = null;
+/** Whoever asks during a load waits for that same one. */
+export const loadChoices = () => (loadingChoices ??= readChoices().finally(() => (loadingChoices = null)));
+async function readChoices() {
+  if (untrack(() => choices.data)) return;
   choices.loading = true;
   choices.failed = false;
   try { choices.data = await teamChoices(); } catch { choices.failed = true; }
