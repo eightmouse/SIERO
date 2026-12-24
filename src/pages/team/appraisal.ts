@@ -34,7 +34,7 @@ export function brief(item: Evidence) {
 
 function warningSummary(warnings: string[]) {
   const lines = [...new Set(warnings)].map(w => {
-    if (w.startsWith("One or more slots")) return "Limited utility in some slots";
+    if (w.startsWith("One or more slots")) return "Someone adds little here";
     if (w.startsWith("Only personal charge")) return "No charge bar for all allies";
     if (w.startsWith("Normal damage depends")) return "Relies on one triple attacker";
     if (w.startsWith("Equipment search was limited")) return "Not every grid was compared";
@@ -54,15 +54,15 @@ function requirement(message: string, build: Generated) {
   if (hit || debuff) {
     const short = hit ? "Listed skill hits alone fall short of the hit check." : "Recognized debuff families fall short of this check.";
     return check(hit ? hit[1] + " hits" : debuff![1] + " debuffs",
-      build.limits.includes(short) ? "Tools fall short" : "Tools available");
+      build.limits.includes(short) ? "Not enough in the team" : "In this team");
   }
   if (message.startsWith("Multi-target attacks")) {
     const guard = build.evidence.some(e => e.kind === "skill" &&
       e.effects.some(x => x === "party protection" || x === "party healing"));
-    return check("Protection or healing", guard ? "Tools available" : "Not checked");
+    return check("Protection or healing", guard ? "In this team" : "Not checked");
   }
   const brings = message.match(/^Encounter tools include (.+?) \(/);
-  if (brings) return check(tool(brings[1]), "Tools available");
+  if (brings) return check(tool(brings[1]), "In this team");
   if (message.startsWith("Skill damage is reduced")) return check("Skill DMG reduced", "While active");
   if (message.includes("The encounter adds")) return check("Weapon skills", "Raid boost");
   return check("Raid condition");

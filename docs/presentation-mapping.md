@@ -122,7 +122,7 @@ The Team Building Engineer confirmed both scopes on 23 December 2026. Either val
 | P5.3 | Details rows for a sub aura that boosts weapon skills ("Sub · Name · normal weapon skills"), in personal results only. The contract lists them since `6fe7b2f` | Planned for Details. They belong with the contributors under "Weapon skill enhancements" |
 | P5.5 | [Up to three owned alternatives](p5-contract.md#alternatives-and-progression-advice) for each character | "Alternatives not evaluated" |
 | P5.7 | Characters the player doesn't own and equipment suggestions. Each kind needs its own look | Nothing. None is decided yet |
-| P5.5 | Encounter needs with timing, more skills read, raid effects as codes | Needs keep "whole kit, not one turn". `reference.moment` can name another moment later |
+| P5.5 | Encounter needs with timing, more skills read, raid effects as codes | Needs keep "all skills together, not one turn". `reference.moment` can name another moment later |
 | P5.6 | Results from the player's Inventory, which have more fields around the team | `standing` has its wording here and the look of the Inventory, but no place in the app yet |
 
 None of these contracts is assumed. The places above work with version 3 as it is.

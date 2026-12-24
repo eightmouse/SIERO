@@ -102,7 +102,7 @@
           <h2>Building…</h2>
           <p>Evaluating {picked?.name ?? "this raid"} · {PLAN_LABEL[builder.plan]}.</p>
         {:else if declined}
-          <h2>{mine ? "No team this time" : "No supported recommendation"}</h2>
+          <h2>No team this time</h2>
           <p>{builder.decline}</p>
           <button class="btn dark" onclick={() => go("raids")}>Review raid and strategy</button>
           <button class="btn" onclick={() => ui.teamTab = 3}>Proven teams</button>

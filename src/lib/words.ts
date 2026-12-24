@@ -69,7 +69,7 @@ const SENTENCES: Rule[] = [
   [/^Skill damage is reduced by (\d+)% per level while active\. Prefer a non-skill damage route\.$/, (_, n) => `While its effect is active, the foe takes ${n}% less skill DMG per level. Normal attacks or charge attacks work better then.`],
   // Strategy and teamwork
   [/^Charge attacks disabled\. Charge tools receive no credit\.$/, "This strategy doesn't use charge attacks, so SIERO doesn't count charge bar effects."],
-  [/^(\d+) of 3 active allies supply a strategy tool, encounter check, debuff or party safety\.$/, (_, n) => `${n} of 3 front-line allies ${n === "1" ? "helps" : "help"} with this strategy, a raid condition, debuffs or keeping the team safe.`],
+  [/^(\d+) of 3 active allies supply a strategy tool, encounter check, debuff or party safety\.$/, (_, n) => `${n} of 3 front-line allies ${n === "1" ? "helps" : "help"} with the strategy, the raid, debuffs or safety.`],
   [/^Party charge source (\+\d+%)\. Actors with personal charge tools: (\d+)\.$/, (_, n, own) => `Charge bar ${n} for all allies. Members who also fill their own: ${own}.`],
   [/^CA damage support from (.+)\.$/, (_, names) => `Raises C.A. DMG: ${names}.`],
   [/^Party multiattack buffs give party bonus damage more opportunities to apply\.$/, "Multiattack up for all allies means more hits, and each one can deal bonus DMG."],

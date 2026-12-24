@@ -191,7 +191,7 @@
       <!-- Seven or more distinct weapons: denser rows, so both lists still fit. Select an entry
            for what it contributes; the cards' hover tooltips say where to get each piece. -->
       <div class="rack" class:dense={weaponGroups.length > 6}>
-        <div class="eye"><span>Weapons</span><i>{weaponGroups.length} distinct</i></div>
+        <div class="eye"><span>Weapons</span><i>{weaponGroups.length} different</i></div>
         <div class="wlist">
           {#each weaponGroups as g}
             <button aria-pressed={sameGroup(chosen, g.item)} aria-expanded={pop === g.index} aria-controls="equip-pop" aria-haspopup="dialog"
@@ -263,7 +263,7 @@
         <p class="copy"><b>{copy.label}</b> {copy.text}{#if copy.values.length}<span>{" · " + copy.values.join(" · ")}</span>{/if}</p>
       {/each}
       {#if chosen.kind === "weapon" && explanation.copies.length && explanation.copies.length < chosenGroup.length}
-        <p class="quiet">The other {chosenGroup.length - explanation.copies.length === 1 ? "copy has" : "copies have"} no configured skills reported.</p>
+        <p class="quiet">The other {chosenGroup.length - explanation.copies.length === 1 ? "copy has" : "copies have"} no skill details yet.</p>
       {/if}
       {#if !explanation.shared.length && !explanation.copies.length}
         <p class="quiet">{chosen.kind === "weapon" ? "Nothing listed for this weapon on its own. The totals of the grid are in Details." : "Nothing listed for this summon yet."}</p>
