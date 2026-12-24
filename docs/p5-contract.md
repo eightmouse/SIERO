@@ -251,7 +251,9 @@ A player without ten usable weapons or five usable summons still gets a team. No
 - The main weapon, the main summon and the front line are always filled. Other weapons, the four stat summons and the two reserves can stay open. Lists in the result are then shorter, with the filled places first.
 - In the search an open weapon place is a weapon without ATK, HP or skills. The ranking is unchanged. A place therefore also stays open when every weapon that is left would take away more than it gives, and a weapon's downside is never hidden to fill the grid. Required weapons always count in full.
 - `personal.open_places` lists them by kind, with `count` and `why`. `nothing_left` means that every usable copy is in the team. `none_helps` means that usable ones are left, but none that was compared can join and improves it.
-- `not_usable` counts the registered copies of the element that SIERO can't use as they are, and spare copies of a summon, because the search takes one of each. The player can still equip them. `copies` has the reason for each.
+- Copies of the element that SIERO can't use as they are count in three groups: `to_settle` (the player can state or correct what is missing), `not_supported` (SIERO can't evaluate the item or its state yet) and `spare` (further copies of a summon, because the search takes one of each). The player can still equip all of them. `copies` has the reason for each.
+- In `selections.summons`, 2 to 5 are always ordinary sub places and 6 to 7 sub aura slots. A sub aura slot is only filled when no ordinary sub place is open.
+- What the player adds to an open place doesn't reduce anything the result counts for the other pieces. A weapon that SIERO can't evaluate can still take something away itself, and nothing says so.
 - Closed or empty sub aura slots aren't open places. The notice `sub_aura_slots_empty` counts them.
 - `too_few` is left for no usable weapon, no usable summon, or fewer than three characters with different names.
 

@@ -73,8 +73,10 @@ impl Considered {
             .filter(|s| confirmed.skills.contains(s) || !(skills.locked.contains(s) || lost.contains(s))).collect();
         unlocked.extend(brought);
         // A friend's copy is taken at the highest uncap SIERO has values for.
-        let supports = supports.clone().unwrap_or_else(|| rules.supports()
+        let mut supports = supports.clone().unwrap_or_else(|| rules.supports()
             .filter_map(|(id, _, _, uncaps)| Some(Support { id: id.into(), uncap: uncaps.into_iter().max()? })).collect());
+        // A refusal can name one of them, and has to name the same one every time.
+        supports.sort_by(|a, b| (&a.id, a.uncap).cmp(&(&b.id, b.uncap)));
         Self { classes: considered, supports, unlocked, confirmed }
     }
 

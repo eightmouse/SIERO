@@ -221,6 +221,27 @@ fn without_any_statement_everything_is_considered_and_named() {
 }
 
 #[test]
+fn open_places_say_what_the_player_can_do_about_the_rest() {
+    let (mut store, rules) = setup(0);
+    for i in 1..=3 { own(&mut store, Kind::Character, &format!("c{i}"), json!({})); }
+    // Usable, usable, no values below the highest uncap, a missing uncap, and skills SIERO can't use.
+    for (id, changes) in [("w1", json!({})), ("w1", json!({})), ("w2", json!({"uncap": 3})), ("w3", json!({"level": 100})), ("k", json!({}))] {
+        own(&mut store, Kind::Weapon, id, changes);
+    }
+    for _ in 0..3 { own(&mut store, Kind::Summon, "s3", json!({})); }
+    let mut w = Wish { progression: Progression::Current, ..wish(0) };
+    let reply = |w: &Wish| serde_json::to_value(Reply::new(&rules, answer(&rules, &store, w))).unwrap();
+    let place = |kind: &str, count: u32, to_settle: u32, not_supported: u32, spare: u32|
+        json!({"kind": kind, "count": count, "why": "nothing_left", "to_settle": to_settle, "not_supported": not_supported, "spare": spare});
+    assert_eq!(reply(&w)["personal"]["open_places"], json!([place("character", 2, 0, 0, 0), place("weapon", 8, 1, 2, 0), place("summon", 4, 0, 0, 2)]));
+    // A refusal repeats exactly, also the part nobody chose.
+    w.available = Available { classes: locked(&["j", "bow"]), ..Available::default() };
+    let first = reply(&w);
+    assert!(first["team"].is_null());
+    for _ in 0..5 { assert_eq!(reply(&w), first); }
+}
+
+#[test]
 fn an_unlocked_twin_wins_and_a_locked_class_takes_its_skills_along() {
     let (_, mut rules) = setup(0);
     let j = rules.facts.classes["j"].clone();

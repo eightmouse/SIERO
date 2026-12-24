@@ -143,9 +143,6 @@ pub struct OpenPlaces {
     pub kind: Kind,
     pub count: usize,
     pub why: Open,
-    /// Registered copies of this element that SIERO can't use as they are. The player could still
-    /// equip them. Spare copies of a summon count too, because the search takes one of each.
-    pub not_usable: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -687,13 +684,9 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     }
     let open_places = [(Kind::Character, 5, picks.characters.len()), (Kind::Weapon, 10, picks.weapons.len()), (Kind::Summon, 6, picks.summons.len())]
         .into_iter().filter(|(_, places, filled)| filled < places).map(|(kind, places, filled)| {
-            let of = |wanted: &[Outcome]| assets.assets.iter().zip(&pool.outcomes).filter(|(a, o)| a.candidate.kind == kind && wanted.contains(o)
-                && rules.catalog_element(kind, &a.candidate.item_id) == Some(element)).count();
-            let left = kind != Kind::Character && of(&[Outcome::NotChosen, Outcome::NotShortlisted]) > 0;
-            OpenPlaces {
-                kind, count: places - filled, why: if left { Open::NoneHelps } else { Open::NothingLeft },
-                not_usable: of(&[Outcome::Unusable, Outcome::NoCurrentProfile, Outcome::SpareSummon]),
-            }
+            let left = kind != Kind::Character && assets.assets.iter().zip(&pool.outcomes)
+                .any(|(a, o)| a.candidate.kind == kind && matches!(o, Outcome::NotChosen | Outcome::NotShortlisted));
+            OpenPlaces { kind, count: places - filled, why: if left { Open::NoneHelps } else { Open::NothingLeft } }
         }).collect();
     let mut limits = Caveats::default();
     limits.about(N::FriendSummonNeeded, &[(SourceKind::SupportSummon, 1)], Some(support.support.uncap.into()),

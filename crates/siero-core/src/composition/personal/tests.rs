@@ -410,7 +410,7 @@ fn selectable_weapons_never_fill_a_gap_and_a_new_copy_does() {
     let k = own(&mut store, Kind::Weapon, "k", json!({"uncap": 4, "level": 150, "skill_level": 15}));
     let no = run(&rules, &store, &ask(0)).unwrap();
     assert_eq!((no.build.selections.weapons.len(), outcome(&no.assets, Kind::Weapon, k.uid)), (9, Outcome::Unusable));
-    assert_eq!(no.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NothingLeft, not_usable: 1 }]);
+    assert_eq!(no.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NothingLeft }]);
     // An unusable copy can't be required either.
     let mut request = ask(0);
     request.required_weapons = vec![u32::try_from(k.uid).unwrap()];
@@ -1645,7 +1645,7 @@ fn stated_skills_are_refused_when_they_do_not_fit() {
     // Two swords and eight others: one place stays open, because the second sword can't join.
     let r = run(&rules, &store, &Request { weapon_skills: both, ..fire() }).unwrap();
     assert_eq!(r.build.selections.weapons.iter().filter(|w| w.id.starts_with("104001")).count(), 1);
-    assert_eq!(r.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NoneHelps, not_usable: 0 }]);
+    assert_eq!(r.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NoneHelps }]);
 }
 
 #[test]
@@ -2000,7 +2000,7 @@ fn a_place_stays_open_rather_than_undo_the_team() {
     let request = Request { plan: Plan::Normal, ..ask(1) };
     let r = run(&rules, &store, &request).unwrap();
     assert_eq!(ids(&r.build.selections.weapons).iter().filter(|w| **w == "w5").count(), 1);
-    assert_eq!(r.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NoneHelps, not_usable: 0 }]);
+    assert_eq!(r.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NoneHelps }]);
     // Required ones do take away in full.
     let both = store.snapshot().unwrap().copies.iter().filter(|c| c.item_id == "w5").map(|c| c.uid as u32).collect();
     assert!(run(&rules, &store, &Request { required_weapons: both, ..request.clone() }).is_err());
@@ -2051,9 +2051,8 @@ fn a_small_inventory_gets_a_team_with_open_places() {
     let r = run(&rules, &store, &ask(0)).unwrap();
     let s = &r.build.selections;
     assert_eq!((ids(&s.characters).len(), ids(&s.weapons), ids(&s.summons)), (3, vec!["w1"], vec!["s3", "s8"]));
-    let open = |kind, count, not_usable| OpenPlaces { kind, count, why: Open::NothingLeft, not_usable };
-    // The second copy of the summon counts as one SIERO can't use.
-    assert_eq!(r.open_places, [open(Kind::Character, 2, 0), open(Kind::Weapon, 9, 0), open(Kind::Summon, 4, 1)]);
+    let open = |kind, count| OpenPlaces { kind, count, why: Open::NothingLeft };
+    assert_eq!(r.open_places, [open(Kind::Character, 2), open(Kind::Weapon, 9), open(Kind::Summon, 4)]);
     // Nothing without a name gets out, in any part of the answer.
     assert!(!serde_json::to_string(&r).unwrap().contains("\"id\":\"\""));
     assert!(r.build.reserves.is_empty() && r.build.weapons.len() == 1);
