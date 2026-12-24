@@ -6,6 +6,7 @@
   import { tick, untrack } from "svelte";
   import type { Kind, Previous, Rarity } from "../lib/inventory";
   import { addCopy, allItems, canEdit, copiesOf, keyOf, loadInventory, offerOf, owned, possible, storageText, undoRemoval, type Failure, type Item } from "../lib/owned.svelte";
+  import { families, familyOf, modifiers, modifiersOf } from "../lib/families";
   import { ELEMENTS } from "../lib/profile.svelte";
   import { ui } from "../lib/state.svelte";
   import { art } from "../lib/art";
@@ -21,7 +22,12 @@
   const TYPES = ["Sabre", "Dagger", "Spear", "Axe", "Staff", "Gun", "Melee", "Bow", "Harp", "Katana"];
   const RACES = ["Human", "Erune", "Draph", "Harvin", "Primal", "Other"];
   /** The extra filters, and which kind each belongs to. */
-  const MORE: { key: "race" | "specialty" | "type" | "max"; label: string; kinds: Kind[]; values: string[]; note?: string }[] = [
+  type More = "family" | "modifier" | "race" | "specialty" | "type" | "max";
+  const NONE = (): Record<More, string[]> => ({ family: [], modifier: [], race: [], specialty: [], type: [], max: [] });
+  const MORE: { key: More; label: string; kinds: Kind[]; values: string[]; note?: string }[] = [
+    { key: "family", label: "Weapon family", kinds: ["weapon"], values: families("weapon"), note: "Other includes items without a recorded family." },
+    { key: "modifier", label: "Skill modifier", kinds: ["weapon"], values: modifiers, note: "Known skills only, including ones you can choose." },
+    { key: "family", label: "Summon family", kinds: ["summon"], values: families("summon"), note: "Other includes items without a recorded family." },
     { key: "specialty", label: "Specialty", kinds: ["character"], values: TYPES },
     { key: "race", label: "Race", kinds: ["character"], values: RACES },
     { key: "type", label: "Weapon type", kinds: ["weapon"], values: TYPES },
@@ -32,15 +38,16 @@
   let query = $state("");
   let elements = $state<string[]>([]), rarities = $state<Rarity[]>([]);
   let held = $state<"all" | "yes" | "no">("all");
-  let more = $state<Record<"race" | "specialty" | "type" | "max", string[]>>({ race: [], specialty: [], type: [], max: [] });
+  let more = $state(NONE());
   let moreOpen = $state(false);
+  let filterButton = $state<HTMLButtonElement>(), pop = $state<HTMLDivElement>();
   let picked = $state<string | null>(null);
 
-  const shownMore = $derived(MORE.filter((m) => m.kinds.includes(kind)));
+  const shownMore = $derived(MORE.filter((m) => m.kinds.includes(kind) && m.values.length > 0));
   const moreCount = $derived(shownMore.reduce((n, m) => n + more[m.key].length, 0));
   const filtered = $derived(!!query.trim() || elements.length > 0 || rarities.length > 0 || held !== "all" || moreCount > 0);
   const flip = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
-  function reset() { query = ""; elements = []; rarities = []; held = "all"; more = { race: [], specialty: [], type: [], max: [] }; }
+  function reset() { query = ""; elements = []; rarities = []; held = "all"; more = NONE(); }
 
   const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   /** One-off races are listed under Other. */
@@ -58,6 +65,8 @@
       // The open item stays in view when registering or removing it changes which side it is on.
       if (held !== "all" && owned.copies && keyOf(i.kind, i.id) !== picked && (copiesOf(i).length > 0) !== (held === "yes")) return false;
       if (kind === "character") return has(more.specialty, i.specialty) && has(more.race, i.race.map(raceOf)) && has(more.max, top(i));
+      if (!has(more.family, familyOf(i))) return false;
+      if (!has(more.modifier, modifiersOf(i))) return false;
       if (kind === "weapon") return has(more.type, i.weapon_type ? [i.weapon_type] : []) && has(more.max, top(i));
       return has(more.max, top(i));
     });
@@ -146,7 +155,7 @@
   }
   function escape(e: KeyboardEvent) {
     if (e.key !== "Escape") return;
-    if (moreOpen) moreOpen = false;
+    if (moreOpen) { if (pop?.contains(document.activeElement)) filterButton?.focus(); moreOpen = false; }
     else if (side?.contains(document.activeElement)) toItem();
   }
 
@@ -195,7 +204,7 @@
     <div><h2 class="ptitle">Inventory</h2><p>{owned.copies || !owned.ready ? "Click what you own to register it." : "You can browse, but nothing can be registered right now."} <b>Generated teams don't use your Inventory yet.</b></p></div>
     <div class="kinds" role="group" aria-label="Category">
       {#each KINDS as [k, text]}
-        <button class="chip" class:on={kind === k} aria-pressed={kind === k} onclick={() => { if (kind !== k) { kind = k; moreOpen = false; } }}>{text}{#if count}<small>{count[k].toLocaleString("en-US")}</small>{/if}</button>
+        <button class="chip" class:on={kind === k} aria-pressed={kind === k} onclick={() => { if (kind !== k) { kind = k; moreOpen = false; more.family = more.modifier = []; } }}>{text}{#if count}<small>{count[k].toLocaleString("en-US")}</small>{/if}</button>
       {/each}
     </div>
   </div>
@@ -213,14 +222,16 @@
       <div class="set seg" role="group" aria-label="Ownership">
         {#each HELD as [v, text]}<button class:on={held === v} aria-pressed={held === v} disabled={!owned.copies && v !== "all"} onclick={() => (held = v)}>{text}</button>{/each}
       </div>
-      <button class="filter" class:on={moreCount > 0} aria-expanded={moreOpen} onclick={(e) => { e.stopPropagation(); moreOpen = !moreOpen; }}>Filter{#if moreCount}<i>{moreCount}</i>{/if}</button>
+      <button class="filter" bind:this={filterButton} class:on={moreCount > 0} aria-label={moreCount ? `Filters, ${moreCount} active` : "Filters"} title="Filters" aria-expanded={moreOpen} aria-controls="more-filters" onclick={(e) => { e.stopPropagation(); moreOpen = !moreOpen; }}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.8 2.5h12.4L9.6 8.2v4.1l-3.2 1.9v-6z" /></svg>{#if moreCount}<i aria-hidden="true">{moreCount}</i>{/if}</button>
       {#if moreOpen}
-        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="pop card" onclick={(e) => e.stopPropagation()}>
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions, a11y_no_noninteractive_element_interactions -->
+        <div class="pop card" id="more-filters" bind:this={pop} role="group" aria-label="Filters" onclick={(e) => e.stopPropagation()}>
           {#each shownMore as m}
             <div class="grp" role="group" aria-label={m.label}><b>{m.label}</b>{#if m.note}<small>{m.note}</small>{/if}
               <div>{#each m.values as v}<button class:on={more[m.key].includes(v)} aria-pressed={more[m.key].includes(v)} onclick={() => (more[m.key] = flip(more[m.key], v))}>{m.key !== "max" ? v : v === "6" ? "Transcendence" : v === "3" ? "Up to 3★" : `${v}★`}</button>{/each}</div></div>
           {/each}
+          <button class="clear" aria-disabled={!moreCount} onclick={() => (more = NONE())}>Clear these filters</button>
         </div>
       {/if}
     </div>
@@ -304,10 +315,12 @@
   .seg { padding: 2px; gap: 2px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--edge-2); }
   .seg button { height: 26px; padding: 0 9px; border-radius: 8px; border: 1px solid transparent; font-size: 11px; font-weight: 750; color: var(--ink-2); white-space: nowrap; }
   .seg button:enabled:not(.on):hover { color: var(--ink); background: var(--card); } .seg button:disabled { opacity: .4; cursor: default; }
-  .filter { position: relative; height: 32px; padding: 0 13px; border-radius: 10px; font-weight: 750; font-size: 11px; color: var(--ink-2); background: var(--card-2); border: 1px solid var(--edge-2); }
+  .filter { position: relative; flex: none; width: 34px; height: 32px; display: grid; place-items: center; border-radius: 10px; color: var(--ink-2); background: var(--card-2); border: 1px solid var(--edge-2); }
   .filter:hover, .filter.on { border-color: var(--gold); color: var(--ink); }
+  .filter svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; } .filter.on svg { fill: var(--gold); }
   .filter i { position: absolute; right: -6px; top: -6px; min-width: 17px; height: 17px; display: grid; place-items: center; border-radius: 9px; font-style: normal; font-size: 10px; font-weight: 850; color: #4a2f04; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
-  .pop { position: absolute; right: 18px; top: 50px; width: 372px; padding: 14px 16px; background: var(--overlay); box-shadow: 0 18px 44px #0005, inset 0 1px 0 var(--hi); display: grid; gap: 13px; }
+  .pop { position: absolute; right: 18px; top: 50px; width: 372px; padding: 14px 16px; background: var(--overlay); box-shadow: 0 18px 44px #0005, inset 0 1px 0 var(--hi); display: grid; gap: 13px; max-height: 500px; overflow-y: auto; }
+  .clear { justify-self: end; font-size: 11px; font-weight: 750; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; } .clear[aria-disabled="true"] { opacity: .4; text-decoration: none; cursor: default; } .clear[aria-disabled="false"]:hover { color: var(--ink); }
   .grp b { font-size: 11px; font-weight: 850; } .grp small { margin-left: 7px; font-size: 10.5px; font-weight: 600; color: var(--ink-3); }
   .grp div { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
   .grp button { padding: 5px 10px; border-radius: 8px; font-size: 11px; font-weight: 700; color: var(--ink-2); background: var(--card-2); border: 1px solid var(--edge-2); } .grp button:not(.on):hover { border-color: var(--gold); color: var(--ink); }
