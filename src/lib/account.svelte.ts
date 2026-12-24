@@ -10,7 +10,6 @@
 import type { Copy } from "./inventory";
 import { teamChoices, type Choices, type Support, type SupportChoice, type Wish } from "./personal";
 import type { Plan } from "./api";
-import { copiesOf } from "./owned.svelte";
 import { raidById } from "./raids.svelte";
 import { BEATS, type El } from "./sample";
 
@@ -149,15 +148,14 @@ export function chooseSupport(raid: string, id: string | null) {
   saveBattle();
 }
 
-/** Everything a team is asked with. Weapon skills only go along for a copy that is still that item. */
+/** Everything a team is asked with. The engine leaves out weapon skills whose copy is another item now, and says so. */
 export function wishFor(raid: string, plan: Plan): Wish {
-  const weapons = account.weapon_skills.filter((w) => copiesOf({ kind: "weapon", id: w.item_id }).some((c) => c.uid === w.uid));
   const support = chosenSupport(raid) ?? undefined;
   return {
     raid, plan, progression: "current",
     available: { classes: [...account.classes].sort(), skills: [...account.skills].sort(), supports: [...account.supports].sort((a, b) => (a.id < b.id ? -1 : 1)).map((s) => ({ ...s })) },
     sub_aura_slots: account.sub_aura_slots === true,
     class: chosenClass() ?? undefined, skills: chosenSkills().length ? chosenSkills() : undefined, support: support && { ...support },
-    weapon_skills: Object.fromEntries(weapons.map((w) => [w.uid, { ...w.skills }])),
+    weapon_skills: Object.fromEntries(account.weapon_skills.map((w) => [w.uid, { item_id: w.item_id, skills: { ...w.skills } }])),
   };
 }

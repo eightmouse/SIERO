@@ -24,7 +24,8 @@ export interface Wish {
   /** By name. They need a class. */
   skills?: string[];
   support?: Support;
-  weapon_skills?: Record<string, Record<string, string>>;
+  /** By copy, with the item they were stated for. */
+  weapon_skills?: Record<string, { item_id: string; skills: Record<string, string> }>;
 }
 
 type JobGap = "unknown_class" | "no_class_skills" | "too_many_skills" | { repeated_skill: string } | { not_an_option: string } | { unlock_not_confirmed: string };
@@ -37,6 +38,8 @@ type Shortfall = "characters" | "equipment" | "protection" | "plan" | "route" | 
 export type Limit = "transcendence_not_supported" | "transcendence_unknown" | "level_not_stated" | "plus_marks_not_modelled" | "awakening_not_modelled" | "extras_not_modelled";
 /** `text` is for diagnostics. No screen shows it. */
 interface Attempt { class: string; why: Shortfall; text: string }
+type Blocker = "uid_out_of_range" | "duplicate_copy" | "missing_from_inventory_catalog" | "missing_from_engine_catalog" | "not_registerable" | "unsupported_catalog_maximum"
+  | { conflict: Field } | "incomplete_transcendence" | "unsupported_skill_sp" | { unresolved_weapon_options: number[] };
 export type Refusal = "unsupported_encounter" | "no_class_given" | "too_many_classes" | { classes: [string, JobGap[]][] } | "no_support_given" | "unknown_support"
   | { support_unsupported: Unsupported[] } | { support_uncap: number[] } | "support_element" | "support_aura" | { required_weapon: number } | { weapon_skills: number }
   | { too_few: { kind: Kind; usable: number; needed: number } } | "no_main_summon" | { no_team: Attempt[] } | { search_limited: Attempt[] };
@@ -47,7 +50,7 @@ export type Fate =
       uncap: Setting; level: Setting | null; skill_level: Setting | null; limits: Limit[] }
   | { outcome: "not_chosen" | "not_shortlisted" | "spare_summon" | "other_element" }
   | { outcome: "no_current_profile"; gaps: Gap[] }
-  | { outcome: "unusable"; why: "skills_not_stated" | { unsupported: Unsupported[] } | { contradictory: Field[] } | { withheld: unknown[] } };
+  | { outcome: "unusable"; why: "skills_not_stated" | { unsupported: Unsupported[] } | { contradictory: Field[] } | { withheld: Blocker[] } };
 export type Registered = { kind: Kind; uid: string; item_id: string } & Fate;
 
 export interface Personal {
@@ -56,6 +59,8 @@ export interface Personal {
   support: (Support & { name: string }) | null;
   compared: { packages: number; packages_searched: number; supports: number; supports_searched: number; left_out: boolean };
   same_classes: string[];
+  /** Copies whose stated skills were left out, because the item is another one now, or gone. */
+  ignored_weapon_skills: string[];
   refused_classes: { class: string; why: JobGap[] }[];
   copies: Registered[];
 }
@@ -97,6 +102,16 @@ const GAPS: Record<Code<Gap>, string> = {
   no_values_at_skill_level: "SIERO has no values for this copy's skill level.",
 };
 
+const MISMATCH = "SIERO can't match this copy to its game data safely, so it leaves it out.";
+const BLOCKED: Record<Code<Blocker>, string> = {
+  conflict: "This copy's recorded values can't belong together. Check them in your Inventory.",
+  incomplete_transcendence: `SIERO can't use a copy whose transcendence isn't finished yet. ${NOT_JUDGED}`,
+  unsupported_skill_sp: `SIERO can't use this copy's recorded skill points yet. ${NOT_JUDGED}`,
+  unresolved_weapon_options: `SIERO can't use this weapon's selectable skills yet, so it isn't used in teams. ${NOT_JUDGED}`,
+  uid_out_of_range: MISMATCH, duplicate_copy: MISMATCH, missing_from_inventory_catalog: MISMATCH,
+  missing_from_engine_catalog: MISMATCH, not_registerable: MISMATCH, unsupported_catalog_maximum: MISMATCH,
+};
+
 /** Why a copy can't be used, or null if it can. `fix`: something the player can state. */
 export function unusable(copy: Fate): { text: string; fix: boolean } | null {
   if (copy.outcome === "no_current_profile") {
@@ -113,8 +128,9 @@ export function unusable(copy: Fate): { text: string; fix: boolean } | null {
     const first = (Object.keys(UNSUPPORTED) as Code<Unsupported>[]).find((c) => codes.includes(c));
     return { text: first ? UNSUPPORTED[first] : "SIERO can't use this item yet.", fix: first === "stated_skills" };
   }
-  if ("contradictory" in copy.why) return { text: "This copy's recorded values can't belong together. Check them in your Inventory.", fix: true };
-  return { text: "SIERO can't match this copy safely, so it leaves it out.", fix: false };
+  if ("contradictory" in copy.why) return { text: BLOCKED.conflict, fix: true };
+  const code = codeOf(copy.why.withheld[0] ?? "") as Code<Blocker>;
+  return { text: BLOCKED[code] ?? MISMATCH, fix: code === "conflict" };
 }
 
 // ---- assumed progression ----
@@ -176,3 +192,6 @@ export function refusalWords(code: Refusal, raid: string, empty = false): Answer
     default: return { title: "No team", text: "SIERO couldn't build a team from this.", remedy: null };
   }
 }
+
+/** Every code with words here, for scripts/check-presentation.mjs. */
+export const WORDED = { Unsupported: UNSUPPORTED, Gap: GAPS, Limit: LIMITS, Shortfall: SHORT, Blocker: BLOCKED };

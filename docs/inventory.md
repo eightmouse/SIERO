@@ -173,7 +173,7 @@ They are not in `user.sqlite`. Each is one versioned JSON object in the app's lo
 | `siero.battle` | The last class and class skills, and the last friend's summon for each element. What isn't set is SIERO's pick |
 
 - `sub_aura_slots` is `null` until the player answers. A team is then built with the slots closed, and says so.
-- Weapon skills are kept with the copy's `uid` and `item_id`. They only go along for a copy that is still that item, because a restored Inventory can use a `uid` again.
+- Weapon skills are kept with the copy's `uid` and `item_id`. A restored Inventory can give a `uid` to another item. The engine then leaves the skills out, and the team says so.
 - A record from a newer version is never read or overwritten.
 
 **Backup.** An Inventory backup doesn't contain these two records yet. The backup and restore workflow has to include both, and restoring an Inventory without them has to leave them alone.

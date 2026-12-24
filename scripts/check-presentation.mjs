@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import contract from "../src/lib/evaluation.contract.ts";
 import { CODES, FIELDS, LABELS, NAMED_LABELS } from "../src/lib/presentation.ts";
+import { refusalWords, WORDED } from "../src/lib/personal.ts";
 import { contributor, kindOf } from "../src/lib/stats.ts";
 
 const args = process.argv.slice(2);
@@ -20,6 +21,13 @@ same("field", contract.fields, Object.keys(FIELDS));
 same("label", contract.labels, Object.keys(LABELS));
 same("group", Object.keys(contract.codes), Object.keys(CODES));
 for (const [name, codes] of Object.entries(contract.codes)) same(name, codes, Object.keys(CODES[name] ?? {}));
+
+// A reply about the player's Inventory has its own codes and words.
+for (const [name, words] of Object.entries(WORDED)) same(`Inventory ${name}`, contract.personal[name], Object.keys(words));
+for (const code of contract.personal.Refusal) {
+  const { title } = refusalWords({ [code]: code === "too_few" ? { kind: "weapon", usable: 0, needed: 1 } : [] }, "a raid");
+  if (title === "No team") problems.add(`No words for the refusal "${code}"`);
+}
 
 /** The disposition of a label has to agree with what Details really does with it. */
 function checkLabel(label) {

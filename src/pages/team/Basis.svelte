@@ -35,6 +35,8 @@
     // What the player can settle comes first.
     return [...by].sort((a, b) => +b[1].fix - +a[1].fix || b[1].total - a[1].total);
   });
+  /** Weapons that got the UID of one whose skills the player had stated. A removed copy isn't worth a word. */
+  const restate = $derived((personal?.copies ?? []).filter((c) => c.kind === "weapon" && personal!.ignored_weapon_skills.includes(c.uid)));
   const names = (m: Map<string, number>) => [...m].map(([n, k]) => (k > 1 ? `${n} ×${k}` : n)).sort((a, b) => a.localeCompare(b)).join(", ");
   const compared = $derived.by(() => {
     const c = personal?.compared;
@@ -70,6 +72,8 @@
           <ul class="pieces">{#each sum.assumed as c (c.kind + c.uid)}<li><span>{named(c)}</span><small>{assumption(c) || "Not confirmed"}</small></li>{/each}</ul>
         {:else}<p>None. You confirmed every piece this team uses.</p>{/if}
       {/if}
+
+      {#if restate.length}<p>The weapon skills you specified earlier no longer match {restate.map(named).join(", ")}, so SIERO left them out. Specify them again in your Inventory.</p>{/if}
 
       <h4>Registered, but not used by SIERO yet{#if sum.unusable}<em>{sum.unusable.toLocaleString("en-US")}</em>{/if}</h4>
       {#each left as [text, row] (text)}
