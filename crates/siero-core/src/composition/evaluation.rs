@@ -1393,12 +1393,14 @@ impl Index {
                 if let Some(text) = r.get::<_, Option<String>>(8)? {
                     index.texts.entry(r.get(0)?).or_default().insert(name.clone(), text);
                 }
-                // What its text takes away comes with the first effect, unless the pack has it.
+                // What its text states comes with the first effect, unless the pack has it.
                 if b.is_some() && !list.iter().any(|(n, _)| *n == name) {
                     for mut new in engine::penalties(r.get(8).ok().as_ref()) {
                         new.condition = r.get::<_, Option<String>>(6)?.and_then(|c| c.split(';').find(|p| p.starts_with("element:")).map(str::to_string));
                         list.push((name.clone(), Some(new)));
                     }
+                    let ex = b.as_ref().and_then(|b| engine::ex_atk(r.get(8).ok().as_ref(), b));
+                    list.extend(ex.map(|b| (name.clone(), Some(b))));
                 }
                 if let Some(b) = b.as_ref().filter(|b| b.value < 0.) {
                     list.retain(|(n, old)| *n != name || !old.as_ref().is_some_and(|o| o.stat == b.stat && o.group == "other" && o.value < 0.));

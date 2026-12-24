@@ -20,7 +20,7 @@ fn game() -> Connection {
             ('t','skill',1,'','One','Lvl 95');
         INSERT INTO weapons(id,name,rarity,element,weapon_type,max_uncap,atk_max,series) VALUES
             ('w','W','SSR','fire','sabre',4,2000,NULL),('v','V','SSR','fire','sabre',4,2000,'omega'),
-            ('k','K','SSR','fire','sabre',4,2000,NULL),('o','O','SSR','fire','sabre',4,2000,'grand'),
+            ('k','K','SSR','fire','sabre',4,2000,NULL),('o','O','SSR','fire','sabre',4,2000,'celestial'),
             ('x','X','SSR','fire','sabre',6,4000,NULL),('n','N','SSR','any','sabre',4,2000,NULL),
             ('u','U','SSR','fire','sabre',4,2000,NULL);
         INSERT INTO weapon_skills(weapon_id,slot,unlock_level,name,icon) VALUES
@@ -318,7 +318,7 @@ fn selectable_skills_and_unsupported_items_stay_explicit() {
     assert_eq!(listed, [("a2", 120), ("a10", 0)]);
     assert!(rules.choices("w").is_empty());
     for (id, why) in [
-        ("o", Unsupported::Series("grand".into())), ("n", Unsupported::Element), ("u", Unsupported::UnreadSkills),
+        ("o", Unsupported::Series("celestial".into())), ("n", Unsupported::Element), ("u", Unsupported::UnreadSkills),
     ] {
         let State::Unsupported(found) = state(Kind::Weapon, id, json!({}), &[]) else { panic!("{id}") };
         assert_eq!(found[0], why);
@@ -397,11 +397,11 @@ fn real_pack_gives_owned_copies_the_values_the_engine_already_uses() {
             (id, (stage, serde_json::to_value(w).unwrap()))
         }));
         summons.extend(c.summons);
-        grand.extend(engine::load_weapons(&db, element).unwrap().into_iter().filter(|w| w.series.as_deref() == Some("grand")).map(|w| (w.id.clone(), w)));
+        grand.extend(engine::load_weapons(&db, element).unwrap().into_iter().filter(|w| w.series.as_deref().is_some_and(|s| REVIEWED_SERIES.contains(&s))).map(|w| (w.id.clone(), w)));
     }
     let mut counts = BTreeMap::<_, u32>::new();
     let mut found = (0, 0);
-    let mut reviewed = 0;
+    let mut reviewed = BTreeMap::<String, u32>::new();
     for a in &assets.assets {
         let label = match &a.state {
             State::Withheld => "withheld", State::Unsupported(_) => "unsupported", State::Contradictory(_) => "contradictory",
@@ -411,12 +411,15 @@ fn real_pack_gives_owned_copies_the_values_the_engine_already_uses() {
         let State::Resolved { current: Ok(p), .. } = &a.state else { continue };
         match &p.mechanics {
             // The pack has the same ATK, and only values that the reviewed list has too.
-            Mechanics::Weapon(w) if w.series.as_deref() == Some("grand") => {
+            Mechanics::Weapon(w) if w.series.as_deref().is_some_and(|s| REVIEWED_SERIES.contains(&s)) => {
                 let pack = &grand[&w.id];
-                assert_eq!((pack.atk, pack.skill_level, p.uncap.value), (w.atk, w.skill_level, 4));
+                let highest: u32 = db.query_row("SELECT max_uncap FROM weapons WHERE id=?1", [&w.id], |r| r.get(0)).unwrap();
+                assert_eq!((pack.atk, pack.skill_level, highest), (w.atk, w.skill_level, p.uncap.value), "{}", w.name);
                 let values = |w: &GridWeapon| w.bonuses.iter().map(|b| format!("{b:?}")).collect::<BTreeSet<_>>();
                 assert!(values(pack).is_subset(&values(w)), "{}: {:?} {:?}", w.name, values(pack), values(w));
-                reviewed += 1;
+                *reviewed.entry(w.series.clone().unwrap()).or_insert(0) += 1;
+                let more = values(w).difference(&values(pack)).cloned().collect::<Vec<_>>();
+                if !more.is_empty() { eprintln!("{}: only reviewed {more:?}", w.name); }
             }
             Mechanics::Weapon(w) => {
                 assert_eq!(weapons[&w.id], (p.uncap.value, serde_json::to_value(w).unwrap()));
@@ -443,7 +446,9 @@ fn real_pack_gives_owned_copies_the_values_the_engine_already_uses() {
         }
     }
     // Nothing the engine supports is lost, apart from finished transcendence it reads through stage 5.
-    assert_eq!((found.0, reviewed), (weapons.len(), 10));
+    assert_eq!(found.0, weapons.len());
+    // Ten Grand weapons have values of their own. The rest passes the general rules.
+    assert_eq!(reviewed, BTreeMap::from([("grand".into(), 40), ("odious".into(), 17), ("revans".into(), 16)]));
     let finished: i64 = db.query_row("SELECT count(*) FROM summons WHERE rarity='SSR' AND max_uncap=6 AND element<>'any'", [], |r| r.get(0)).unwrap();
     assert_eq!(found.1 + finished as usize, summons.len());
     println!("{counts:#?}");

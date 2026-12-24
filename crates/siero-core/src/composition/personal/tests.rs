@@ -1454,7 +1454,7 @@ fn expand(element: &str, raid: &str) {
         .map(|(id, a)| (id.as_str(), a.skills.is_empty())).collect();
     let classes: Vec<_> = facts.classes.iter().filter(|(_, c)| !c.own.is_empty()).collect();
     let (mut teams, mut gained, mut none, mut open, mut lower, mut tried) = (0, 0, 0, 0, 0, 0);
-    while tried < 14 {
+    while tried < 24 {
         let (class, c) = classes[next(classes.len())];
         // Two grids in three have no ATK skill of their own.
         let kind = &kinds[usize::from(tried % 3 == 2)];
@@ -1917,6 +1917,41 @@ penalized! {
     penalties_agree_with_an_exact_wind_search "wind" "yggdrasil-arbos-omega-impossible",
     penalties_agree_with_an_exact_light_search "light" "celeste-ater-omega-impossible",
     penalties_agree_with_an_exact_dark_search "dark" "luminiera-credo-omega-impossible",
+}
+
+/// Grand, Revans and Odious weapons in teams that ask for them: conditions are checked, and what
+/// no rule covers counts nowhere and says why.
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn reviewed_families_count_what_their_skills_state() {
+    use crate::composition::evaluation::{Reason as Why, Status};
+    let db = pack();
+    let (rules, facts) = (Rules::load(&db).unwrap(), real_facts(&db));
+    let ids = |sql: &str, element: &str| -> Vec<String> {
+        db.prepare(sql).unwrap().query_map([element], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    };
+    let effects = |raid: &str, element: &str, weapon: &str| {
+        let own = ids("SELECT id FROM characters WHERE rarity='SSR' AND element=?1 ORDER BY id", element);
+        let mut grid = ids("SELECT id FROM weapons WHERE rarity='SSR' AND element=?1 AND series IS NULL AND weapon_type<>'boost' ORDER BY id", element);
+        grid.insert(0, weapon.into());
+        let store = real(&db, element, &own.iter().map(String::as_str).collect::<Vec<_>>(), &grid.iter().map(String::as_str).collect::<Vec<_>>());
+        let uid = store.snapshot().unwrap().copies.iter().find(|c| c.kind == Kind::Weapon && c.item_id == weapon).unwrap().uid as u32;
+        let request = Request { progression: Progression::Obtainable, required_weapons: vec![uid], ..real_request(&db, &facts, raid, element, "100301_sw", Plan::Auto, 0) };
+        let build = run(&rules, &store, &request).unwrap().build;
+        assert!(build.selections.weapons.iter().any(|w| w.id == weapon));
+        build.evaluation.unwrap().effects.into_iter().filter(|e| e.source.id == weapon).map(|e| (e.status, e.reason)).collect::<Vec<_>>()
+    };
+    // Damage every turn: its ATK doesn't count, while its other skill does.
+    let costly = effects("leviathan-mare-omega-impossible", "earth", "1040116400");
+    assert!(costly.contains(&(Status::Unevaluated, Some(Why::CostNotEvaluated))) && costly.contains(&(Status::Active, None)), "{costly:?}");
+    // The EX ATK of Enforcement needs a 280% boost, and holds or fails together with its DEF.
+    let gated = effects("leviathan-mare-omega-impossible", "earth", "1040316600");
+    let low = gated.iter().filter(|e| e.1 == Some(Why::SkillBoostTooLow)).count();
+    assert!(low == 0 || low == 2, "{gated:?}");
+    assert_eq!(gated.len(), 4, "{gated:?}");
+    // No source says how Odious boosts to skills add up here, so none counts.
+    let odious = effects("atum-impossible", "water", "1040221600");
+    assert!(odious.contains(&(Status::Unsupported, Some(Why::NoRule))) && odious.contains(&(Status::Active, None)), "{odious:?}");
 }
 
 /// The feasibility bound relies on this: what a weapon takes away is max HP or double attack, by a

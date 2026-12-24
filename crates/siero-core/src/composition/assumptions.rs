@@ -16,7 +16,12 @@ use std::collections::HashMap;
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-10";
+pub const POLICY: &str = "p5.3-11";
+
+/// Series that personal teams can use on top of the ordinary ones. They have no equip limit, and the
+/// general rules read their skills: conditions, limits, and costs that nothing rates. A weapon with
+/// an unread skill stays out like any other. docs/p5-contract.md has the review.
+const REVIEWED_SERIES: [&str; 3] = ["grand", "revans", "odious"];
 
 /// The highest stage any reviewed rule covers. A finished transcendence counts as 6 in the pack.
 const HIGHEST_STAGE: i64 = 5;
@@ -341,8 +346,10 @@ impl Rules {
             if r.get::<_, String>(1)? != "SSR" { why.push(Unsupported::Rarity); }
             if r.get::<_, String>(4)? == "any" { why.push(Unsupported::Element); }
             if r.get::<_, i64>(2)? > HIGHEST_STAGE { why.push(Unsupported::OnlyTranscendedValues); }
-            let grand = grands.contains_key(&r.get::<_, String>(0)?) && r.get::<_, i64>(2)? == i64::from(Grand::STARS);
-            if let Some(series) = r.get::<_, Option<String>>(3)?.filter(|s| !ORDINARY_SERIES.contains(&s.as_str()) && !(grand && s == "grand")) {
+            let own_values = grands.contains_key(&r.get::<_, String>(0)?);
+            let grand = own_values && r.get::<_, i64>(2)? == i64::from(Grand::STARS);
+            let usable = |s: &str| ORDINARY_SERIES.contains(&s) || (REVIEWED_SERIES.contains(&s) && (grand || !own_values));
+            if let Some(series) = r.get::<_, Option<String>>(3)?.filter(|s| !usable(s)) {
                 why.push(Unsupported::Series(series));
             }
             arms.insert(r.get::<_, String>(0)?, Err(why));

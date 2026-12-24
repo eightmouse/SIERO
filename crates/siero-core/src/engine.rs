@@ -511,13 +511,16 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
                 read.insert(src.as_str());
             }
         }
-        // What these skills take away, unless the pack has it.
+        // What the texts of these skills state, unless the pack has it.
         for src in read {
             let mut parts = src.split(':').skip(1);
             let (slot, unlock) = (parts.next().unwrap_or("0"), parts.next().and_then(|n| n.parse::<i64>().ok()).unwrap_or(0));
             let Some(list) = by_slot.get_mut(slot).filter(|(latest, _)| *latest == unlock).map(|(_, b)| b) else { continue };
             for new in penalties(texts.get(src)) {
                 if !list.iter().any(|b| b.stat == new.stat && b.value < 0.0) { list.push(new); }
+            }
+            if !list.iter().any(|b| b.stat == "atk" && b.group == "ex") {
+                if let Some(new) = list.first().and_then(|b| ex_atk(texts.get(src), b)) { list.push(new); }
             }
         }
         let (total, read) = skills.get(&id).copied().unwrap_or((0, 0));
@@ -612,6 +615,12 @@ pub(crate) fn limit(b: &mut Bonus, text: Option<&String>) {
 pub(crate) fn penalties(text: Option<&String>) -> Vec<Bonus> {
     crate::skill_text::penalties(text.map_or("", String::as_str)).into_iter()
         .map(|(stat, value)| Bonus { stat: stat.into(), group: "other".into(), value, formula: None, condition: None, cap: None }).collect()
+}
+
+/// EX ATK that a skill's text states beside an effect the pack has, under that effect's condition.
+pub(crate) fn ex_atk(text: Option<&String>, beside: &Bonus) -> Option<Bonus> {
+    let value = crate::skill_text::ex_atk(text?)?;
+    Some(Bonus { stat: "atk".into(), group: "ex".into(), value, formula: None, condition: beside.condition.clone(), cap: None })
 }
 
 /// The one effect that gives something, if there is a single one. Penalties don't change with the level.

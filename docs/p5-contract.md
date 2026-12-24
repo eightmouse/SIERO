@@ -44,7 +44,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-10`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-11`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -272,6 +272,24 @@ A party takes one weapon of each of these, in any slot. Source: gbf.wiki, Weapon
 - The rule is about legal teams, not ownership or worth. Further copies stay in the Inventory as `not_chosen`, and the search compares which one to take.
 - Two required weapons that exclude each other are refused with `required_weapon`, naming the second.
 - Of these series, SIERO can use only the Atma and Ultima Swords so far. The rule comes before the others are admitted.
+
+<a id="b-reviewed-families"></a>
+### Grand, Revans and Odious weapons
+
+They have no equip limit and pass the same rules as ordinary weapons: at their highest state without transcendence, with an effect in the catalog for every skill and no selectable skill. 40 Grand, 16 Revans and 17 Odious weapons can be used. The ten Grand weapons from D2.2 keep their reviewed values. The rest stays `unsupported`, mostly with `unread_skills`.
+
+| Skill | What SIERO does |
+| --- | --- |
+| Enforcement (Revans) | 20% EX ATK and 15% DEF, only from a boost of 280% to weapon skills on. The catalog has the DEF alone, so SIERO reads the ATK from the text, under the same condition. DEF counts nowhere |
+| Insignia III, Bloodshed III (Revans), Bloodrage (Grand) | Their downside has no rule. The boost is `unevaluated` with `cost_not_evaluated`. Other skills of the weapon count |
+| Tyranny (Odious) | Its ATK counts and so does the 10% cut to max HP |
+| Optimus Exalto (Grand) | 30% to Normal skills, with the limit of 90% together |
+| Odious Exalto | `unsupported`. Odious skills count without any boost, which understates them |
+| Odious Stamina and Enmity | `unsupported` with `stacking_not_published` |
+| Skill damage cap, charge attack damage cap, supplemental charge attack damage, healing cap, debuff resistance | `unsupported` with `no_rule` |
+| Amplified, supplemental and bonus damage, ignored DEF | Shown as totals. The ranking doesn't use them |
+
+The catalog has no effect for the supplemental skill damage of Tempering or the chain burst part of Glory, on any weapon. Both only understate a weapon.
 
 <a id="b-transcended-copies"></a>
 ### Transcended copies
@@ -519,7 +537,7 @@ Personal recommendations count two more kinds. The confirmed P4 profiles keep th
 
 The values come from [D2.2](d22-weapon-normalization.md), digest `cd8f9224361ef56f079f104e6337749dbcb84308929bd0dd75b5a5064464f25f`. [weapon_stages.py](../pipeline/tools/weapon_stages.py) checks them against the pack and writes [weapon_stages.json](../crates/siero-core/data/weapon_stages.json). Like the summons, they belong in the pack at the next promotion.
 
-**Grand weapons.** Ten of 74 count, at 4 stars and level 150: Murgleis, Blutgang, Love Eternal, Reunion, Parazonium, Gambanteinn, Benedia, AK-4A, Fist of Destruction and Taisai Spirit Bow. D2.2 states every skill they have there, and its ATK and HP match the pack. The pack alone isn't enough, because it misses the second effect of several skills. The other 64 stay unsupported.
+**Grand weapons.** At this milestone ten of 74 counted (more do [since](#b-reviewed-families)), at 4 stars and level 150: Murgleis, Blutgang, Love Eternal, Reunion, Parazonium, Gambanteinn, Benedia, AK-4A, Fist of Destruction and Taisai Spirit Bow. D2.2 states every skill they have there, and its ATK and HP match the pack. The pack alone isn't enough, because it misses the second effect of several skills. The other 64 stay unsupported.
 
 - The skill that unlocks at level 120 or 150 replaces the first one in its slot. The one in the second slot adds to it.
 - Values exist at skill levels 1, 10 and 15 only. Anything between is a gap (`no_values_at_skill_level`).
