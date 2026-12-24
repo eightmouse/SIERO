@@ -208,7 +208,7 @@ codes! {
         FrontLinesNotAllCompared, EquipmentNotAllCompared, CandidatesLeftOut, SkillHitsShort, DebuffsShort,
         ChargeAttackDamageUnverified, ChargeAttackCheckUnavailable, LimitedUtility, NoPartyChargeSupplier, OneTripleAttacker,
         NoAttackPairing, OutsideMechanics, FriendSummonNeeded, BaseAbilitiesOnly, SubSummonsShortlisted, NoReadableSkill,
-        ReservesShortlisted, TranscendenceNotRecorded, AuraTextUnclear, SubAuraSlotsEmpty, WeaponCostNotEvaluated, WikiTestInventory,
+        ReservesShortlisted, TranscendenceNotRecorded, TranscendenceLeftOut, AuraTextUnclear, SubAuraSlotsEmpty, WeaponCostNotEvaluated, WikiTestInventory,
         ConfirmedTestInventory,
         /// Free text that came with a confirmed test inventory.
         StatedWithInput,
@@ -220,7 +220,7 @@ codes! {
         AuraNotListed,
         /// The pack has no sub aura text. It doesn't say whether the summon has one.
         SubAuraNotListed,
-        TranscendenceNotRecorded, PlusMarksNotEvaluated, AwakeningNotEvaluated, ExtrasNotEvaluated,
+        TranscendenceNotRecorded, TranscendenceLeftOut, PlusMarksNotEvaluated, AwakeningNotEvaluated, ExtrasNotEvaluated,
     }
     CheckKind {
         Guard, SkillHits, Debuffs, ChargeAttackDamage, SkillDamageReduced, WeaponSkillBoost,
@@ -1244,7 +1244,7 @@ impl Catalog {
         let mut list = vec![piece(SourceKind::Class, None, &c.job.id, &c.class.name)];
         list[0].gaps.push(AssetGap::ClassPassivesNotListed);
         list.extend(c.front.iter().enumerate().map(|(i, p)| piece(SourceKind::Character, Some(i), p.id, &p.actor.name)));
-        list.extend(c.reserve.iter().enumerate().map(|(i, id)| piece(SourceKind::Reserve, Some(3 + i), id, &self.facts.actors[*id].name)));
+        list.extend(c.reserve.iter().enumerate().filter(|(_, id)| !id.is_empty()).map(|(i, id)| piece(SourceKind::Reserve, Some(3 + i), id, &self.facts.actors[*id].name)));
         list.extend(c.gear.hand_and_subs.iter().enumerate().map(|(i, (copy, w))| AssetCoverage {
             copy_uid: (self.facts.interactions || self.personal).then(|| copy.uid.to_string()), ..piece(SourceKind::Weapon, Some(i), &copy.id, &w.name)
         }));
@@ -1524,6 +1524,7 @@ impl Evaluation {
         (piece.copy_uid, piece.standing) = (Some(uid.to_string()), Some(standing));
         piece.gaps.extend(limits.iter().filter_map(|l| match l {
             Limit::TranscendenceUnknown => Some(AssetGap::TranscendenceNotRecorded),
+            Limit::TranscendenceLeftOut => Some(AssetGap::TranscendenceLeftOut),
             Limit::PlusMarksNotModelled => Some(AssetGap::PlusMarksNotEvaluated),
             Limit::AwakeningNotModelled => Some(AssetGap::AwakeningNotEvaluated),
             Limit::ExtrasNotModelled => Some(AssetGap::ExtrasNotEvaluated),

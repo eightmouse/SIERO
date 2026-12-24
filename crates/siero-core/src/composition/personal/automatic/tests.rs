@@ -75,7 +75,7 @@ fn missing_statements_are_refused_by_name() {
     assert_eq!(refuse(&|w| { w.available.classes.locked.insert("bow".into()); w.class = Some("bow".into()); }), Reason::Classes(vec![("bow".into(), vec![unlocked])]));
     assert!(matches!(refuse(&|w| { w.available.classes.locked.insert("j".into()); }), Reason::NoTeam(why) if why[0].why == Shortfall::Equipment));
     let (empty, rules) = setup(2);
-    assert_eq!(reason(&rules, &empty, &wish(2)), Reason::TooFew { kind: Kind::Character, usable: 0, needed: 5 });
+    assert_eq!(reason(&rules, &empty, &wish(2)), Reason::TooFew { kind: Kind::Character, usable: 0, needed: 3 });
 }
 
 #[test]

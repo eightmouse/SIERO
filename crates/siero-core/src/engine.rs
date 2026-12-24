@@ -71,6 +71,15 @@ pub struct GridWeapon {
 }
 
 impl GridWeapon {
+    /// The same weapon with nothing but its stats.
+    pub(crate) fn without_skills(&self) -> Self {
+        Self {
+            bonuses: vec![], fixed: vec![], key_slots: vec![], chosen: vec![], families: vec![], unread_skills: 0, base_unread: 0, ..self.clone()
+        }
+    }
+}
+
+impl GridWeapon {
     /// This weapon with the given key choices applied.
     pub fn with_choice(&self, chosen: Vec<usize>) -> GridWeapon {
         let mut w = self.clone();

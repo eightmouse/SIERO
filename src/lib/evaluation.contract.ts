@@ -6,6 +6,7 @@ export default {
       "aura_not_listed",
       "sub_aura_not_listed",
       "transcendence_not_recorded",
+      "transcendence_left_out",
       "plus_marks_not_evaluated",
       "awakening_not_evaluated",
       "extras_not_evaluated"
@@ -172,6 +173,7 @@ export default {
       "no_readable_skill",
       "reserves_shortlisted",
       "transcendence_not_recorded",
+      "transcendence_left_out",
       "aura_text_unclear",
       "sub_aura_slots_empty",
       "weapon_cost_not_evaluated",
@@ -463,7 +465,8 @@ export default {
     "Basis": [
       "confirmed",
       "assumed",
-      "upgrade"
+      "upgrade",
+      "lowered"
     ],
     "Blocker": [
       "uid_out_of_range",
@@ -503,10 +506,15 @@ export default {
     "Limit": [
       "transcendence_not_supported",
       "transcendence_unknown",
+      "transcendence_left_out",
       "level_not_stated",
       "plus_marks_not_modelled",
       "awakening_not_modelled",
       "extras_not_modelled"
+    ],
+    "Open": [
+      "nothing_left",
+      "none_helps"
     ],
     "Origin": [
       "borrowed"
@@ -554,6 +562,7 @@ export default {
     ],
     "Standing": [
       "confirmed",
+      "lowered",
       "assumed",
       "unresolved",
       "upgrade"

@@ -24,7 +24,7 @@ fn observation<T>(row: &Owned, field: Field, value: Option<T>) -> Observation<T>
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Observations {
     pub uncap: Observation<i64>,
     pub transcendence: Observation<Transcendence>,
@@ -51,7 +51,7 @@ impl From<&Owned> for Observations {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Blocker {
     UidOutOfRange,
@@ -68,14 +68,14 @@ pub enum Blocker {
     UnresolvedWeaponOptions(Vec<i64>),
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Disposition {
     /// Only a checked identity. This grants no eligibility or mechanical credit.
     PendingRules { uid: u32 },
     Withheld(Vec<Blocker>),
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Candidate {
     pub kind: Kind,
     pub uid: i64,

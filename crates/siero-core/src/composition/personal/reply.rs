@@ -36,6 +36,8 @@ pub struct Personal {
     pub sub_aura_slots_stated: bool,
     /// Other summons a friend could lend for this team, the best one first.
     pub other_supports: Vec<Lent<Named>>,
+    /// Places the team leaves empty, by kind.
+    pub open_places: Vec<OpenPlaces>,
     /// Copies whose stated skills no longer match the registered item. They have to be stated again.
     pub ignored_weapon_skills: Vec<String>,
     pub pruned: Option<Pruned>,
@@ -168,12 +170,12 @@ impl Reply {
         let copies = |list: Vec<Reviewed>| list.into_iter().map(|c| registered(rules, c, progression)).collect();
         match result {
             Ok(found) => {
-                let Recommendation { identity, element, build, support, pruned, assets, refused_jobs } = *found;
+                let Recommendation { identity, element, build, support, open_places, pruned, assets, refused_jobs } = *found;
                 Reply {
                     team: Some(Team { element, build }),
                     refusal: None,
                     personal: Personal {
-                        inventory_revision: identity.inventory_revision.to_string(), request, support: Some(Lent { origin: Origin::Borrowed, summon: support }), compared, same_classes, package, sub_aura_slots_stated, other_supports, ignored_weapon_skills,
+                        inventory_revision: identity.inventory_revision.to_string(), request, support: Some(Lent { origin: Origin::Borrowed, summon: support }), compared, same_classes, package, sub_aura_slots_stated, other_supports, ignored_weapon_skills, open_places,
                         pruned: Some(pruned), copies: copies(assets),
                         refused_classes: refused_jobs.into_iter().map(|(class, why)| RefusedClass { class, why }).collect(),
                     },
@@ -185,7 +187,7 @@ impl Reply {
                     team: None,
                     refusal: Some(reason),
                     personal: Personal {
-                        inventory_revision: identity.inventory_revision.to_string(), request, support: None, compared, same_classes, package, sub_aura_slots_stated, other_supports, ignored_weapon_skills,
+                        inventory_revision: identity.inventory_revision.to_string(), request, support: None, compared, same_classes, package, sub_aura_slots_stated, other_supports, ignored_weapon_skills, open_places: vec![],
                         pruned: None, copies: copies(assets), refused_classes: vec![],
                     },
                 }
@@ -247,16 +249,19 @@ pub fn codes() -> BTreeMap<&'static str, Vec<String>> {
             })
         }),
         ("Standing", every!(Standing {
-            Standing::Confirmed => Standing::Confirmed, Standing::Assumed => Standing::Assumed,
+            Standing::Confirmed => Standing::Confirmed, Standing::Lowered => Standing::Lowered, Standing::Assumed => Standing::Assumed,
             Standing::Unresolved => Standing::Unresolved, Standing::Upgrade => Standing::Upgrade,
         })),
         ("Unlock", every!(Unlock { Unlock::Confirmed => Unlock::Confirmed, Unlock::NotConfirmed => Unlock::NotConfirmed })),
+        ("Open", every!(Open { Open::NothingLeft => Open::NothingLeft, Open::NoneHelps => Open::NoneHelps })),
         ("Origin", every!(Origin { Origin::Borrowed => Origin::Borrowed })),
         ("Basis", every!(Basis<u32> {
             Basis::Confirmed => Basis::Confirmed, Basis::Assumed { .. } => Basis::Assumed { unverified: None }, Basis::Upgrade { .. } => Basis::Upgrade { from: 0 },
+            Basis::Lowered { .. } => Basis::Lowered { from: 0 },
         })),
         ("Limit", every!(Limit {
             Limit::TranscendenceNotSupported => Limit::TranscendenceNotSupported, Limit::TranscendenceUnknown => Limit::TranscendenceUnknown,
+            Limit::TranscendenceLeftOut => Limit::TranscendenceLeftOut,
             Limit::LevelNotStated => Limit::LevelNotStated, Limit::PlusMarksNotModelled => Limit::PlusMarksNotModelled,
             Limit::AwakeningNotModelled => Limit::AwakeningNotModelled, Limit::ExtrasNotModelled => Limit::ExtrasNotModelled,
         })),

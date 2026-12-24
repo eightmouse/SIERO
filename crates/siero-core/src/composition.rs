@@ -1002,7 +1002,7 @@ impl Catalog {
                 let mut skipped = Vec::new();
                 for w in free {
                     if grid.len() == 10 { break; }
-                    if (no_ca && self.supports_ca(w.1, false)) || (now == da && double(&with(&grid, w)) != da) { skipped.push(w) } else { grid.push(w) }
+                    if self.clashes(&grid, w) || (no_ca && self.supports_ca(w.1, false)) || (now == da && double(&with(&grid, w)) != da) { skipped.push(w) } else { grid.push(w) }
                 }
                 let rest = 10 - grid.len();
                 grid.extend(skipped.into_iter().take(rest));
@@ -1136,6 +1136,12 @@ impl Catalog {
             if let Some((id, _)) = spare.next() { *place = id; }
         }
         reserve
+    }
+
+    /// Whether this copy can't join a grid with one of these. Only one sword with such skills fits.
+    fn clashes(&self, grid: &[Piece], w: Piece) -> bool {
+        let key = |(c, _): Piece| self.configured.get(&c.uid).and_then(|c| c.dominion()).is_some();
+        key(w) && grid.iter().any(|&x| key(x))
     }
 
     /// A copy with its resolved values, if the catalog has them for its state.
@@ -1385,7 +1391,8 @@ impl Catalog {
                     });
                     grid_limited |= base.len() < 8 || free.len() > 8;
                     while base.len() < 8 {
-                        base.push(free.remove(0));
+                        let next = free.iter().position(|&w| !self.clashes(&base, w)).unwrap_or(0);
+                        base.push(free.remove(next));
                     }
                     if free.len() > 8 {
                         // Retain channel-specific and defensive options as well as raw ATK.
@@ -1955,6 +1962,8 @@ impl Catalog {
         if self.swaps && search == Search::Bounded && grid_limited {
             found = self.swap_weapons(inv, raid, job, &front, &t, found, ca, plan);
         }
+        // Open places only took part in the search.
+        found.2.hand_and_subs.retain(|(_, w)| !w.id.is_empty());
         let (rank, strategy, gear) = (found.0, found.1, &found.2);
         let reserve = if self.personal { self.fill_reserves(inv, &front, gear.reserve) } else { gear.reserve };
         let mut decisions = Vec::new();
@@ -2189,7 +2198,7 @@ impl Catalog {
                 raid.boost.unwrap_or_default()
             ) });
         }
-        for id in reserve {
+        for id in reserve.into_iter().filter(|id| !id.is_empty()) {
             let a = &self.facts.actors[id];
             for s in &a.skills {
                 if ca && s.starting_bar > 0 && s.starting_bar == gear.starting_bar {
@@ -2283,7 +2292,7 @@ impl Catalog {
         Ok((Build {
             evaluation,
             selections: Selections {
-                characters: front.iter().map(|p| p.id).chain(reserve.iter().copied())
+                characters: front.iter().map(|p| p.id).chain(reserve.iter().copied().filter(|id| !id.is_empty()))
                     .map(|id| Selection::new(id, &self.facts.actors[id].name)).collect(),
                 weapons: gear.hand_and_subs.iter().map(|(copy, w)| Selection {
                     copy_uid: (self.facts.interactions || self.personal).then_some(copy.uid),
@@ -2300,6 +2309,7 @@ impl Catalog {
             front: front.iter().map(|p| format!("{} [{}]", p.actor.name, p.id)).collect(),
             reserves: reserve
                 .iter()
+                .filter(|id| !id.is_empty())
                 .map(|id| format!("{} [{}]", self.facts.actors[*id].name, id))
                 .collect(),
             weapons: gear

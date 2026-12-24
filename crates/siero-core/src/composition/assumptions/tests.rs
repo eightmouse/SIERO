@@ -223,13 +223,21 @@ fn confirmed_contradictions_resolve_to_nothing() {
 }
 
 #[test]
-fn transcendence_is_never_lowered_or_read_as_absent() {
-    let t = |changes, unverified: &[Field]| state(Kind::Character, "t", changes, unverified);
-    // Begun or unknown stage: withheld in P5.1a. Finished: known, and not supported.
-    for stage in [json!("started"), json!(1), json!(4)] {
-        assert!(matches!(t(json!({"uncap":5,"transcendence":stage}), &[]), State::Withheld));
+fn transcendence_counts_at_5_stars_and_is_never_read_as_absent() {
+    // Transcended to any stage: the state before it, marked as less than the player has.
+    let at = |changes, unverified: &[Field]| {
+        let (now, better) = resolved(Kind::Character, "t", changes, unverified);
+        let now = now.unwrap();
+        assert!(better.is_none() && now.limits == [Limit::TranscendenceLeftOut]);
+        (now.uncap, now.level.unwrap())
+    };
+    let stars = set(5, Basis::Confirmed);
+    for stage in [json!("started"), json!(1), json!(4), json!(5)] {
+        assert_eq!(at(json!({"uncap":5,"transcendence":stage}), &[]), (stars, set(100, ASSUMED)));
+        assert_eq!(at(json!({"uncap":5,"transcendence":stage,"level":130}), &[]), (stars, set(100, Basis::Lowered { from: 130 })));
+        assert_eq!(at(json!({"uncap":5,"transcendence":stage,"level":100}), &[]), (stars, set(100, Basis::Confirmed)));
+        assert_eq!(at(json!({"uncap":5,"transcendence":stage,"level":54}), &[Field::Level]), (stars, set(100, ASSUMED)));
     }
-    assert!(matches!(t(json!({"uncap":5,"transcendence":5}), &[]), State::Unsupported(w) if w == [Unsupported::Transcended]));
     // Nothing said, or only 5 stars. It stays an open question beside the supported state.
     for changes in [json!({}), json!({"uncap":5})] {
         let (now, better) = resolved(Kind::Character, "t", changes, &[]);
@@ -250,6 +258,16 @@ fn transcendence_is_never_lowered_or_read_as_absent() {
     }
     assert!(matches!(state(Kind::Weapon, "x", json!({}), &[]), State::Unsupported(w) if w == [Unsupported::OnlyTranscendedValues]));
     assert!(matches!(state(Kind::Summon, "z", json!({"uncap":5}), &[]), State::Unsupported(w) if w == [Unsupported::OnlyTranscendedValues]));
+    // No values from before a transcendence: still unusable.
+    for (kind, id) in [(Kind::Weapon, "x"), (Kind::Summon, "z")] {
+        assert!(matches!(state(kind, id, json!({"uncap":5,"transcendence":5}), &[]), State::Unsupported(_)));
+    }
+    let (now, better) = resolved(Kind::Summon, "2040094000", json!({"uncap":5,"transcendence":3,"level":230}), &[]);
+    let now = now.unwrap();
+    let Mechanics::Summon { atk, main, .. } = &now.mechanics else { panic!() };
+    assert_eq!((*atk, main.effects[0].value, now.level, better.is_none()), (3685., 150., Some(set(200, Basis::Lowered { from: 230 })), true));
+    // Without its level there is still nothing to go by.
+    assert_eq!(resolved(Kind::Summon, "2040094000", json!({"uncap":5,"transcendence":3}), &[]).0.unwrap_err(), [Gap::LevelCapUnknown(5)]);
 }
 
 /// Agni's values below its transcendence come from the approved evidence.
