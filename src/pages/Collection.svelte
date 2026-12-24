@@ -26,7 +26,7 @@
   const NONE = (): Record<More, string[]> => ({ family: [], modifier: [], race: [], specialty: [], type: [], max: [] });
   const MORE: { key: More; label: string; kinds: Kind[]; values: string[]; note?: string }[] = [
     { key: "family", label: "Weapon family", kinds: ["weapon"], values: families("weapon"), note: "Other includes items without a recorded family." },
-    { key: "modifier", label: "Skill modifier", kinds: ["weapon"], values: modifiers, note: "Includes skills you can choose." },
+    { key: "modifier", label: "Skill modifier", kinds: ["weapon"], values: modifiers, note: "Known skills only, including ones you can choose." },
     { key: "family", label: "Summon family", kinds: ["summon"], values: families("summon"), note: "Other includes items without a recorded family." },
     { key: "specialty", label: "Specialty", kinds: ["character"], values: TYPES },
     { key: "race", label: "Race", kinds: ["character"], values: RACES },

@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use rusqlite::Connection;
 use serde::Serialize;
 
-/// The groups a player can filter by, named as in `model::ModifierGroup`. Its `other` isn't one of them.
+/// The groups a player can filter by, as the catalog's `effects.modifier_group` spells them.
+/// `odious` is the game's Taboo. The catalog's remaining groups aren't offered.
 const GROUPS: [&str; 4] = ["normal", "omega", "ex", "odious"];
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -83,7 +84,7 @@ fn read(icon: &str, group: Option<&str>) -> Reading {
         Some("omega") => Reading::Group("omega"),
         Some("ex") => Reading::Group("ex"),
         Some("odious") => Reading::Group("odious"),
-        Some("other") => Reading::NoGroup,
+        Some("other" | "elemental" | "unique") => Reading::NoGroup,
         _ => Reading::Unknown,
     }
 }
