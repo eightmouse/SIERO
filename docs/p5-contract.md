@@ -526,10 +526,7 @@ The engine added every Stamina and Enmity skill that wasn't Omega to Normal ATK.
 
 Stated sword skills in personal teams still list both and count neither.
 
-**"When main weapon" effects.** [`main_weapon_effects.json`](../crates/siero-core/fixtures/main_weapon_effects.json) names all 181 effects that belong to such skills, and the 14 that were read from other skills by mistake, with what their text says. `main_weapon_skills_give_the_effects_their_text_states` compares the pack with it record by record. The approved catalog still has the 14, and none reaches a total. When the equipment candidate is integrated:
-
-- the test has to accept only a pack with none of the 14
-- the minimum in `no_skill_of_the_pack_loses_a_limit` goes from 190 to 180
+**"When main weapon" effects.** [`main_weapon_effects.json`](../crates/siero-core/fixtures/main_weapon_effects.json) names all 156 effects that belong to such skills, the 14 that were read from other skills by mistake, with what their text says, and the 25 withdrawn with the equipment data. `main_weapon_skills_give_the_effects_their_text_states` compares the pack with it record by record. It accepts only a pack with none of the 39.
 
 The 19 supplemental skill damage effects stay deferred until Data Engineering and UI/UX agree on how to represent and show them.
 
@@ -762,6 +759,56 @@ Corrects the two findings above, in `805e631`. J's check of whether a team can e
 These controls come from the same provider as the correction. Independent cross-provider review is still to come.
 
 **State:** provisionally accepted by the owner on 2026-12-24, on the adversarial qualification from the same provider, the permanent controls, the historical replays and the measured speed. The documented limits of the bounded search are accepted for this milestone. Independent qualification by another provider is deferred, not done.
+
+### Equipment Stage 1 integration
+
+Qualifies the equipment candidate `d596d4ff85492e88b84d6b4ca1a54432d36d2ae3f8b9fb5562cd221390bda753` (built from `c7d91f8`) with the engine of checkpoint K. The approved catalog stays `e1d09917…` until the owner promotes a successor. Until then this branch isn't for `main`, because its tests expect the corrected data.
+
+**Data.** Same schema 8 and the same tables, except `effects` (18,616 rows become 20,079) and the build stamp. No new stats, groups or internal markers.
+
+**Expectations**
+
+- At least 156 "when main weapon" and 133 "MC only" effects.
+- The 25 withdrawn effects are listed by record, and none may come back. The approved catalog fails this test, as it should.
+- Asclepius Rod is no longer among the weapons with a limit on who benefits. Its healing rows came from a picture without a size and are withheld.
+
+**What changes for teams.** The same engine answered the 945 stored requests with both packs. Every change involves a weapon or summon whose data changed.
+
+| | 105 large Inventories | 840 requests |
+| --- | --- | --- |
+| Teams / refusals | 83 / 22 in both | 121 / 719 in both |
+| Other weapons | 57 | 23 |
+| Same weapons, other damage number | 23 | 64 |
+| Unchanged | 3 | 34 |
+| Rank before damage lower | 0 | 0 |
+| Damage number | -11.5% to +44.7%, median +8.2% | 0% to +24.5%, median +2.8% |
+
+- 12 refusals count one usable weapon less, Last Storm Lance. The rest are the same.
+- Of the 57, the previous weapons rank lower with the new data in 47. In 9 they rank higher and the bounded search missed them: 8 by up to 2.9%, one by 21% (earth, half of everything, Normal Attack). That one is the -11.5% above. The other way round, the approved pack misses 8 of the candidate's grids, by up to 26.6%. So the candidate doesn't make these misses more common.
+- In the last of the 57, Aetherial Bow can't be used any more (-1.3%).
+
+**Weapons that can no longer be used.** Eight SSR weapons counted as readable only because of an effect that their text doesn't support: Last Storm Lance, Sealed Claustrum, Gotle Bell Cane, Mysterian Holy Scepter, Architect Frame, Plasma Ripper, Aetherial Bow and Sharom Bow. SIERO leaves them out instead of guessing. No weapon became usable.
+
+**Checks on the candidate**
+
+| Check | Result |
+| --- | --- |
+| Core tests | All 194 pass |
+| Pipeline tests, withdrawn effects | 131 pass, 25 of 25 absent |
+| Independent exact search over the seven encounters | 16,450 answers, none wrong. 17 `SearchLimited`, all where nothing works |
+| After adding a booster | Rank held in all 1,069 comparisons |
+| ATK, HP and double attack of 21,000 grids by hand, with recipient limits and 40,000 penalties | All match once the -70% limit on HP cuts is applied |
+| Haunt | -10% double attack is in the pack now and counted once |
+| `check_p51c`, `check_p53`, `check_composition` | Pass |
+| Result fields and types | The same. `debuff_resistance` now occurs, and the interface has words for it |
+| p95, approved and candidate | Everything 119 and 154 ms (limit 250), mixed 38 and 37 ms (limit 100), one or two required Haunt weapons up to 103 and 97 ms |
+
+The engine code is the one of K, so its P4 replays still hold. They run only on the pinned pack, which is unchanged.
+
+**Before promotion**
+
+- **Build stamp.** All three Stage 1 builds carry the fixed stamp 2026-12-01, older than the approved catalog's 2026-12-22. The app would show an older version, and the stamp couldn't tell these builds apart. The successor needs its own stamp in `pack_version`, `built_at` and the two contracts that repeat it. That changes the checksum, so the owner has to approve the new one, after a check that nothing else differs.
+- Independent qualification by another provider is still deferred, for the engine and for this integration.
 
 ### Verified
 
