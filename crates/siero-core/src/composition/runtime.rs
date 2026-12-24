@@ -52,6 +52,7 @@ impl From<&Owned> for Observations {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Blocker {
     UidOutOfRange,
     DuplicateCopy,

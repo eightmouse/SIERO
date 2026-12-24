@@ -25,6 +25,15 @@ pub struct Available {
     pub supports: Vec<Support>,
 }
 
+/// The selectable skills of one weapon, as slot and key.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatedSkills {
+    /// The item they were stated for. A restored backup can give a UID to another one.
+    pub item_id: String,
+    pub skills: Skills,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wish {
@@ -44,8 +53,9 @@ pub struct Wish {
     pub support: Option<Support>,
     #[serde(default)]
     pub required_weapons: Vec<u32>,
+    /// By copy. One that no longer matches the registered item is left out and reported.
     #[serde(default)]
-    pub weapon_skills: BTreeMap<u32, Skills>,
+    pub weapon_skills: BTreeMap<u32, StatedSkills>,
 }
 
 /// What was compared to pick them.
@@ -67,6 +77,8 @@ pub struct Answer {
     pub compared: Compared,
     /// Other available classes that the evaluation can't tell from the chosen one.
     pub same_classes: Vec<String>,
+    /// Copies whose stated skills were left out, because the UID belongs to another item or to none.
+    pub ignored_weapon_skills: Vec<u32>,
     pub result: std::result::Result<Box<Recommendation>, Box<Refusal>>,
 }
 
@@ -185,14 +197,18 @@ fn lenders(rules: &Rules, wish: &Wish, element: Element) -> std::result::Result<
 /// `Err` outside is a pack mismatch. A refusal is a normal answer.
 pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answer> {
     let unlocked = unlocked(rules, wish);
+    let is_registered = |uid: u32, id: &str| snapshot.copies.iter().any(|c| c.kind == Kind::Weapon && c.uid == i64::from(uid) && c.item_id == id);
+    let (stated, ignored): (Vec<_>, Vec<_>) = wish.weapon_skills.iter().partition(|(uid, s)| is_registered(**uid, &s.item_id));
+    let weapon_skills: BTreeMap<u32, Skills> = stated.into_iter().map(|(uid, s)| (*uid, s.skills.clone())).collect();
+    let ignored: Vec<u32> = ignored.into_iter().map(|(uid, _)| *uid).collect();
     let ask = |jobs: Vec<Job>, support: Option<Support>| Request {
         raid: wish.raid.clone(), plan: wish.plan, progression: wish.progression, jobs, unlocked: unlocked.clone(),
         sub_aura_slots: wish.sub_aura_slots, support,
-        required_weapons: wish.required_weapons.clone(), weapon_skills: wish.weapon_skills.clone(),
+        required_weapons: wish.required_weapons.clone(), weapon_skills: weapon_skills.clone(),
     };
     let answer = |request: Request, compared, same_classes| -> Result<Answer> {
         let result = super::recommend(rules, snapshot, &request)?;
-        Ok(Answer { request, compared, same_classes, result })
+        Ok(Answer { request, compared, same_classes, ignored_weapon_skills: ignored.clone(), result })
     };
     // What to ask if nothing can be compared: the refusal then names what is wrong.
     let named = || -> Vec<Job> {
@@ -213,7 +229,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
     };
 
     let request = ask(vec![first.job.clone()], Some(lender.0.support.clone()));
-    let assets = rules.resolve_with(rules.catalog.resolve(snapshot), &wish.weapon_skills)?;
+    let assets = rules.resolve_with(rules.catalog.resolve(snapshot), &weapon_skills)?;
     let mut pool = collect(rules, &assets, element, &request);
     let jobs = packages.iter().map(|p| p.job.clone()).collect();
     let Ok(Prepared { mut catalog, inventory, .. }) = prepare(rules, &mut pool, element, &request, (jobs, vec![])) else {

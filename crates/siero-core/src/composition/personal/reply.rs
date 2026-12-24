@@ -5,6 +5,7 @@ use super::automatic::{Answer, Compared};
 use super::*;
 use crate::composition::assumptions::Gap;
 use crate::composition::runtime::{Blocker, Disposition};
+use crate::composition::weapon_stages::SkillGap;
 use crate::inventory::Field;
 
 #[derive(Debug, Serialize)]
@@ -30,6 +31,8 @@ pub struct Personal {
     pub support: Option<Borrowed>,
     pub compared: Compared,
     pub same_classes: Vec<String>,
+    /// Copies whose stated skills no longer match the registered item. They have to be stated again.
+    pub ignored_weapon_skills: Vec<String>,
     pub pruned: Option<Pruned>,
     pub refused_classes: Vec<RefusedClass>,
     /// Every registered copy, in kind and UID order. Empty for an unsupported encounter.
@@ -120,7 +123,8 @@ fn registered(rules: &Rules, copy: Reviewed, progression: Progression) -> Regist
 
 impl Reply {
     pub fn new(rules: &Rules, answer: Answer) -> Self {
-        let Answer { request, compared, same_classes, result } = answer;
+        let Answer { request, compared, same_classes, ignored_weapon_skills, result } = answer;
+        let ignored_weapon_skills = ignored_weapon_skills.iter().map(u32::to_string).collect();
         let progression = request.progression;
         let copies = |list: Vec<Reviewed>| list.into_iter().map(|c| registered(rules, c, progression)).collect();
         match result {
@@ -130,7 +134,7 @@ impl Reply {
                     team: Some(Team { element, build }),
                     refusal: None,
                     personal: Personal {
-                        inventory_revision: identity.inventory_revision.to_string(), request, support: Some(support), compared, same_classes,
+                        inventory_revision: identity.inventory_revision.to_string(), request, support: Some(support), compared, same_classes, ignored_weapon_skills,
                         pruned: Some(pruned), copies: copies(assets),
                         refused_classes: refused_jobs.into_iter().map(|(class, why)| RefusedClass { class, why }).collect(),
                     },
@@ -142,11 +146,107 @@ impl Reply {
                     team: None,
                     refusal: Some(reason),
                     personal: Personal {
-                        inventory_revision: identity.inventory_revision.to_string(), request, support: None, compared, same_classes,
+                        inventory_revision: identity.inventory_revision.to_string(), request, support: None, compared, same_classes, ignored_weapon_skills,
                         pruned: None, copies: copies(assets), refused_classes: vec![],
                     },
                 }
             }
         }
     }
+}
+
+/// The code of a value: its name, or the name around its data.
+fn code(value: impl Serialize) -> String {
+    match serde_json::to_value(value).expect("plain data") {
+        serde_json::Value::String(s) => s,
+        serde_json::Value::Object(o) => o.get("outcome").and_then(|v| v.as_str()).map_or_else(|| o.keys().next().expect("a code").clone(), String::from),
+        other => panic!("not a code: {other}"),
+    }
+}
+
+/// Lists one value of every variant. A new variant doesn't compile until it is added.
+macro_rules! every {
+    ($type:ty { $($pattern:pat => $value:expr),+ $(,)? }) => {{
+        #[allow(dead_code)]
+        fn all(value: &$type) { match value { $($pattern => {}),+ } }
+        vec![$(code({ let value: $type = $value; value })),+]
+    }};
+}
+
+/// Every code a reply can contain besides those of the evaluation, by enum name.
+pub fn codes() -> BTreeMap<&'static str, Vec<String>> {
+    use Unsupported as U;
+    let text = String::new;
+    BTreeMap::from([
+        ("Refusal", every!(Reason {
+            Reason::UnsupportedEncounter => Reason::UnsupportedEncounter, Reason::NoClassGiven => Reason::NoClassGiven,
+            Reason::TooManyClasses => Reason::TooManyClasses, Reason::Classes(_) => Reason::Classes(vec![]),
+            Reason::NoSupportGiven => Reason::NoSupportGiven, Reason::UnknownSupport => Reason::UnknownSupport,
+            Reason::SupportUnsupported(_) => Reason::SupportUnsupported(vec![]), Reason::SupportUncap(_) => Reason::SupportUncap(vec![]),
+            Reason::SupportElement => Reason::SupportElement, Reason::SupportAura => Reason::SupportAura,
+            Reason::RequiredWeapon(_) => Reason::RequiredWeapon(0), Reason::WeaponSkills(_) => Reason::WeaponSkills(0),
+            Reason::TooFew { .. } => Reason::TooFew { kind: Kind::Weapon, usable: 0, needed: 0 },
+            Reason::NoMainSummon => Reason::NoMainSummon, Reason::NoTeam(_) => Reason::NoTeam(vec![]), Reason::SearchLimited(_) => Reason::SearchLimited(vec![]),
+        })),
+        ("Shortfall", every!(Shortfall {
+            Shortfall::Characters => Shortfall::Characters, Shortfall::Equipment => Shortfall::Equipment, Shortfall::Protection => Shortfall::Protection,
+            Shortfall::Plan => Shortfall::Plan, Shortfall::Route => Shortfall::Route, Shortfall::SearchLimit => Shortfall::SearchLimit,
+            Shortfall::Request => Shortfall::Request,
+        })),
+        ("ClassGap", every!(JobGap {
+            JobGap::UnknownClass => JobGap::UnknownClass, JobGap::NoClassSkills => JobGap::NoClassSkills, JobGap::TooManySkills => JobGap::TooManySkills,
+            JobGap::RepeatedSkill(_) => JobGap::RepeatedSkill(text()), JobGap::NotAnOption(_) => JobGap::NotAnOption(text()),
+            JobGap::UnlockNotConfirmed(_) => JobGap::UnlockNotConfirmed(text()),
+        })),
+        ("Outcome", {
+            let setting = Setting { value: 0, basis: Basis::Confirmed };
+            every!(Fate {
+                Fate::Selected { .. } => Fate::Selected { position: 0, standing: Standing::Confirmed, uncap: setting, level: None, skill_level: None, limits: vec![] },
+                Fate::NotChosen => Fate::NotChosen, Fate::NotShortlisted => Fate::NotShortlisted, Fate::SpareSummon => Fate::SpareSummon,
+                Fate::OtherElement => Fate::OtherElement, Fate::NoCurrentProfile { .. } => Fate::NoCurrentProfile { gaps: vec![] },
+                Fate::Unusable { .. } => Fate::Unusable { why: Unusable::SkillsNotStated },
+            })
+        }),
+        ("Standing", every!(Standing {
+            Standing::Confirmed => Standing::Confirmed, Standing::Assumed => Standing::Assumed,
+            Standing::Unresolved => Standing::Unresolved, Standing::Upgrade => Standing::Upgrade,
+        })),
+        ("Basis", every!(Basis<u32> {
+            Basis::Confirmed => Basis::Confirmed, Basis::Assumed { .. } => Basis::Assumed { unverified: None }, Basis::Upgrade { .. } => Basis::Upgrade { from: 0 },
+        })),
+        ("Limit", every!(Limit {
+            Limit::TranscendenceNotSupported => Limit::TranscendenceNotSupported, Limit::TranscendenceUnknown => Limit::TranscendenceUnknown,
+            Limit::LevelNotStated => Limit::LevelNotStated, Limit::PlusMarksNotModelled => Limit::PlusMarksNotModelled,
+            Limit::AwakeningNotModelled => Limit::AwakeningNotModelled, Limit::ExtrasNotModelled => Limit::ExtrasNotModelled,
+        })),
+        ("Gap", every!(Gap {
+            Gap::Unconfirmed(_) => Gap::Unconfirmed(Field::Uncap), Gap::NoValuesAtUncap(_) => Gap::NoValuesAtUncap(0),
+            Gap::NoValuesAtLevel(_) => Gap::NoValuesAtLevel(0), Gap::LevelCapUnknown(_) => Gap::LevelCapUnknown(0),
+            Gap::UncapUnknownAtLevel(_) => Gap::UncapUnknownAtLevel(0), Gap::NoValuesAtSkillLevel(_) => Gap::NoValuesAtSkillLevel(0),
+        })),
+        ("Unusable", every!(Unusable {
+            Unusable::SkillsNotStated => Unusable::SkillsNotStated, Unusable::Unsupported(_) => Unusable::Unsupported(vec![]),
+            Unusable::Contradictory(_) => Unusable::Contradictory(vec![]), Unusable::Withheld(_) => Unusable::Withheld(vec![]),
+        })),
+        ("Unsupported", every!(Unsupported {
+            U::Rarity => U::Rarity, U::Element => U::Element, U::Transcended => U::Transcended, U::OnlyTranscendedValues => U::OnlyTranscendedValues,
+            U::Series(_) => U::Series(text()), U::SelectableSkills => U::SelectableSkills, U::UnreadSkills => U::UnreadSkills,
+            U::NoReadableSkill => U::NoReadableSkill, U::SkillCondition => U::SkillCondition, U::NoAttack => U::NoAttack,
+            U::MissingFromFacts => U::MissingFromFacts, U::StatedSkills(_) => U::StatedSkills(vec![]),
+        })),
+        ("SkillGap", every!(SkillGap {
+            SkillGap::NotStated(_) => SkillGap::NotStated(0), SkillGap::Unknown(_) => SkillGap::Unknown(0), SkillGap::NoValues(_) => SkillGap::NoValues(0),
+        })),
+        ("Blocker", every!(Blocker {
+            Blocker::UidOutOfRange => Blocker::UidOutOfRange, Blocker::DuplicateCopy => Blocker::DuplicateCopy,
+            Blocker::MissingFromInventoryCatalog => Blocker::MissingFromInventoryCatalog, Blocker::MissingFromEngineCatalog => Blocker::MissingFromEngineCatalog,
+            Blocker::NotRegisterable => Blocker::NotRegisterable, Blocker::UnsupportedCatalogMaximum => Blocker::UnsupportedCatalogMaximum,
+            Blocker::Conflict(_) => Blocker::Conflict(Field::Uncap), Blocker::IncompleteTranscendence => Blocker::IncompleteTranscendence,
+            Blocker::UnsupportedSkillSp => Blocker::UnsupportedSkillSp, Blocker::UnresolvedWeaponOptions(_) => Blocker::UnresolvedWeaponOptions(vec![]),
+        })),
+        ("Field", every!(Field {
+            Field::Uncap => Field::Uncap, Field::Transcendence => Field::Transcendence, Field::Level => Field::Level,
+            Field::SkillLevel => Field::SkillLevel, Field::Plus => Field::Plus,
+        })),
+    ])
 }

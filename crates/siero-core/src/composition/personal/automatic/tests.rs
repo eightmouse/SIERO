@@ -133,3 +133,22 @@ fn a_forecast_is_never_below_a_real_team() {
     // Whether equipment supports the strategy is only known after a search.
     assert_eq!(promise(closed)[5], 1);
 }
+
+#[test]
+fn stated_skills_never_move_to_another_item() {
+    let (mut store, rules) = setup(0);
+    enough(&mut store);
+    let copy = store.snapshot().unwrap().copies.into_iter().find(|c| c.kind == Kind::Weapon).unwrap();
+    let uid = u32::try_from(copy.uid).unwrap();
+    let plain = answer(&rules, &store, &wish(0)).result.unwrap().build;
+    let mut w = wish(0);
+    let stated = |id: &str| StatedSkills { item_id: id.into(), skills: [(2, "a1".to_string())].into() };
+    // The UID belongs to another item now, and 9999 to none.
+    w.weapon_skills = [(uid, stated("k")), (9999, stated("k"))].into();
+    let a = answer(&rules, &store, &w);
+    assert_eq!((a.ignored_weapon_skills.clone(), a.request.weapon_skills.len()), (vec![uid, 9999], 0));
+    assert_eq!(a.result.unwrap().build, plain);
+    // On the right copy they are used, and this weapon has none to state.
+    w.weapon_skills = [(uid, stated(&copy.item_id))].into();
+    assert_eq!(reason(&rules, &store, &w), Reason::WeaponSkills(uid));
+}

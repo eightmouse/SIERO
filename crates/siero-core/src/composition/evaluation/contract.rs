@@ -99,6 +99,8 @@ pub fn contract() -> String {
         "version": VERSION,
         "fields": fields,
         "codes": codes,
+        // What a team from the registered Inventory adds. See `personal::reply`.
+        "personal": personal::reply::codes(),
         // The closed sets behind an open text.
         "values": { "stat": DETAIL_STATS, "element": Element::PLAYABLE.map(element_code) },
         "labels": labels(),
