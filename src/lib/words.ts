@@ -63,7 +63,7 @@ const SENTENCES: Rule[] = [
   // The raid
   [/^Hit check (\d+)\. Listed multi-hit skills total (\d+) hits across the kit\.$/, (_, goal, n) => `This raid asks for ${many(goal, "hit")}. The team's DMG skills have ${n} in total, all skills together.`],
   [/^Debuff check (\d+)\. (\d+) distinct recognized debuff families available\.$/, (_, goal, n) => `This raid asks for ${many(goal, "debuff")}. The team brings ${many(n, "different debuff")} that SIERO recognizes.`],
-  [/^Multi-target attacks make protection or recovery a requirement for this general-play profile\.$/, "The foe hits all allies, so SIERO only picks teams that can protect or heal all allies."],
+  [/^Multi-target attacks make protection or recovery a requirement for this general-play profile\.$/, "The foe hits all allies, so SIERO only picks teams with protection or healing for the whole party."],
   [/^Encounter tools include (.+?) \((.+)\)\.$/, (_, what, how) => `${tool(what)} can help with a raid condition: ${proof(how)}.`],
   [/^(\d+) weapons carry (.+) skills\. The encounter adds (\d+)% family boost\.$/, (_, n, family, boost) => `This raid boosts ${cap(family)} weapon skills by ${boost}%. ${many(n, "weapon")} in the grid ${n === "1" ? "has" : "have"} them.`],
   [/^Skill damage is reduced by (\d+)% per level while active\. Prefer a non-skill damage route\.$/, (_, n) => `While its effect is active, the foe takes ${n}% less skill DMG per level. Normal attacks or charge attacks work better then.`],
