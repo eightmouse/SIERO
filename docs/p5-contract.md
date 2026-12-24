@@ -233,6 +233,8 @@ The app connects to the accepted P5.1c path through two commands. Search, rankin
 
 `available` holds unlocked classes, unlocked class skills and the support summons friends lend. Whatever isn't in it counts as not available. An unlocked class includes its own fixed skill, because it can't be used without it. A class, its skills and the support can also be fixed for one request. That is a choice and not an unlock: a chosen skill missing from `available` is refused.
 
+Skills of Atma and Ultima Swords are stated per copy, together with the item ID. A restored backup can give a UID to another item. A statement that no longer matches is left out and listed in `ignored_weapon_skills`.
+
 ### Automatic selection
 
 It only decides what to ask. The team always comes from `personal::recommend` with one explicit request, which is part of the answer, so every automatic team can be repeated as a chosen one.
@@ -254,7 +256,7 @@ The forecast in step 2 counts everything that depends on equipment as reached, s
 | Every package with every support, 48 small accounts, 3,686 combinations | All 37 automatic teams have the best result there is. The other 11 have none either way |
 | 54 larger accounts, against the class stated in the stored request | 23 better, 6 equal, none worse. The other 25 have no team either way |
 | Each automatic answer asked again as its explicit request | Same team |
-| Time with 1,388 packages to choose from | At most 0.65 s with about 5,000 copies and 0.42 s with mixed Inventories, one run on a machine that was also doing other work |
+| Time with 1,388 packages and eight supports to choose from | 12 accounts of 2,037 to 4,235 copies, five runs each on a quiet machine: median 0.23 s, slowest 0.56 s. Under other load up to 0.92 s |
 
 Large accounts were only compared with one stated class, not with every package, so the best one can be missed there. `left_out` says when that is possible.
 
@@ -264,6 +266,7 @@ Large accounts were only compared with one stated class, not with every package,
 - For each class package, `no_team` and `search_limited` say `why` in a code: `characters`, `equipment`, `protection`, `plan`, `route`, `search_limit` or `request`. The sentence beside it is for diagnostics.
 - `copies` has an outcome for every registered copy. `skills_not_stated` means that a sword works once the player states its skills. Weapons whose selectable skills SIERO can't use yet are `unsupported`.
 - UIDs and revisions are decimal text.
+- Every code is listed under `personal` in [evaluation.contract.ts](../src/lib/evaluation.contract.ts), which the engine writes.
 
 ## P5.2 acceptance
 
