@@ -44,7 +44,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-8`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-9`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -342,7 +342,7 @@ New codes: the reasons `side_not_published` and `stacking_not_evaluated`, and th
 
 ## P5.3 equipment and progression
 
-Ten checkpoints, each committed and reviewable on its own. P5.3 is done when all ten pass and the permanent controls still hold. A result that changes on purpose is listed with its reason.
+Eleven checkpoints, each committed and reviewable on its own. P5.3 is done when all eleven pass and the permanent controls still hold. A result that changes on purpose is listed with its reason.
 
 | Checkpoint | Scope | Accepted when |
 | --- | --- | --- |
@@ -356,6 +356,7 @@ Ten checkpoints, each committed and reviewable on its own. P5.3 is done when all
 | H. Weapon search | Every open sub slot is judged by what a weapon does for the team, not by its ATK | No team ranks lower. Required weapons stay. Speed limits hold |
 | I. Recipients and downsides | A boost for some races reaches only them. What a skill costs is counted, or the boost isn't | Each member gets exactly what the text gives them. Generated and Proven teams agree. No boost with an unrated downside affects a recommendation |
 | J. Feasibility with penalties | Owning a weapon with a penalty never rules a team out | Answers match an exact search with optional and required penalties. `NoTeam` only when no team can exist |
+| K. Weaker boosts and recovery | A stronger sub aura or a spare weapon never costs the team | Both findings on J give their team, and an independent search agrees near the penalty |
 
 ### A. Weapon skills
 
@@ -688,7 +689,7 @@ The exact search in these tests now also tries the strongest sub summons in the 
 
 - The check counts all useful weapons at once, however many slots are open. With a penalty required and too few slots to make up for it, the answer can be `SearchLimited` although nothing works.
 - Recovery isn't exhaustive with open slots, so `SearchLimited` can also hide a team that exists.
-- The two findings below.
+- The two findings below, corrected in K.
 
 ### Adversarial same-provider qualification of J
 
@@ -740,10 +741,31 @@ The team without Wamdus equipped stays legal, so the refusal is wrong. Checkpoin
 
 **Limits of this assessment.** Both searches share the evaluation of a finished team, so an error in it would go unseen except where it was added up by hand. The random Inventories aim at the thresholds, so their failure rates say nothing about how often players would see this.
 
-**Needed before J can pass:** keep a set of sub summons without the aura where a penalty is in the grid, or call the search limited, and let recovery build its grids whatever stopped the first search. Both cases above become permanent controls.
+**Needed before J can pass:** keep a set of sub summons without the aura where a penalty is in the grid, or call the search limited, and let recovery build its grids whatever stopped the first search. Both cases above become permanent controls. K does this.
+
+### K. Weaker boosts and recovery
+
+Corrects the two findings above, in `805e631`. J's check of whether a team can exist, the required weapons, the encounter priorities and the penalties are unchanged.
+
+**Sub summons.** More boost to weapon skills isn't always better: next to a penalty it decides whether a grid has double attack. If an owned weapon has such a penalty, or a double attack skill that needs a certain boost, the search now also has the sub summons that go with every weaker boost, down to the weakest. That includes the stat slots, where a summon like Wamdus can end up for its ATK. They are only compared in grids where the boost decides about double attack, and have a budget of 4,096 of their own. If it runs out, the search counts as limited. Recovery now looks for grids without double attack at the weakest boost instead of the strongest.
+
+**Recovery.** If the first search ended before it got to the weapons and the second had to leave some out, a third builds the grids for each attack route. If the second left nothing out, its `NoTeam` stands.
+
+**Controls**
+
+- `a_stronger_sub_aura_never_costs_the_team`: finding 1 with none to nine required weapons, with Wamdus for an aura slot, for a stat slot, and with the aura slots off. The rank may not drop either.
+- `few_readable_characters_still_get_the_grids_without_penalties`: finding 2 with up to three spare Ancient Perseus. Without a source of double attack the answer stays `NoTeam`.
+- Both fail on J.
+- The independent search of the qualification, with the seeds that had found the failures and new ones: 18,144 answers, none wrong. The 62 `SearchLimited` among them are all cases where nothing works.
+- After adding a booster, the rank held in 5,429 of 5,430 comparisons. The other one has 1.1% less of the damage number with equal encounter priorities, and is the same in J.
+
+These controls come from the same provider as the correction. Independent cross-provider review is still to come.
 
 ### Verified
 
+- After K, all 194 core tests, P4.0 to P4.4.1 with `check_p44`, `check_p51c`, `check_p53` and `check_composition`.
+- After K, the 945 stored requests keep the same 204 teams and 741 refusals as after J. For the 840 that aren't from large Inventories, everything else in the result is the same too, except the policy version.
+- After K, p95 with every SSR item is 142 and 119 ms and with mixed Inventories 33 and 39 ms in two runs on a quiet machine, next to 153 and 125 ms and 38 and 34 ms for J in the same runs. The limits are 250 and 100 ms. One single call took 233 ms. With one or two Haunt weapons required, p95 is up to 115 ms, and 106 ms for J.
 - After J, all 192 core tests, P4.0 to P4.4.1 with `check_p44`, `check_p51c`, `check_p53` and `check_composition`. The new controls also pass on the Equipment Stage 1 candidate, read-only.
 - After J, 840 stored requests and 105 from large Inventories give the same answers as after I: the same 204 teams with the same weapons and priorities, and the same reasons for all 741 refusals.
 - After J, p95 with every SSR item is 173 and 141 ms and with mixed Inventories 52 and 44 ms in two runs on a quiet machine, next to 211 and 186 ms and 62 and 51 ms for I in the same runs. The limits are 250 and 100 ms. One single call took 258 ms, and 316 ms for I. J does no less work than I, so its lower numbers are variation between runs. With one to five Haunt weapons required, recovery included, no call was above 145 ms.
