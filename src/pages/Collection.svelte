@@ -6,7 +6,7 @@
   import { tick, untrack } from "svelte";
   import type { Kind, Previous, Rarity } from "../lib/inventory";
   import { addCopy, allItems, canEdit, copiesOf, keyOf, loadInventory, offerOf, owned, possible, storageText, undoRemoval, type Failure, type Item } from "../lib/owned.svelte";
-  import { families, familyOf } from "../lib/families";
+  import { families, familyOf, modifiers, modifiersOf } from "../lib/families";
   import { ELEMENTS } from "../lib/profile.svelte";
   import { ui } from "../lib/state.svelte";
   import { art } from "../lib/art";
@@ -22,10 +22,11 @@
   const TYPES = ["Sabre", "Dagger", "Spear", "Axe", "Staff", "Gun", "Melee", "Bow", "Harp", "Katana"];
   const RACES = ["Human", "Erune", "Draph", "Harvin", "Primal", "Other"];
   /** The extra filters, and which kind each belongs to. */
-  type More = "family" | "race" | "specialty" | "type" | "max";
-  const NONE = (): Record<More, string[]> => ({ family: [], race: [], specialty: [], type: [], max: [] });
+  type More = "family" | "modifier" | "race" | "specialty" | "type" | "max";
+  const NONE = (): Record<More, string[]> => ({ family: [], modifier: [], race: [], specialty: [], type: [], max: [] });
   const MORE: { key: More; label: string; kinds: Kind[]; values: string[]; note?: string }[] = [
     { key: "family", label: "Weapon family", kinds: ["weapon"], values: families("weapon"), note: "Other includes items without a recorded family." },
+    { key: "modifier", label: "Skill modifier", kinds: ["weapon"], values: modifiers, note: "Includes skills you can choose." },
     { key: "family", label: "Summon family", kinds: ["summon"], values: families("summon"), note: "Other includes items without a recorded family." },
     { key: "specialty", label: "Specialty", kinds: ["character"], values: TYPES },
     { key: "race", label: "Race", kinds: ["character"], values: RACES },
@@ -65,6 +66,7 @@
       if (held !== "all" && owned.copies && keyOf(i.kind, i.id) !== picked && (copiesOf(i).length > 0) !== (held === "yes")) return false;
       if (kind === "character") return has(more.specialty, i.specialty) && has(more.race, i.race.map(raceOf)) && has(more.max, top(i));
       if (!has(more.family, familyOf(i))) return false;
+      if (!has(more.modifier, modifiersOf(i))) return false;
       if (kind === "weapon") return has(more.type, i.weapon_type ? [i.weapon_type] : []) && has(more.max, top(i));
       return has(more.max, top(i));
     });
@@ -202,7 +204,7 @@
     <div><h2 class="ptitle">Inventory</h2><p>{owned.copies || !owned.ready ? "Click what you own to register it." : "You can browse, but nothing can be registered right now."} <b>Generated teams don't use your Inventory yet.</b></p></div>
     <div class="kinds" role="group" aria-label="Category">
       {#each KINDS as [k, text]}
-        <button class="chip" class:on={kind === k} aria-pressed={kind === k} onclick={() => { if (kind !== k) { kind = k; moreOpen = false; more.family = []; } }}>{text}{#if count}<small>{count[k].toLocaleString("en-US")}</small>{/if}</button>
+        <button class="chip" class:on={kind === k} aria-pressed={kind === k} onclick={() => { if (kind !== k) { kind = k; moreOpen = false; more.family = more.modifier = []; } }}>{text}{#if count}<small>{count[k].toLocaleString("en-US")}</small>{/if}</button>
       {/each}
     </div>
   </div>

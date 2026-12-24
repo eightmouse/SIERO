@@ -59,7 +59,7 @@ export async function loadInventory() {
     for (const rows of Object.values(grouped)) rows.sort(byAge);
     // A copy outlives the catalog entry it was registered from. Keep it reachable.
     const gone: Item[] = Object.values(grouped).filter((rows) => !rows[0].in_catalog).map(([c]) => ({ kind: c.kind, id: c.item_id, name: c.item_name ?? "Unknown item",
-      title: null, rarity: "SSR", element: "", max_uncap: 0, race: [], specialty: [], weapon_type: null, series: null, gone: true }));
+      title: null, rarity: "SSR", element: "", max_uncap: 0, race: [], specialty: [], weapon_type: null, series: null, modifiers: null, gone: true }));
     items = [...gone, ...found];
     owned.copies = list.copies && grouped;
     owned.storage = list.storage;

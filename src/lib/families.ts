@@ -1,4 +1,4 @@
-import type { CatalogItem } from "./inventory";
+import type { CatalogItem, Modifier } from "./inventory";
 
 /**
  * The equipment families the Inventory can filter by, in the words players use, with the catalog
@@ -48,3 +48,16 @@ export function familyOf(item: CatalogItem): string[] {
 
 /** The choices to show. None while no family is listed. */
 export const families = (kind: "weapon" | "summon") => (FAMILIES[kind].length ? [...FAMILIES[kind].map((f) => f.name), OTHER] : []);
+
+const MODIFIERS: Record<Modifier, string> = { normal: "Normal / Primal", omega: "Omega", ex: "EX", odious: "Taboo / Odium" };
+
+/** A weapon with a skill whose modifier isn't known. It may have more than the ones listed. */
+export const UNKNOWN = "Not fully known";
+export const modifiers = [...Object.values(MODIFIERS), UNKNOWN];
+
+/** What the weapon has or can be given, and whether that is everything. */
+export function modifiersOf(item: CatalogItem): string[] {
+  const m = item.modifiers;
+  if (!m) return [];
+  return [...[...m.has, ...m.can_have].map((g) => MODIFIERS[g]), ...(m.complete ? [] : [UNKNOWN])];
+}
