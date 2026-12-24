@@ -45,6 +45,67 @@ LABEL_STATS: dict[str, tuple[str, str | None]] = {
     "Skill DMG Supp.": ("skill_supplemental", None),
 }
 
+# Words a skill's text uses for each stat. A row found by the skill's name is another skill's
+# row unless the text speaks of its stat.
+_STATED = {
+    "atk": r"\batk\b|attack(?! rate)|might", "hp": r"\bhp\b|\bvit\b", "double_attack_rate": r"double|multiattack",
+    "triple_attack_rate": r"triple|multiattack", "critical_rate": r"critical", "crit_damage": r"critical",
+    "stamina": r"\bhp\b", "enmity": r"\bhp\b", "skill_damage_cap": r"skill (dmg|damage) cap",
+    "ougi_damage_cap": r"(c\.a\.|charge attack).*cap", "ougi_damage": r"c\.a\.|charge attack", "damage_cap": r"(dmg|damage) cap",
+    "healing": r"heal", "debuff_resistance": r"debuff res", "def_ignore": r"def\b", "echo": r"bonus",
+    "supplemental": r"supplement", "skill_supplemental": r"supplement", "ougi_supplemental": r"supplement",
+    "ougi_echo": r"bonus|c\.a\.|charge attack", "normal_amp": r"amplif", "damage_amp": r"amplif|bonus|dmg",
+}
+
+# In these icons the number is a weapon type, a race or a position, never an element.
+_UNNUMBERED = re.compile(r"ws_skill_(weapon|race|numbers)_")
+
+
+def _states(desc: str | None, stat: str) -> bool:
+    text = (desc or "").lower()
+    if stat == "atk":
+        text = re.sub(r"(charge|normal|c\.a\.) attacks?", "", text)
+    return stat not in _STATED or bool(re.search(_STATED[stat], text))
+
+
+def _other_size(index: SkillIndex, row: SkillRow, stat: str, desc: str) -> bool:
+    """The text gives this stat another size than the row's, and the template has that size for it.
+
+    Tyros Bow's "Medium boost to ATK / Small boost to triple attack rate" is no published
+    combination. A further stat that only one size states, like True Supremacy's HP, is kept.
+    """
+    clause = next((c for c in re.split(r" / |\n|\. ", (desc or "").lower()) if re.search(_STATED.get(stat, r"(?!)"), c)), "")
+    said = re.search(r"\b(small|medium|big|massive)\b", clause)
+    if not said or said.group(1) == (_size(row) or "").split(" ")[0]:
+        return False
+    return any(r.skill == row.skill and _size(r) == said.group(1)
+               and any(LABEL_STATS.get(l, ("",))[0] == stat for x in (r, *r.also) for l in x.labels) for r in index.rows)
+
+
+def _second(row: SkillRow, group: str) -> list[tuple[str, str, dict]]:
+    """(stat, group, value) for the further stats of a skill, which keep the skill's own group.
+
+    Left out until the engine can hold them: enmity outside Normal and Omega, stamina
+    published with neither its formula nor a value at full HP, and skill supplemental,
+    which has no domain.
+    """
+    out = []
+    for other in row.also:
+        if not any(v is not None for v in other.values):
+            continue  # the source states no number
+        for label in other.labels:
+            if label not in LABEL_STATS:
+                continue
+            stat, fixed = LABEL_STATS[label]
+            if stat == "skill_supplemental" or stat == "enmity" and group not in ("normal", "omega"):
+                continue
+            if stat == "stamina" and other.unit == "coef":
+                out.append((stat, fixed or group, {"formula": "stamina", "coefficient": other.values[0]}))
+            elif stat != "stamina" or other.at_hp == 100:
+                out.append((stat, fixed or group, {"levels": other.levels, "values": other.values, "unit": other.unit}))
+    return out
+
+
 ELEMENT_DIGIT = {"1": "fire", "2": "water", "3": "earth", "4": "wind", "5": "light", "6": "dark"}
 
 
@@ -93,17 +154,56 @@ def _family(name: str) -> tuple[str, int]:
     return (words[-1] if words else ""), level
 
 
-def by_name(index: SkillIndex, skill_name: str) -> SkillRow | None:
-    """Value row for a skill whose icon is generic, found through its family name."""
+_SIZES = ("small", "medium", "big", "massive")
+
+
+def _size(row: SkillRow) -> str | None:
+    """The skill size a value row is for: its tier, else the size suffix of its icon."""
+    tier = row.tier.strip().lower()
+    if tier.split(" ")[0] in _SIZES:
+        return tier
+    suffix = re.search(r"_([1-4])(?:_\d)?\.png$", row.icons[0] if row.icons else "")
+    return _SIZES[int(suffix.group(1)) - 1] if suffix else None
+
+
+def named_row(index: SkillIndex, icon: str, skill_name: str, desc: str) -> tuple[SkillRow | None, str | None]:
+    """The template row a skill's name leads to, or why that row can't be taken for this skill.
+
+    A name alone doesn't identify a skill. The skill's own text has to agree with the
+    template on what the skill is, its modifier family and its size.
+    """
     fam, level = _family(skill_name)
     rows = [r for r in index.rows if r.skill.lower() == fam.lower() and r.unit != "coef"]
     if not rows:
-        return None
-    if len(rows) == 1:
-        return rows[0]
-    tiers = {"Big": 3, "Big II": 4, "Massive": 5, "Medium": 2, "Small": 1}
-    want = {1: "Big", 2: "Big II", 3: "Big II", 4: "Massive"}.get(level, "Big")
-    return next((r for r in rows if r.tier.strip() == want), max(rows, key=lambda r: tiers.get(r.tier.strip(), 0)))
+        return None, None
+    text = (desc or "").lower()
+    low = (icon or "").lower()
+    if re.search(rf"\bof {re.escape(fam.lower())}\b|\bsaving {re.escape(fam.lower())}\b", skill_name.lower()):
+        return None, "name only resembles the template"
+    if text.startswith("when main weapon"):
+        return None, "main weapon effect, not the template's grid skill"
+    if "turns passed" in text or re.search(r"based on (their |the )?number of", text):
+        return None, "value depends on a count the template doesn't state"
+    if re.search(r"\b(humans|erunes|draphs|harvins)\b", text) and not _UNNUMBERED.search(low):
+        return None, "race restriction the template doesn't state"
+    group = icon_group(low)
+    words = {"omega": ("omega",), "ex": ("ex",), "odious": ("odious", "taboo"), "normal": ("normal",)}[group]
+    # Only a table titled after an aura family says which skills it holds.
+    rows = [r for r in rows if not re.search(r"normal|omega|taboo|odious|\bex\b", r.table.lower())
+            or any(w in r.table.lower() for w in words)]
+    if not rows:
+        return None, "modifier family not published for this skill"
+    stated = re.search(r"\b(small|medium|big|massive)\b", text)
+    row = rows[0]
+    if len(rows) > 1:
+        sized = [r for r in rows if stated and (_size(r) or "").split(" ")[0] == stated.group(1)]
+        if not sized or level > 1 and any(_size(r) == f"{stated.group(1)} ii" for r in sized):
+            return None, "size or progression not settled by the text"
+        row = sized[0]
+    number = re.search(r"(\d[\d,]*(?:\.\d+)?)%? boost", text)
+    if number and float(number.group(1).replace(",", "")) not in [v for v in row.values if v is not None]:
+        return None, "text states another number"
+    return row, None
 
 
 def _classify(phrase: str) -> tuple[str, str] | None:
@@ -186,7 +286,8 @@ def sentence_effects(name: str, desc: str) -> list[tuple[str, str, dict, str | N
         m = re.search(r"many ([a-z]+?)s? (?:weapons )?are equipped", (desc or "").lower())
         wtype = _VOLTAGE_TYPES.get(m.group(1), m.group(1)) if m else None
         per = 8.0 if level >= 2 else 4.0
-        out.append(("atk_per_type", "ex", {"value": per, "cap": 80.0, "unit": "%"}, f"weapon_type:{wtype}" if wtype else None))
+        if wtype:  # Excess Voltage shares the name and states no weapon type or number
+            out.append(("atk_per_type", "ex", {"value": per, "cap": 80.0, "unit": "%"}, f"weapon_type:{wtype}"))
     # Vivification (Omega III): +2% EX ATK and +1% DMG cap (max 20%) per weapon in the grid
     # carrying that element's Omega family (gbf.wiki, Template:WpnSkillVivification)
     if fam == "Vivification":
@@ -232,6 +333,10 @@ def _specialty(desc: str | None) -> str | None:
     return "specialty:" + "|".join(found) if found else None
 
 
+def _negative(value: dict) -> bool:
+    return any(v is not None and v < 0 for v in value.get("values", []))
+
+
 def _with(cond: str | None, extra: str | None) -> str | None:
     return ";".join(x for x in (cond, extra) if x) or None
 
@@ -245,16 +350,39 @@ def _read_skill(index: SkillIndex, icon: str, skill_name: str, desc: str):
             return r.skill == "Stamina"
         return any(l in LABEL_STATS for l in r.labels)
     row = index.match(icon)
-    if not usable(row):
-        row = by_name(index, skill_name or "")
+    named = not usable(row)
+    if named:
+        row, _ = named_row(index, icon or "", skill_name or "", desc or "")
+    else:  # several templates share some icons: the one carrying the skill's own name is its own
+        own_name = _family(skill_name or "")[0].lower()
+        if row.skill.lower() != own_name:
+            row = next((r for r in index.matches(icon) if r.skill.lower() == own_name and usable(r)), row)
     if usable(row):
         stats = [("stamina", None)] if row.unit == "coef" else [LABEL_STATS[l] for l in row.labels if l in LABEL_STATS]
-        digit = re.search(r"_(\d)(?:_|\.)", (icon or "").lower())
-        cond = f"element:{ELEMENT_DIGIT[digit.group(1)]}" if digit and digit.group(1) in ELEMENT_DIGIT else None
+        low = (icon or "").lower()
+        generic = named or bool(_UNNUMBERED.search(low))
+        limit = None
+        if _UNNUMBERED.search(low):
+            # The element comes from the text alone. Races and positions can't be tested, and the
+            # false element restriction no longer keeps them out.
+            el = re.search(rf"\b({'|'.join(_ELEMENTS)})[ -](?:all(?:y|ies)|element)", (desc or "").lower())
+            cond = f"element:{el.group(1)}" if el else None
+            limit = "unclear" if re.search(r"_(race|numbers)_", low) else None
+        else:
+            digit = re.search(r"_(\d)(?:_|\.)", low)
+            cond = f"element:{ELEMENT_DIGIT[digit.group(1)]}" if digit and digit.group(1) in ELEMENT_DIGIT else None
         value = ({"formula": "stamina", "coefficient": row.values[0]} if row.unit == "coef"
                  else {"levels": row.levels, "values": row.values, "unit": row.unit})
         spec = _specialty(desc)
-        return [(stat, group or icon_group(icon or ""), value, _with(cond, spec)) for stat, group in stats], f"{row.skill} {row.tier}".strip()
+        own = stats[0][1] if stats[0][1] in ("omega", "ex", "odious") else icon_group(icon or "")
+        read = [(stat, group or icon_group(icon or ""), value) for stat, group in stats]
+        read += [x for x in _second(row, own) if x[0] not in {s for s, _ in stats}]
+        # A penalty keeps its sign, and no aura boosts it.
+        found = [(stat, group, number, _with(_with(_with(cond, spec), limit), "fixed" if _negative(number) else None))
+                 for stat, group, number in read
+                 if (not generic or _states(desc, stat)) and not (named and _other_size(index, row, stat, desc))]
+        if found:
+            return found, f"{row.skill} {row.tier}".strip()
     found = sentence_effects(skill_name or "", desc or "")
     spec = _specialty(desc)
     found = [(st, g, v, _with(c, spec)) for st, g, v, c in found]
@@ -327,6 +455,8 @@ def _aura_effects(text: str) -> list[tuple[str, str, float, str | None]]:
             out.append(("atk", "elemental", val, cond))
         elif re.search(r"\batk\b", rest) and "charge" not in rest:
             out.append(("atk", "normal", val, cond))
+            if re.search(r"\bnormal atk and (max )?hp$", rest):
+                out.append(("hp", "normal", val, cond))
         elif "damage cap" in rest:
             out.append(("damage_cap", "other", val, cond))
         elif "charge attack damage" in rest:
