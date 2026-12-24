@@ -40,15 +40,26 @@
   const names = (m: Map<string, number>) => [...m].map(([n, k]) => (k > 1 ? `${n} ×${k}` : n)).sort((a, b) => a.localeCompare(b)).join(", ");
   const compared = $derived.by(() => {
     const c = personal?.compared;
-    if (!c) return "";
+    if (!c?.packages_searched) return "";
     return `${count(c.packages_searched, "class and skill combination")} of ${c.packages.toLocaleString("en-US")} and ${count(c.supports_searched, "friend's summon", "friends' summons")} of ${c.supports.toLocaleString("en-US")} had a full search.`;
+  });
+  /** What the comparison leaves open. Without a team there is nothing to do as well as. */
+  const covered = $derived.by(() => {
+    const c = personal?.compared;
+    if (!c) return "";
+    if (!c.packages_searched) return "The search didn't start.";
+    if (builder.refusal) return c.left_out ? "SIERO didn't try everything, so a working team may still exist."
+      : c.packages_searched === c.packages && c.supports_searched === c.supports ? "None of them can give a working team." : "SIERO also checked the rest, and none of them can give a working team.";
+    if (c.left_out) return "SIERO didn't try everything, so a better team may exist.";
+    return c.packages > 1 && c.supports > 1 ? "No class or friend's summon that could do as well was skipped, but not every pairing of the two was tried."
+      : "No class or friend's summon that could do as well was skipped.";
   });
   const pickedBy = (chosen: unknown) => (chosen ? "your choice" : "SIERO's pick");
 </script>
 
 <dialog bind:this={dialog} aria-labelledby="basis-title" onclick={(e) => { if (e.target === dialog) dialog?.close(); }}>
   <div class="paper"><div class="inside">
-    <header><h3 id="basis-title">Built from your Inventory</h3><button class="x" aria-label="Close" onclick={() => dialog?.close()}>×</button></header>
+    <header><h3 id="basis-title">{builder.refusal ? "What SIERO looked at" : "Built from your Inventory"}</h3><button class="x" aria-label="Close" onclick={() => dialog?.close()}>×</button></header>
     {#if personal && sum}
       {#if isOutdated()}<p class="old"><b>Out of date.</b> Your Inventory, account or choices changed after this was worked out.</p>{/if}
       {#if personal.support && job}
@@ -62,8 +73,7 @@
       {#if account.sub_aura_slots === null}<p>You haven't said whether your sub aura summon slots are open, so they count as not open. <button class="link" onclick={() => { dialog?.close(); openAccount(); }}>Set it</button></p>{/if}
 
       <h4>How much was compared</h4>
-      <p>{#if personal.compared.packages_searched}{compared}{/if} {personal.compared.left_out ? "SIERO didn't try everything, so a better team may exist." : personal.compared.packages_searched ? personal.compared.packages > 1 && personal.compared.supports > 1
-        ? "No class or friend's summon that could do as well was skipped, but not every pairing of the two was tried." : "No class or friend's summon that could do as well was skipped." : "The search didn't start."}
+      <p>{compared} {covered}
         {#if sum.early}{count(sum.early, "usable copy", "usable copies")} {sum.early === 1 ? "was" : "were"} set aside early to keep the search short.{/if}</p>
 
       {#if builder.result}
@@ -79,7 +89,7 @@
         {/if}
       {/if}
 
-      {#if restate.length}<p>The weapon skills you specified earlier no longer match {restate.map(named).join(", ")}, so SIERO left them out. Specify them again in your Inventory.</p>{/if}
+      {#if restate.length}<p>The weapon skills recorded for {restate.map(named).join(", ")} belonged to another weapon, so SIERO left them out.</p>{/if}
 
       <h4>Registered, but not used by SIERO yet{#if sum.unusable}<em>{sum.unusable.toLocaleString("en-US")}</em>{/if}</h4>
       {#each left as [text, row] (text)}

@@ -243,7 +243,7 @@
               {@render inspect(index)}
               <img src={art(summonArt(s.id))} alt="" /><span class="shd"></span><span class="sheen"></span>
               <span class="sel"><ElementMark el={(real && s.id && real.reference?.elements[s.id]) || real?.element || "fire"} size={g.size === "ex" ? 15 : 17} /></span>
-              <span class="lab"><small>{s.role}</small><b>{s.name}</b><span>{s.note}</span></span>
+              <span class="lab"><small>{s.role}</small><b>{s.name}</b><span class:guess={s.note === "assumed"}>{s.note}</span></span>
             </div></div></div>
           {/each}
         </div></div>
@@ -401,7 +401,7 @@
   .lab small { font-size: 9px; font-weight: 850; letter-spacing: .14em; opacity: .8; }
   .lab b { display: block; font-size: 12.5px; font-weight: 850; line-height: 1.15; } .sm.big .lab b { font-size: 15px; }
   .lab span { font-size: 10px; font-weight: 600; opacity: .85; }
-  .sm.ex .lab span { display: none; }
+  .sm.ex .lab span:not(.guess) { display: none; }
   .sm { --k: 12px; }
   /* inside the summons: the element, a glass sheen across the top, and a crown gem on the main summon */
   .sel { position: absolute; left: calc(var(--k) + 8px); top: 7px; z-index: 1; }
