@@ -1,7 +1,7 @@
 use super::super::tests::{armory, ask, enough, own, run, setup, ELEMENTS};
 use super::*;
 use crate::composition::personal::reply::Reply;
-use crate::inventory::Store;
+use crate::inventory::{Items, Store};
 use serde_json::{json, Value};
 
 fn unlocked(ids: &[&str]) -> Stated { Stated { unlocked: ids.iter().map(|i| i.to_string()).collect(), ..Stated::default() } }
@@ -260,4 +260,53 @@ fn an_unlocked_twin_wins_and_a_locked_class_takes_its_skills_along() {
     assert_eq!(offer(Available { classes: unlocked(&["k"]), ..Available::default() }).1, ["j"]);
     let (id, others, left) = offer(Available { classes: locked(&["k"]), ..Available::default() });
     assert_eq!((id.as_str(), others.len(), left.contains("k:0"), left.contains("j:0")), ("j", 0, false, true));
+}
+
+/// Every summon of the game's own catalog: whether it can be borrowed, and that an owned one still can
+/// be used.
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn only_summons_that_friends_can_lend_are_borrowed() {
+    use crate::composition::lending::{lending, Lending, CHECKED, NEVER, RIVALS};
+    let db = rusqlite::Connection::open_with_flags(std::env::var_os("SIERO_PACK").unwrap(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let rules = Rules::load(&db).unwrap();
+    // The list names summons of this catalog.
+    for (id, name) in NEVER.iter().chain(&CHECKED) {
+        let real: String = db.query_row("SELECT name FROM summons WHERE id=?1 AND rarity='SSR'", [id], |r| r.get(0)).unwrap();
+        assert!(name.starts_with(&real), "{id} {name} {real}");
+    }
+    let listed = choices(&rules).supports;
+    assert!(listed.iter().all(|s| s.lending == lending(&s.id) && s.lending != Lending::Never));
+    let offered = |state| listed.iter().filter(|s| s.lending == state).count();
+    println!("{} checked, {} not checked", offered(Lending::Checked), offered(Lending::NotChecked));
+    for (element, raid) in [("fire", "tiamat-aura-omega-impossible"), ("water", "atum-impossible"), ("earth", "leviathan-mare-omega-impossible"),
+        ("wind", "yggdrasil-arbos-omega-impossible"), ("light", "celeste-ater-omega-impossible"), ("dark", "luminiera-credo-omega-impossible")]
+    {
+        let of: Element = serde_json::from_value(json!(element)).unwrap();
+        let mut store = Store::temporary(Items::load(&db).unwrap()).unwrap();
+        for (kind, table) in [(Kind::Character, "characters"), (Kind::Weapon, "weapons")] {
+            let mut query = db.prepare(&format!("SELECT id FROM {table} WHERE rarity='SSR' AND element=?1 AND max_uncap<6 ORDER BY id LIMIT 60")).unwrap();
+            for id in query.query_map([element], |r| r.get::<_, String>(0)).unwrap() { store.add(kind, &id.unwrap(), 0).unwrap(); }
+        }
+        // Owned, the restricted ones are main or sub summons like any other.
+        for (id, _) in &NEVER { store.add(Kind::Summon, id, 0).unwrap(); }
+        let restricted: Vec<_> = NEVER.iter().filter(|s| rules.catalog_element(Kind::Summon, s.0) == Some(of)).collect();
+        let wish: Wish = serde_json::from_value(json!({"raid": raid, "plan": "auto", "progression": "current", "available": {}, "sub_aura_slots": true})).unwrap();
+        let a = recommend(&rules, &store.snapshot().unwrap(), &wish).unwrap();
+        assert!(a.other_supports.iter().all(|s| lending(&s.id) == Lending::Checked));
+        if let Ok(r) = &a.result {
+            assert_eq!(r.support.lending, Lending::Checked);
+            let own: Vec<_> = r.build.selections.summons.iter().enumerate().filter(|(n, _)| *n != 1).map(|(_, s)| s.id.as_str()).collect();
+            assert!(!own.is_empty() && own.iter().all(|id| lending(id) == Lending::Never), "{own:?}");
+            assert!(!RIVALS.iter().all(|id| own.contains(id)), "{own:?}");
+        } else { assert!(restricted.is_empty(), "{element} {:?}", a.result.err()); }
+        for (id, _) in &restricted {
+            let wish = Wish { support: Some(Support { id: id.to_string(), uncap: 4 }), ..wish.clone() };
+            assert_eq!(recommend(&rules, &store.snapshot().unwrap(), &wish).unwrap().result.unwrap_err().reason, Reason::SupportNotAllowed);
+        }
+        // One that nobody checked can be asked for, and says so.
+        let unknown = listed.iter().find(|s| s.element == of && s.lending == Lending::NotChecked).unwrap();
+        let wish = Wish { support: Some(Support { id: unknown.id.clone(), uncap: unknown.uncaps[0] }), ..wish };
+        if let Ok(r) = recommend(&rules, &store.snapshot().unwrap(), &wish).unwrap().result { assert_eq!(r.support.lending, Lending::NotChecked); }
+    }
 }

@@ -5,6 +5,7 @@ use super::automatic::{Answer, Compared, Unlock, Used, UsedClass};
 use super::*;
 use crate::composition::assumptions::Gap;
 use crate::composition::runtime::{Blocker, Disposition};
+use crate::composition::lending::Lending;
 use crate::composition::weapon_stages::SkillGap;
 use crate::inventory::Field;
 
@@ -271,9 +272,13 @@ pub fn codes() -> BTreeMap<&'static str, Vec<String>> {
             Reason::NoSupportGiven => Reason::NoSupportGiven, Reason::UnknownSupport => Reason::UnknownSupport,
             Reason::SupportUnsupported(_) => Reason::SupportUnsupported(vec![]), Reason::SupportUncap(_) => Reason::SupportUncap(vec![]),
             Reason::SupportElement => Reason::SupportElement, Reason::SupportAura => Reason::SupportAura,
+            Reason::SupportNotAllowed => Reason::SupportNotAllowed,
             Reason::RequiredWeapon(_) => Reason::RequiredWeapon(0), Reason::WeaponSkills(_) => Reason::WeaponSkills(0),
             Reason::TooFew { .. } => Reason::TooFew { kind: Kind::Weapon, usable: 0, needed: 0 },
             Reason::NoMainSummon => Reason::NoMainSummon, Reason::NoTeam(_) => Reason::NoTeam(vec![]), Reason::SearchLimited(_) => Reason::SearchLimited(vec![]),
+        })),
+        ("Lending", every!(Lending {
+            Lending::Checked => Lending::Checked, Lending::NotChecked => Lending::NotChecked, Lending::Never => Lending::Never,
         })),
         ("Shortfall", every!(Shortfall {
             Shortfall::Characters => Shortfall::Characters, Shortfall::Equipment => Shortfall::Equipment, Shortfall::Protection => Shortfall::Protection,

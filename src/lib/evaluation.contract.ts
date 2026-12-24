@@ -503,6 +503,11 @@ export default {
       "uncap_unknown_at_level",
       "no_values_at_skill_level"
     ],
+    "Lending": [
+      "checked",
+      "not_checked",
+      "never"
+    ],
     "Limit": [
       "transcendence_not_supported",
       "transcendence_unknown",
@@ -539,6 +544,7 @@ export default {
       "support_uncap",
       "support_element",
       "support_aura",
+      "support_not_allowed",
       "required_weapon",
       "weapon_skills",
       "too_few",

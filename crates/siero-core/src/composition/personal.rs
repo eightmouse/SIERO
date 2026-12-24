@@ -6,6 +6,7 @@
 
 use super::assumptions::{AbilityGap, Asset, Assets, Basis, JobGap, Limit, Mechanics, Profile, Rules, Setting, State, Unsupported};
 use super::aura::Aura;
+use super::lending::{lending, Lending, RIVALS};
 use super::weapon_stages::Skills;
 use super::evaluation::SourceKind;
 use super::*;
@@ -118,6 +119,8 @@ pub struct Borrowed {
     #[serde(flatten)]
     pub support: Support,
     pub name: String,
+    /// What is known about whether a friend can lend it.
+    pub lending: Lending,
     pub aura: Aura,
 }
 
@@ -169,6 +172,8 @@ pub enum Reason {
     SupportElement,
     /// No main aura effect is verified for this summon.
     SupportAura,
+    /// The game doesn't let players set this summon as support.
+    SupportNotAllowed,
     /// This copy isn't usable, isn't owned or is listed twice.
     RequiredWeapon(u32),
     /// Skills were stated for a copy that isn't owned or whose skills SIERO can't take from a request.
@@ -297,6 +302,8 @@ fn collect(rules: &Rules, assets: &Assets, element: Element, request: &Request) 
         };
         pool.outcomes.push(outcome);
     }
+    // They exclude each other and give the same, so one of them is all a team can use.
+    if RIVALS.iter().all(|id| pool.summons.contains_key(*id)) { pool.summons.remove(RIVALS[1]); }
     pool
 }
 
@@ -412,12 +419,14 @@ fn bench(actors: &BTreeMap<String, Actor>, element: Element) -> (BTreeMap<String
 fn borrow(rules: &Rules, wanted: Option<&Support>, element: Element) -> std::result::Result<(Borrowed, Summon), Reason> {
     let wanted = wanted.ok_or(Reason::NoSupportGiven)?;
     let name = rules.summon_name(&wanted.id).ok_or(Reason::UnknownSupport)?;
+    let lending = lending(&wanted.id);
+    if lending == Lending::Never { return Err(Reason::SupportNotAllowed); }
     let main = rules.support(&wanted.id, wanted.uncap).map_err(Reason::SupportUnsupported)?;
     if rules.element(Kind::Summon, &wanted.id) != Some(element) { return Err(Reason::SupportElement); }
     let main = main.map_err(Reason::SupportUncap)?;
     if best(&main.effects, element, "atk") + best(&main.effects, element, "aura_boost") == 0 { return Err(Reason::SupportAura); }
     Ok((
-        Borrowed { support: wanted.clone(), name: name.into(), aura: main.clone() },
+        Borrowed { support: wanted.clone(), name: name.into(), lending, aura: main.clone() },
         // It lends its aura and nothing else.
         Summon { name: name.into(), stage: wanted.uncap, atk: 0., main: main.effects, sub: vec![] },
     ))

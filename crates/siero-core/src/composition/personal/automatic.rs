@@ -3,6 +3,7 @@
 //! It only decides what to ask. The answer always comes from `recommend` with one explicit
 //! request, so every automatic team can be repeated as a chosen one, and ranking stays the same.
 
+use super::super::lending::{lending, Lending};
 use super::*;
 use crate::composition::assumptions::Choice;
 
@@ -35,7 +36,8 @@ pub struct Available {
     /// By the engine's source key.
     #[serde(default)]
     pub skills: Stated,
-    /// Only these support summons. Without a list, every one with values.
+    /// Only these support summons. Without a list, every one with values that friends are known to
+    /// be able to lend.
     #[serde(default)]
     pub supports: Option<Vec<Support>>,
 }
@@ -73,7 +75,7 @@ impl Considered {
             .filter(|s| confirmed.skills.contains(s) || !(skills.locked.contains(s) || lost.contains(s))).collect();
         unlocked.extend(brought);
         // A friend's copy is taken at the highest uncap SIERO has values for.
-        let mut supports = supports.clone().unwrap_or_else(|| rules.supports()
+        let mut supports = supports.clone().unwrap_or_else(|| rules.supports().filter(|s| lending(s.0) == Lending::Checked)
             .filter_map(|(id, _, _, uncaps)| Some(Support { id: id.into(), uncap: uncaps.into_iter().max()? })).collect());
         // A refusal can name one of them, and has to name the same one every time.
         supports.sort_by(|a, b| (&a.id, a.uncap).cmp(&(&b.id, b.uncap)));
@@ -514,6 +516,8 @@ pub struct SupportChoice {
     pub name: String,
     pub element: Element,
     pub uncaps: Vec<u32>,
+    /// Never `never`: those aren't listed.
+    pub lending: Lending,
 }
 
 pub fn choices(rules: &Rules) -> Choices {
@@ -534,7 +538,7 @@ pub fn choices(rules: &Rules) -> Choices {
     classes.sort_by(|a, b| (row(&a.id), &a.id).cmp(&(row(&b.id), &b.id)));
     let mut supports: Vec<_> = rules.supports().filter_map(|(id, name, element, uncaps)| {
         let uncaps: Vec<_> = uncaps.into_iter().filter(|uncap| borrow(rules, Some(&Support { id: id.into(), uncap: *uncap }), element).is_ok()).collect();
-        (!uncaps.is_empty()).then(|| SupportChoice { id: id.into(), name: name.into(), element, uncaps })
+        (!uncaps.is_empty()).then(|| SupportChoice { id: id.into(), name: name.into(), element, uncaps, lending: lending(id) })
     }).collect();
     supports.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
     Choices {

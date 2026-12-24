@@ -44,7 +44,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-11`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-12`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -237,7 +237,9 @@ The ordinary request is a raid, a strategy and `available: {}`. Nothing has to b
 - An unlocked class includes its own fixed skill, because it can't be used without it. A skill that only locked classes bring counts as locked, unless it was stated as unlocked. A skill that can be equipped on several classes isn't ruled out by a locked class.
 - `package` in the reply names the class and the equipped skills of the team, each `confirmed` or `not_confirmed`. The second is something to check or unlock, never shown as available. `same_classes` says the same about each class, and nothing about its skills.
 - `support` is the summon to borrow in the game, at the highest uncap with values. A friend's copy at a lower uncap can give less than shown. `other_supports` names up to five more that work with the same class and skills, the best one first. The rest of the team can change with them, so one of them needs its own request. All have the origin `borrowed`: none is owned, and nothing says that a friend offers it.
-- `available.supports` limits the summons to a list. The app doesn't send it.
+- The game doesn't let players set some summons as support. [lending.rs](../crates/siero-core/src/composition/lending.rs) lists nine SSR ones whose gbf.wiki page says so, read on 2026-12-25. They are never borrowed, aren't in `team_choices`, and a request for one is refused with `support_not_allowed`. Owned ones can be main, sub or aura summons as before.
+- `lending` on `support` and on each summon in `team_choices` is `checked` or `not_checked`. Checked means that the summon's page states no restriction or that a recorded team borrowed it. SIERO only picks checked ones by itself: 34 of the 162 it could evaluate. The other 128 are used only if the player asks for one, and must not be shown as certain to be allowed.
+- `available.supports` limits the summons to a list, checked or not. The app doesn't send it.
 - `sub_aura_slots` can be left out. The slots then count as closed, and `sub_aura_slots_stated` is false.
 - A class, its skills and the support can be fixed for one request. A chosen skill that is locked is refused.
 
@@ -271,6 +273,7 @@ A party takes one weapon of each of these, in any slot. Source: gbf.wiki, Weapon
 - A Dark Opus and a Draconic Provenance go together. Seraphic weapons have no limit.
 - The rule is about legal teams, not ownership or worth. Further copies stay in the Inventory as `not_chosen`, and the search compares which one to take.
 - Two required weapons that exclude each other are refused with `required_weapon`, naming the second.
+- Beelzebub and The Supreme Conqueror exclude each other as summons. The catalog gives them the same ATK and auras, so the search takes only Beelzebub if the player has both. It takes every other summon once, which covers those limited to one copy.
 - Of these series, SIERO can use only the Atma and Ultima Swords so far. The rule comes before the others are admitted.
 
 <a id="b-reviewed-families"></a>

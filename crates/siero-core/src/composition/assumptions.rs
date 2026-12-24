@@ -16,7 +16,7 @@ use std::collections::HashMap;
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-11";
+pub const POLICY: &str = "p5.3-12";
 
 /// Series that personal teams can use on top of the ordinary ones. They have no equip limit, and the
 /// general rules read their skills: conditions, limits, and costs that nothing rates. A weapon with
