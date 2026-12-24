@@ -72,7 +72,7 @@
           <ul class="ask">{#each asks as u (u.id)}<li><span>{u.name}</span><button onclick={() => haveUnlocks([u])}>I have it</button><button onclick={() => lacks(u)}>I don't</button></li>{/each}</ul>
         {/if}
         <h4>The friend's summon</h4>
-        <p>Pick {personal.support.name} {personal.support.uncap}★ as the support summon in the game. SIERO can't see who is in your support list.
+        <p>Pick {personal.support.name} {personal.support.uncap}★ as the support summon in the game. At a lower uncap, the team can be weaker. SIERO can't see your support list.
 {#if hasBorrowed()}You picked this one. <button class="link" onclick={() => { dialog?.close(); borrow(null); }}>Use SIERO's pick</button>{/if}</p>
         {#if personal.other_supports.length}
           <p>If it isn't there, one of these works with the same class and skills. The rest of the team can change. The best one comes first.</p>

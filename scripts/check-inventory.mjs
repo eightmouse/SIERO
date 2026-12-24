@@ -186,41 +186,22 @@ try {
   const full = await team();
 
   // 7. Teams from the Inventory, on the screen
-  const choices = await app.run("__TAURI_INTERNALS__.invoke('team_choices')");
-  const account = { version: 1, classes: choices.classes.map((c) => c.id), skills: choices.skills.filter((s) => s.counts).map((s) => s.key),
-    supports: choices.supports.map((s) => ({ id: s.id, uncap: s.uncaps.at(-1) })), sub_aura_slots: null, weapon_skills: [] };
   /** Builds through the buttons, and reads what Team says. */
-  const onScreen = (id, stated) => app.run(`(async () => {
+  const onScreen = (id) => app.run(`(async () => {
     const until = async (find) => { for (let i = 0; i < 100; i++) { const found = find(); if (found) return found; await new Promise((r) => setTimeout(r, 100)); } throw Error("Not on the screen: " + find); };
     const at = (css) => document.querySelector(css), nav = (name) => [...document.querySelectorAll(".nav button")].find((b) => b.innerText.trim() === name);
-    if (${JSON.stringify(stated ?? null)}) {
-      nav("Inventory").click();
-      (await until(() => [...document.querySelectorAll(".kinds .chip")].find((b) => b.innerText.trim() === "Account"))).click();
-      for (const [page, css] of [["Classes", ".all"], ["Class skills", ".all"]]) {
-        (await until(() => [...document.querySelectorAll(".tools .set button")].find((b) => b.innerText.startsWith(page)))).click();
-        await until(() => at(css));
-        for (const b of document.querySelectorAll(css)) b.click();
-      }
-      (await until(() => [...document.querySelectorAll(".tools .set button")].find((b) => b.innerText.startsWith("Friends")))).click();
-      await until(() => at(".lend .sum"));
-      for (const s of document.querySelectorAll(".lend .sum")) [...s.querySelectorAll("button")].at(-1).click();
-    }
     nav("Raids").click();
     (await until(() => at('.bs[data-id="${id}"]'))).click();
     await new Promise((r) => setTimeout(r, 700));
     at(".dfoot .btn").click();
     await until(() => at(".screen.result.on") && (at(".verdict h2") && at(".encounter .mine") || at(".decline .panel h2") && !at(".decline .panel h2").innerText.startsWith("Building")));
     await new Promise((r) => setTimeout(r, 2500));
-    return { team: at(".encounter .mine") ? at(".verdict h2").innerText : null, label: at(".encounter .inventory").innerText, refusal: at(".decline .panel h2")?.innerText ?? null };
+    return { team: at(".encounter .mine") ? at(".verdict h2").innerText : null, label: at(".encounter .inventory").innerText, refusal: at(".decline .panel h2")?.innerText ?? null, before: at(".before")?.innerText ?? null };
   })()`);
-  const wish = { raid, plan: "auto", progression: "current", available: { classes: account.classes, skills: account.skills, supports: account.supports }, sub_aura_slots: false };
-  const ask = () => app.run(`__TAURI_INTERNALS__.invoke('inventory_team', { wish: ${JSON.stringify(wish)} })`);
-  await app.run("localStorage.removeItem('siero.account'), localStorage.removeItem('siero.battle')");
-  const unset = await onScreen(raid);
-  assert.deepEqual([unset.team, unset.refusal], [null, "Which classes do you have?"]);
-  await app.picture("setup-needed");
+  const ask = (available = {}) => app.run(`__TAURI_INTERNALS__.invoke('inventory_team', { wish: ${JSON.stringify({ raid, plan: "auto", progression: "current", available, sub_aura_slots: false })} })`);
+  await app.run("localStorage.removeItem('siero.account')");
   // Most copies in the old file are too low to evaluate, so it can't fill a grid.
-  const few = await ask(), short = await onScreen(raid, true);
+  const few = await ask(), short = await onScreen(raid);
   assert.equal(few.refusal?.too_few?.kind, "weapon", JSON.stringify(few.refusal));
   assert.deepEqual([short.team, short.refusal], [null, "Not enough weapons for this fight"]);
   await app.picture("too-few");
@@ -236,11 +217,19 @@ try {
   const answer = await ask();
   assert(answer.team, JSON.stringify(answer.refusal));
   assert.equal(answer.personal.copies.length, (await app.call("list")).copies.length);
-  const shown = await onScreen(raid);
+  const shown = await onScreen(raid), { support, unconfirmed, request } = answer.personal;
   assert(shown.team?.includes(answer.team.class) && shown.label.startsWith("Your Inventory"), JSON.stringify(shown));
-  assert.deepEqual(await app.run("(({ classes, skills, supports }) => [classes.length, skills.length, supports.length])(JSON.parse(localStorage['siero.account']))"),
-    [account.classes.length, account.skills.length, account.supports.length]);
+  assert(unconfirmed.class && shown.before.includes(`${support.name} ${support.uncap}★`) && shown.before.includes(answer.team.class), shown.before);
   await app.picture("team");
+  // The player doesn't have the class: another team without it. Then they have everything the new one uses.
+  const click = (css, name) => app.run(`(async () => { [...document.querySelectorAll(${JSON.stringify(css)})].find((b) => b.innerText.trim().startsWith(${JSON.stringify(name)})).click(); await new Promise((r) => setTimeout(r, 4000)); return { team: document.querySelector(".verdict h2")?.innerText, before: document.querySelector(".before")?.innerText, stale: !!document.querySelector(".stale") }; })()`);
+  await click(".encounter .mine", "Your Inventory");
+  const other = await click("dialog[open] .ask button", "I don't");
+  const without = await ask({ known: { classes: { unlocked: [], locked: [request.jobs[0].id] }, skills: { unlocked: [], locked: [] } } });
+  assert(without.team.class_id !== request.jobs[0].id && other.team.includes(without.team.class), JSON.stringify(other));
+  const settled = await click(".before .yes", "I have");
+  assert.deepEqual([settled.team, settled.stale, settled.before.includes("Unlocked?")], [other.team, false, false]);
+  await app.picture("settled");
   const filtered = await app.run(`(async () => {
     const rest = () => new Promise((r) => setTimeout(r, 400)), button = (css, name) => [...document.querySelectorAll(css)].find((b) => b.innerText.trim().startsWith(name));
     const shown = () => +document.querySelector(".foot span").innerText.replace(/\\D/g, "");
@@ -257,12 +246,14 @@ try {
   assert.deepEqual(filtered, [every, omega, every]);
   passed("the Inventory filter shows exactly one weapon family, and clears again");
   assert.deepEqual(app.errors, []);
-  passed(`after the account is filled in, ${raid} gets a team from the Inventory, and never one before`);
+  passed(`without any setup, ${raid} gets a team from the Inventory, and "I don't" and "I have them all" are respected`);
 
   await app.stop();
   clear();
-  // The same settings folder: what the player stated has to outlive a restart.
+  // The same settings folder: what the player said has to outlive a restart.
   app = await start(9615, 9614);
+  const kept = await app.run("JSON.parse(localStorage['siero.account'])");
+  assert.deepEqual([kept.locked.classes, kept.classes], [[request.jobs[0].id], [without.team.class_id]]);
   assert.deepEqual((await app.call("list")).copies, []);
   const empty = await team();
   for (const t of [full, empty]) delete t.evaluated;

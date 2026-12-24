@@ -202,7 +202,7 @@
 
 <section class="screen" class:on={ui.screen === "collection"}>
   <div class="head">
-    <div><h2 class="ptitle">Inventory</h2><p>{ui.account ? "What you have unlocked. All of it is optional." : owned.copies || !owned.ready ? "Click what you own to register it." : "You can browse, but nothing can be registered right now."} SIERO builds your teams from what {ui.account ? "you mark" : "is registered"} here.</p></div>
+    <div><h2 class="ptitle">Inventory</h2><p>{ui.account ? "Optional: say which classes and skills you have." : owned.copies || !owned.ready ? "Click what you own to register it." : "You can browse, but nothing can be registered right now."}{ui.account ? "" : " SIERO builds your teams from what is registered here."}</p></div>
     <div class="kinds" role="group" aria-label="Category">
       {#each KINDS as [k, text]}
         <button class="chip" class:on={!ui.account && kind === k} aria-pressed={!ui.account && kind === k} onclick={() => { ui.account = false; if (kind !== k) { kind = k; moreOpen = false; more.family = more.modifier = []; } }}>{text}{#if count}<small>{count[k].toLocaleString("en-US")}</small>{/if}</button>

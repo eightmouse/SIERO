@@ -27,7 +27,7 @@ export interface Account {
 }
 const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 /** A record from a newer SIERO is left alone: not read, and never written over. */
-let newer = $state(false);
+let newer = false;
 function read(): Record<string, unknown> {
   try {
     const found = JSON.parse(localStorage.getItem(ACCOUNT_KEY) ?? "{}");
@@ -117,9 +117,10 @@ export function setWeaponSkill(copy: Copy, slot: number, key: string | null) {
  *  weapon skills whose copy is another item now, and says so. */
 export function wishFor(raid: string, plan: Plan): Wish {
   const known = (which: Which) => ({ unlocked: [...account[which]].sort(), locked: [...account.locked[which]].sort() });
+  const said = [account.classes, account.skills, account.locked.classes, account.locked.skills].some((l) => l.length);
   return {
     raid, plan, progression: "current",
-    available: { known: { classes: known("classes"), skills: known("skills") } },
+    available: said ? { known: { classes: known("classes"), skills: known("skills") } } : {},
     sub_aura_slots: account.sub_aura_slots === true,
     weapon_skills: Object.fromEntries(account.weapon_skills.map((w) => [w.uid, { item_id: w.item_id, skills: { ...w.skills } }])),
   };

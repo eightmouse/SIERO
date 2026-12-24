@@ -159,7 +159,7 @@ An import will use the same add and update rules, as one batch, after the player
 ## Checks
 
 - `cargo test -p siero-core inventory` covers storage: upgrades of empty, populated and odd files, large numbers, unverified values, stops at every step, full disk, locked and damaged files, copies, undo and refusals. With `SIERO_PACK` set to a game pack, `cargo test -p siero-core real_catalog -- --ignored` registers every item in it.
-- `node scripts/check-inventory.mjs "standalone/review/SIERO Review.exe"` runs a private review build with a populated file: restarts, a kill, a second window, unusable files and an unchanged generated team. It needs Node.js 24 and uses the review build's own data folder.
+- `node scripts/check-inventory.mjs "standalone/review/SIERO Review.exe"` runs a private review build with a populated file: restarts, a kill, a second window, unusable files, and teams built, refused and corrected through the real buttons. It needs Node.js 24 and uses the review build's own data folder.
 
 ## Account
 
