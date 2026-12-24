@@ -13,7 +13,8 @@
 //! - `recipients:<wording>`: reaches only some allies, and nothing here can tell which.
 //! - `cost:<wording>`: the skill also takes something away that no rule evaluates.
 //!
-//! What a text takes away with a known rule comes from [`penalties`].
+//! What a text takes away with a known rule comes from [`penalties`]. [`ex_atk`] reads the one gain
+//! that the pack leaves out of texts whose other effect it has.
 
 /// Words in the same sentence as a number that make it hold only sometimes.
 const SOMETIMES: [&str; 28] = [
@@ -162,6 +163,15 @@ pub(crate) fn penalties(text: &str) -> Vec<(&'static str, f64)> {
     let low = text.to_lowercase();
     if low.contains("when main weapon") || low.contains("mc only") { return vec![]; }
     clauses(text).iter().filter_map(|c| penalty(c)).collect()
+}
+
+/// "20% ATKMultiplier: EX boost to Earth allies' ATK and 15% boost to Earth allies' DEF." The pack
+/// has only the DEF. The ATK comes in the same sentence, so what limits one limits the other.
+pub(crate) fn ex_atk(text: &str) -> Option<f64> {
+    let low = text.to_lowercase();
+    let (n, rest) = taken(&low, "% atkmultiplier: ex boost to ")?;
+    let (who, _) = rest.split_once(" allies' atk and ")?;
+    (who.split_whitespace().count() == 1).then_some(n)
 }
 
 /// What a skill takes away that nothing here evaluates, in its own words.
@@ -353,6 +363,17 @@ mod tests {
             "recipients:big boost to atk for a fire ally in second position;cost:Take damage every turn (5% of max HP).");
         for all in ["Medium boost to fire allies' ATK", "Boost to all allies' ATK", "20% boost to max HP for all allies"] {
             assert_eq!((of(all, "atk"), of(all, "hp")), Default::default(), "{all}");
+        }
+    }
+
+    #[test]
+    fn ex_atk_is_only_read_beside_another_effect_with_its_number() {
+        let of = |text: &str| ex_atk(text);
+        assert_eq!(of("When any of Earth Omega, Earth Taboo, or Earth Optimus weapon skills have a boost of 280% or above: \n20% ATKMultiplier: EX boost to Earth allies' ATK and 15% boost to Earth allies' DEF."), Some(20.));
+        // The pack has this one, and the others state no number or reach someone else.
+        for text in ["25% boost to Fire allies' ATKMultiplier: EX. 15% Bonus Destruction DMG effect.", "Big boost to all allies' ATKMultiplier: EX.",
+            "Massive boost to all allies' ATKMultiplier: EX and small boost to HP.", "20% ATKMultiplier: EX boost to Earth MC's ATK and 15% boost to Earth MC's DEF."] {
+            assert_eq!(of(text), None, "{text}");
         }
     }
 

@@ -16,7 +16,12 @@ use std::collections::HashMap;
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-9";
+pub const POLICY: &str = "p5.3-12";
+
+/// Series that personal teams can use on top of the ordinary ones. They have no equip limit, and the
+/// general rules read their skills: conditions, limits, and costs that nothing rates. A weapon with
+/// an unread skill stays out like any other. docs/p5-contract.md has the review.
+const REVIEWED_SERIES: [&str; 3] = ["grand", "revans", "odious"];
 
 /// The highest stage any reviewed rule covers. A finished transcendence counts as 6 in the pack.
 const HIGHEST_STAGE: i64 = 5;
@@ -34,6 +39,8 @@ pub enum Basis<T> {
     Assumed { unverified: Option<T> },
     /// The player confirmed a lower value. Only a potential contains this.
     Upgrade { from: T },
+    /// The player has more. This is the highest value SIERO can evaluate.
+    Lowered { from: T },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -50,6 +57,8 @@ pub enum Limit {
     TranscendenceNotSupported,
     /// Whether the copy is transcended is not known. This is not "not transcended".
     TranscendenceUnknown,
+    /// The copy is transcended and counts at 5 stars. What the transcendence adds is left out.
+    TranscendenceLeftOut,
     /// The pack gives the values of the highest stage without naming their level.
     LevelNotStated,
     PlusMarksNotModelled,
@@ -218,6 +227,8 @@ pub struct Rules {
     kits: HashMap<String, Kit>,
     arms: HashMap<String, std::result::Result<Arm, Vec<Unsupported>>>,
     stones: HashMap<String, std::result::Result<Stone, Vec<Unsupported>>>,
+    /// Every item with an element, usable or not.
+    elements: HashMap<(Kind, String), Element>,
     /// Name and element.
     summons: HashMap<String, (String, Element)>,
     /// Summons whose lower stages come from reviewed evidence instead of the pack.
@@ -335,8 +346,10 @@ impl Rules {
             if r.get::<_, String>(1)? != "SSR" { why.push(Unsupported::Rarity); }
             if r.get::<_, String>(4)? == "any" { why.push(Unsupported::Element); }
             if r.get::<_, i64>(2)? > HIGHEST_STAGE { why.push(Unsupported::OnlyTranscendedValues); }
-            let grand = grands.contains_key(&r.get::<_, String>(0)?) && r.get::<_, i64>(2)? == i64::from(Grand::STARS);
-            if let Some(series) = r.get::<_, Option<String>>(3)?.filter(|s| !ORDINARY_SERIES.contains(&s.as_str()) && !(grand && s == "grand")) {
+            let own_values = grands.contains_key(&r.get::<_, String>(0)?);
+            let grand = own_values && r.get::<_, i64>(2)? == i64::from(Grand::STARS);
+            let usable = |s: &str| ORDINARY_SERIES.contains(&s) || (REVIEWED_SERIES.contains(&s) && (grand || !own_values));
+            if let Some(series) = r.get::<_, Option<String>>(3)?.filter(|s| !usable(s)) {
                 why.push(Unsupported::Series(series));
             }
             arms.insert(r.get::<_, String>(0)?, Err(why));
@@ -345,10 +358,8 @@ impl Rules {
             for mut item in engine::load_weapons(game, element)? {
                 let Some(entry) = arms.get_mut(&item.id) else { continue };
                 if let Some(sword) = reviewed.remove(&item.id).filter(|s| s.element == element) {
-                    let blank = GridWeapon {
-                        // Nothing of the pack's defaults may stay.
-                        bonuses: vec![], fixed: vec![], key_slots: vec![], chosen: vec![], families: vec![], unread_skills: 0, base_unread: 0, ..item.clone()
-                    };
+                    // Nothing of the pack's defaults may stay.
+                    let blank = item.without_skills();
                     swords.insert(item.id.clone(), (sword, blank));
                 }
                 if let Err(why) = entry {
@@ -411,8 +422,16 @@ impl Rules {
             let mut rows = query.query([])?;
             while let Some(r) = rows.next()? { hp.insert((kind, r.get(0)?), r.get::<_, i64>(1)? as f64); }
         }
+        let mut elements = HashMap::new();
+        for (kind, table) in [(Kind::Character, "characters"), (Kind::Weapon, "weapons"), (Kind::Summon, "summons")] {
+            let mut query = game.prepare(&format!("SELECT id,element FROM {table}"))?;
+            let mut rows = query.query([])?;
+            while let Some(r) = rows.next()? {
+                if let Ok(element) = serde_json::from_value(r.get::<_, String>(1)?.into()) { elements.insert((kind, r.get(0)?), element); }
+            }
+        }
         Ok(Self {
-            hp,
+            hp, elements,
             catalog: RuntimeCatalog::load(game)?, sabre: progression::sabre_characters(game)?, races: races(game)?,
             facts, kits, arms, stones, summons, staged: stages::load(), swords, choices, index,
         })
@@ -435,6 +454,26 @@ impl Rules {
             Kind::Weapon => self.swords.get(id).map(|(s, _)| s.element).or_else(|| self.arms.get(id)?.as_ref().ok().map(|a| a.element)),
             Kind::Summon => self.summons.get(id).map(|s| s.1),
         }
+    }
+
+    /// Whether a usable weapon also takes something away.
+    #[cfg(test)]
+    pub(super) fn arms_cost(&self, id: &str) -> bool {
+        self.arms[id].as_ref().is_ok_and(|a| a.item.bonuses.iter().any(|b| b.value < 0.))
+    }
+
+    #[cfg(test)]
+    pub(super) fn arm(&self, id: &str) -> &GridWeapon { &self.arms[id].as_ref().unwrap().item }
+
+    /// Puts a usable weapon into another series.
+    #[cfg(test)]
+    pub(super) fn set_series(&mut self, id: &str, series: &str) {
+        self.arms.get_mut(id).unwrap().as_mut().unwrap().item.series = Some(series.into());
+    }
+
+    /// The element of any item in the catalog, whether or not SIERO can use it.
+    pub(super) fn catalog_element(&self, kind: Kind, id: &str) -> Option<Element> {
+        self.elements.get(&(kind, id.to_string())).copied()
     }
 
     pub(super) fn summon_name(&self, id: &str) -> Option<&str> {
@@ -567,6 +606,18 @@ impl Rules {
     }
 
     fn state(&self, c: &Candidate, skills: Option<&Skills>) -> State {
+        let Some((below, had)) = before_transcendence(c) else { return self.state_of(c, skills) };
+        let mut state = self.state_of(&below, skills);
+        if let State::Resolved { current, potential, .. } = &mut state {
+            for p in current.iter_mut().chain(potential) {
+                if let (Some(level), Some(from)) = (&mut p.level, had) { level.basis = Basis::Lowered { from }; }
+                for limit in p.limits.iter_mut().filter(|l| **l == Limit::TranscendenceNotSupported) { *limit = Limit::TranscendenceLeftOut; }
+            }
+        }
+        state
+    }
+
+    fn state_of(&self, c: &Candidate, skills: Option<&Skills>) -> State {
         let skills = skills.filter(|_| self.swords.contains_key(&c.item_id));
         let uid = match &c.disposition {
             Disposition::PendingRules { uid } => Some(*uid),
@@ -594,7 +645,7 @@ impl Rules {
             return State::Unsupported(why);
         }
         let seen = &c.observations;
-        // Only a finished one gets here. Its values aren't reviewed, and it is never lowered.
+        // Only weapons get here. No values below a transcendence are known for them.
         if matches!(seen.transcendence, Observation::Confirmed(t) if t != Transcendence::None) {
             return State::Unsupported(vec![Unsupported::Transcended]);
         }
@@ -792,6 +843,33 @@ impl Rules {
         }
         Some(item)
     }
+}
+
+/// A transcended character or summon as it was before, and the level it has now if that is higher.
+///
+/// The transcended state isn't reviewed. The one before it understates the copy and never overstates
+/// it: transcendence only adds to the abilities SIERO reads, and to a summon's ATK, HP and main aura.
+fn before_transcendence(c: &Candidate) -> Option<(Candidate, Option<u32>)> {
+    let known = match &c.disposition {
+        Disposition::PendingRules { .. } => true,
+        Disposition::Withheld(why) => why[..] == [Blocker::IncompleteTranscendence],
+    };
+    let cap = match c.kind { Kind::Character => 100, Kind::Summon => 200, Kind::Weapon => return None };
+    if !known || !matches!(c.observations.transcendence, Observation::Confirmed(t) if t != Transcendence::None) { return None; }
+    let mut below = c.clone();
+    below.observations.transcendence = Observation::Confirmed(Transcendence::None);
+    below.disposition = Disposition::PendingRules { uid: u32::try_from(c.uid).ok()? };
+    let mut had = None;
+    match number(c.observations.level) {
+        Observation::Confirmed(n) if n > cap => {
+            below.observations.level = Observation::Confirmed(cap.into());
+            had = Some(n);
+        }
+        // An old level, from before or after the transcendence, says nothing about the state used here.
+        Observation::Unverified(n) if n > cap || c.kind == Kind::Character => below.observations.level = Observation::Absent,
+        _ => {}
+    }
+    Some((below, had))
 }
 
 /// Documented percent values by skill level. No interpolation.
