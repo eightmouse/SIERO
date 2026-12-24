@@ -12,8 +12,8 @@ import { buildTeam, inApp, provenTeams, teamNeeds, type Alt, type DisplaySlot, t
 import { ui, go } from "./state.svelte";
 import { encounters, review } from "./raids.svelte";
 import { loadInventory, owned } from "./owned.svelte";
-import { choices, loadChoices, wishFor } from "./account.svelte";
-import { inventoryTeam, type Personal, type Refusal } from "./personal";
+import { choices, loadChoices, setUnlock, unconfirmed, wishFor, type Unconfirmed } from "./account.svelte";
+import { inventoryTeam, type Personal, type Refusal, type Support } from "./personal";
 
 export type Source = "inventory" | "sample";
 /** Identity of a generated result: the encounter, the strategy and the pieces it was built from. */
@@ -56,7 +56,17 @@ export function sourceNow(): Source {
 /** True when the builder's result or decline belongs to the current raid and strategy. */
 export const isCurrent = () => builder.for === keyOf(ui.pick, builder.plan);
 
-const question = (raid: string, plan: Plan) => `${owned.edits} ${JSON.stringify(wishFor(raid, plan))}`;
+/** The friend's summon the player has instead of the recommended one, by raid. Only for this session. */
+const borrowed = $state<Record<string, Support>>({});
+export const hasBorrowed = () => !!borrowed[ui.pick];
+/** Builds again around another friend's summon, or around SIERO's own pick with null. */
+export function borrow(support: Support | null) {
+  if (support) borrowed[ui.pick] = { id: support.id, uncap: support.uncap };
+  else delete borrowed[ui.pick];
+  return generate(ui.pick);
+}
+const wish = (raid: string, plan: Plan) => ({ ...wishFor(raid, plan), support: borrowed[raid] && { ...borrowed[raid] } });
+const question = (raid: string, plan: Plan) => `${owned.edits} ${JSON.stringify(wish(raid, plan))}`;
 /** The Inventory, the account or the choices changed after this answer. */
 export const isOutdated = () => !!builder.asked && isCurrent() && builder.asked !== question(ui.pick, builder.plan);
 
@@ -123,12 +133,26 @@ function put(kept: Kept | null) {
 async function ask(raid: string, plan: Plan): Promise<Kept> {
   await Promise.all([loadInventory(), loadChoices()]);
   if (!owned.copies) throw new Error("Your Inventory can't be opened, so SIERO can't build a team from it.");
-  // Without it, a chosen skill or summon would be dropped without a word.
+  // Without it, the class and skills of a team have no names.
   if (!choices.data) throw new Error("The class list couldn't be loaded, so SIERO can't build a team right now. Try again.");
-  const wish = wishFor(raid, plan), asked = question(raid, plan);
-  const { team, refusal, personal } = await inventoryTeam(wish);
+  const asked = question(raid, plan);
+  const { team, refusal, personal } = await inventoryTeam(wish(raid, plan));
   return { result: team, refusal, personal, asked };
 }
+
+/** The player has these. The team already uses them, so it stays as it is. */
+export function haveUnlocks(all: Unconfirmed[]) {
+  const wasCurrent = !isOutdated();
+  for (const u of all) setUnlock(u.which, [u.id], "unlocked");
+  const kept = built.get(builder.for);
+  if (wasCurrent && kept) builder.asked = kept.asked = question(ui.pick, builder.plan);
+}
+/** The player doesn't have it, so SIERO looks for another team. */
+export function lackUnlock(u: Unconfirmed) {
+  setUnlock(u.which, [u.id], "locked");
+  return generate(ui.pick);
+}
+export const openUnlocks = () => unconfirmed(builder.personal);
 
 /** Stops a build in flight (its answer is ignored when it arrives). */
 function cancel() {

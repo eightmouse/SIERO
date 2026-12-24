@@ -42,7 +42,7 @@ export const ui = $state({
   /** The Inventory shows the account setup instead of the items. */
   account: false,
   /** Its page. */
-  accountPage: "classes" as "classes" | "skills" | "supports",
+  accountPage: "classes" as "classes" | "skills",
   /** Current stage scale, for converting screen pixels to stage pixels. */
   scale: 1,
   toast: "",

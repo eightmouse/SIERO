@@ -18,7 +18,9 @@ export interface Wish {
   raid: string;
   plan: Plan;
   progression: "current" | "obtainable";
-  available: { classes: string[]; skills: string[]; supports: Support[] };
+  /** `known` is what the player said. Everything else is unknown: it may be used, and is then reported as unconfirmed.
+   *  The lists limit the choice to what they hold. No screen sends them. */
+  available: { known?: Record<"classes" | "skills", { unlocked: string[]; locked: string[] }>; classes?: string[]; skills?: string[]; supports?: Support[] };
   sub_aura_slots: boolean;
   class?: string;
   /** By name. They need a class. */
@@ -56,7 +58,12 @@ export type Registered = { kind: Kind; uid: string; item_id: string } & Fate;
 export interface Personal {
   inventory_revision: string;
   request: { jobs: { id: string; skills: string[] }[]; support: Support | null; sub_aura_slots: boolean };
+  /** The summon to borrow. The player doesn't own it, and it may not be in their support list. */
   support: (Support & { name: string }) | null;
+  /** What else could be borrowed, the best one first. */
+  other_supports: (Support & { name: string })[];
+  /** What the team uses although the player hasn't said that it is unlocked. */
+  unconfirmed: { class: boolean; skills: string[] };
   compared: { packages: number; packages_searched: number; supports: number; supports_searched: number; left_out: boolean };
   same_classes: string[];
   /** Copies whose stated skills were left out, because the item is another one now, or gone. */
@@ -157,7 +164,7 @@ export function assumption(copy: Extract<Fate, { outcome: "selected" }>): string
 // ---- no team ----
 
 /** Where the player can do something about it. */
-export type Remedy = "classes" | "skills" | "supports" | "battle" | "inventory" | "raids" | null;
+export type Remedy = "classes" | "skills" | "battle" | "inventory" | "raids" | null;
 export interface Answer { title: string; text: string; list?: string[]; remedy: Remedy }
 
 const SHORT: Record<Shortfall, string> = {
@@ -174,12 +181,12 @@ const MANY: Record<Kind, string> = { character: "characters", weapon: "weapons",
 export function refusalWords(code: Refusal, raid: string, empty = false): Answer {
   const data = dataOf(code), reasons = () => [...new Set((data as Attempt[]).map((a) => SHORT[a.why] ?? SHORT.request))];
   switch (codeOf(code) as Code<Refusal>) {
-    case "no_class_given": return { title: "Which classes do you have?", text: "SIERO only uses classes you've marked as unlocked. Mark at least one and it can pick from those.", remedy: "classes" };
-    case "no_support_given": return { title: "Which summons can you borrow?", text: "Every team needs a friend's summon. Mark the ones your friends offer and SIERO can pick from those.", remedy: "supports" };
-    case "support_element": return { title: "No matching friend's summon", text: `None of the friends' summons you marked has the element SIERO needs for ${raid}.`, remedy: "supports" };
-    case "support_aura": case "support_unsupported": case "unknown_support": return { title: "This friend's summon can't be used yet", text: "SIERO can't evaluate its main aura. Mark another one.", remedy: "supports" };
-    case "support_uncap": return { title: "This friend's summon needs another uncap", text: `SIERO has values for it at ${(data as number[]).map((n) => `${n}★`).join(", ")} only.`, remedy: "supports" };
-    case "classes": return { title: "These class skills aren't marked as unlocked", text: "SIERO doesn't assume an unlock. Mark the skills, or choose others.", remedy: "skills" };
+    case "no_class_given": return { title: "No class left to use", text: "Every class SIERO could use here is marked as one you don't have.", remedy: "classes" };
+    case "no_support_given": return { title: "No friend's summon to recommend", text: `SIERO can't evaluate any friend's summon for ${raid} yet.`, remedy: "raids" };
+    case "support_element": return { title: "No matching friend's summon", text: `This friend's summon doesn't have the element SIERO needs for ${raid}.`, remedy: null };
+    case "support_aura": case "support_unsupported": case "unknown_support": return { title: "This friend's summon can't be used yet", text: "SIERO can't evaluate its main aura.", remedy: null };
+    case "support_uncap": return { title: "This friend's summon needs another uncap", text: `SIERO has values for it at ${(data as number[]).map((n) => `${n}★`).join(", ")} only.`, remedy: null };
+    case "classes": return { title: "These class skills can't be used", text: "They are marked as ones you don't have, or the class can't equip them.", remedy: "skills" };
     case "too_many_classes": return { title: "Too many classes at once", text: "Choose one class, or let SIERO pick.", remedy: "battle" };
     case "too_few": {
       if (empty) return { title: "Your Inventory is empty", text: `Register your characters, weapons and summons first. SIERO builds a team for ${raid} from those only.`, remedy: "inventory" };
@@ -187,7 +194,7 @@ export function refusalWords(code: Refusal, raid: string, empty = false): Answer
       return { title: `Not enough ${MANY[kind]} for this fight`, text: `SIERO needs ${needed} ${MANY[kind]} of the right element that it can evaluate. Your Inventory has ${usable === 0 ? "none" : usable} so far.${kind === "character" ? " Versions of the same character count once." : ""} Nothing was filled in for you.`, remedy: "inventory" };
     }
     case "no_main_summon": return { title: "No main summon SIERO can use", text: "None of your summons of this element has a main aura that SIERO can evaluate and that boosts ATK.", remedy: "inventory" };
-    case "no_team": return { title: "Your Inventory doesn't give a working team yet", text: `Nothing you've registered works for ${raid} with the classes and friends' summons you marked:`, list: reasons(),
+    case "no_team": return { title: "Your Inventory doesn't give a working team yet", text: `Nothing you've registered works for ${raid} yet:`, list: reasons(),
       // Only a chosen strategy gives this reason, never Auto.
       remedy: (data as Attempt[]).every((a) => a.why === "plan") ? "battle" : "inventory" };
     case "search_limited": return { title: "SIERO found no team, but didn't try everything", text: "A working team may still be in your Inventory. This doesn't mean something is missing.", list: reasons(), remedy: "battle" };

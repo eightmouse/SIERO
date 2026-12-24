@@ -161,19 +161,18 @@ An import will use the same add and update rules, as one batch, after the player
 - `cargo test -p siero-core inventory` covers storage: upgrades of empty, populated and odd files, large numbers, unverified values, stops at every step, full disk, locked and damaged files, copies, undo and refusals. With `SIERO_PACK` set to a game pack, `cargo test -p siero-core real_catalog -- --ignored` registers every item in it.
 - `node scripts/check-inventory.mjs "standalone/review/SIERO Review.exe"` runs a private review build with a populated file: restarts, a kill, a second window, unusable files and an unchanged generated team. It needs Node.js 24 and uses the review build's own data folder.
 
-## Account and battle preferences
+## Account
 
-A team also needs a class, class skills and a friend's summon. The player states those under **Account**, next to the Inventory. Nothing there counts as unlocked until it is marked.
+The ordinary way to a team is a raid, an optional strategy and **Build my team**. SIERO picks the class, its skills and the friend's summon. Nothing has to be set up first.
 
-They are not in `user.sqlite`. Each is one versioned JSON object in the app's local storage, written by [account.svelte.ts](../src/lib/account.svelte.ts):
+A class or skill the player hasn't mentioned may be used, and the team then says that its unlock isn't confirmed. The player answers "I have it" or "I don't" right there. The same answers can be given in advance under **Account**, next to the Inventory. "Not said" and "don't have it" are different: only the second keeps SIERO from using something.
 
-| Key | Holds |
-| --- | --- |
-| `siero.account` | Unlocked classes and class skills, friends' summons with their uncap, whether the sub aura slots are open, and the skills of weapons that have a choice |
-| `siero.battle` | The last class and class skills, and the last friend's summon for each element. What isn't set is SIERO's pick |
+The friend's summon is a recommendation for what to pick in the game. It is never shown as owned, or as certain to be in the support list.
+
+The answers are not in `user.sqlite`. They are one versioned JSON object, `siero.account`, in the app's local storage, written by [account.svelte.ts](../src/lib/account.svelte.ts). It holds classes and class skills the player has or doesn't have, whether the sub aura slots are open, and the skills of weapons that have a choice.
 
 - `sub_aura_slots` is `null` until the player answers. A team is then built with the slots closed, and says so.
 - Weapon skills are kept with the copy's `uid` and `item_id`. A restored Inventory can give a `uid` to another item. The engine then leaves the skills out, and the team says so.
 - A record from a newer version is never read or overwritten.
 
-**Backup.** An Inventory backup doesn't contain these two records yet. The backup and restore workflow has to include both, and restoring an Inventory without them has to leave them alone.
+**Backup.** An Inventory backup doesn't contain this record yet. The backup and restore workflow has to include it, and restoring an Inventory without it has to leave it alone.
