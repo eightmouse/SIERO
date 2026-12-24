@@ -12,7 +12,8 @@
   import { ui } from "../lib/state.svelte";
   import { inApp, type Raid, type RaidStates } from "../lib/api";
   import ScrollRail from "../lib/components/ScrollRail.svelte";
-  import { builder, generate } from "../lib/current.svelte";
+  import { builder, generate, sampleAllowed, sourceNow, type Source } from "../lib/current.svelte";
+  import Battle from "./raids/Battle.svelte";
   onMount(loadProfiles);
   const profiles = $derived(encounters.profiles);
   const message = $derived(encounters.message);
@@ -72,7 +73,7 @@
 
 <section class="screen" class:on={ui.screen === "raids"}>
   <div class="f-head">
-    <div><h2 class="ptitle">Pick a raid</h2><p>{inApp ? "Green dots mark encounters supported by the test builder." : "Everyday raids first, endgame further down. The dot shows how ready you are."}</p></div>
+    <div><h2 class="ptitle">Pick a raid</h2><p>{inApp ? "Green dots mark the raids SIERO can build a team for." : "Everyday raids first, endgame further down. The dot shows how ready you are."}</p></div>
     <div class="chips">
       {#each FILTERS as [key, label]}
         <button class="chip" class:on={filter === key} onclick={() => (filter = key)}>
@@ -147,12 +148,18 @@
           <span class="tag">{groupLabel(boss.category)}</span>
         </div>
         {#if inApp}
-          <div class="ready"><b>{profile?.inventory_label ?? "Test inventory"}</b><p>{profile?.advice ?? message}</p>
+          <div class="ready"><b>{!profile ? "Builder not available" : sourceNow() === "inventory" ? "From your Inventory" : profile.inventory_label ?? "Test inventory"}</b><p>{profile?.advice ?? message}</p>
+            {#if profile && sampleAllowed()}
+              <label>Build from (review build only) <select value={sourceNow()} disabled={builder.pending || !!ui.reveal} onchange={(e) => (builder.source = e.currentTarget.value as Source)}>
+                <option value="inventory">Your Inventory</option><option value="sample">Test inventory</option>
+              </select></label>
+            {/if}
             {#if profile?.plans.length}
               <label>Strategy <select bind:value={builder.plan} disabled={builder.pending || !!ui.reveal}>
                 {#each profile.plans as plan}<option value={plan}>{planLabel[plan]}</option>{/each}
               </select></label>
             {/if}
+            {#if profile && sourceNow() === "inventory"}<Battle raid={boss.id} disabled={builder.pending || !!ui.reveal} />{/if}
           </div>
         {:else}
           <div class="ready"><b><span class="rd {ready}"></span>{READY_TEXT[ready][0]}</b><p>{READY_TEXT[ready][1]}</p></div>
@@ -250,7 +257,9 @@
   .dfoot { flex: none; padding: 10px 18px 18px; box-shadow: 0 -1px 0 var(--edge-2); }
   .dfoot .btn { width: 100%; justify-content: center; }
   .dfoot .btn:active, .dfoot .btn:disabled { transform: scale(.98); box-shadow: inset 0 2px 6px #0003; cursor: progress; }
-  .ready label { display: grid; gap: 5px; margin-top: 10px; font-weight: 800; color: var(--ink-2); }
+  .ready :global(label) { display: grid; gap: 5px; margin-top: 10px; font-weight: 800; color: var(--ink-2); }
+  /* Shared with the battle choices, which are their own component. */
+  .ready :global {
   select { width: 100%; padding: 8px 12px; border: 1px solid var(--gold); border-radius: 10px;
     background: var(--tile); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer;
     box-shadow: inset 0 1px var(--hi), inset 0 0 0 3px var(--edge-2), 0 3px 8px var(--shadow); }
@@ -269,6 +278,7 @@
     option:checked { color: #fff; background: linear-gradient(#304874, #16223f); box-shadow: inset 0 0 0 1px var(--gold); }
     option:not(:checked):hover { background: color-mix(in srgb, var(--gold) 20%, transparent); }
     option:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  }
   }
   .dbody h3 { font-size: 22px; font-weight: 850; letter-spacing: -.02em; text-shadow: var(--heading-depth); }
   .dmeta { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 14px; }

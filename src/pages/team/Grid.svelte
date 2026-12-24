@@ -7,16 +7,20 @@
   import { ui, toast } from "../../lib/state.svelte";
   import { MAIN_WEAPON, GRID, GRID_ADDS, SUMMON_GROUPS, weaponArt, summonArt, type Weapon } from "../../lib/sample";
   import { weaponOrder } from "./weaponOrder";
-  import { because, team, current, generated } from "../../lib/current.svelte";
+  import { because, builder, team, current, generated } from "../../lib/current.svelte";
   const build = $derived(generated());
   import { tick, untrack } from "svelte";
   import { itemInfo, type DisplaySlot } from "../../lib/api";
+  import { assumption } from "../../lib/personal";
 
   const real = $derived(team());
-  const tagOf = (s: DisplaySlot) => (build ? "Test" : s.how === "Kept" ? "Kept" : s.how === "Swapped" ? "Swap" : "Open");
+  import { isAssumed } from "./basis";
+  /** An Inventory piece only gets a tag when its progression was assumed. */
+  const assumed = (kind: "weapon" | "summon", at: number) => !!build && isAssumed(builder.personal, kind, at);
+  const tagOf = (s: DisplaySlot) => (build ? (builder.personal ? "" : "Test") : s.how === "Kept" ? "Kept" : s.how === "Swapped" ? "Swap" : "Open");
   const idOf = (s: DisplaySlot) => (s.how === "Open" ? "" : s.id);
   const nameOf = (s: DisplaySlot) => (s.how === "Open" ? s.wiki : s.name);
-  type W = Weapon & { img?: string; swap?: boolean };
+  type W = Weapon & { img?: string; swap?: boolean; assumed?: boolean };
   const main = $derived(real && real.weapons[0] ? {
     id: idOf(real.weapons[0]), name: nameOf(real.weapons[0]), img: `weapon_b_${idOf(real.weapons[0])}.png`,
     note: build ? build.class : real.weapons[0].how === "Swapped" ? `for ${real.weapons[0].wiki}` : real.weapons[0].how === "Kept" ? "as recorded" : "nothing fits",
@@ -25,13 +29,13 @@
   const order = $derived(weaponOrder(real?.weapons.map(idOf) ?? []));
   const grid: W[] = $derived(real ? order.slice(1).map(slot => {
     const s = real!.weapons[slot];
-    return { id: idOf(s), name: nameOf(s), tag: tagOf(s), img: `weapon_b_${idOf(s)}.png`,
+    return { id: idOf(s), name: nameOf(s), tag: assumed("weapon", slot) ? "Assumed" : tagOf(s), assumed: assumed("weapon", slot), img: `weapon_b_${idOf(s)}.png`,
       open: s.how === "Open", swap: s.how === "Swapped" };
   }) : GRID);
   const summons = $derived(real ? [
-    { label: "Main & support", size: "big" as const, items: real.summons.slice(0, 2).map((s, i) => ({ id: idOf(s), role: i ? "SUPPORT" : "MAIN", name: nameOf(s).replace(" (friend summon)", ""), note: i ? "a friend's summon" : tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })) },
-    { label: "Sub summons", size: "" as const, items: real.summons.slice(2, 6).map((s) => ({ id: idOf(s), role: "SUB", name: nameOf(s), note: tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })) },
-    { label: "Extra subs", size: "ex" as const, items: real.summons.slice(6).map((s) => ({ id: idOf(s), role: "EXTRA", name: nameOf(s), note: "" })) },
+    { label: "Main & support", size: "big" as const, items: real.summons.slice(0, 2).map((s, i) => ({ id: idOf(s), role: i ? "SUPPORT" : "MAIN", name: nameOf(s).replace(" (friend summon)", ""), note: i ? "a friend's summon" : assumed("summon", 0) ? "assumed" : tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })) },
+    { label: "Sub summons", size: "" as const, items: real.summons.slice(2, 6).map((s, i) => ({ id: idOf(s), role: "SUB", name: nameOf(s), note: assumed("summon", i + 2) ? "assumed" : tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })) },
+    { label: "Extra subs", size: "ex" as const, items: real.summons.slice(6).map((s, i) => ({ id: idOf(s), role: "EXTRA", name: nameOf(s), note: assumed("summon", i + 6) ? "assumed" : "" })) },
   ].filter((g) => g.items.length) : SUMMON_GROUPS);
   // for a real team: every piece that differs from the recorded one, and why
   const changes = $derived(real?.reference ? [...real.weapons, ...real.summons].filter((s) => s.how !== "Kept") : []);
@@ -127,6 +131,10 @@
     });
     return { shared, copies: configured };
   });
+  /** Which of the player's copies fill the chosen entry, and what was assumed about them. */
+  const used = $derived((builder.personal?.copies ?? []).flatMap((c) =>
+    c.outcome === "selected" && c.kind === chosen?.kind && chosenGroup.some((m) => m.slot === c.position) && c.standing !== "confirmed" ? [`Assumed: ${assumption(c) || "progression not confirmed"}. You haven't confirmed this copy.`] : [])
+    .filter((line, i, all) => all.indexOf(line) === i));
   const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 </script>
 
@@ -146,7 +154,7 @@
       <div class="tl wt main" class:chosen={isChosen(0)} class:marked={!!(real ? elementOf(main.id) : main.element)} data-tip={main.id ? `weapon:${main.id}` : undefined}><div class="fc"><div class="in">
         {@render inspect(0)}
         {#if main.id && main.img}<img class="wflat main" src={art(main.img)} alt="" />{:else if main.id}<img class="wf" src={art(weaponArt(main.id))} alt="" use:blade={{ angle: 64, inset: 22 }} />{/if}
-        <span class="tg">MAIN</span><b class="nm">{main.name}<small>{main.note}</small></b>
+        <span class="tg">MAIN</span><b class="nm">{main.name}<small>{main.note}{build && assumed("weapon", 0) ? " · assumed" : ""}</small></b>
         {#if main.maxUncap}<span class="stars">{#each Array(main.maxUncap) as _, k}<i class:on={k < main.uncap}>★</i>{/each}</span>{/if}
         <span class="el"><ElementMark el={real ? elementOf(main.id) : main.element} size={18} /></span>
         {#if main.sl}<span class="sl">SL {main.sl}</span>{/if}
@@ -157,7 +165,7 @@
           <div class="tl wt" class:chosen={isChosen(i + 1)} class:marked={!!elementOf(w.id)} data-tip={w.id ? `weapon:${w.id}` : undefined} class:om={w.omega} class:open={w.open} onclick={() => !real && w.open && toast("Added Heat of the Sun to slot 9")}><div class="fc"><div class="in">
             {@render inspect(i + 1)}
             {#if w.id && w.img}<img class="wflat" src={art(w.img)} alt="" />{:else if w.id}<img class="wf" src={art(weaponArt(w.id))} alt="" use:blade={{ blob: w.blob, inset: 14 }} />{/if}
-            <span class="tg" class:add={w.open && !real} class:swap={w.swap}>{w.tag}</span>
+            {#if w.tag}<span class="tg" class:add={w.open && !real} class:swap={w.swap} class:guess={w.assumed}>{w.tag}</span>{/if}
             {#if !w.open && elementOf(w.id)}<span class="el"><ElementMark el={elementOf(w.id)} size={15} /></span>{/if}
             {#if !w.open && w.maxUncap}<span class="stars">{#each Array(w.maxUncap) as _, k}<i class:on={k < (w.uncap ?? 0)}>★</i>{/each}</span>
               <span class="sl">SL {w.sl}</span>{/if}
@@ -247,6 +255,7 @@
     <div id="equip-pop" class="epop" class:above={popAt.above} role="dialog" tabindex="-1" aria-label="{chosen.name}: contribution" bind:this={popEl}
       style:left="{popAt.x}px" style:top="{popAt.y}px" onclick={(e) => e.stopPropagation()}>
       <strong>{chosen.name}{chosenGroup.length > 1 ? ` ×${chosenGroup.length}` : ""}<span>{chosen.kind === "weapon" ? positions(chosenGroup) : chosen.role === "Support" ? "Friend support" : chosen.role}</span></strong>
+      {#each used as line}<p class="quiet">{line}</p>{/each}
       <b class="lbl">Counted in this build</b>
       {#each explanation.shared as message}<p>{message}</p>{/each}
       {#each explanation.copies as copy}
@@ -272,6 +281,7 @@
   .rack > .eye.sep { margin-top: 6px; padding-top: 10px; border-top: 1px dashed color-mix(in srgb, var(--gold) 40%, transparent); }
   .wlist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 30px; gap: 6px 8px; }
   .slist { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 28px; gap: 6px 6px; }
+  .wt .tg.guess { color: var(--ink); background: var(--card); box-shadow: none; border: 1px dashed var(--gold); }
   .wlist button, .slist button { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 0 9px; border-radius: 8px; text-align: left; font-size: 13px;
     border: 1px solid var(--edge-2); background: var(--card-2); transition: border-color .2s, box-shadow .2s, background .2s; }
   .wlist b, .slist b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 750; }

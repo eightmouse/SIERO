@@ -1,0 +1,178 @@
+/**
+ * Teams from the player's own Inventory: the two commands, their answers, and the words for
+ * every code in them. The contract is in docs/p5-contract.md, "Teams from the registered Inventory".
+ * Nothing is worked out here. A code without words shows a plain fallback, never a guess.
+ */
+import { invoke } from "@tauri-apps/api/core";
+import type { Generated, Plan } from "./api";
+import type { Field, Kind } from "./inventory";
+
+export interface Support { id: string; uncap: number }
+export interface ClassChoice { id: string; name: string; weapons: string[]; own: string[]; /** Keys of the skills it can equip. */ options: string[] }
+export interface SkillChoice { key: string; name: string; /** false: it can never change a team. */ counts: boolean }
+export interface SupportChoice { id: string; name: string; element: string; uncaps: number[] }
+export interface WeaponSkill { slot: number; key: string; upgrade: number; unlock_level: number; name: string }
+export interface Choices { classes: ClassChoice[]; skills: SkillChoice[]; supports: SupportChoice[]; weapon_skills: Record<string, WeaponSkill[]> }
+
+export interface Wish {
+  raid: string;
+  plan: Plan;
+  progression: "current" | "obtainable";
+  available: { classes: string[]; skills: string[]; supports: Support[] };
+  sub_aura_slots: boolean;
+  class?: string;
+  /** By name. They need a class. */
+  skills?: string[];
+  support?: Support;
+  weapon_skills?: Record<string, Record<string, string>>;
+}
+
+type JobGap = "unknown_class" | "no_class_skills" | "too_many_skills" | { repeated_skill: string } | { not_an_option: string } | { unlock_not_confirmed: string };
+type SkillGap = { not_stated: number } | { unknown: number } | { no_values: number };
+type Unsupported = "rarity" | "element" | "transcended" | "only_transcended_values" | { series: string } | "selectable_skills" | "unread_skills"
+  | "no_readable_skill" | "skill_condition" | "no_attack" | "missing_from_facts" | { stated_skills: SkillGap[] };
+type Gap = { unconfirmed: Field } | { no_values_at_uncap: number } | { no_values_at_level: number } | { level_cap_unknown: number }
+  | { uncap_unknown_at_level: number } | { no_values_at_skill_level: number };
+type Shortfall = "characters" | "equipment" | "protection" | "plan" | "route" | "search_limit" | "request";
+export type Limit = "transcendence_not_supported" | "transcendence_unknown" | "level_not_stated" | "plus_marks_not_modelled" | "awakening_not_modelled" | "extras_not_modelled";
+/** `text` is for diagnostics. No screen shows it. */
+interface Attempt { class: string; why: Shortfall; text: string }
+export type Refusal = "unsupported_encounter" | "no_class_given" | "too_many_classes" | { classes: [string, JobGap[]][] } | "no_support_given" | "unknown_support"
+  | { support_unsupported: Unsupported[] } | { support_uncap: number[] } | "support_element" | "support_aura" | { required_weapon: number } | { weapon_skills: number }
+  | { too_few: { kind: Kind; usable: number; needed: number } } | "no_main_summon" | { no_team: Attempt[] } | { search_limited: Attempt[] };
+
+export interface Setting { value: number; basis: "confirmed" | { assumed: { unverified: number | null } } | { upgrade: { from: number } } }
+export type Fate =
+  | { outcome: "selected"; /** Within the team's characters, weapons or summons. */ position: number; standing: "confirmed" | "assumed" | "unresolved" | "upgrade";
+      uncap: Setting; level: Setting | null; skill_level: Setting | null; limits: Limit[] }
+  | { outcome: "not_chosen" | "not_shortlisted" | "spare_summon" | "other_element" }
+  | { outcome: "no_current_profile"; gaps: Gap[] }
+  | { outcome: "unusable"; why: "skills_not_stated" | { unsupported: Unsupported[] } | { contradictory: Field[] } | { withheld: unknown[] } };
+export type Registered = { kind: Kind; uid: string; item_id: string } & Fate;
+
+export interface Personal {
+  inventory_revision: string;
+  request: { jobs: { id: string; skills: string[] }[]; support: Support | null; sub_aura_slots: boolean };
+  support: (Support & { name: string }) | null;
+  compared: { packages: number; packages_searched: number; supports: number; supports_searched: number; left_out: boolean };
+  same_classes: string[];
+  refused_classes: { class: string; why: JobGap[] }[];
+  copies: Registered[];
+}
+/** Exactly one of `team` and `refusal` is set. */
+export interface Reply { team: Generated | null; refusal: Refusal | null; personal: Personal }
+
+export const teamChoices = () => invoke<Choices>("team_choices");
+export const inventoryTeam = (wish: Wish) => invoke<Reply>("inventory_team", { wish });
+
+/** The name of a code, whether it stands alone or carries data. */
+export const codeOf = (code: string | object): string => (typeof code === "string" ? code : Object.keys(code)[0] ?? "");
+const dataOf = (code: string | object): unknown => (typeof code === "string" ? undefined : Object.values(code)[0]);
+
+// ---- copies SIERO can't use ----
+
+const NOT_JUDGED = "That says nothing about how good it is.";
+type Code<T> = T extends string ? T : T extends object ? keyof T & string : never;
+/** The first one that applies is shown. `no_readable_skill` comes first, because it stands for the others. */
+const UNSUPPORTED: Record<Code<Unsupported>, string> = {
+  no_readable_skill: `SIERO can't evaluate any skill of this weapon yet, so it isn't used in teams. ${NOT_JUDGED}`,
+  series: `SIERO doesn't support this weapon family yet, so it isn't used in teams. ${NOT_JUDGED}`,
+  selectable_skills: `SIERO can't use this weapon's selectable skills yet, so it isn't used in teams. ${NOT_JUDGED}`,
+  unread_skills: `SIERO can't evaluate all of this weapon's skills yet, so it isn't used in teams. ${NOT_JUDGED}`,
+  skill_condition: `One of this weapon's skills has a condition SIERO can't check yet, so it isn't used in teams. ${NOT_JUDGED}`,
+  stated_skills: "The skills you chose for this weapon don't match what SIERO knows about it. Check them in your Inventory.",
+  transcended: `SIERO can't use transcended copies of this item yet. ${NOT_JUDGED}`,
+  only_transcended_values: `SIERO only has values for the finished transcendence of this item, so it isn't used in teams. ${NOT_JUDGED}`,
+  rarity: "SIERO only builds teams from SSR items for now.",
+  element: `SIERO can't use an item without one fixed element yet. ${NOT_JUDGED}`,
+  no_attack: `SIERO has no ATK value for this item, so it isn't used in teams. ${NOT_JUDGED}`,
+  missing_from_facts: `SIERO has no evaluated data for this item yet, so it isn't used in teams. ${NOT_JUDGED}`,
+};
+const GAPS: Record<Code<Gap>, string> = {
+  unconfirmed: "A recorded value of this copy isn't confirmed. Confirm its progression in your Inventory.",
+  no_values_at_uncap: "SIERO has no values for this copy's uncap.",
+  no_values_at_level: "SIERO has no values for this copy's level.",
+  level_cap_unknown: "SIERO doesn't know the highest level at this copy's uncap.",
+  uncap_unknown_at_level: "This copy's level is recorded, but its uncap isn't. Add the uncap in your Inventory.",
+  no_values_at_skill_level: "SIERO has no values for this copy's skill level.",
+};
+
+/** Why a copy can't be used, or null if it can. `fix`: something the player can state. */
+export function unusable(copy: Fate): { text: string; fix: boolean } | null {
+  if (copy.outcome === "no_current_profile") {
+    const code = codeOf(copy.gaps[0] ?? "") as Code<Gap>;
+    return { text: GAPS[code] ?? "SIERO can't establish this copy's progression.", fix: code === "unconfirmed" || code === "uncap_unknown_at_level" };
+  }
+  if (copy.outcome !== "unusable") return null;
+  const ASK = { text: "Say which skills this weapon has. SIERO needs all of them to use it.", fix: true };
+  if (copy.why === "skills_not_stated") return ASK;
+  if ("unsupported" in copy.why) {
+    const only = copy.why.unsupported.length === 1 ? copy.why.unsupported[0] : "";
+    if (typeof only === "object" && "stated_skills" in only && only.stated_skills.every((s) => "not_stated" in s)) return ASK;
+    const codes = copy.why.unsupported.map(codeOf);
+    const first = (Object.keys(UNSUPPORTED) as Code<Unsupported>[]).find((c) => codes.includes(c));
+    return { text: first ? UNSUPPORTED[first] : "SIERO can't use this item yet.", fix: first === "stated_skills" };
+  }
+  if ("contradictory" in copy.why) return { text: "This copy's recorded values can't belong together. Check them in your Inventory.", fix: true };
+  return { text: "SIERO can't match this copy safely, so it leaves it out.", fix: false };
+}
+
+// ---- assumed progression ----
+
+const LIMITS: Record<Limit, string> = {
+  transcendence_unknown: "transcendence not specified",
+  transcendence_not_supported: "transcendence not counted",
+  level_not_stated: "",
+  plus_marks_not_modelled: "plus marks not counted",
+  awakening_not_modelled: "awakening not counted",
+  extras_not_modelled: "",
+};
+const assumed = (s: Setting | null) => !!s && s.basis !== "confirmed";
+/** The state a copy was evaluated in, as the player would write it. Only the assumed values. */
+export function assumption(copy: Extract<Fate, { outcome: "selected" }>): string {
+  return [assumed(copy.uncap) && `${copy.uncap.value}★`, assumed(copy.level) && `Lv ${copy.level!.value}`, assumed(copy.skill_level) && `SL ${copy.skill_level!.value}`,
+    copy.limits.includes("transcendence_unknown") && LIMITS.transcendence_unknown].filter(Boolean).join(" · ");
+}
+
+// ---- no team ----
+
+/** Where the player can do something about it. */
+export type Remedy = "classes" | "skills" | "supports" | "battle" | "inventory" | "raids" | null;
+export interface Answer { title: string; text: string; list?: string[]; remedy: Remedy }
+
+const SHORT: Record<Shortfall, string> = {
+  characters: "Fewer than three characters bring a skill that counts for this fight.",
+  equipment: "No main weapon, grid and summons boost ATK together.",
+  protection: "The fight needs protection or healing for the whole party, and no usable team brings it.",
+  plan: "No team fits the chosen strategy. Another one may work.",
+  route: "No team has both a way to attack and what the fight asks for.",
+  search_limit: "SIERO stopped looking before it found a team.",
+  request: "These choices can't be combined.",
+};
+const MANY: Record<Kind, string> = { character: "characters", weapon: "weapons", summon: "summons" };
+
+export function refusalWords(code: Refusal, raid: string, empty = false): Answer {
+  const data = dataOf(code), reasons = () => [...new Set((data as Attempt[]).map((a) => SHORT[a.why] ?? SHORT.request))];
+  switch (codeOf(code) as Code<Refusal>) {
+    case "no_class_given": return { title: "Which classes do you have?", text: "SIERO only uses classes you've marked as unlocked. Mark at least one and it can pick from those.", remedy: "classes" };
+    case "no_support_given": return { title: "Which summons can you borrow?", text: "Every team needs a friend's summon. Mark the ones your friends offer and SIERO can pick from those.", remedy: "supports" };
+    case "support_element": return { title: "No matching friend's summon", text: `None of the friends' summons you marked has the element SIERO needs for ${raid}.`, remedy: "supports" };
+    case "support_aura": case "support_unsupported": case "unknown_support": return { title: "This friend's summon can't be used yet", text: "SIERO can't evaluate its main aura. Mark another one.", remedy: "supports" };
+    case "support_uncap": return { title: "This friend's summon needs another uncap", text: `SIERO has values for it at ${(data as number[]).map((n) => `${n}★`).join(", ")} only.`, remedy: "supports" };
+    case "classes": return { title: "These class skills aren't marked as unlocked", text: "SIERO doesn't assume an unlock. Mark the skills, or choose others.", remedy: "skills" };
+    case "too_many_classes": return { title: "Too many classes at once", text: "Choose one class, or let SIERO pick.", remedy: "battle" };
+    case "too_few": {
+      if (empty) return { title: "Your Inventory is empty", text: `Register your characters, weapons and summons first. SIERO builds a team for ${raid} from those only.`, remedy: "inventory" };
+      const { kind, usable, needed } = data as { kind: Kind; usable: number; needed: number };
+      return { title: `Not enough ${MANY[kind]} for this fight`, text: `SIERO needs ${needed} ${MANY[kind]} of the right element that it can evaluate. Your Inventory has ${usable === 0 ? "none" : usable} so far.${kind === "character" ? " Versions of the same character count once." : ""} Nothing was filled in for you.`, remedy: "inventory" };
+    }
+    case "no_main_summon": return { title: "No main summon SIERO can use", text: "None of your summons of this element has a main aura that SIERO can evaluate and that boosts ATK.", remedy: "inventory" };
+    case "no_team": return { title: "Your Inventory doesn't give a working team yet", text: `Nothing you've registered works for ${raid} with the classes and friends' summons you marked:`, list: reasons(),
+      // Only a chosen strategy gives this reason, never Auto.
+      remedy: (data as Attempt[]).every((a) => a.why === "plan") ? "battle" : "inventory" };
+    case "search_limited": return { title: "SIERO found no team, but didn't try everything", text: "A working team may still be in your Inventory. This doesn't mean something is missing.", list: reasons(), remedy: "battle" };
+    case "weapon_skills": case "required_weapon": return { title: "One of your weapons has changed", text: "Its chosen skills no longer match your Inventory. Check them there.", remedy: "inventory" };
+    case "unsupported_encounter": return { title: "Builder not available for this raid", text: `SIERO can't build a team for ${raid} yet.`, remedy: "raids" };
+    default: return { title: "No team", text: "SIERO couldn't build a team from this.", remedy: null };
+  }
+}

@@ -12,6 +12,7 @@
   import { art } from "../lib/art";
   import ElementMark from "../lib/components/ElementMark.svelte";
   import ScrollRail from "../lib/components/ScrollRail.svelte";
+  import Account from "../lib/components/inventory/Account.svelte";
   import ItemPanel from "../lib/components/inventory/ItemPanel.svelte";
   import Picture from "../lib/components/inventory/Picture.svelte";
   import Stars from "../lib/components/inventory/Stars.svelte";
@@ -201,14 +202,18 @@
 
 <section class="screen" class:on={ui.screen === "collection"}>
   <div class="head">
-    <div><h2 class="ptitle">Inventory</h2><p>{owned.copies || !owned.ready ? "Click what you own to register it." : "You can browse, but nothing can be registered right now."} <b>Generated teams don't use your Inventory yet.</b></p></div>
+    <div><h2 class="ptitle">Inventory</h2><p>{ui.account ? "What you've unlocked and what your friends offer." : owned.copies || !owned.ready ? "Click what you own to register it." : "You can browse, but nothing can be registered right now."} SIERO builds your teams from what {ui.account ? "you mark" : "is registered"} here.</p></div>
     <div class="kinds" role="group" aria-label="Category">
       {#each KINDS as [k, text]}
-        <button class="chip" class:on={kind === k} aria-pressed={kind === k} onclick={() => { if (kind !== k) { kind = k; moreOpen = false; more.family = more.modifier = []; } }}>{text}{#if count}<small>{count[k].toLocaleString("en-US")}</small>{/if}</button>
+        <button class="chip" class:on={!ui.account && kind === k} aria-pressed={!ui.account && kind === k} onclick={() => { ui.account = false; if (kind !== k) { kind = k; moreOpen = false; more.family = more.modifier = []; } }}>{text}{#if count}<small>{count[k].toLocaleString("en-US")}</small>{/if}</button>
       {/each}
+      <button class="chip" class:on={ui.account} aria-pressed={ui.account} onclick={() => { ui.account = true; moreOpen = false; }}>Account</button>
     </div>
   </div>
 
+  {#if ui.account}
+    <Account />
+  {:else}
   <div class="panel shelf">
     <div class="tools">
       <label class="find"><span aria-hidden="true">⌕</span><input bind:value={query} placeholder="Search {KINDS.find(([k]) => k === kind)![1].toLowerCase()} by name…" aria-label="Search by name" />
@@ -283,6 +288,7 @@
       </div>
     {/if}
   </aside>
+  {/if}
 
   {#if last}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -297,7 +303,7 @@
 <style>
   .head { position: absolute; left: 40px; right: 40px; top: 20px; display: flex; align-items: flex-end; }
   .head h2 { font-size: 30px; font-weight: 850; letter-spacing: -.03em; }
-  .head p { color: var(--ink-2); margin-top: 3px; font-weight: 550; } .head p b { font-weight: 750; color: var(--ink); }
+  .head p { color: var(--ink-2); margin-top: 3px; font-weight: 550; }
   .kinds { margin: 0 0 9px auto; display: flex; gap: 6px; }
   .chip { display: flex; align-items: center; gap: 7px; white-space: nowrap; padding: 8px 15px; border-radius: 999px; font-weight: 750; background: var(--card); border: 1px solid var(--edge); color: var(--ink-2); transition: .25s; box-shadow: inset 0 1px 0 var(--hi), 0 3px 10px var(--shadow); }
   .chip small { font-size: 10.5px; font-weight: 750; opacity: .85; font-variant-numeric: tabular-nums; }

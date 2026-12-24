@@ -3,8 +3,10 @@
   import { portrait } from "../../lib/fit";
   import { ui, toast, go } from "../../lib/state.svelte";
   import { PARTY, HEADLINE, NUMBERS } from "../../lib/sample";
-  import { asRecorded, team, current, generated } from "../../lib/current.svelte";
+  import { asRecorded, builder, team, current, generated } from "../../lib/current.svelte";
   const build = $derived(generated());
+
+  import { isAssumed } from "./basis";
 
   type M = (typeof PARTY)[number];
   const KANJI: Record<string, string> = { fire: "火", water: "水", earth: "土", wind: "風", light: "光", dark: "闇" };
@@ -12,13 +14,15 @@
   const cap = (x: string) => (x ? x[0].toUpperCase() + x.slice(1) : x);
   const real = $derived(team());
   const el = $derived(real?.element || "fire");
+  /** Its progression isn't confirmed in the Inventory. The place under SUBS already says what a sub ally is. */
+  const assumed = (i: number) => !!build && isAssumed(builder.personal, "character", i);
   const party: M[] = $derived(real ? [
     { code: "MC", line: build ? "mc" : undefined, name: real.class || "MC", role: real.mc_skills.slice(0, 2).join(" · ") || "Class", img: `class_${(real.class || "").toLowerCase().replace(/ /g, "_")}.png` } as M,
     ...real.slots.map((s, i): M => {
       const id = s.how === "Open" ? "" : s.id;
       const [job, back] = real.reference?.roles[id] ?? [build ? (i < 3 ? "Front line" : "Sub ally") : "", false];
       const swapped = s.how === "Swapped" ? ` · for ${s.wiki}` : s.how === "Open" ? " · nothing fits" : "";
-      return { line: build ? (i < 3 ? `c${i}` : `s${i}`) : undefined, code: i < 3 ? `C${i + 1}` : `S${i - 2}`, name: s.how === "Open" ? s.wiki : s.name, role: (job || (i < 3 ? "Front line" : "Sub ally")) + (back && i >= 3 ? " · sub ally" : "") + swapped,
+      return { line: build ? (i < 3 ? `c${i}` : `s${i}`) : undefined, code: i < 3 ? `C${i + 1}` : `S${i - 2}`, name: s.how === "Open" ? s.wiki : s.name, role: (assumed(i) && i >= 3 ? "Assumed" : job || (i < 3 ? "Front line" : "Sub ally")) + (back && i >= 3 ? " · sub ally" : "") + swapped + (assumed(i) && i < 3 ? " · assumed" : ""),
         img: id ? `npc_t_${id}.png` : "", id: id || undefined, sub: i >= 3 } as M;
     }),
   ] : PARTY);

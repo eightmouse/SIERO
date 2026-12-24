@@ -133,7 +133,7 @@ Each step can be reviewed and shipped on its own. The first four don't wait for 
 4. **Explanations** for weapons, summons and characters, and "How SIERO judged it".
 5. **After each P5.3 checkpoint:** places for new codes, and the 42 results again.
 6. **P5.4 and P5.5:** reasons, alternatives and encounter needs, when their contracts are accepted.
-7. **P5.6:** Inventory results. `check-presentation.mjs --decided` has to pass.
+7. **P5.6:** Inventory results. Built, and waiting for my acceptance. See [Teams from the player's Inventory](#teams-from-the-players-inventory).
 
 A step is done when the script passes on all 42 results, every value matches the engine's, and all four looks hold at 960×540 and 1280×720 with mouse and keyboard.
 
@@ -157,9 +157,24 @@ These are still needed. None of them is started, and each needs its own authoriz
 | Fit Proven teams to the player's own Inventory, with physical copies and the progression that matters | Team Building, with Collection Systems for the Inventory and the interface for the result | Stand-ins from the test inventory, and a count of registered copies |
 | Keep damage reported by a source apart from damage SIERO evaluates, each in its own field with its origin | Data Engineering for the source, Team Building for the evaluation | No damage is shown for Proven teams. An estimate also needs Team Building to establish that it is valid and how to present it |
 | **Required before the public alpha:** one notice on Proven screens for everything left out of a total, with the piece, the effect and the reason. See "Left out of a Proven total" | Team Building for the data in Proven results, the interface for its place | A Proven total leaves the effect out without saying so. Generated teams name weapons with an unrated downside under the limitations |
-| **Required before generated teams use the registered Inventory:** say why a registered weapon can't be used. See "Weapons SIERO can't use yet" | Team Building for the outcome and reason per copy, the interface for its place | The weapon isn't picked and nothing says why. Generated teams use the test inventory, so no player's weapon is affected |
 | Reasons in player terms from the engine, best as codes | Team Building | `because` rewords "wiki teams", "the wiki's own pick" and "owned option". `referenceTeam` compares the exact text "the wiki's own pick", so both change together |
 | Verify the actual desktop app | Interface | Checked in a browser with engine results. Required before an integrated release is qualified |
+
+### Teams from the player's Inventory
+
+The [contract](p5-contract.md#teams-from-the-registered-inventory) is the engine's. Its words are in [personal.ts](../src/lib/personal.ts).
+
+| What | Where |
+| --- | --- |
+| Class, class skills, friend's summon | Chosen under Strategy in Raids. "Automatic" leaves it to SIERO. Only what the player marked under Account is offered |
+| "Your Inventory" and the number of assumed pieces | Team header. It opens what the team rests on: who picked what, how much was compared, classes SIERO can't tell apart, each assumed value, and every copy SIERO can't use with the reason |
+| An assumed piece | "Assumed" on its card, and its values where the piece is explained |
+| No team | Its own title, reason and next step. A missing item, a missing statement and a search that ended early never read alike |
+| A team from before a change | "Out of date" in the header, with a button to build again. The old team stays until then |
+
+- The standard SIERO never shows a sample team, not after a refusal and not while it loads. A private review build can switch to the test inventory in Raids.
+- `text` in a refusal is a diagnostic. No screen shows it.
+- A copy with several reasons shows one. `no_readable_skill` comes first, because it stands for the others.
 
 ### Left out of a Proven total
 
@@ -188,7 +203,7 @@ The Proven results can't tell these apart today. An unknown amount has no row at
 | `skill_condition` | "One of this weapon's skills has a condition SIERO can't check yet, so it isn't used in teams. That says nothing about how good it is." |
 | `no_readable_skill` | "SIERO can't evaluate any skill of this weapon yet, so it isn't used in teams. That says nothing about how good it is." |
 
-A weapon with `no_readable_skill` gets that sentence only, even if it has another of these reasons. The evaluation contract doesn't carry these reasons for weapons yet. Its notice `no_readable_skill` is a separate one, about a character in the team.
+A weapon with `no_readable_skill` gets that sentence only, even if it has another of these reasons. These reasons come with each copy of the player's Inventory. The evaluation contract's notice `no_readable_skill` is a separate one, about a character in the team.
 
 ## Keeping it current
 

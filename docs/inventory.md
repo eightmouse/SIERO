@@ -2,7 +2,7 @@
 
 The Inventory is the record of what the player owns: characters, weapons and summons, registered by hand. It lives in `user.sqlite`, on this computer only.
 
-It records ownership and what was observed about each copy. It says nothing about whether the team engine supports an item, and registered items do not affect generated or proven teams yet: those still use the labelled test inventory.
+It records ownership and what was observed about each copy. It says nothing about whether the team engine supports an item. Generated teams are built from it. Proven teams still use the labelled test inventory.
 
 I tested and accepted it on 22 December 2026, in the review build from `3caec01`. This page is the contract for every part of SIERO that reads or writes it.
 
@@ -160,3 +160,20 @@ An import will use the same add and update rules, as one batch, after the player
 
 - `cargo test -p siero-core inventory` covers storage: upgrades of empty, populated and odd files, large numbers, unverified values, stops at every step, full disk, locked and damaged files, copies, undo and refusals. With `SIERO_PACK` set to a game pack, `cargo test -p siero-core real_catalog -- --ignored` registers every item in it.
 - `node scripts/check-inventory.mjs "standalone/review/SIERO Review.exe"` runs a private review build with a populated file: restarts, a kill, a second window, unusable files and an unchanged generated team. It needs Node.js 24 and uses the review build's own data folder.
+
+## Account and battle preferences
+
+A team also needs a class, class skills and a friend's summon. The player states those under **Account**, next to the Inventory. Nothing there counts as unlocked until it is marked.
+
+They are not in `user.sqlite`. Each is one versioned JSON object in the app's local storage, written by [account.svelte.ts](../src/lib/account.svelte.ts):
+
+| Key | Holds |
+| --- | --- |
+| `siero.account` | Unlocked classes and class skills, friends' summons with their uncap, whether the sub aura slots are open, and the skills of weapons that have a choice |
+| `siero.battle` | The last class and class skills, and the last friend's summon for each element. What isn't set is SIERO's pick |
+
+- `sub_aura_slots` is `null` until the player answers. A team is then built with the slots closed, and says so.
+- Weapon skills are kept with the copy's `uid` and `item_id`. They only go along for a copy that is still that item, because a restored Inventory can use a `uid` again.
+- A record from a newer version is never read or overwritten.
+
+**Backup.** An Inventory backup doesn't contain these two records yet. The backup and restore workflow has to include both, and restoring an Inventory without them has to leave them alone.
