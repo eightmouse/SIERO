@@ -761,6 +761,8 @@ Corrects the two findings above, in `805e631`. J's check of whether a team can e
 
 These controls come from the same provider as the correction. Independent cross-provider review is still to come.
 
+**State:** provisionally accepted by the owner on 2026-12-24, on the adversarial qualification from the same provider, the permanent controls, the historical replays and the measured speed. The documented limits of the bounded search are accepted for this milestone. Independent qualification by another provider is deferred, not done.
+
 ### Verified
 
 - After K, all 194 core tests, P4.0 to P4.4.1 with `check_p44`, `check_p51c`, `check_p53` and `check_composition`.
