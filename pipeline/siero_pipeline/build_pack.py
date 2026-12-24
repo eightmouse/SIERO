@@ -20,7 +20,7 @@ from pathlib import Path
 from .wiki import Wiki
 from .build_util import ELEMENTS, clean, element, integer, last, text, insert_record  # noqa: F401 (re-exported for tests)
 from . import abilities, roles, strategy, character_effects, class_effects, content, effects, raid_threats, references, sources
-from . import art_aliases, coverage, raid_info_validate
+from . import art_aliases, coverage, guards, raid_info_validate
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "crates" / "siero-core" / "schema" / "game.sql"
@@ -155,6 +155,9 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
     counts["raid values from pages"] = f"{raid_report['updated']} ({len(raid_report['conflicts'])} conflicts kept)"
     db.execute("VACUUM")
     coverage.validate(db)
+    if problems := guards.violations(db):
+        db.close()
+        raise ValueError(f"Pack refused, {len(problems)} effects must not be in it:\n" + "\n".join(problems))
     report = {"built_at": now.isoformat(timespec="seconds"), "catalogs": coverage.reconcile(db, wiki),
               "source_scope": "cached acquisition snapshots; live source completeness unverified" if wiki.offline else "API acquisition snapshots",
               "network_permission": network_permission,
