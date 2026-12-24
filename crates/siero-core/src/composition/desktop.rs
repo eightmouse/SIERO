@@ -68,7 +68,7 @@ pub fn recommend(game: &Connection, json: &str, raid: &str, plan: Plan) -> Resul
     if !info.plans.contains(&plan) {
         return Err("This strategy is unavailable for the selected encounter.".into());
     }
-    let catalog = Catalog { explain: true, ..Catalog::from_facts(game, facts, element)? };
+    let catalog = Catalog { explain: true, swaps: true, ..Catalog::from_facts(game, facts, element)? };
     let owned = sample_collection(game).map_err(|e| e.to_string())?;
     let inventory = sample(&catalog, &owned)?;
     let mut build = catalog.build_for(&inventory, raid, plan != Plan::Normal, Search::Bounded, plan)?;
@@ -223,5 +223,34 @@ mod tests {
         have.summons.clear();
         let catalog = Catalog::load(&db, &json, Element::Water).unwrap();
         assert!(sample(&catalog, &have).is_err());
+    }
+
+    /// Grids that ranked higher than the sample teams while their search ended without swaps.
+    #[test]
+    fn sample_teams_are_no_worse_than_known_grids() {
+        const CELESTE: [&str; 9] = ["1040310100", "1040310100", "1040913600", "1040913600", "1040913600", "1040508800", "1040508800",
+            "1040516900", "1040916200"];
+        const LEVIATHAN: [&str; 9] = ["1040503400", "1040503400", "1040503400", "1040513600", "1040513600", "1040513600", "1040514600",
+            "1040219700", "1040020600"];
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../pipeline/out");
+        let db = Connection::open_with_flags(dir.join("game.sqlite"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let json: String = db.query_row("SELECT value FROM meta WHERE key='composition'", [], |r| r.get(0)).unwrap();
+        let have = sample_collection(&db).unwrap();
+        for (raid, plan, subs) in [
+            ("celeste-ater-omega-impossible", Plan::Auto, CELESTE),
+            ("celeste-ater-omega-impossible", Plan::Charge, CELESTE),
+            ("celeste-ater-omega-impossible", Plan::Normal, CELESTE),
+            ("leviathan-mare-omega-impossible", Plan::Normal, LEVIATHAN),
+        ] {
+            let result = recommend(&db, &json, raid, plan).unwrap();
+            let catalog = Catalog::load(&db, &json, result.element).unwrap();
+            let mut inventory = sample(&catalog, &have).unwrap();
+            for id in subs {
+                let uid = inventory.weapons.iter().find(|w| w.id == id && !inventory.locked_subs.contains(&w.uid)).unwrap().uid;
+                inventory.locked_subs.push(uid);
+            }
+            let known = catalog.build_for(&inventory, raid, plan != Plan::Normal, Search::Bounded, plan).unwrap();
+            assert!(result.build.priority >= known.priority, "{raid} {plan:?}: {:?} < {:?}", result.build.priority, known.priority);
+        }
     }
 }

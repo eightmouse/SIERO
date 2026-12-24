@@ -293,6 +293,9 @@ pub struct Catalog {
     races: BTreeMap<String, Vec<String>>,
     /// Holds one player's resolved copies and nothing from the catalog.
     personal: bool,
+    /// Ends a bounded search with `swap_weapons`. Personal and sample teams do. The P4 inventories
+    /// are pinned to the search without it.
+    swaps: bool,
     /// For a personal search, the stat subs and aura candidates that go with each main summon.
     subs: BTreeMap<String, [Vec<String>; 2]>,
     /// The same with weaker boosts to weapon skills, down to the weakest there is. More boost isn't
@@ -411,6 +414,7 @@ impl Catalog {
             sabre: BTreeSet::new(),
             races,
             personal: false,
+            swaps: false,
             subs: BTreeMap::new(),
             weaker_subs: BTreeMap::new(),
             most_boosts: ([0.; 2], true),
@@ -1885,7 +1889,7 @@ impl Catalog {
             return Err(Miss { reason, open });
         };
         let mut found = (rank, strategy, gear.clone());
-        if self.personal && search == Search::Bounded && grid_limited {
+        if self.swaps && search == Search::Bounded && grid_limited {
             found = self.swap_weapons(inv, raid, job, &front, &t, found, ca, plan);
         }
         let (rank, strategy, gear) = (found.0, found.1, &found.2);

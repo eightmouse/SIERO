@@ -833,7 +833,7 @@ The lost Supplemental comes from Grand weapons like Harmonia ("Supplement light 
 
 "No amount in any saved page" says what we have. It doesn't say that the amount is unpublished. No screen names either reason yet. That isn't visible while generated teams use the test inventory, and is needed before they use the player's Inventory.
 
-**Found on the way.** Neither comes from the new data, and neither is corrected here.
+**Found on the way.** Neither comes from the new data. The sample search is corrected in checkpoint L below. The varying explanation is still open.
 
 - **Sample teams miss better grids.** The generated teams in the app use a simpler search than personal ones: eight slots by weapon ATK, the last two from a shortlist with one weapon per stat, and no swaps afterwards. With the new data, weapons with more ATK also list double or triple attack and take the shortlist place of better ones. Of the 21 sample teams, Celeste (all three strategies) and Leviathan (Normal Attack) show a 14% to 27% lower damage number than on the previous catalog, while their old weapons would now rank higher by 28% to 108%. Yggdrasil misses 2.6%. The encounter priorities are equal. The swaps that personal teams already get, tried in a copy, find all of these. They also raise the damage number of all 21 on both catalogs, by 24% to 1,064% on the new one and 15% to 486% on the approved one, for about 25 ms more per team (p95 142 ms). They change a pinned P4.0 result when switched on everywhere, so this needs a checkpoint of its own.
 - **One explanation varies.** Black Dragon's Maw has two skills with 18% ATK, one of them with a cost SIERO doesn't rate. The engine reads the slots of a weapon in random order, so the explanation sometimes names the wrong one as counted. Team and totals stay the same. The previous catalog does this too.
@@ -859,6 +859,32 @@ The engine code is the one of K, so its P4 replays still hold. They run only on 
 - **Data Engineering** confirmed the candidate and its source, and rebuilt the same rows from the merged code.
 - **UI/UX** checked the app results and Proven teams on its screens at both sizes. Nothing blocks a promotion. The words for left out Supplemental damage go with the downside notice that is required before the public alpha.
 - Independent qualification by another provider is still deferred, for the engine and for this integration.
+
+### Checkpoint L: sample team search
+
+The generated teams in the app now end their search with the same weapon swaps as personal teams (`swap_weapons`). One switch on the catalog, `swaps`, turns this on for personal and sample teams. There is no second search. The P4 inventories stay without it, because their results are pinned.
+
+**Unchanged.** Sample inventory and its copies, characters, class, summons, main weapon, strategy and the nine encounter priorities of all 21 teams. All 945 stored personal requests and the 21 P4 previews give identical answers.
+
+**Changed.** The other weapons of all 21 sample teams, five to eight of nine. The damage number is compared here with the previous search on the same catalog, and with what the app showed before the promotion:
+
+| Encounter | Auto | Charge Attack | Normal Attack | Against the previous catalog and search |
+| --- | --- | --- | --- | --- |
+| Atum | +170% | +107% | +170% | +134% to +204% |
+| Celeste | +1,064% | +501% | +1,064% | +417% to +747% |
+| Colossus | +117% | +117% | +175% | +150% to +215% |
+| Leviathan | +253% | +253% | +617% | +284% to +424% |
+| Luminiera | +206% | +206% | +464% | +215% to +558% |
+| Tiamat | +230% | +230% | +249% | +232% to +283% |
+| Yggdrasil | +59% | +59% | +24% | +34% to +71% |
+
+The damage number compares teams and isn't an estimate of damage in battle. The gains are this large because the old grids were picked by weapon ATK, with skills that the team's Omega summons hardly boost. Celeste on Normal Attack goes from 84.6% to 522.8% Omega ATK, from 6% to 75% triple attack and from 0% to 183% Stamina, with three Luminiera Bolt Credo, two Luminiera Saber Credo and a Luminiera Sword Omega. Stamina counts at full HP. Luminiera on Normal Attack now has 20% less max HP from its weapons, since HP only decides between teams with the same damage number.
+
+**Still limited.** Swaps go one at a time and never change the main weapon. Searches started from other weapons still found a better grid for 9 of the 21 teams, by at most 3.8% and never with a higher encounter priority.
+
+**Speed.** A sample team takes 117 to 122 ms at the median instead of 92 ms, and 170 to 190 ms instead of 113 to 131 ms at p95 (two runs each, taken in turns). A third run is left out because other load slowed even the unchanged previews.
+
+**Checks.** All 195 core tests, P4.0 to P4.4.1 with `check_p44`, `check_p51c`, `check_p53`, `check_composition` and the presentation check on 42 results. No pinned value changed. The new test `sample_teams_are_no_worse_than_known_grids` holds the four missed Celeste and Leviathan grids and fails without the swaps. Independent qualification by another provider is still deferred.
 
 ### Verified
 

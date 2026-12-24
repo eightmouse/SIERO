@@ -463,6 +463,7 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request) 
         races: inventory.front.keys().filter_map(|id| Some((id.clone(), rules.races.get(id)?.clone()))).collect(),
         configured: std::mem::take(&mut pool.configured),
         personal: true,
+        swaps: true,
         subs,
         weaker_subs,
         most_boosts: ([0.; 2], true),
