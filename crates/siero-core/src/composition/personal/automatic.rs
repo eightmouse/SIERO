@@ -15,18 +15,27 @@ const MOST_OTHERS: usize = 5;
 /// Characters the packages are first compared with.
 const SAMPLE: usize = 20;
 
-/// What the account has, as far as the player stated it. With a list, only what is in it counts.
-/// Without one, everything SIERO can evaluate is considered, and the answer says what isn't confirmed.
+/// What the player said about classes or class skills. Whatever is in neither list is unknown: it is
+/// considered, and the answer says that nobody confirmed it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stated {
+    #[serde(default)]
+    pub unlocked: BTreeSet<String>,
+    #[serde(default)]
+    pub locked: BTreeSet<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Available {
-    /// Unlocked classes. A class brings its own skills.
+    /// By class ID. A class brings its own skills.
     #[serde(default)]
-    pub classes: Option<BTreeSet<String>>,
-    /// Unlocked class skills to equip, as the engine's source keys.
+    pub classes: Stated,
+    /// By the engine's source key.
     #[serde(default)]
-    pub skills: Option<BTreeSet<String>>,
-    /// Summons that friends lend.
+    pub skills: Stated,
+    /// Only these support summons. Without a list, every one with values.
     #[serde(default)]
     pub supports: Option<Vec<Support>>,
 }
@@ -36,34 +45,77 @@ struct Considered {
     classes: BTreeSet<String>,
     supports: Vec<Support>,
     unlocked: BTreeSet<String>,
-    /// The part of `unlocked` that the player stated.
-    confirmed: BTreeSet<String>,
+    confirmed: Confirmed,
+}
+
+/// What the player said is unlocked.
+struct Confirmed {
+    classes: BTreeSet<String>,
+    skills: BTreeSet<String>,
+}
+
+impl Confirmed {
+    fn class(&self, id: &str) -> Unlock { Unlock::of(self.classes.contains(id)) }
+    fn skill(&self, source: &str) -> Unlock { Unlock::of(self.skills.contains(source)) }
 }
 
 impl Considered {
     fn new(rules: &Rules, wish: &Wish) -> Self {
         let Available { classes, skills, supports } = &wish.available;
-        let own = |ids: &BTreeSet<String>| ids.iter().filter_map(|id| rules.facts.classes.get(id)).flat_map(|c| &c.own).map(|s| s.source.clone()).collect::<BTreeSet<_>>();
-        let confirmed: BTreeSet<_> = classes.iter().flat_map(own).chain(skills.iter().flatten().cloned()).collect();
-        let classes = classes.clone().unwrap_or_else(|| rules.facts.classes.iter().filter(|(_, c)| !c.own.is_empty()).map(|(id, _)| id.clone()).collect());
-        let mut unlocked = own(&classes);
-        match skills {
-            Some(list) => unlocked.extend(list.iter().cloned()),
-            None => unlocked.extend(rules.facts.classes.values().flat_map(|c| c.options.values()).map(|s| s.source.clone())),
-        }
+        let all = &rules.facts.classes;
+        let own = |ids: &BTreeSet<String>| ids.iter().filter_map(|id| all.get(id)).flat_map(|c| &c.own).map(|s| s.source.clone()).collect::<BTreeSet<_>>();
+        let confirmed = Confirmed { classes: classes.unlocked.clone(), skills: own(&classes.unlocked).union(&skills.unlocked).cloned().collect() };
+        let considered = all.iter().filter(|(id, c)| !c.own.is_empty() && !classes.locked.contains(*id)).map(|(id, _)| id.clone()).collect();
+        let brought = own(&considered);
+        // A skill that only locked classes bring can't be there either.
+        let lost: BTreeSet<_> = own(&classes.locked).difference(&brought).cloned().collect();
+        let mut unlocked: BTreeSet<_> = all.values().flat_map(|c| c.options.values()).map(|s| s.source.clone())
+            .filter(|s| confirmed.skills.contains(s) || !(skills.locked.contains(s) || lost.contains(s))).collect();
+        unlocked.extend(brought);
         // A friend's copy is taken at the highest uncap SIERO has values for.
         let supports = supports.clone().unwrap_or_else(|| rules.supports()
             .filter_map(|(id, _, _, uncaps)| Some(Support { id: id.into(), uncap: uncaps.into_iter().max()? })).collect());
-        Self { classes, supports, unlocked, confirmed }
+        Self { classes: considered, supports, unlocked, confirmed }
+    }
+
+    /// How many unlocks of this package nobody confirmed.
+    fn open(&self, rules: &Rules, job: &Job) -> usize {
+        let options = &rules.facts.classes[&job.id].options;
+        std::iter::once(self.confirmed.class(&job.id)).chain(job.skills.iter().map(|s| self.confirmed.skill(&options[s].source)))
+            .filter(|u| *u == Unlock::NotConfirmed).count()
     }
 }
 
-/// What a team uses although nobody said that it is unlocked.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct Unconfirmed {
-    pub class: bool,
-    /// By name.
-    pub skills: Vec<String>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unlock {
+    Confirmed,
+    /// Nobody said that it is unlocked. That isn't "locked".
+    NotConfirmed,
+}
+
+impl Unlock {
+    fn of(confirmed: bool) -> Self { if confirmed { Unlock::Confirmed } else { Unlock::NotConfirmed } }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UsedClass {
+    pub id: String,
+    pub unlock: Unlock,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UsedSkill {
+    pub key: String,
+    pub name: String,
+    pub unlock: Unlock,
+}
+
+/// The class and the equipped skills of a team.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Used {
+    pub class: UsedClass,
+    pub skills: Vec<UsedSkill>,
 }
 
 /// The selectable skills of one weapon, as slot and key.
@@ -82,7 +134,9 @@ pub struct Wish {
     pub plan: Plan,
     pub progression: Progression,
     pub available: Available,
-    pub sub_aura_slots: bool,
+    /// Without a statement they count as closed.
+    #[serde(default)]
+    pub sub_aura_slots: Option<bool>,
     /// Only this class.
     #[serde(default)]
     pub class: Option<String>,
@@ -116,9 +170,11 @@ pub struct Answer {
     /// The request that was answered. Asking it again gives the same result.
     pub request: Request,
     pub compared: Compared,
-    /// Other available classes that the evaluation can't tell from the chosen one.
-    pub same_classes: Vec<String>,
-    pub unconfirmed: Unconfirmed,
+    /// Other classes that the evaluation can't tell from the chosen one.
+    pub same_classes: Vec<UsedClass>,
+    /// Only with a team.
+    pub package: Option<Used>,
+    pub sub_aura_slots_stated: bool,
     /// Other support summons that give a team with the same class package, the best one first.
     pub other_supports: Vec<Support>,
     /// Copies whose stated skills were left out, because the UID belongs to another item or to none.
@@ -129,6 +185,8 @@ pub struct Answer {
 /// Packages with the same main weapon types and tools.
 struct Package {
     job: Job,
+    /// Unlocks nobody confirmed.
+    open: usize,
     weapons: BTreeSet<String>,
     tools: Tools,
     others: Vec<String>,
@@ -141,7 +199,7 @@ fn row(id: &str) -> Reverse<u32> { Reverse(id.get(2..4).and_then(|n| n.parse().o
 fn offers(rules: &Rules, wish: &Wish, foe: Element, considered: &Considered) -> Vec<Package> {
     let unlocked = &considered.unlocked;
     let mut ids: Vec<_> = considered.classes.iter().filter(|id| wish.class.as_ref().is_none_or(|c| c == *id)).collect();
-    ids.sort_by_key(|id| (row(id), *id));
+    ids.sort_by_key(|id| (considered.confirmed.class(id) == Unlock::NotConfirmed, row(id), *id));
     let mut found: BTreeMap<(BTreeSet<String>, Tools), Package> = BTreeMap::new();
     for id in ids {
         let Some(class) = rules.facts.classes.get(id).filter(|c| !c.own.is_empty()) else { continue };
@@ -154,13 +212,14 @@ fn offers(rules: &Rules, wish: &Wish, foe: Element, considered: &Considered) -> 
                 let useful: Vec<_> = class.options.iter()
                     .filter(|(_, s)| unlocked.contains(&s.source) && Tools::read(std::iter::once(*s), foe) != Tools::default())
                     .map(|(name, _)| name).collect();
-                // Smaller packages come first, so no skill is taken for nothing.
                 let mut lists = vec![vec![]];
                 let mut last = vec![(0, vec![])];
                 for _ in 0..3 {
                     last = last.iter().flat_map(|(from, list)| (*from..useful.len()).map(|i| (i + 1, [&list[..], &[useful[i]]].concat()))).collect();
                     lists.extend(last.iter().map(|(_, list)| list.clone()));
                 }
+                // Confirmed skills come first, then smaller packages, so no skill is taken for nothing.
+                lists.sort_by_key(|list: &Vec<&String>| (list.iter().filter(|s| considered.confirmed.skill(&class.options[**s].source) == Unlock::NotConfirmed).count(), list.len()));
                 lists
             }
         };
@@ -173,20 +232,23 @@ fn offers(rules: &Rules, wish: &Wish, foe: Element, considered: &Considered) -> 
         }
         let weapons: BTreeSet<_> = class.weapons.iter().cloned().collect();
         for (tools, list) in kept {
+            let job = Job { id: id.clone(), skills: list.into_iter().cloned().collect() };
+            let open = considered.open(rules, &job);
             match found.entry((weapons.clone(), tools)) {
-                std::collections::btree_map::Entry::Occupied(mut e) => e.get_mut().others.push(id.clone()),
-                std::collections::btree_map::Entry::Vacant(e) => {
-                    let job = Job { id: id.clone(), skills: list.into_iter().cloned().collect() };
-                    e.insert(Package { job, weapons: weapons.clone(), tools, others: vec![] });
+                std::collections::btree_map::Entry::Occupied(mut e) => {
+                    let same = e.get_mut();
+                    let other = if open < same.open { same.open = open; std::mem::replace(&mut same.job, job) } else { job };
+                    same.others.push(other.id);
                 }
+                std::collections::btree_map::Entry::Vacant(e) => { e.insert(Package { job, open, weapons: weapons.clone(), tools, others: vec![] }); }
             }
         }
     }
     let all: Vec<_> = found.into_values().collect();
     let covered: Vec<bool> = all.iter().enumerate().map(|(n, b)| all.iter().enumerate()
-        .any(|(m, a)| m != n && a.tools.covers(&b.tools) && a.weapons.is_superset(&b.weapons))).collect();
+        .any(|(m, a)| m != n && a.open <= b.open && a.tools.covers(&b.tools) && a.weapons.is_superset(&b.weapons))).collect();
     let mut list: Vec<_> = all.into_iter().zip(covered).filter(|(_, covered)| !covered).map(|(p, _)| p).collect();
-    list.sort_by(|a, b| (row(&a.job.id), &a.job.id, &a.job.skills).cmp(&(row(&b.job.id), &b.job.id, &b.job.skills)));
+    list.sort_by(|a, b| (a.open, row(&a.job.id), &a.job.id, &a.job.skills).cmp(&(b.open, row(&b.job.id), &b.job.id, &b.job.skills)));
     list
 }
 
@@ -243,18 +305,27 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
     let ignored: Vec<u32> = ignored.into_iter().map(|(uid, _)| *uid).collect();
     let ask = |jobs: Vec<Job>, support: Option<Support>| Request {
         raid: wish.raid.clone(), plan: wish.plan, progression: wish.progression, jobs, unlocked: considered.unlocked.clone(),
-        sub_aura_slots: wish.sub_aura_slots, support,
+        sub_aura_slots: wish.sub_aura_slots == Some(true), support,
         required_weapons: wish.required_weapons.clone(), weapon_skills: weapon_skills.clone(),
     };
-    let answer = |request: Request, compared, same_classes, other_supports| -> Result<Answer> {
+    let answer = |request: Request, compared, same: Vec<String>, other_supports| -> Result<Answer> {
         let result = super::recommend(rules, snapshot, &request)?;
-        let mut unconfirmed = Unconfirmed::default();
-        if let (Ok(_), [job]) = (&result, &request.jobs[..]) {
-            unconfirmed.class = wish.available.classes.as_ref().is_none_or(|c| !c.contains(&job.id));
-            let options = &rules.facts.classes[&job.id].options;
-            unconfirmed.skills = job.skills.iter().filter(|s| !considered.confirmed.contains(&options[*s].source)).cloned().collect();
-        }
-        Ok(Answer { request, compared, same_classes, unconfirmed, other_supports, ignored_weapon_skills: ignored.clone(), result })
+        let confirmed = &considered.confirmed;
+        let class = |id: &String| UsedClass { id: id.clone(), unlock: confirmed.class(id) };
+        let package = match (&result, &request.jobs[..]) {
+            (Ok(_), [job]) => {
+                let options = &rules.facts.classes[&job.id].options;
+                let skills = job.skills.iter().map(|name| { let key = &options[name].source; UsedSkill { key: key.clone(), name: name.clone(), unlock: confirmed.skill(key) } }).collect();
+                Some(Used { class: class(&job.id), skills })
+            }
+            _ => None,
+        };
+        let mut same_classes: Vec<_> = same.iter().map(class).collect();
+        same_classes.sort_by_key(|c| c.unlock == Unlock::NotConfirmed);
+        Ok(Answer {
+            request, compared, same_classes, package, other_supports, result,
+            sub_aura_slots_stated: wish.sub_aura_slots.is_some(), ignored_weapon_skills: ignored.clone(),
+        })
     };
     // What to ask if nothing can be compared: the refusal then names what is wrong.
     let named = || -> Vec<Job> {

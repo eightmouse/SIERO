@@ -508,6 +508,9 @@ export default {
       "awakening_not_modelled",
       "extras_not_modelled"
     ],
+    "Origin": [
+      "borrowed"
+    ],
     "Outcome": [
       "selected",
       "not_chosen",
@@ -554,6 +557,10 @@ export default {
       "assumed",
       "unresolved",
       "upgrade"
+    ],
+    "Unlock": [
+      "confirmed",
+      "not_confirmed"
     ],
     "Unsupported": [
       "rarity",
