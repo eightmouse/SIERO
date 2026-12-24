@@ -673,7 +673,7 @@ An independent review of checkpoint I found a false `NoTeam` with Ancient Perseu
 | Main hands in recovery | The strongest of each type stood for the others, even with a penalty | One for each type and penalty |
 | Shortlist of the first search | A weapon that lowers HP or double attack could take the place kept for one that raises it | Only a weapon that raises it can |
 
-No penalty, required weapon, encounter priority or budget changed, and no rule names a weapon. Pruning setups and front lines compares finished grids, so it never assumed that weapons only add. Leaving out weaker sets of sub summons stays sound too, because no aura changes a penalty.
+No penalty, required weapon, encounter priority or budget changed, and no rule names a weapon. Pruning setups and front lines compares finished grids, so it never assumed that weapons only add. Leaving out weaker sets of sub summons is not sound with a penalty, as the qualification below shows.
 
 **Controls**
 
@@ -686,8 +686,61 @@ The exact search in these tests now also tries the strongest sub summons in the 
 
 **Still open**
 
-- The check counts all useful weapons at once, however many slots are open. With a penalty required and too few slots to make up for it, the answer can be `SearchLimited` although nothing works. It is never a false `NoTeam`.
+- The check counts all useful weapons at once, however many slots are open. With a penalty required and too few slots to make up for it, the answer can be `SearchLimited` although nothing works.
 - Recovery isn't exhaustive with open slots, so `SearchLimited` can also hide a team that exists.
+- The two findings below.
+
+### Adversarial same-provider qualification of J
+
+**Recommendation: Hold.** Assessed: `426bb92`, with the speed evidence of `96ce453`. The assessment was done by the same provider that wrote J, trying to prove it wrong. Independent cross-provider review is still to come. The implementation wasn't changed.
+
+J's own case is fixed, and the check whether a team can exist was never wrong in these controls. The search after it still loses teams in two ways, so two conditions of J aren't met: `NoTeam` only when no team can exist, and owning more never costs the team. Both came with the penalties of checkpoint I.
+
+**1. A stronger sub aura gives a false `NoTeam`.** The search only keeps the strongest set of sub summons. The aura doesn't change the penalty, but it raises what the penalty is taken from. If that turns double attack from off to on, the engine reads some charge attack teams as normal attack teams, which then miss an encounter requirement. The set without the aura was dropped, and nothing marks the search as limited.
+
+| | |
+| --- | --- |
+| Encounter | Colossus Ira Omega (Impossible), Automatic, class `150301_sw` with Just the Cure, friend Europa at 4 stars |
+| Characters | Silva `3040049000`, Lucio `3040286000`, Yodarha `3040064000`, Romeo `3040098000`, Diantha `3040129000` |
+| Weapons | Ain Soph `1040018700`, Froststar Staff `1040415200`, Arvess Demiclone `1040215900`, six Pistolet Fleuri `1040518600`, Blue Lightning `1040023200` as main hand |
+| Summons | `2040429000`, `2040225000`, `2040417000`, `2040444000`, `2040293000`, `2040340000` |
+| Result | A charge attack team. After adding Wamdus `2040413000`: `NoTeam` with eight or nine required weapons, `SearchLimited` with three or none. With the sub aura slots off, the team is back |
+
+The team without Wamdus equipped stays legal, so the refusal is wrong. Checkpoint I does the same.
+
+**2. Recovery skips its own grids when few characters have readable tools.** If fewer than three do, the first search stops before it looks at weapons. Recovery then adds others but doesn't build the grids that avoid penalties, because it only does so after a limited search (`again == Some(true)` in `composition.rs`).
+
+| | |
+| --- | --- |
+| Encounter | Leviathan Mare Omega (Impossible), Normal Attack, class `110301_sw` with Just the Cure, friend Godsworn Alexiel at 4 stars |
+| Characters | `3040084000`, `3040158000`, `3040257000`, `3040302000`, `3040483000`, `3040579000` |
+| Weapons | Ancient Perseus `1040803500`, `1040619000`, `1040900100`, `1040300800`, `1040313600`, `1040316400`, two `1040217900`, `1040020600`, `1040705500` |
+| Summons | `2040018000`, `2040036000`, `2040168000`, `2040241000`, `2040328000`, `2040342000`, `2040374000`, `2040401000`, `2040406000` |
+| Result | A normal attack team. After adding a second Ancient Perseus: `SearchLimited`, with nothing required too |
+
+`50baebd`, before the penalties, keeps the team. Checkpoint I answers `NoTeam`. J only turns it into `SearchLimited`. With that one condition changed in a scratch copy, the team comes back and so do all 49 others lost in the same run. The change doesn't solve the first finding.
+
+**Independent controls.** These use a search written for this assessment that tries every main hand, grid, main summon, set of sub auras, reserve passive and front line. It shares the evaluation of a single grid and team with the engine, and nothing of the search.
+
+| Control | Result |
+| --- | --- |
+| Random small Inventories in all seven encounters, growing by weapons, summons and characters | 18,500 answers, none wrong |
+| Inventories with double attack close to the penalty, five encounters | 17,368 answers. Five false `NoTeam` from two Inventories, 12 `SearchLimited` that hide a team. Six growing Inventories lost their team |
+| Few or no required weapons with spare penalty weapons | 2,616 answers. 103 `SearchLimited` that hide a team, all from finding 2 and only with fewer than three characters with readable tools |
+| Larger Inventories, up to every weapon, summon and character of the element | No team lost. 1,631 full searches of parts of refused Inventories found nothing either |
+| Encounter requirements, read from each character's own data, and the first three priorities against every option | Met by every team. Best possible in all 170 compared |
+| Owned copies, no copy twice, required weapons in sub slots, five different characters | Held for every team |
+| Two swords with stated skills in fire | 750 answers match, never two in a grid |
+| ATK, HP and double attack of 21,000 grids added up by hand, with boosts for races and specialties and 39,925 penalties | All match once the limits of 75% double attack and 70% HP cut are applied |
+| Penalty weapons at every star and skill level that can be recorded | The penalty counts in all 9 states the engine can use. The other 941 have no values and stay unusable |
+
+**Reused evidence.** All 192 core tests pass again on the approved pack. The P4 replays, `check_p51c`, `check_p53`, the 864 requests of J and the 945 stored requests weren't repeated, because the code is the same.
+
+**Speed.** The numbers of J support its limits for ordinary requests. Growing Inventories, which J hadn't measured, took 105 ms at most with every item of the element owned twice, in a test build.
+
+**Limits of this assessment.** Both searches share the evaluation of a finished team, so an error in it would go unseen except where it was added up by hand. The random Inventories aim at the thresholds, so their failure rates say nothing about how often players would see this.
+
+**Needed before J can pass:** keep a set of sub summons without the aura where a penalty is in the grid, or call the search limited, and let recovery build its grids whatever stopped the first search. Both cases above become permanent controls.
 
 ### Verified
 
