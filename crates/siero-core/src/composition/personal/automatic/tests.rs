@@ -1,4 +1,4 @@
-use super::super::tests::{ask, enough, own, run, setup, ELEMENTS};
+use super::super::tests::{armory, ask, enough, own, run, setup, ELEMENTS};
 use super::*;
 use crate::composition::personal::reply::Reply;
 use crate::inventory::Store;
@@ -151,4 +151,38 @@ fn stated_skills_never_move_to_another_item() {
     // On the right copy they are used, and this weapon has none to state.
     w.weapon_skills = [(uid, stated(&copy.item_id))].into();
     assert_eq!(reason(&rules, &store, &w), Reason::WeaponSkills(uid));
+}
+
+#[test]
+fn sword_skills_are_only_asked_for_when_they_would_help() {
+    let (mut store, rules) = armory();
+    enough(&mut store);
+    let fire = ELEMENTS.iter().position(|e| e.0 == "fire").unwrap();
+    let mut add = |changes| u32::try_from(own(&mut store, Kind::Weapon, "1040011900", changes).uid).unwrap();
+    let (full, low, odd) = (add(json!({})), add(json!({"uncap": 4})), add(json!({"skill_level": 17})));
+    let ask = |progression, stated: &[(u32, &[(u32, &str)])]| {
+        let weapon_skills = stated.iter().map(|(uid, s)| (*uid, StatedSkills {
+            item_id: "1040011900".into(), skills: s.iter().map(|(slot, key)| (*slot, key.to_string())).collect(),
+        })).collect();
+        let w = Wish { progression, weapon_skills, ..wish(fire) };
+        let reply = serde_json::to_value(Reply::new(&rules, answer(&rules, &store, &w))).unwrap();
+        move |uid: u32| {
+            let copies = reply["personal"]["copies"].as_array().unwrap();
+            let copy = copies.iter().find(|c| c["kind"] == "weapon" && c["uid"] == uid.to_string()).unwrap();
+            (copy["outcome"].as_str().unwrap().to_string(), copy.get("why").or(copy.get("gaps")).cloned().unwrap_or_default())
+        }
+    };
+    let no_values = ("no_current_profile".to_string(), json!([{"no_values_at_uncap": 4}]));
+    let please = ("unusable".to_string(), json!("skills_not_stated"));
+    let now = ask(Progression::Current, &[]);
+    assert_eq!((now(full), now(low)), (please.clone(), no_values.clone()));
+    // Whether a skill level has values depends on the skills, so those come first.
+    assert_eq!(now(odd), please);
+    // Some of the skills, or all of them, make no difference to the uncap.
+    for some in [&[(1, "a1")][..], &[(1, "a1"), (2, "a4"), (3, "a2")]] {
+        assert_eq!(ask(Progression::Current, &[(low, some)])(low), no_values);
+    }
+    assert_eq!(ask(Progression::Current, &[(full, &[(1, "a1")])])(full).1, json!({"unsupported": [{"stated_skills": [{"not_stated": 2}, {"not_stated": 3}]}]}));
+    // Raised to five stars, the lower copy works too once its skills are known.
+    assert_eq!(ask(Progression::Obtainable, &[])(low), please);
 }

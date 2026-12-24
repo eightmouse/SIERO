@@ -1526,7 +1526,7 @@ expansions! {
 }
 
 /// The fixture with Benedia, an Atma and an Ultima Sword under their real IDs.
-fn armory() -> (Store, Rules) {
+pub(in crate::composition) fn armory() -> (Store, Rules) {
     let fire = ELEMENTS.iter().position(|e| e.0 == "fire").unwrap();
     let db = game(fire);
     db.execute_batch("
