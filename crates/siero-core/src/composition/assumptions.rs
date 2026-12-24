@@ -524,6 +524,20 @@ impl Rules {
     /// Whether the skills of this weapon can be stated.
     pub fn selectable(&self, weapon: &str) -> bool { self.swords.contains_key(weapon) }
 
+    /// What keeps a sword from being used even once its skills are stated. `None` if stating them
+    /// is all that is missing. Which skill levels have values depends on the skills, so it's left out.
+    pub(super) fn beyond_skills(&self, c: &Candidate, obtainable: bool) -> Option<State> {
+        match self.state(c, Some(&self.swords.get(&c.item_id)?.0.any_skills())) {
+            State::Resolved { potential: Some(_), .. } if obtainable => None,
+            State::Resolved { uid, current: Err(mut gaps), potential } => {
+                gaps.retain(|g| !matches!(g, Gap::NoValuesAtSkillLevel(_)));
+                (!gaps.is_empty()).then_some(State::Resolved { uid, current: Err(gaps), potential })
+            }
+            State::Resolved { .. } => None,
+            other => Some(other),
+        }
+    }
+
     /// A stated sword in a state that resolved.
     pub(super) fn configured(&self, weapon: &str, skills: &Skills, skill_level: u32) -> Option<progression::Configured> {
         self.swords.get(weapon)?.0.at(skills, skill_level)

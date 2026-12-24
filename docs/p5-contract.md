@@ -244,7 +244,7 @@ It only decides what to ask. The team always comes from `personal::recommend` wi
 3. Full searches decide, four at a time and twelve at most. Each new best team shows which other packages would suit it better, and those come next.
 4. The best package is then compared with up to seven more support summons. A different package could suit another support better, which isn't searched.
 
-`compared` counts what was searched. `left_out` means that something which could do as well or better had no full search. `NoTeam` is only given if no available package and support summon could work with anything the player owns. Otherwise the answer is `SearchLimited`.
+`compared` counts what was searched. `left_out` means that a package or a support summon which could do as well or better had no full search. It doesn't cover the pairings from step 4. `NoTeam` is only given if no available package and support summon could work with anything the player owns. Otherwise the answer is `SearchLimited`.
 
 The forecast in step 2 counts everything that depends on equipment as reached, so it is never below a real team. A package that is ruled out can't have better priorities with the same characters.
 
@@ -264,7 +264,7 @@ Large accounts were only compared with one stated class, not with every package,
 
 - `team` has the fields of a sample result. `refusal` is one of the reasons above. Exactly one of them is set.
 - For each class package, `no_team` and `search_limited` say `why` in a code: `characters`, `equipment`, `protection`, `plan`, `route`, `search_limit` or `request`. The sentence beside it is for diagnostics.
-- `copies` has an outcome for every registered copy. `skills_not_stated` means that a sword works once the player states its skills. Weapons whose selectable skills SIERO can't use yet are `unsupported`.
+- `copies` has an outcome for every registered copy. `skills_not_stated` means that a sword works once the player states its skills. Whatever else keeps it out is reported first, such as an uncap without values. Weapons whose selectable skills SIERO can't use yet are `unsupported`.
 - UIDs and revisions are decimal text.
 - Every code is listed under `personal` in [evaluation.contract.ts](../src/lib/evaluation.contract.ts), which the engine writes.
 

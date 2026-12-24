@@ -89,6 +89,20 @@ pub enum Unusable {
 
 fn registered(rules: &Rules, copy: Reviewed, progression: Progression) -> Registered {
     let Reviewed { asset: Asset { candidate, state }, outcome } = copy;
+    // Skills are only worth asking for when nothing else keeps the sword out.
+    let about_skills = match (&state, &candidate.disposition) {
+        (State::Unsupported(why), _) => matches!(why[..], [Unsupported::StatedSkills(_)]),
+        (State::Withheld, Disposition::Withheld(blockers)) => matches!(blockers[..], [Blocker::UnresolvedWeaponOptions(_)]),
+        _ => false,
+    };
+    let (state, outcome) = match outcome {
+        Outcome::Unusable if about_skills => match rules.beyond_skills(&candidate, progression == Progression::Obtainable) {
+            Some(first @ State::Resolved { .. }) => (first, Outcome::NoCurrentProfile),
+            Some(first) => (first, outcome),
+            None => (state, outcome),
+        },
+        _ => (state, outcome),
+    };
     let fate = match outcome {
         Outcome::Selected { position, standing } => {
             let (profile, _) = usable(&state, progression).expect("a selected copy has a profile");
