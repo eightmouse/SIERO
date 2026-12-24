@@ -1030,13 +1030,25 @@ fn exact(rules: &Rules, store: &Store, request: &Request) -> bool {
     p.inventory.jobs = p.jobs.clone();
     // Every owned main summon, not only the ones the search tells apart.
     p.inventory.mains = p.catalog.summons.keys().cloned().collect();
-    p.catalog.subs = p.inventory.mains.iter().map(|main| {
-        (main.clone(), [p.catalog.summons.keys().filter(|id| *id != main).take(4).cloned().collect(), vec![]])
-    }).collect();
-    match p.catalog.build_for(&p.inventory, &request.raid, request.plan != Plan::Normal, Search::Exhaustive, request.plan) {
-        Ok(_) => true,
-        Err(why) => { assert!(!why.contains("limit"), "{why}"); false }
-    }
+    // Sub summons matter to a route only by what they boost: once in any order, once the strongest first.
+    [false, true].into_iter().any(|strongest| {
+        let boost = |id: &String| p.catalog.sub_boosts(std::iter::once(id.as_str())).map(|v| (v * 100.) as i64);
+        p.catalog.subs = p.inventory.mains.iter().map(|main| {
+            let mut subs: Vec<_> = p.catalog.summons.keys().filter(|id| *id != main).cloned().collect();
+            if strongest {
+                for group in [1, 0] {
+                    let best = (0..subs.len()).max_by_key(|&i| boost(&subs[i])[group]).unwrap();
+                    subs[..=best].rotate_right(1);
+                }
+            }
+            subs.truncate(4);
+            (main.clone(), [subs, vec![]])
+        }).collect();
+        match p.catalog.build_for(&p.inventory, &request.raid, request.plan != Plan::Normal, Search::Exhaustive, request.plan) {
+            Ok(_) => true,
+            Err(why) => { assert!(!why.contains("limit"), "{why}"); false }
+        }
+    })
 }
 
 /// Plain water weapons with ATK, none for a charge attack or double attack.
@@ -1650,4 +1662,283 @@ fn equipment_hp_covers_the_pieces_of_equipment_atk_and_atk_types_multiply() {
     db.execute_batch("UPDATE weapons SET hp_max=0 WHERE id='w3'").unwrap();
     let r = run(&Rules::load(&db).unwrap(), &store, &ask(0)).unwrap();
     assert_eq!(row(&r, "Equipment HP"), None, "one unknown piece leaves no total");
+}
+
+/// Cagliostro, Mahira and Lennah, with Siegfried and Threo to spare. Only double attack from
+/// weapons gives them a normal attack route.
+const NEEDS_DOUBLE: [&str; 5] = ["3040009000", "3040107000", "3040340000", "3040025000", "3040032000"];
+const STAVES: [&str; 9] = ["1040401900"; 9];
+
+/// Ancient Perseus takes 10% double attack away. Nobody has to equip it, so owning it changes nothing.
+/// Reported against c38f3df, where it turned these teams into `NoTeam`.
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn an_optional_ancient_perseus_never_costs_the_team() {
+    let db = pack();
+    let (rules, facts) = (Rules::load(&db).unwrap(), real_facts(&db));
+    let perseus = "1040803500";
+    // Jackknife is a main hand without double attack.
+    let hand = "1040116000";
+    let request = |locks: Vec<u32>| Request { required_weapons: locks,
+        ..real_request(&db, &facts, "leviathan-mare-omega-impossible", "earth", "130301_wa", Plan::Normal, 0) };
+    // No double attack on any of these, whether given or taken.
+    let crowd: Vec<String> = db.prepare("SELECT id FROM weapons w WHERE rarity='SSR' AND element='earth' AND max_uncap<6 AND atk_max>2700
+        AND weapon_type NOT IN ('staff','boost') AND NOT EXISTS (SELECT 1 FROM weapon_skills s WHERE s.weapon_id=w.id AND s.description LIKE '%attack rate%')
+        AND NOT EXISTS (SELECT 1 FROM effects e WHERE e.source_kind='weapon_skill' AND e.source_id LIKE w.id||':%' AND e.stat LIKE 'da%')
+        ORDER BY atk_max DESC,id LIMIT 12").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+    let mut refusals = 0;
+    // Nightmare Mobilizer, Euripides, Godsworn Edge.
+    for gain in ["1040506300", "1040415400", "1040020600"] {
+        // Copies 1 to 9 are staves, 10 the hand and 11 the weapon with double attack.
+        let small = real(&db, "earth", &NEEDS_DOUBLE, &[&STAVES[..], &[hand, gain]].concat());
+        for extra in 1..=4usize {
+            let more = real(&db, "earth", &NEEDS_DOUBLE, &[&STAVES[..], &[hand, gain], &vec![perseus; extra]].concat());
+            for locks in [vec![], (1..=4).collect(), (1..=7).collect(), (1..=8).collect(),
+                          vec![11], (1..=7).chain([11]).collect(), (1..=8).chain([11]).collect::<Vec<u32>>()] {
+                let request = request(locks.clone());
+                let before = run(&rules, &small, &request).unwrap_or_else(|e| panic!("{gain} {locks:?} {:?}", e.reason));
+                let after = run(&rules, &more, &request).unwrap_or_else(|e| panic!("{gain} {extra} {locks:?} {:?}", e.reason));
+                check(&after, &more.snapshot().unwrap());
+                assert!(after.build.priority >= before.build.priority, "{gain} {extra} {locks:?}");
+            }
+        }
+        // Stronger spare weapons crowd the one with double attack out of the first search.
+        for extra in 0..=3usize {
+            let spare: Vec<_> = crowd.iter().map(String::as_str).chain(vec![perseus; extra]).collect();
+            let more = real(&db, "earth", &NEEDS_DOUBLE, &[&STAVES[..], &[hand, gain], &spare].concat());
+            for locks in [0, 4, 8] {
+                let r = run(&rules, &more, &request((1..=locks).collect())).unwrap_or_else(|e| panic!("{gain} {extra} {locks} {:?}", e.reason));
+                check(&r, &more.snapshot().unwrap());
+                assert!(ids(&r.build.selections.weapons).contains(&gain));
+            }
+        }
+        // Required, its penalty counts. The refusal has to hold in an exact search.
+        let more = real(&db, "earth", &NEEDS_DOUBLE, &[&STAVES[..], &[hand, gain, perseus, perseus]].concat());
+        for locks in [(1..=7).chain([12]).collect::<Vec<u32>>(), (1..=8).chain([12]).collect(), (1..=7).chain([11, 12]).collect(),
+                      (1..=5).chain([11, 12, 13]).collect(), (1..=6).chain([11, 12, 13]).collect(), (1..=6).chain([12, 13]).collect()] {
+            let request = request(locks.clone());
+            let truth = exact(&rules, &more, &request);
+            println!("{gain} {locks:?} exact {truth}");
+            match run(&rules, &more, &request) {
+                Ok(r) => { assert!(truth); check(&r, &more.snapshot().unwrap()) }
+                Err(e) => { assert!(!truth && matches!(e.reason, Reason::NoTeam(_)), "{gain} {locks:?} {:?}", e.reason); refusals += 1 }
+            }
+        }
+    }
+    assert!(refusals > 0);
+}
+
+/// Parties that need double attack from weapons, with the element's weapons that take it away or cut
+/// max HP. Every answer is compared with an exact search, before and after adding more of them.
+fn penalize(element: &str, raid: &str) {
+    let db = pack();
+    let (rules, facts) = (Rules::load(&db).unwrap(), real_facts(&db));
+    let mut seed = raid.bytes().map(usize::from).sum::<usize>();
+    let mut next = |n: usize| { seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) & 0x7fff_ffff; (seed >> 8) % n };
+    let all: Vec<String> = db.prepare("SELECT id FROM weapons WHERE rarity='SSR' AND element=?1 ORDER BY id").unwrap()
+        .query_map([element], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+    let owned = stock(&db, &[], &all.iter().map(String::as_str).collect::<Vec<_>>(), &[]);
+    let assets = rules.resolve(rules.catalog.resolve(&owned.snapshot().unwrap())).unwrap();
+    let weapons = collect(&rules, &assets, rules.encounter(raid).unwrap(), &Request { progression: Progression::Current, ..ask(0) }).weapons;
+    let weapons: Vec<&GridWeapon> = weapons.values().map(|(_, w)| w).collect();
+    let kind = |f: &dyn Fn(&GridWeapon) -> bool| weapons.iter().filter(|w| f(w)).map(|w| (w.id.as_str(), &w.weapon_type)).collect::<Vec<_>>();
+    let has = |w: &GridWeapon, stat: &str, less: bool| w.bonuses.iter().any(|b| b.stat == stat && (b.value < 0.) == less);
+    let double = |w: &GridWeapon| has(w, "double_attack_rate", false) || has(w, "da_per_type", false);
+    let haunt = kind(&|w| has(w, "double_attack_rate", true));
+    let cut = kind(&|w| has(w, "hp", true) && !has(w, "double_attack_rate", true));
+    let gain = kind(&|w| double(w) && !has(w, "double_attack_rate", true));
+    let plain = kind(&|w| !double(w) && w.bonuses.iter().all(|b| b.value >= 0.) && has(w, "atk", false));
+    println!("{element}: {} take double attack, {} cut HP", haunt.len(), cut.len());
+    let people = |f: &dyn Fn(&crate::composition::Actor) -> bool| facts.actors.iter()
+        .filter(|(_, a)| serde_json::to_value(a.element).unwrap() == element && f(a)).map(|(id, _)| id.as_str()).collect::<Vec<_>>();
+    let no_route = |a: &crate::composition::Actor| a.skills.iter().all(|s| !s.triple && !s.multi);
+    let echo = people(&|a| no_route(a) && a.skills.iter().any(|s| s.echo || s.triple_echo));
+    let guard = people(&|a| no_route(a) && a.skills.iter().any(|s| s.protect || s.heal));
+    let dispel = people(&|a| no_route(a) && a.skills.iter().any(|s| s.dispel));
+    let others = people(&|a| a.skills.iter().all(|s| !s.triple && !s.multi && !s.echo));
+    let classes: Vec<_> = facts.classes.iter().filter(|(_, c)| !c.own.is_empty() && c.own.iter().all(|s| !s.triple && !s.multi)).collect();
+    // Without either, only what is added at random is compared.
+    let taking = [&haunt, &cut, &plain].into_iter().find(|l| !l.is_empty()).unwrap();
+    let (mut teams, mut none, mut open, mut gained, mut tried) = (0, 0, 0, 0, 0);
+    while tried < 24 {
+        let (class, c) = classes[next(classes.len())];
+        let hand = |list: &[(&str, &String)]| list.iter().any(|(_, kind)| c.weapons.contains(kind));
+        if !hand(&plain) { continue; }
+        tried += 1;
+        let mut party: BTreeSet<_> = some(&others, 3.min(others.len()), &mut next).into_iter().collect();
+        for useful in [&echo, &guard, &dispel] { if !useful.is_empty() { party.insert(useful[next(useful.len())]); } }
+        while party.len() < 7 { party.insert(others[next(others.len())]); }
+        let party: Vec<_> = party.into_iter().collect();
+        // Seven or eight weapons to lock, then what stays open.
+        let locks = 7 + tried % 2;
+        let mut grid: Vec<&str> = (0..locks).map(|_| plain[next(plain.len())].0).collect();
+        for (n, at) in [(tried % 3, 0), (tried % 4, 3)] {
+            let from = if at == 0 { taking } else { &gain };
+            if from.is_empty() { continue; }
+            for i in 0..n { grid[at + i] = from[next(from.len())].0; }
+        }
+        let hands: Vec<_> = plain.iter().filter(|(_, kind)| c.weapons.contains(kind)).collect();
+        grid.push(hands[next(hands.len())].0);
+        for _ in 0..2 { grid.push(if gain.is_empty() { plain[next(plain.len())].0 } else { gain[next(gain.len())].0 }); }
+        grid.push(plain[next(plain.len())].0);
+        let mut more: Vec<&str> = (0..1 + next(3)).map(|_| taking[next(taking.len())].0).collect();
+        if !cut.is_empty() { more.push(cut[next(cut.len())].0); }
+        let summons: Vec<String> = db.prepare("SELECT id FROM summons WHERE rarity='SSR' AND element=?1 AND max_uncap<6 ORDER BY atk_max DESC,id LIMIT 6").unwrap()
+            .query_map([element], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+        let summons: Vec<_> = summons.iter().map(String::as_str).collect();
+        for plan in [Plan::Auto, Plan::Charge, Plan::Normal] {
+            let request = real_request(&db, &facts, raid, element, class, plan, locks as u32);
+            let mut before = None;
+            for weapons in [grid.clone(), [&grid[..], &more].concat()] {
+                let store = stock(&db, &party, &weapons, &summons);
+                let place = || format!("{raid} {class} {plan:?} {locks} {party:?} {weapons:?}");
+                let truth = exact(&rules, &store, &request);
+                let answer = run(&rules, &store, &request);
+                match &answer {
+                    Ok(r) => { check(r, &store.snapshot().unwrap()); assert!(truth, "{}", place()); teams += 1; }
+                    Err(e) => match &e.reason {
+                        Reason::NoTeam(_) => { assert!(!truth, "{}", place()); none += 1 }
+                        Reason::SearchLimited(_) => { open += 1; println!("open, exact {truth}: {}", place()) }
+                        Reason::TooFew { .. } | Reason::NoMainSummon => {}
+                        other => panic!("{other:?}"),
+                    },
+                }
+                let found = answer.is_ok();
+                match before { Some(true) => assert!(found, "lost {}", place()), Some(false) if found => gained += 1, _ => {} }
+                before = Some(found);
+            }
+        }
+    }
+    println!("{element}: {teams} teams, {gained} gained by adding, {none} refusals, {open} left open");
+    assert!(teams + none > 60);
+}
+macro_rules! penalized { ($($name:ident $element:literal $raid:literal,)*) => { $(
+    #[test]
+    #[ignore = "needs the development game pack in SIERO_PACK"]
+    fn $name() { penalize($element, $raid) }
+)* } }
+penalized! {
+    penalties_agree_with_an_exact_fire_search "fire" "tiamat-aura-omega-impossible",
+    penalties_agree_with_an_exact_water_search "water" "colossus-ira-omega-impossible",
+    penalties_agree_with_an_exact_earth_search "earth" "leviathan-mare-omega-impossible",
+    penalties_agree_with_an_exact_wind_search "wind" "yggdrasil-arbos-omega-impossible",
+    penalties_agree_with_an_exact_light_search "light" "celeste-ater-omega-impossible",
+    penalties_agree_with_an_exact_dark_search "dark" "luminiera-credo-omega-impossible",
+}
+
+/// The feasibility bound relies on this: what a weapon takes away is max HP or double attack, by a
+/// fixed amount that neither boosts nor the rest of the grid change.
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn supported_penalties_are_fixed_amounts() {
+    let db = pack();
+    let mut seen = BTreeMap::new();
+    for element in ["fire", "water", "earth", "wind", "light", "dark"] {
+        let element = serde_json::from_value(json!(element)).unwrap();
+        for w in crate::engine::load_weapons(&db, element).unwrap() {
+            for b in w.bonuses.iter().filter(|b| b.value < 0.) {
+                let condition = b.condition.as_deref().unwrap_or("");
+                assert!(matches!(b.stat.as_str(), "hp" | "double_attack_rate"), "{} {b:?}", w.id);
+                assert!(!matches!(b.group.as_str(), "normal" | "omega") || condition.split(';').any(|c| c == "fixed"), "{} {b:?}", w.id);
+                assert!(!condition.contains("boost_at_least:"), "{} {b:?}", w.id);
+                *seen.entry(b.stat.clone()).or_insert(0) += 1;
+            }
+        }
+    }
+    println!("{seen:?}");
+    assert_eq!(seen.len(), 2);
+}
+
+/// `w6` has the least ATK of all and the only double attack. `w5` takes some away.
+fn taking(text: &str, gain: f64) -> (Store, Rules) {
+    let weapons = w6("double_attack_rate", gain) + ";" + &second("w5", &[("atk", json!({"value": 1}), None)])
+        + "UPDATE weapon_skills SET description='" + text + "' WHERE weapon_id='w5' AND slot=2;";
+    setup_with(1, &ECHO(), &weapons)
+}
+
+#[test]
+fn what_a_spare_weapon_takes_away_never_rules_a_team_out() {
+    for text in ["10% hit to double attack rate", "10% cut to water allies'' max HP"] {
+        let double = text.contains("double");
+        let (mut store, rules) = taking(text, 7.);
+        for i in 1..=6 { own(&mut store, Kind::Character, &format!("c{i}"), json!({})); }
+        for i in 1..=7 { own(&mut store, Kind::Summon, &format!("s{i}"), json!({})); }
+        // Copies 1 to 12 are plain, 13 brings double attack.
+        for i in 0..12 { own(&mut store, Kind::Weapon, &format!("w{}", i / 3 + 1), json!({})); }
+        own(&mut store, Kind::Weapon, "w6", json!({}));
+        let request = |locks: Vec<u32>| Request { plan: Plan::Normal, required_weapons: locks, ..ask(1) };
+        let open = [vec![], (1..=4).collect(), (1..=8).collect(), (1..=8).chain([13]).collect::<Vec<u32>>()];
+        let before: Vec<_> = open.iter().map(|l| run(&rules, &store, &request(l.clone())).unwrap().build.priority).collect();
+        // Up to twenty copies nobody has to use.
+        let mut taken = Vec::new();
+        for _ in 0..20 {
+            taken.push(own(&mut store, Kind::Weapon, "w5", json!({})).uid as u32);
+            if ![1, 2, 5, 20].contains(&taken.len()) { continue; }
+            for (locks, before) in open.iter().zip(&before) {
+                let r = run(&rules, &store, &request(locks.clone())).unwrap_or_else(|e| panic!("{text} {} {locks:?} {:?}", taken.len(), e.reason));
+                check(&r, &store.snapshot().unwrap());
+                assert!(r.build.priority >= *before, "{text} {locks:?}");
+            }
+        }
+        // Required, it counts. 7% does not make up for 10%, and several w6 do.
+        let forced = request(vec![taken[0]]);
+        match run(&rules, &store, &forced) {
+            Ok(r) => { assert!(!double); check(&r, &store.snapshot().unwrap()) }
+            Err(e) => assert!(double && matches!(e.reason, Reason::NoTeam(_)), "{:?}", e.reason),
+        }
+        own(&mut store, Kind::Weapon, "w6", json!({}));
+        for locks in [vec![taken[0]], vec![taken[0], 1, 2, 3, 4, 5, 6], vec![taken[0], 13, 1, 2, 3, 4, 5, 6]] {
+            let r = run(&rules, &store, &request(locks.clone())).unwrap_or_else(|e| panic!("{text} {locks:?} {:?}", e.reason));
+            check(&r, &store.snapshot().unwrap());
+            assert!(!double || ids(&r.build.selections.weapons).iter().filter(|w| **w == "w6").count() == 2);
+        }
+        // Two required against two available: 14% does not make up for 20%.
+        assert_eq!(run(&rules, &store, &request(taken[..2].to_vec())).is_err(), double);
+    }
+}
+
+#[test]
+fn weapons_the_grid_cannot_do_without_take_away_in_full() {
+    // Ten weapons are all used, so the two that take double attack away are as good as required.
+    let (mut store, rules) = taking("10% hit to double attack rate", 15.);
+    for i in 1..=6 { own(&mut store, Kind::Character, &format!("c{i}"), json!({})); }
+    for i in 1..=7 { own(&mut store, Kind::Summon, &format!("s{i}"), json!({})); }
+    for id in ["w1", "w1", "w2", "w2", "w3", "w3", "w4", "w5", "w5", "w6"] { own(&mut store, Kind::Weapon, id, json!({})); }
+    let request = Request { plan: Plan::Normal, ..ask(1) };
+    assert!(matches!(refused(&rules, &store, &request), Reason::NoTeam(_)));
+    // One more weapon leaves one of them out.
+    own(&mut store, Kind::Weapon, "w4", json!({}));
+    let r = run(&rules, &store, &request).unwrap();
+    check(&r, &store.snapshot().unwrap());
+    assert_eq!(ids(&r.build.selections.weapons).iter().filter(|w| **w == "w5").count(), 1);
+}
+
+#[test]
+fn recovery_makes_up_for_a_required_penalty_with_several_weapons() {
+    // 4% each: three make up for the required 10%. The first search opens two places only.
+    let (mut store, rules) = taking("10% hit to double attack rate", 4.);
+    for i in 1..=6 { own(&mut store, Kind::Character, &format!("c{i}"), json!({})); }
+    for i in 1..=7 { own(&mut store, Kind::Summon, &format!("s{i}"), json!({})); }
+    let less = own(&mut store, Kind::Weapon, "w5", json!({})).uid as u32;
+    for i in 0..12 { own(&mut store, Kind::Weapon, &format!("w{}", i / 3 + 1), json!({})); }
+    for _ in 0..2 { own(&mut store, Kind::Weapon, "w6", json!({})); }
+    let request = |locks: &[u32]| Request { plan: Plan::Normal, required_weapons: locks.to_vec(), ..ask(1) };
+    let locks = [vec![less], vec![less, 2, 3, 4], vec![less, 2, 3, 4, 5, 6]];
+    for locks in &locks { assert!(matches!(refused(&rules, &store, &request(locks)), Reason::NoTeam(_)), "{locks:?}"); }
+    own(&mut store, Kind::Weapon, "w6", json!({}));
+    for spare in 0..6 {
+        for locks in &locks {
+            let r = run(&rules, &store, &request(locks)).unwrap_or_else(|e| panic!("{spare} {locks:?} {:?}", e.reason));
+            check(&r, &store.snapshot().unwrap());
+            let weapons = ids(&r.build.selections.weapons);
+            assert_eq!(["w5", "w6"].map(|id| weapons.iter().filter(|w| **w == id).count()), [1, 3], "{spare} {locks:?}");
+        }
+        // More copies that nobody has to use.
+        own(&mut store, Kind::Weapon, "w5", json!({}));
+    }
+    // Eight required weapons leave two places, which can't hold three. The bound counts all three,
+    // so this stays open instead of becoming a definite refusal.
+    let full = request(&[less, 2, 3, 4, 5, 6, 7, 8]);
+    assert!(!exact(&rules, &store, &full));
+    assert!(matches!(refused(&rules, &store, &full), Reason::SearchLimited(_)));
 }

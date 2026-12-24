@@ -44,7 +44,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-7`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-8`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -167,9 +167,14 @@ The grid search keeps three hands and favors ATK. That can drop the only weapon 
 - With nine locked weapons there is one grid per main hand, so every hand is compared, up to the existing limit of 4,096 equipment sets per class.
 - If no team is found, the search checks whether any three characters could work with what the player's weapons, main summons and reserve passives can offer. If not, the answer is `NoTeam`. If so, it searches once more. This time characters without a skill that the engine reads can take a place too, and the result names them. If grids were left out, it compares four per kind of hand: with a charge attack skill, with double attack, with both and with neither.
 
-Double attack is read from `engine::evaluate`, so conditions, weapon counts, caps and boost thresholds follow the same rules as the final result. There is no separate list of effects to keep up to date. With open slots the check counts all weapons at once, which no real grid exceeds. It can therefore call for a needless second search or `SearchLimited`, but it can't rule out a grid that works.
+Double attack is read from `engine::evaluate`, so conditions, weapon counts, caps and boost thresholds follow the same rules as the final result. There is no separate list of effects to keep up to date. With open slots the check counts more than any real grid can have:
 
-Recovery adds one weapon for double attack, or a set of weapons if only several together provide it. It looks for that set beside each main hand and can miss one that needs a different hand. The answer is then `SearchLimited`. No weapon in the pack needs a set today.
+- The main hand and the required weapons count in full, with what they take away. Every kind of main hand is tried.
+- All other weapons count at once, but only with what they give. Nobody has to equip them, so what they take away can't rule a team out. If the Inventory has exactly ten usable weapons, all of them are needed and count in full.
+
+It can therefore call for a needless second search or `SearchLimited`, but it can't rule out a grid that works. This relies on penalties being fixed amounts of max HP or double attack that no aura changes. `supported_penalties_are_fixed_amounts` checks that for every SSR weapon in the pack.
+
+Recovery adds one weapon for double attack, or a set of weapons if only several together provide it, for example to make up for a required Haunt weapon. It fills the remaining slots by ATK and leaves out weapons that would undo the route. If that isn't enough, it picks by double attack until the grid fits. Main hands with different penalties are tried separately. It looks for a set beside each main hand and can still miss one. The answer is then `SearchLimited`.
 
 ### What a refusal guarantees
 
@@ -337,7 +342,7 @@ New codes: the reasons `side_not_published` and `stacking_not_evaluated`, and th
 
 ## P5.3 equipment and progression
 
-Eight checkpoints, each committed and reviewable on its own. P5.3 is done when all eight pass and the permanent controls still hold. A result that changes on purpose is listed with its reason.
+Ten checkpoints, each committed and reviewable on its own. P5.3 is done when all ten pass and the permanent controls still hold. A result that changes on purpose is listed with its reason.
 
 | Checkpoint | Scope | Accepted when |
 | --- | --- | --- |
@@ -350,6 +355,7 @@ Eight checkpoints, each committed and reviewable on its own. P5.3 is done when a
 | G. Stamina and Enmity formula | Both multiply with ATK instead of adding to it | Independent sources agree per kind. Multipliers that others published come out the same. What no source states isn't counted |
 | H. Weapon search | Every open sub slot is judged by what a weapon does for the team, not by its ATK | No team ranks lower. Required weapons stay. Speed limits hold |
 | I. Recipients and downsides | A boost for some races reaches only them. What a skill costs is counted, or the boost isn't | Each member gets exactly what the text gives them. Generated and Proven teams agree. No boost with an unrated downside affects a recommendation |
+| J. Feasibility with penalties | Owning a weapon with a penalty never rules a team out | Answers match an exact search with optional and required penalties. `NoTeam` only when no team can exist |
 
 ### A. Weapon skills
 
@@ -653,8 +659,40 @@ The lower numbers are the correction. The old ones counted boosts that part of t
 - On Proven screens nothing says that a boost was left out for its downside, so those 17 totals can look too low without a reason. The notice is required before the public alpha.
 - Checkpoint H's search limit remains. Of the 83 teams, 27 rank higher when their own weapons are required, next to 24 before, 18 of them with another main weapon. The largest difference is 21%, for light against Celeste, and is the same in H.
 
+### J. Feasibility with penalties
+
+An independent review of checkpoint I found a false `NoTeam`: with Godsworn Edge as the only source of double attack, owning two Ancient Perseus turned a working team into a refusal. The check whether a team can exist counted all owned weapons at once and took for granted that weapons only add. Since I, Haunt weapons take 10% double attack away, so spare copies nobody has to use pushed the total down. The section on I above is unchanged. Its unchanged refusals only show that the stored requests don't have this case.
+
+**What changed**
+
+| Place | Before | Now |
+| --- | --- | --- |
+| Whether a team can exist | All weapons with everything they do | Main hand and required weapons in full, others only with what they give |
+| Recovery grids | Double attack was looked for in all weapons together. Filling the rest by ATK could undo it | Penalties are left out where possible, and the finished grid is checked again |
+| Recovery when that isn't enough | Stopped there | Picks by double attack until the grid fits. With five Ancient Perseus required and every earth SSR weapon owned, a team is found where the answer was `SearchLimited` |
+| Main hands in recovery | The strongest of each type stood for the others, even with a penalty | One for each type and penalty |
+| Shortlist of the first search | A weapon that lowers HP or double attack could take the place kept for one that raises it | Only a weapon that raises it can |
+
+No penalty, required weapon, encounter priority or budget changed, and no rule names a weapon. Pruning setups and front lines compares finished grids, so it never assumed that weapons only add. Leaving out weaker sets of sub summons stays sound too, because no aura changes a penalty.
+
+**Controls**
+
+- `an_optional_ancient_perseus_never_costs_the_team`: the reported case with Nightmare Mobilizer, Euripides and Godsworn Edge, one to four spare copies, and none to nine required weapons. With Ancient Perseus required, each answer has to match an exact search.
+- `penalties_agree_with_an_exact_…_search`: 144 requests for each element, before and after adding Haunt weapons and weapons that cut max HP. Every team and refusal has to match an exact search, and adding a weapon may never cost the team. Light has neither kind in the pack, so it compares ordinary weapons.
+- `what_a_spare_weapon_takes_away_never_rules_a_team_out`, `recovery_makes_up_for_a_required_penalty_with_several_weapons` and `weapons_the_grid_cannot_do_without_take_away_in_full`: the same without the pack, for both kinds of penalty.
+- With the old rule put back, the Ancient Perseus and recovery controls fail.
+
+The exact search in these tests now also tries the strongest sub summons in the stat slots. Before, it could call a team impossible that the engine had found.
+
+**Still open**
+
+- The check counts all useful weapons at once, however many slots are open. With a penalty required and too few slots to make up for it, the answer can be `SearchLimited` although nothing works. It is never a false `NoTeam`.
+- Recovery isn't exhaustive with open slots, so `SearchLimited` can also hide a team that exists.
+
 ### Verified
 
+- After J, all 192 core tests, P4.0 to P4.4.1 with `check_p44`, `check_p51c`, `check_p53` and `check_composition`. The new controls also pass on the Equipment Stage 1 candidate, read-only.
+- After J, 840 stored requests and 105 from large Inventories give the same answers as after I: the same 204 teams with the same weapons and priorities, and the same reasons for all 741 refusals.
 - After I, all 181 core tests, P4.0 to P4.4.1 with `check_p44`, `check_p51c`, `check_p53` and the presentation check on 83 results.
 - After I, p95 with every SSR item is 123 and 153 ms and with mixed Inventories 36 and 50 ms in two runs on a quiet machine, next to 116 and 30 to 36 ms for H in the same runs. The limits are 250 and 100 ms, and no single call was above 206 ms. With other work on all cores, p95 with every SSR item was 297 ms, and 280 ms for H.
 - At H, all 172 core tests, including the ones that need the pack. The P4.0 to P4.4.1 replays pass on the pinned pack.

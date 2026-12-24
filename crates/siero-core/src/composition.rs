@@ -4,6 +4,7 @@ use crate::engine::{self, Bonus, Context, GridWeapon};
 use crate::model::Element;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Result<T> = std::result::Result<T, String>;
@@ -676,6 +677,32 @@ fn sub_boosts_of(values: [f64; 2]) -> impl Iterator<Item = Bonus> {
     SUB_BOOSTS.into_iter().zip(values).filter(|(_, v)| *v > 0.).map(|(group, v)| bonus("aura_boost", group, v))
 }
 
+/// This weapon as an upper bound counts it: what it gives, and what it takes away only if every
+/// grid in question has it (`certain`). A penalty that depends on the rest of the grid isn't
+/// certain, and boosts could only make one larger, so it counts without them. Everything the
+/// evaluator adds up only grows with more of such weapons.
+fn at_best(w: &GridWeapon, certain: bool) -> Cow<'_, GridWeapon> {
+    if w.bonuses.iter().all(|b| b.value >= 0.) { return Cow::Borrowed(w); }
+    let depends = |b: &Bonus| b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p.starts_with("boost_at_least:")));
+    let mut w = w.clone();
+    w.bonuses.retain(|b| b.value >= 0. || (certain && !depends(b)));
+    for b in w.bonuses.iter_mut().filter(|b| b.value < 0.) {
+        b.condition = Some(b.condition.take().map_or("fixed".into(), |c| format!("{c};fixed")));
+    }
+    Cow::Owned(w)
+}
+/// What a weapon takes away. Main hands that differ here are not interchangeable.
+fn penalties(w: &GridWeapon) -> Vec<(&str, u64)> {
+    w.bonuses.iter().filter(|b| b.value < 0.).map(|b| (b.stat.as_str(), b.value.to_bits())).collect()
+}
+/// Double attack before its limits, which hide how far a grid is from having any.
+struct DoubleAttack(f64);
+impl engine::Trace for DoubleAttack {
+    fn total(&mut self, total: engine::Total, _: f64, sum: f64, _: f64) {
+        if total == engine::Total::DoubleAttack { self.0 = sum; }
+    }
+}
+
 /// What a grid offers an attack route.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Route {
@@ -777,6 +804,13 @@ impl Catalog {
     fn judge(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon], main: &Summon, atk: f64, boost: u16, subs: [f64; 2])
         -> (Route, engine::Breakdown)
     {
+        let g = engine::evaluate(weapons, &self.settings(inv, raid, class, weapons, main, atk, boost, subs));
+        let charge = self.any_supports_ca(weapons);
+        (Route { attack: has_attack(&g), charge, double: g.double_attack > BASE_DOUBLE_ATTACK }, g)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn settings(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon], main: &Summon, atk: f64, boost: u16, subs: [f64; 2]) -> Context {
         let mut auras = main.main.clone();
         auras.extend(self.borrowed.as_ref().or_else(|| self.summons.get(&inv.support)).into_iter().flat_map(|s| s.main.clone()));
         if self.family_count(raid, weapons) > 0 {
@@ -784,9 +818,7 @@ impl Catalog {
         }
         auras.push(bonus("aura_boost", "omega", boost as f64));
         auras.extend(sub_boosts_of(subs));
-        let g = engine::evaluate(weapons, &self.context(raid, class, main.atk + atk, auras));
-        let charge = self.any_supports_ca(weapons);
-        (Route { attack: has_attack(&g), charge, double: g.double_attack > BASE_DOUBLE_ATTACK }, g)
+        self.context(raid, class, main.atk + atk, auras)
     }
 
     /// What these weapons offer an attack route with each main summon, the main weapon first: without a
@@ -844,11 +876,17 @@ impl Catalog {
                 .map(|b| (&b.group, &b.condition, b.value.to_bits())).collect::<Vec<_>>())
         }).collect();
         let subs = self.most_boosts.0;
-        let double = |grid: &[Piece]| {
+        // The most double attack a grid gets from any main summon.
+        let rate = |grid: &[Piece]| {
             let weapons: Vec<_> = grid.iter().map(|x| x.1).collect();
             let boost = self.reserve_boost(self.facts.actors.keys().map(String::as_str), &weapons);
-            mains.iter().any(|main| self.judge(inv, raid, class, &weapons, main, 0., boost, subs).0.double)
+            mains.iter().map(|main| {
+                let mut found = DoubleAttack(0.);
+                engine::trace(&weapons, &self.settings(inv, raid, class, &weapons, main, 0., boost, subs), &mut found);
+                found.0
+            }).fold(f64::MIN, f64::max)
         };
+        let double = |grid: &[Piece]| rate(grid) > BASE_DOUBLE_ATTACK;
         let with = |grid: &[Piece<'a>], w: Piece<'a>| [grid, &[w]].concat();
         let charge = |grid: &[Piece]| self.any_supports_ca(&grid.iter().map(|x| x.1).collect::<Vec<_>>());
         [(true, false), (false, true), (true, true), (false, false)].into_iter().map(|(ca, da)| {
@@ -856,32 +894,59 @@ impl Catalog {
             if ca && !charge(&grid) {
                 if let Some(at) = free.iter().position(|(_, w)| self.supports_ca(w, false)) { grid.push(free.remove(at)); }
             }
+            let no_ca = !ca && !charge(&grid);
+            let (seed, rest) = (grid.clone(), free.clone());
+            // Moves the weapon that brings double attack closest to what this grid is meant to have.
+            // Without support for charge attacks if it is meant to lack that, as long as there are others.
+            let closer = |grid: &mut Vec<Piece<'a>>, free: &mut Vec<Piece<'a>>| {
+                let lacks = no_ca && free.iter().any(|x| !self.supports_ca(x.1, false));
+                let best = free.iter().enumerate().filter(|(_, x)| !(lacks && self.supports_ca(x.1, false)))
+                    .map(|(at, &w)| (if da { rate(&with(grid, w)) } else { -rate(&with(grid, w)) }, at))
+                    .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
+                if let Some((_, at)) = best { grid.push(free.remove(at)); }
+            };
             if da && grid.len() < 10 && !double(&grid) {
                 if let Some(at) = free.iter().position(|&w| double(&with(&grid, w))) {
                     grid.push(free.remove(at));
-                } else if double(&[&grid[..], &free].concat()) {
+                } else {
                     // Only several weapons together do it. Drop what isn't needed, least ATK first.
-                    let mut needed = free.clone();
-                    for at in (0..needed.len()).rev() {
-                        let w = needed.remove(at);
-                        if !double(&[&grid[..], &needed].concat()) { needed.insert(at, w); }
-                    }
-                    if grid.len() + needed.len() <= 10 {
-                        free.retain(|(c, _)| needed.iter().all(|(n, _)| n.uid != c.uid));
-                        grid.extend(needed);
+                    // Weapons that take double attack away only join if nothing works without them.
+                    let gains: Vec<_> = free.iter().copied().filter(|x| penalties(x.1).iter().all(|p| p.0 != "double_attack_rate")).collect();
+                    if let Some(mut needed) = [gains, free.clone()].into_iter().find(|all| double(&[&grid[..], all].concat())) {
+                        for at in (0..needed.len()).rev() {
+                            let w = needed.remove(at);
+                            if !double(&[&grid[..], &needed].concat()) { needed.insert(at, w); }
+                        }
+                        if grid.len() + needed.len() <= 10 {
+                            free.retain(|(c, _)| needed.iter().all(|(n, _)| n.uid != c.uid));
+                            grid.extend(needed);
+                        }
                     }
                 }
             }
-            // The rest stays with ATK, without support this grid is meant to lack.
-            let (no_ca, no_da) = (!ca && !charge(&grid), !da && !double(&grid));
-            let mut skipped = Vec::new();
-            for w in free {
-                if grid.len() == 10 { break; }
-                if (no_ca && self.supports_ca(w.1, false)) || (no_da && double(&with(&grid, w))) { skipped.push(w) } else { grid.push(w) }
-            }
-            let rest = 10 - grid.len();
-            grid.extend(skipped.into_iter().take(rest));
-            grid
+            // The rest stays with ATK, without support this grid is meant to lack and without
+            // weapons that would undo what it is meant to have.
+            let fill = |mut grid: Vec<Piece<'a>>, free: Vec<Piece<'a>>| {
+                let now = double(&grid);
+                let mut skipped = Vec::new();
+                for w in free {
+                    if grid.len() == 10 { break; }
+                    if (no_ca && self.supports_ca(w.1, false)) || (now == da && double(&with(&grid, w)) != da) { skipped.push(w) } else { grid.push(w) }
+                }
+                let rest = 10 - grid.len();
+                grid.extend(skipped.into_iter().take(rest));
+                grid
+            };
+            let first = fill(grid, free);
+            if double(&first) == da { return first; }
+            // Penalties can ask for a weapon that brings more, or for several. Go by double attack
+            // until it fits, and then for every slot.
+            let (mut grid, mut free) = (seed, rest);
+            while grid.len() < 10 && !free.is_empty() && double(&grid) != da { closer(&mut grid, &mut free); }
+            let second = fill(grid.clone(), free.clone());
+            if double(&second) == da { return second; }
+            while grid.len() < 10 && !free.is_empty() { closer(&mut grid, &mut free); }
+            if double(&grid) == da { grid } else { first }
         }).collect()
     }
 
@@ -916,8 +981,9 @@ impl Catalog {
     /// Whether some three characters would work with support that a grid of this Inventory may
     /// offer, whether or not that grid was compared. `false` shows that no team exists, whatever
     /// the search left out. It covers every character, main summon and reserve passive. With nine
-    /// locked weapons every grid is checked. Otherwise all weapons count at once, which no real
-    /// grid exceeds because no effect lowers another.
+    /// locked weapons every grid is checked. Otherwise the main hand and the locked weapons count
+    /// in full and all others at once, but only with what they give: nobody has to equip them, so
+    /// what they take away can't rule a team out. No real grid exceeds that.
     fn feasible(&self, inv: &Inventory, raid: &Encounter, ca: bool, plan: Plan) -> bool {
         let mut gear = Gear {
             hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2], grid: Default::default(),
@@ -936,15 +1002,20 @@ impl Catalog {
                         .into_iter().filter(|r| r.attack).map(|r| (r.charge, r.double)));
                 }
             } else {
-                // Hands differ here only by what works from the main weapon slot.
+                // If every spare weapon is needed to fill the grid, none of them is optional.
+                let all = fixed.len() + spare.len() == 10;
+                let certain: Vec<_> = fixed.iter().map(|w| at_best(w, true)).collect();
+                let others: Vec<_> = spare.iter().map(|w| at_best(w, all)).collect();
+                // Hands differ here only by what works from the main weapon slot and by what they take away.
                 let mut plain = false;
                 let hands: Vec<_> = hands.filter(|w| {
                     let own = w.bonuses.iter().any(|b| b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p == "main_weapon")));
-                    own || !std::mem::replace(&mut plain, true)
+                    own || !penalties(w).is_empty() || !std::mem::replace(&mut plain, true)
                 }).collect();
                 for most in hands.into_iter().flat_map(|hand| {
-                    let rest = spare.iter().filter(|w| !std::ptr::eq(**w, *hand));
-                    self.routes(inv, raid, class, &std::iter::once(hand).chain(&fixed).chain(rest).copied().collect::<Vec<_>>())
+                    let rest = spare.iter().zip(&others).filter(|(w, _)| !std::ptr::eq(**w, *hand)).map(|(_, w)| w);
+                    let hand = at_best(hand, true);
+                    self.routes(inv, raid, class, &std::iter::once(&hand).chain(&certain).chain(rest).map(|w| &**w).collect::<Vec<_>>())
                 }).filter(|r| r.attack) {
                     offers.extend([(false, false), (true, false), (false, true), (true, true)].into_iter()
                         .filter(|(c, d)| (most.charge || !c) && (most.double || !d)));
@@ -1161,12 +1232,12 @@ impl Catalog {
             hands.sort_by(|a, b| b.1.atk.total_cmp(&a.1.atk));
             if routes {
                 // The hand with the most ATK for each thing it does to the locked weapons, and per
-                // type if others can still join it.
+                // type and penalty if others can still join it.
                 let mut seen = BTreeSet::new();
                 hands.retain(|(_, w)| {
                     let mut weapons = vec![*w];
                     weapons.extend(fixed.iter().map(|x| x.1));
-                    seen.insert((self.routes(inv, raid, class, &weapons), (fixed.len() < 9).then_some(&w.weapon_type)))
+                    seen.insert((self.routes(inv, raid, class, &weapons), (fixed.len() < 9).then(|| (&w.weapon_type, penalties(w)))))
                 });
                 hands.truncate(12);
                 grid_limited = true;
@@ -1234,7 +1305,7 @@ impl Catalog {
                         ] {
                             if let Some((w, _)) = free
                                 .iter()
-                                .find(|(_, item)| item.bonuses.iter().any(|b| b.stat == stat && engine::placed(b, 1).is_none()))
+                                .find(|(_, item)| item.bonuses.iter().any(|b| b.stat == stat && b.value > 0. && engine::placed(b, 1).is_none()))
                             {
                                 keep.insert(w.uid);
                             }
