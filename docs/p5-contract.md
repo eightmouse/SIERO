@@ -231,7 +231,12 @@ The app connects to the accepted P5.1c path through two commands. Search, rankin
 
 ### What the player states
 
-`available` holds unlocked classes, unlocked class skills and the support summons friends lend. Whatever isn't in it counts as not available. An unlocked class includes its own fixed skill, because it can't be used without it. A class, its skills and the support can also be fixed for one request. That is a choice and not an unlock: a chosen skill missing from `available` is refused.
+The ordinary request is a raid, a strategy and `available: {}`. Nothing has to be set up first.
+
+- `available.classes`, `available.skills` and `available.supports` are each optional. Without a list, SIERO considers everything it can evaluate. With a list it uses only what is in it, and an empty list means none.
+- `unconfirmed` in the reply names the class and skills a team uses although the player didn't say they are unlocked. They are something to check or unlock, never shown as available. An unlocked class includes its own fixed skill, because it can't be used without it.
+- `support` is the summon to borrow in the game, at the highest uncap with values. `other_supports` names up to five more that give a team with the same class and skills, the best one first. No friend has to offer any of them, and none is owned.
+- A class, its skills and the support can be fixed for one request. A chosen skill missing from a stated list is refused.
 
 Skills of Atma and Ultima Swords are stated per copy, together with the item ID. A restored backup can give a UID to another item. A statement that no longer matches is left out and listed in `ignored_weapon_skills`.
 
@@ -239,10 +244,10 @@ Skills of Atma and Ultima Swords are stated per copy, together with the item ID.
 
 It only decides what to ask. The team always comes from `personal::recommend` with one explicit request, which is part of the answer, so every automatic team can be repeated as a chosen one.
 
-1. Every unlocked class is combined with up to three unlocked skills that the evaluation reads. Packages covered by another one, in tools and main weapon types, are dropped. Those with the same of both count as one. `same_classes` names the other classes, because the evaluation can't tell them apart.
+1. Every considered class is combined with up to three skills that the evaluation reads. Packages covered by another one, in tools and main weapon types, are dropped. Those with the same of both count as one. `same_classes` names the other classes, because the evaluation can't tell them apart.
 2. Packages are ranked by the best encounter priorities they could reach with up to 20 of the player's characters and the attack routes that the owned weapons can open.
 3. Full searches decide, four at a time and twelve at most. Each new best team shows which other packages would suit it better, and those come next.
-4. The best package is then compared with up to seven more support summons. A different package could suit another support better, which isn't searched.
+4. The best package is then compared with every support summon of the element, 27 at most today. A different package could suit another support better, which isn't searched.
 
 `compared` counts what was searched. `left_out` means that a package or a support summon which could do as well or better had no full search. It doesn't cover the pairings from step 4. `NoTeam` is only given if no available package and support summon could work with anything the player owns. Otherwise the answer is `SearchLimited`.
 
@@ -256,7 +261,8 @@ The forecast in step 2 counts everything that depends on equipment as reached, s
 | Every package with every support, 48 small accounts, 3,686 combinations | All 37 automatic teams have the best result there is. The other 11 have none either way |
 | 54 larger accounts, against the class stated in the stored request | 23 better, 6 equal, none worse. The other 25 have no team either way |
 | Each automatic answer asked again as its explicit request | Same team |
-| Time with 1,388 packages and eight supports to choose from | 12 accounts of 2,037 to 4,235 copies, five runs each on a quiet machine: median 0.23 s, slowest 0.56 s. Under other load up to 0.92 s |
+| Time with eight supports, before all of them were compared | 12 accounts of 2,037 to 4,235 copies, five runs each on a quiet machine: median 0.23 s, slowest 0.56 s. Under other load up to 0.92 s |
+| Time with nothing stated: 1,388 packages and up to 27 supports | Three accounts of 43 to 2,160 copies, three runs each: 0.11 to 0.28 s |
 
 Large accounts were only compared with one stated class, not with every package, so the best one can be missed there. `left_out` says when that is possible.
 

@@ -9,8 +9,8 @@ fn wish(n: usize) -> Wish {
     Wish {
         raid: ELEMENTS[n].2.into(), plan: Plan::Auto, progression: Progression::Obtainable,
         available: Available {
-            classes: ["j", "bow"].map(String::from).into(), skills: ["j:1"].map(String::from).into(),
-            supports: vec![lend("s3"), lend("s8")],
+            classes: Some(["j", "bow"].map(String::from).into()), skills: Some(["j:1"].map(String::from).into()),
+            supports: Some(vec![lend("s3"), lend("s8")]),
         },
         sub_aura_slots: true, class: None, skills: None, support: None, required_weapons: vec![], weapon_skills: BTreeMap::new(),
     }
@@ -42,7 +42,7 @@ fn only_what_is_available_is_used() {
     let (mut store, rules) = setup(1);
     enough(&mut store);
     let mut w = wish(1);
-    w.available.skills.clear();
+    w.available.skills.as_mut().unwrap().clear();
     let a = answer(&rules, &store, &w);
     assert!(a.request.jobs[0].skills.is_empty() && !a.request.unlocked.contains("j:1") && a.result.is_ok());
     // A choice doesn't stand for an unlock.
@@ -50,10 +50,10 @@ fn only_what_is_available_is_used() {
     w.skills = Some(vec!["J1".into()]);
     let gap = vec![("j".to_string(), vec![JobGap::UnlockNotConfirmed("j:1".into())])];
     assert_eq!(reason(&rules, &store, &w), Reason::Classes(gap));
-    w.available.skills.insert("j:1".into());
+    w.available.skills.as_mut().unwrap().insert("j:1".into());
     assert!(answer(&rules, &store, &w).result.is_ok());
     let mut w = wish(1);
-    w.available.supports.truncate(1);
+    w.available.supports.as_mut().unwrap().truncate(1);
     assert_eq!(answer(&rules, &store, &w).request.support.unwrap().id, "s3");
     w.support = Some(Support { id: "s8".into(), uncap: 4 });
     assert_eq!(answer(&rules, &store, &w).request.support.unwrap().id, "s8");
@@ -64,14 +64,14 @@ fn missing_statements_are_refused_by_name() {
     let (mut store, rules) = setup(2);
     enough(&mut store);
     let refuse = |change: &dyn Fn(&mut Wish)| { let mut w = wish(2); change(&mut w); reason(&rules, &store, &w) };
-    assert_eq!(refuse(&|w| w.available.classes.clear()), Reason::NoClassGiven);
-    assert_eq!(refuse(&|w| w.available.supports.clear()), Reason::NoSupportGiven);
-    assert_eq!(refuse(&|w| w.available.supports = vec![Support { id: "s8".into(), uncap: 3 }]), Reason::SupportUncap(vec![4]));
+    assert_eq!(refuse(&|w| w.available.classes.as_mut().unwrap().clear()), Reason::NoClassGiven);
+    assert_eq!(refuse(&|w| w.available.supports.as_mut().unwrap().clear()), Reason::NoSupportGiven);
+    assert_eq!(refuse(&|w| w.available.supports = Some(vec![Support { id: "s8".into(), uncap: 3 }])), Reason::SupportUncap(vec![4]));
     assert_eq!(refuse(&|w| w.raid = "other".into()), Reason::UnsupportedEncounter);
     assert_eq!(refuse(&|w| w.required_weapons = vec![99]), Reason::RequiredWeapon(99));
     let unlocked = JobGap::UnlockNotConfirmed("bow:0".into());
-    assert_eq!(refuse(&|w| { w.available.classes.remove("bow"); w.class = Some("bow".into()); }), Reason::Classes(vec![("bow".into(), vec![unlocked])]));
-    assert!(matches!(refuse(&|w| { w.available.classes.remove("j"); }), Reason::NoTeam(why) if why[0].why == Shortfall::Equipment));
+    assert_eq!(refuse(&|w| { w.available.classes.as_mut().unwrap().remove("bow"); w.class = Some("bow".into()); }), Reason::Classes(vec![("bow".into(), vec![unlocked])]));
+    assert!(matches!(refuse(&|w| { w.available.classes.as_mut().unwrap().remove("j"); }), Reason::NoTeam(why) if why[0].why == Shortfall::Equipment));
     let (empty, rules) = setup(2);
     assert_eq!(reason(&rules, &empty, &wish(2)), Reason::TooFew { kind: Kind::Character, usable: 0, needed: 5 });
 }
@@ -96,7 +96,7 @@ fn the_app_gets_one_answer_with_a_reason_for_every_copy() {
     assert!(!of("w1", "no_current_profile")["gaps"].as_array().unwrap().is_empty());
     assert_eq!(copies.iter().filter(|c| c["outcome"] == "selected").count(), 5 + 10 + 7);
     assert_eq!(copies.iter().find(|c| c["outcome"] == "selected").unwrap()["standing"], "assumed");
-    w.available.classes.clear();
+    w.available.classes.as_mut().unwrap().clear();
     let refused = reply(&w);
     assert!(refused["team"].is_null() && refused["refusal"] == "no_class_given");
 }
@@ -185,4 +185,25 @@ fn sword_skills_are_only_asked_for_when_they_would_help() {
     assert_eq!(ask(Progression::Current, &[(full, &[(1, "a1")])])(full).1, json!({"unsupported": [{"stated_skills": [{"not_stated": 2}, {"not_stated": 3}]}]}));
     // Raised to five stars, the lower copy works too once its skills are known.
     assert_eq!(ask(Progression::Obtainable, &[])(low), please);
+}
+
+#[test]
+fn without_any_statement_everything_is_considered_and_named() {
+    let (mut store, rules) = setup(0);
+    enough(&mut store);
+    let a = answer(&rules, &store, &Wish { available: Available::default(), ..wish(0) });
+    // The same team as with everything marked, and nothing passes for unlocked.
+    let marked = answer(&rules, &store, &wish(0));
+    assert_eq!(a.request.jobs, [Job { id: "j".into(), skills: vec!["J1".into()] }]);
+    assert_eq!((a.unconfirmed.class, &a.unconfirmed.skills[..]), (true, &["J1".to_string()][..]));
+    assert_eq!(marked.unconfirmed, Unconfirmed::default());
+    assert_eq!(a.result.as_ref().unwrap().build, marked.result.unwrap().build);
+    // The support summons that work too, without the chosen one.
+    let chosen = a.request.support.clone().unwrap();
+    assert!(a.other_supports.iter().any(|s| s.id == "s3") && !a.other_supports.contains(&chosen));
+    // Each of the three can be stated alone.
+    let only = |available| answer(&rules, &store, &Wish { available, ..wish(0) }).unconfirmed;
+    let classes = || Some(BTreeSet::from(["j".to_string()]));
+    assert_eq!(only(Available { classes: classes(), ..Available::default() }), Unconfirmed { class: false, skills: vec!["J1".into()] });
+    assert_eq!(only(Available { skills: Some(["j:1".to_string()].into()), ..Available::default() }), Unconfirmed { class: true, skills: vec![] });
 }

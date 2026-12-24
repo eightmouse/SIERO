@@ -452,6 +452,8 @@ impl Rules {
         })
     }
 
+    pub(super) fn summon(&self, id: &str) -> Option<&str> { self.summons.get(id).map(|(name, _)| name.as_str()) }
+
     /// The weapons whose skills can be stated, with the skills that have published values.
     pub(super) fn stated_skills(&self) -> impl Iterator<Item = (&str, Vec<&Choice>)> {
         self.swords.iter().map(|(id, (sword, _))| {

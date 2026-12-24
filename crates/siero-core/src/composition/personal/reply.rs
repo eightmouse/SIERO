@@ -1,7 +1,7 @@
 //! An automatic answer as the app receives it: the team in the same shape as any other, and
 //! beside it what only holds for a player's own Inventory. UIDs and revisions are decimal text.
 
-use super::automatic::{Answer, Compared};
+use super::automatic::{Answer, Compared, Unconfirmed};
 use super::*;
 use crate::composition::assumptions::Gap;
 use crate::composition::runtime::{Blocker, Disposition};
@@ -31,6 +31,10 @@ pub struct Personal {
     pub support: Option<Borrowed>,
     pub compared: Compared,
     pub same_classes: Vec<String>,
+    /// The class and skills this team uses although nobody said that they are unlocked.
+    pub unconfirmed: Unconfirmed,
+    /// Other summons a friend could lend for this team, the best one first.
+    pub other_supports: Vec<Lent>,
     /// Copies whose stated skills no longer match the registered item. They have to be stated again.
     pub ignored_weapon_skills: Vec<String>,
     pub pruned: Option<Pruned>,
@@ -135,9 +139,17 @@ fn registered(rules: &Rules, copy: Reviewed, progression: Progression) -> Regist
     Registered { kind: candidate.kind, uid: candidate.uid.to_string(), item_id: candidate.item_id, fate }
 }
 
+#[derive(Debug, Serialize)]
+pub struct Lent {
+    #[serde(flatten)]
+    pub support: Support,
+    pub name: String,
+}
+
 impl Reply {
     pub fn new(rules: &Rules, answer: Answer) -> Self {
-        let Answer { request, compared, same_classes, ignored_weapon_skills, result } = answer;
+        let Answer { request, compared, same_classes, unconfirmed, other_supports, ignored_weapon_skills, result } = answer;
+        let other_supports = other_supports.into_iter().map(|support| Lent { name: rules.summon(&support.id).unwrap_or_default().into(), support }).collect();
         let ignored_weapon_skills = ignored_weapon_skills.iter().map(u32::to_string).collect();
         let progression = request.progression;
         let copies = |list: Vec<Reviewed>| list.into_iter().map(|c| registered(rules, c, progression)).collect();
@@ -148,7 +160,7 @@ impl Reply {
                     team: Some(Team { element, build }),
                     refusal: None,
                     personal: Personal {
-                        inventory_revision: identity.inventory_revision.to_string(), request, support: Some(support), compared, same_classes, ignored_weapon_skills,
+                        inventory_revision: identity.inventory_revision.to_string(), request, support: Some(support), compared, same_classes, unconfirmed, other_supports, ignored_weapon_skills,
                         pruned: Some(pruned), copies: copies(assets),
                         refused_classes: refused_jobs.into_iter().map(|(class, why)| RefusedClass { class, why }).collect(),
                     },
@@ -160,7 +172,7 @@ impl Reply {
                     team: None,
                     refusal: Some(reason),
                     personal: Personal {
-                        inventory_revision: identity.inventory_revision.to_string(), request, support: None, compared, same_classes, ignored_weapon_skills,
+                        inventory_revision: identity.inventory_revision.to_string(), request, support: None, compared, same_classes, unconfirmed, other_supports, ignored_weapon_skills,
                         pruned: None, copies: copies(assets), refused_classes: vec![],
                     },
                 }
