@@ -654,7 +654,7 @@ The lower numbers are the correction. The old ones counted boosts that part of t
 **Still open**
 
 - A weapon whose boost isn't counted can still be chosen for its ATK or its other skills, with the notice.
-- On Proven screens nothing says that a boost was left out for its downside, so those 17 totals can look too low without a reason. The notice is required before the public alpha.
+- On Proven screens nothing says that a contribution was left out, so a total can look too low without a reason. That goes for boosts with a downside SIERO can't rate (17 totals) and for omitted, unsupported or unevaluated ones such as Supplemental damage without an amount. One notice for all of them is mandatory before the public alpha. It needs two things from the engine. Each total has to say whether it is evaluated (a real 0 included), incomplete or unavailable. Each contribution left out needs its weapon, effect and reason. The fields aren't designed yet, and the contract change needs UI/UX's agreement and the owner's approval.
 - Checkpoint H's search limit remains. Of the 83 teams, 27 rank higher when their own weapons are required, next to 24 before, 18 of them with another main weapon. The largest difference is 21%, for light against Celeste, and is the same in H.
 
 ### J. Feasibility with penalties
@@ -882,7 +882,7 @@ The damage number compares teams and isn't an estimate of damage in battle. The 
 
 **Still limited.** Swaps go one at a time and never change the main weapon. Searches started from other weapons still found a better grid for 9 of the 21 teams, by at most 3.8% and never with a higher encounter priority.
 
-**Speed.** A sample team takes 117 to 122 ms at the median instead of 92 ms, and 170 to 190 ms instead of 113 to 131 ms at p95 (two runs each, taken in turns). A third run is left out because other load slowed even the unchanged previews.
+**Speed.** A sample team takes 117 to 122 ms at the median instead of 92 ms, and 170 to 190 ms instead of 113 to 131 ms at p95 (two runs each, taken in turns). A third run is left out because other load slowed even the unchanged previews. The slowest team is Celeste on Charge Attack, with a median of 179 ms instead of 113 ms and at most 215 ms in 21 runs.
 
 **Checks.** All 195 core tests, P4.0 to P4.4.1 with `check_p44`, `check_p51c`, `check_p53`, `check_composition` and the presentation check on 42 results. No pinned value changed. The new test `sample_teams_are_no_worse_than_known_grids` holds the four missed Celeste and Leviathan grids and fails without the swaps. Independent qualification by another provider is still deferred.
 
