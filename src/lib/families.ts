@@ -9,8 +9,31 @@ import type { CatalogItem } from "./inventory";
 export interface Family { name: string; series: string[] }
 
 export const FAMILIES: Record<"weapon" | "summon", Family[]> = {
-  weapon: [],
-  summon: [],
+  weapon: [
+    { name: "Dark Opus", series: ["dark opus"] },
+    { name: "Omega", series: ["omega", "omega rebirth"] },
+    { name: "Odium", series: ["odious"] },
+    { name: "Seraphic", series: ["seraphic"] },
+    { name: "Ultima", series: ["ultima"] },
+    { name: "Celestial", series: ["celestial"] },
+    { name: "Draconic", series: ["draconic", "draconicprovenance"] },
+    // Sold for the drops of the Versusia raid.
+    { name: "Versusia (Destroyer)", series: ["destroyer"] },
+    { name: "Grand", series: ["grand"] },
+    { name: "Bahamut", series: ["bahamut"] },
+    { name: "Revenant", series: ["revenant"] },
+    { name: "Class Champion", series: ["ccw"] },
+    { name: "Xeno", series: ["xeno"] },
+  ],
+  summon: [
+    { name: "Providence", series: ["providence"] },
+    { name: "Primal / Optimus", series: ["optimus"] },
+    { name: "Demi Optimus", series: ["demi optimus"] },
+    { name: "Omega", series: ["omega"] },
+    { name: "Archangel", series: ["archangel"] },
+    { name: "Arcarum", series: ["arcarum"] },
+    { name: "Six Dragons", series: ["six dragons"] },
+  ],
 };
 
 /** Everything outside the listed families, including items whose family isn't recorded. */
