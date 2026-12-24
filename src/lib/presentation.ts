@@ -225,7 +225,7 @@ export const CODES: { [K in keyof Codes]: Record<Codes[K][number], Wording> } = 
     unverified: { place: "context", words: "Not verified in battle." },
   },
   CheckKind: {
-    guard: { place: "reasoning", words: "Guard or heal" },
+    guard: { place: "reasoning", words: "Protection or healing" },
     skill_hits: { place: "reasoning", words: "Skill hits" },
     debuffs: { place: "reasoning", words: "Debuffs" },
     charge_attack_damage: { place: "reasoning", words: "C.A. DMG" },
@@ -330,7 +330,7 @@ export const CODES: { [K in keyof Codes]: Record<Codes[K][number], Wording> } = 
     party_bonus_damage: { place: "reasoning", words: "Bonus DMG, all allies" },
     own_bonus_damage: { place: "reasoning", words: "Bonus DMG, self" },
     bonus_damage_on_triple_attacks: { place: "reasoning", words: "Bonus DMG on TA" },
-    protection: { place: "reasoning", words: "Guard" },
+    protection: { place: "reasoning", words: "Protection" },
     party_healing: { place: "reasoning", words: "Healing, all allies" },
     charge_attack_damage: { place: "details", words: "C.A. DMG" },
     charge_attack_damage_cap: { place: "details", words: "C.A. DMG cap" },

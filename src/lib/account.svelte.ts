@@ -87,14 +87,12 @@ export const nextUnlock = (which: Which, id: string) => setUnlock(which, [id], (
 export interface Unconfirmed { which: Which; id: string; name: string }
 /** The class and skills a team uses that the player hasn't said they have. */
 export function unconfirmed(personal: Personal | null): Unconfirmed[] {
-  const job = personal?.request.jobs[0], open = personal?.unconfirmed;
-  if (!job || !open) return [];
-  const options = new Set(choices.data?.classes.find((c) => c.id === job.id)?.options);
-  const skill = (s: string) => choices.data?.skills.find((k) => k.key === s || (k.name === s && options.has(k.key)));
+  const used = personal?.package;
+  if (!used) return [];
   return [
-    ...(open.class ? [{ which: "classes" as const, id: job.id, name: className(job.id) }] : []),
-    ...open.skills.map((s) => ({ which: "skills" as const, id: skill(s)?.key ?? s, name: skill(s)?.name ?? s })),
-  ].filter((u) => unlockOf(u.which, u.id) !== "unlocked");
+    { which: "classes" as const, id: used.class.id, name: className(used.class.id), unlock: used.class.unlock },
+    ...used.skills.map((s) => ({ which: "skills" as const, id: s.key, name: s.name, unlock: s.unlock })),
+  ].filter((u) => u.unlock === "not_confirmed" && unlockOf(u.which, u.id) !== "unlocked");
 }
 
 export function setSlots(open: boolean | null) { account.sub_aura_slots = open; saveAccount(); }
@@ -117,11 +115,10 @@ export function setWeaponSkill(copy: Copy, slot: number, key: string | null) {
  *  weapon skills whose copy is another item now, and says so. */
 export function wishFor(raid: string, plan: Plan): Wish {
   const known = (which: Which) => ({ unlocked: [...account[which]].sort(), locked: [...account.locked[which]].sort() });
-  const said = [account.classes, account.skills, account.locked.classes, account.locked.skills].some((l) => l.length);
   return {
     raid, plan, progression: "current",
-    available: said ? { known: { classes: known("classes"), skills: known("skills") } } : {},
-    sub_aura_slots: account.sub_aura_slots === true,
+    available: { classes: known("classes"), skills: known("skills") },
+    sub_aura_slots: account.sub_aura_slots ?? undefined,
     weapon_skills: Object.fromEntries(account.weapon_skills.map((w) => [w.uid, { item_id: w.item_id, skills: { ...w.skills } }])),
   };
 }

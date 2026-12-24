@@ -198,7 +198,7 @@ try {
     await new Promise((r) => setTimeout(r, 2500));
     return { team: at(".encounter .mine") ? at(".verdict h2").innerText : null, label: at(".encounter .inventory").innerText, refusal: at(".decline .panel h2")?.innerText ?? null, before: at(".before")?.innerText ?? null };
   })()`);
-  const ask = (available = {}) => app.run(`__TAURI_INTERNALS__.invoke('inventory_team', { wish: ${JSON.stringify({ raid, plan: "auto", progression: "current", available, sub_aura_slots: false })} })`);
+  const ask = (available = {}) => app.run(`__TAURI_INTERNALS__.invoke('inventory_team', { wish: ${JSON.stringify({ raid, plan: "auto", progression: "current", available })} })`);
   await app.run("localStorage.removeItem('siero.account')");
   // Most copies in the old file are too low to evaluate, so it can't fill a grid.
   const few = await ask(), short = await onScreen(raid);
@@ -217,15 +217,15 @@ try {
   const answer = await ask();
   assert(answer.team, JSON.stringify(answer.refusal));
   assert.equal(answer.personal.copies.length, (await app.call("list")).copies.length);
-  const shown = await onScreen(raid), { support, unconfirmed, request } = answer.personal;
+  const shown = await onScreen(raid), { support, request } = answer.personal;
   assert(shown.team?.includes(answer.team.class) && shown.label.startsWith("Your Inventory"), JSON.stringify(shown));
-  assert(unconfirmed.class && shown.before.includes(`${support.name} ${support.uncap}★`) && shown.before.includes(answer.team.class), shown.before);
+  assert(answer.personal.package.class.unlock === "not_confirmed" && shown.before.includes(`${support.name} ${support.uncap}★`) && shown.before.includes(answer.team.class), shown.before);
   await app.picture("team");
   // The player doesn't have the class: another team without it. Then they have everything the new one uses.
   const click = (css, name) => app.run(`(async () => { [...document.querySelectorAll(${JSON.stringify(css)})].find((b) => b.innerText.trim().startsWith(${JSON.stringify(name)})).click(); await new Promise((r) => setTimeout(r, 4000)); return { team: document.querySelector(".verdict h2")?.innerText, before: document.querySelector(".before")?.innerText, stale: !!document.querySelector(".stale") }; })()`);
   await click(".encounter .mine", "Your Inventory");
   const other = await click("dialog[open] .ask button", "I don't");
-  const without = await ask({ known: { classes: { unlocked: [], locked: [request.jobs[0].id] }, skills: { unlocked: [], locked: [] } } });
+  const without = await ask({ classes: { unlocked: [], locked: [request.jobs[0].id] } });
   assert(without.team.class_id !== request.jobs[0].id && other.team.includes(without.team.class), JSON.stringify(other));
   const settled = await click(".before .yes", "I have");
   assert.deepEqual([settled.team, settled.stale, settled.before.includes("Unlocked?")], [other.team, false, false]);

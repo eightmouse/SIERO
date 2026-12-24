@@ -14,14 +14,18 @@ export interface SupportChoice { id: string; name: string; element: string; unca
 export interface WeaponSkill { slot: number; key: string; upgrade: number; unlock_level: number; name: string }
 export interface Choices { classes: ClassChoice[]; skills: SkillChoice[]; supports: SupportChoice[]; weapon_skills: Record<string, WeaponSkill[]> }
 
+export interface Known { unlocked: string[]; locked: string[] }
+export type Standing = "confirmed" | "not_confirmed";
+export interface Lent extends Support { name: string; origin: "borrowed" }
 export interface Wish {
   raid: string;
   plan: Plan;
   progression: "current" | "obtainable";
-  /** `known` is what the player said. Everything else is unknown: it may be used, and is then reported as unconfirmed.
-   *  The lists limit the choice to what they hold. No screen sends them. */
-  available: { known?: Record<"classes" | "skills", { unlocked: string[]; locked: string[] }>; classes?: string[]; skills?: string[]; supports?: Support[] };
-  sub_aura_slots: boolean;
+  /** What the player said they have or don't have. Everything else is unknown: it may be used, and is then reported as
+   *  not confirmed. */
+  available: { classes?: Known; skills?: Known };
+  /** Left out: not stated. */
+  sub_aura_slots?: boolean;
   class?: string;
   /** By name. They need a class. */
   skills?: string[];
@@ -59,13 +63,14 @@ export interface Personal {
   inventory_revision: string;
   request: { jobs: { id: string; skills: string[] }[]; support: Support | null; sub_aura_slots: boolean };
   /** The summon to borrow. The player doesn't own it, and it may not be in their support list. */
-  support: (Support & { name: string }) | null;
+  support: Lent | null;
   /** What else could be borrowed, the best one first. */
-  other_supports: (Support & { name: string })[];
-  /** What the team uses although the player hasn't said that it is unlocked. */
-  unconfirmed: { class: boolean; skills: string[] };
+  other_supports: Lent[];
+  /** The class and skills of the team. "not_confirmed": the player hasn't said that they have it. null without a team. */
+  package: { class: { id: string; unlock: Standing }; skills: { key: string; name: string; unlock: Standing }[] } | null;
+  sub_aura_slots_stated: boolean;
   compared: { packages: number; packages_searched: number; supports: number; supports_searched: number; left_out: boolean };
-  same_classes: string[];
+  same_classes: { id: string; unlock: Standing }[];
   /** Copies whose stated skills were left out, because the item is another one now, or gone. */
   ignored_weapon_skills: string[];
   refused_classes: { class: string; why: JobGap[] }[];

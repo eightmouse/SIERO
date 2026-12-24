@@ -59,7 +59,7 @@ function requirement(message: string, build: Generated) {
   if (message.startsWith("Multi-target attacks")) {
     const guard = build.evidence.some(e => e.kind === "skill" &&
       e.effects.some(x => x === "party protection" || x === "party healing"));
-    return check("Guard or heal", guard ? "Tools available" : "Not checked");
+    return check("Protection or healing", guard ? "Tools available" : "Not checked");
   }
   const brings = message.match(/^Encounter tools include (.+?) \(/);
   if (brings) return check(tool(brings[1]), "Tools available");

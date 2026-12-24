@@ -3,7 +3,7 @@
    *  which progression was assumed, and which copies SIERO can't use. */
   import { allItems, keyOf, type Item } from "../../lib/owned.svelte";
   import { borrow, builder, hasBorrowed, haveUnlocks, isOutdated, lackUnlock, openUnlocks } from "../../lib/current.svelte";
-  import { account, className, type Unconfirmed } from "../../lib/account.svelte";
+  import { className, type Unconfirmed } from "../../lib/account.svelte";
   import { assumption, uncounted, unusable, type Personal, type Registered } from "../../lib/personal";
   import { openAccount } from "../../lib/state.svelte";
   import { summary } from "./basis";
@@ -75,12 +75,12 @@
         <p>Pick {personal.support.name} {personal.support.uncap}★ as the support summon in the game. At a lower uncap, the team can be weaker. SIERO can't see your support list.
 {#if hasBorrowed()}You picked this one. <button class="link" onclick={() => { dialog?.close(); borrow(null); }}>Use SIERO's pick</button>{/if}</p>
         {#if personal.other_supports.length}
-          <p>If it isn't there, one of these works with the same class and skills. The rest of the team can change. The best one comes first.</p>
+          <p>If it isn't there, one of these works with the same class and skills. The other pieces can change. The best one comes first.</p>
           <ul class="ask">{#each personal.other_supports as s (s.id)}<li><span>{s.name} {s.uncap}★</span><button onclick={() => { dialog?.close(); borrow(s); }}>Build with this one</button></li>{/each}</ul>
         {/if}
-        {#if personal.same_classes.length}<p>For SIERO, {personal.same_classes.map(className).join(", ")} would do just as well here. It can't tell {personal.same_classes.length === 1 ? "it" : "them"} apart from {className(job.id)}.</p>{/if}
+        {#if personal.same_classes.length}<p>For SIERO, {personal.same_classes.map((c) => className(c.id) + (c.unlock === "not_confirmed" ? " (unlock not confirmed)" : "")).join(", ")} would do just as well here. It can't tell {personal.same_classes.length === 1 ? "it" : "them"} apart from {className(job.id)}.</p>{/if}
       {/if}
-      {#if account.sub_aura_slots === null}<p>You haven't said whether your sub aura summon slots are open, so they count as not open. <button class="link" onclick={() => { dialog?.close(); openAccount(); }}>Set it</button></p>{/if}
+      {#if !personal.sub_aura_slots_stated}<p>You haven't said whether your sub aura summon slots are open, so they count as not open. <button class="link" onclick={() => { dialog?.close(); openAccount(); }}>Set it</button></p>{/if}
 
       <h4>How much was compared</h4>
       <p>{compared} {covered}
