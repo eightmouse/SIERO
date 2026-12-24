@@ -661,7 +661,7 @@ The lower numbers are the correction. The old ones counted boosts that part of t
 
 ### J. Feasibility with penalties
 
-An independent review of checkpoint I found a false `NoTeam`: with Godsworn Edge as the only source of double attack, owning two Ancient Perseus turned a working team into a refusal. The check whether a team can exist counted all owned weapons at once and took for granted that weapons only add. Since I, Haunt weapons take 10% double attack away, so spare copies nobody has to use pushed the total down. The section on I above is unchanged. Its unchanged refusals only show that the stored requests don't have this case.
+An independent review of checkpoint I found a false `NoTeam` with Ancient Perseus. Rebuilt from its description, the case fails like this: with Godsworn Edge as the only source of double attack, owning two Ancient Perseus turned a working team into a refusal. The check whether a team can exist counted all owned weapons at once and took for granted that weapons only add. Since I, Haunt weapons take 10% double attack away, so spare copies nobody has to use pushed the total down. The section on I above is unchanged. Its unchanged refusals only show that the stored requests don't have this case.
 
 **What changed**
 
@@ -677,7 +677,7 @@ No penalty, required weapon, encounter priority or budget changed, and no rule n
 
 **Controls**
 
-- `an_optional_ancient_perseus_never_costs_the_team`: the reported case with Nightmare Mobilizer, Euripides and Godsworn Edge, one to four spare copies, and none to nine required weapons. With Ancient Perseus required, each answer has to match an exact search.
+- `an_optional_ancient_perseus_never_costs_the_team`: the rebuilt case with Nightmare Mobilizer, Euripides and Godsworn Edge, one to four spare copies, and none to nine required weapons. With Ancient Perseus required, each answer has to match an exact search.
 - `penalties_agree_with_an_exact_…_search`: 144 requests for each element, before and after adding Haunt weapons and weapons that cut max HP. Every team and refusal has to match an exact search, and adding a weapon may never cost the team. Light has neither kind in the pack, so it compares ordinary weapons.
 - `what_a_spare_weapon_takes_away_never_rules_a_team_out`, `recovery_makes_up_for_a_required_penalty_with_several_weapons` and `weapons_the_grid_cannot_do_without_take_away_in_full`: the same without the pack, for both kinds of penalty.
 - With the old rule put back, the Ancient Perseus and recovery controls fail.
@@ -693,6 +693,7 @@ The exact search in these tests now also tries the strongest sub summons in the 
 
 - After J, all 192 core tests, P4.0 to P4.4.1 with `check_p44`, `check_p51c`, `check_p53` and `check_composition`. The new controls also pass on the Equipment Stage 1 candidate, read-only.
 - After J, 840 stored requests and 105 from large Inventories give the same answers as after I: the same 204 teams with the same weapons and priorities, and the same reasons for all 741 refusals.
+- After J, p95 with every SSR item is 173 and 141 ms and with mixed Inventories 52 and 44 ms in two runs on a quiet machine, next to 211 and 186 ms and 62 and 51 ms for I in the same runs. The limits are 250 and 100 ms. One single call took 258 ms, and 316 ms for I. J does no less work than I, so its lower numbers are variation between runs. With one to five Haunt weapons required, recovery included, no call was above 145 ms.
 - After I, all 181 core tests, P4.0 to P4.4.1 with `check_p44`, `check_p51c`, `check_p53` and the presentation check on 83 results.
 - After I, p95 with every SSR item is 123 and 153 ms and with mixed Inventories 36 and 50 ms in two runs on a quiet machine, next to 116 and 30 to 36 ms for H in the same runs. The limits are 250 and 100 ms, and no single call was above 206 ms. With other work on all cores, p95 with every SSR item was 297 ms, and 280 ms for H.
 - At H, all 172 core tests, including the ones that need the pack. The P4.0 to P4.4.1 replays pass on the pinned pack.
