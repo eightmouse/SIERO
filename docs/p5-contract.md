@@ -764,6 +764,16 @@ These controls come from the same provider as the correction. Independent cross-
 
 Qualifies the equipment candidate `d596d4ff85492e88b84d6b4ca1a54432d36d2ae3f8b9fb5562cd221390bda753` (built from `c7d91f8`) with the engine of checkpoint K. The approved catalog stays `e1d09917…` until the owner promotes a successor. Until then this branch isn't for `main`, because its tests expect the corrected data.
 
+**Restamped candidate.** `771870c8f9011e6c5c1e4350656eeb866fdea46f884e15ca8514fb0d1ae42c2e`, built offline from `7909148` with the same saved sources and stamped 2026-12-24T06:15:50Z. This is the file to promote. Compared with `d596d4ff…`:
+
+- All 55,939 rows of the 20 other tables are identical, with their IDs and order. Only `built_at`, `pack_version` and the time inside `composition` and `raid_info_contract` differ.
+- The 945 stored requests, 139 Proven teams and 42 app results give the same answers apart from the stamp. The varying explanation under "Found on the way" isn't part of that.
+- All 194 core tests and 136 pipeline tests pass on it.
+
+So the results below, measured on `d596d4ff…`, hold for it too.
+
+**Build safeguards.** A pack build now fails if one of the 25 withdrawn effects is back or if a condition has a marker that only the engine may derive (`guards.py`). The approved catalog fails the same check.
+
 **Data.** Same schema 8 and the same tables, except `effects` (18,616 rows become 20,079) and the build stamp. No new stats, groups or internal markers.
 
 **Expectations**
@@ -784,7 +794,7 @@ Qualifies the equipment candidate `d596d4ff85492e88b84d6b4ca1a54432d36d2ae3f8b9f
 | Damage number | -11.5% to +44.7%, median +8.2% | 0% to +24.5%, median +2.8% |
 
 - 12 refusals count one usable weapon less, Last Storm Lance. The rest are the same.
-- Of the 57, the previous weapons rank lower with the new data in 47. In 9 they rank higher and the bounded search missed them: 8 by up to 2.9%, one by 21% (earth, half of everything, Normal Attack). That one is the -11.5% above. The other way round, the approved pack misses 8 of the candidate's grids, by up to 26.6%. So the candidate doesn't make these misses more common.
+- Of the 57, the previous weapons rank lower with the new data in 47. In 9 they rank higher and the bounded search missed them: 8 by up to 2.9%, one by 21% (earth, half of everything, Normal Attack). That one is the -11.5% above. The other way round, the approved pack misses 8 of the candidate's grids, by up to 26.6%. So the candidate doesn't make these misses more common for personal requests. Sample teams are under "Found on the way".
 - In the last of the 57, Aetherial Bow can't be used any more (-1.3%).
 
 **App results.** Of the 42, the 21 on the pinned P4 pack are the same. Of the 21 sample teams, 8 have other weapons and 13 other values. `check-presentation` passes on all 42.
@@ -800,7 +810,25 @@ Qualifies the equipment candidate `d596d4ff85492e88b84d6b4ca1a54432d36d2ae3f8b9f
 
 The lost Supplemental comes from Grand weapons like Harmonia ("Supplement light allies' DMG"). The approved catalog gave them the numbers of the boostable Pact skills (4,700 to 7,000) because of the name. There is also an unboostable kind, with 1% of the foe's max HP up to 50,000. No saved page says which kind these six weapons have, and their own pages aren't saved, so the values are withheld. The game still has that effect. Proven screens don't say so yet, and a missing total must not be read as none.
 
-**Weapons that can no longer be used.** Eight SSR weapons counted as readable only because of an effect that their text doesn't support: Last Storm Lance, Sealed Claustrum, Gotle Bell Cane, Mysterian Holy Scepter, Architect Frame, Plasma Ripper, Aetherial Bow and Sharom Bow. SIERO leaves them out instead of guessing. No weapon became usable. No screen names the reason yet. That isn't visible while generated teams use the test inventory, and is needed before they use the player's Inventory.
+**Weapons that can no longer be used.** Eight SSR weapons were usable only because a wrong or incomplete effect made their skills look readable. SIERO leaves them out now. Why differs:
+
+| Weapon | Skill | Why |
+| --- | --- | --- |
+| Sealed Claustrum | Lessens Dark damage | **Source:** no amount in any saved page |
+| Architect Frame | Chance of a random buff | **Source:** no amount in any saved page |
+| Plasma Ripper | Chance of stacking double and triple attack | **Source:** no amount in any saved page |
+| Last Storm Lance | Double and triple attack that grow each turn | **Runtime:** a saved table has the values up to turn 10. SIERO can't evaluate growth by turn, and the approved catalog had one flat double attack value |
+| Mysterian Holy Scepter | 15% charge attack damage for staff allies | **Runtime:** the value is in the candidate. SIERO can't apply a specialty condition to this effect |
+| Gotle Bell Cane | 5% EXP | **Runtime:** the value is stated. SIERO has no effect for it, and a skill it can't represent rules the weapon out |
+| Aetherial Bow | 10% debuff success for the MC | **Runtime:** the same |
+| Sharom Bow | 2.5% debuff success | **Runtime:** the same |
+
+"No amount in any saved page" says what we have. It doesn't say that the amount is unpublished. No screen names either reason yet. That isn't visible while generated teams use the test inventory, and is needed before they use the player's Inventory.
+
+**Found on the way.** Neither comes from the new data, and neither is corrected here.
+
+- **Sample teams miss better grids.** The generated teams in the app use a simpler search than personal ones: eight slots by weapon ATK, the last two from a shortlist with one weapon per stat, and no swaps afterwards. With the new data, weapons with more ATK also list double or triple attack and take the shortlist place of better ones. Of the 21 sample teams, Celeste (all three strategies) and Leviathan (Normal Attack) show a 14% to 27% lower damage number than on the approved catalog, while their old weapons would now rank higher by 28% to 108%. Yggdrasil misses 2.6%. The encounter priorities are equal. The swaps that personal teams already get, tried in a copy, find all of these. They also raise the damage number of all 21 on both catalogs, by 24% to 1,064% on the new one and 15% to 486% on the approved one, for about 25 ms more per team (p95 142 ms). They change a pinned P4.0 result when switched on everywhere, so this needs a checkpoint of its own.
+- **One explanation varies.** Black Dragon's Maw has two skills with 18% ATK, one of them with a cost SIERO doesn't rate. The engine reads the slots of a weapon in random order, so the explanation sometimes names the wrong one as counted. Team and totals stay the same. The approved catalog does this too.
 
 **Checks on the candidate**
 
@@ -818,11 +846,12 @@ The lost Supplemental comes from Grand weapons like Harmonia ("Supplement light 
 
 The engine code is the one of K, so its P4 replays still hold. They run only on the pinned pack, which is unchanged.
 
-**Before promotion**
+**State of the integration**
 
 - **Data Engineering** confirmed the candidate and its source, and rebuilt the same rows from the merged code.
-- **UI/UX** still has to check the app results and Proven teams above on its screens.
-- **Build stamp.** All three Stage 1 builds carry the fixed stamp 2026-12-01, older than the approved catalog's 2026-12-22. The app would show an older version, and the stamp couldn't tell these builds apart. The successor needs its own stamp in `pack_version`, `built_at` and the two contracts that repeat it. That changes the checksum, so the owner has to approve the new one, after a check that nothing else differs.
+- **UI/UX** checked the app results and Proven teams on its screens at both sizes. Nothing blocks a promotion. The words for left out Supplemental damage go with the downside notice that is required before the public alpha.
+- **Promotion** replaces the approved catalog and brings this branch to `main` in one step, because its tests reject the old catalog. Both need the owner's approval.
+- The six Pact pages are acquired separately. Nothing from them is in this candidate.
 - Independent qualification by another provider is still deferred, for the engine and for this integration.
 
 ### Verified
