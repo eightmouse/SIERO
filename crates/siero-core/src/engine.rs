@@ -592,7 +592,7 @@ pub fn boostable_family(skill_name: &str) -> bool {
 }
 
 /// Adds what the skill's text limits to the condition, for fixed and selectable skills alike.
-fn limit(b: &mut Bonus, text: Option<&String>) {
+pub(crate) fn limit(b: &mut Bonus, text: Option<&String>) {
     for part in crate::skill_text::limits(text.map_or("", String::as_str), &b.stat, b.value) {
         if b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p == part)) { continue; }
         b.condition = Some(match b.condition.take() { Some(c) => format!("{c};{part}"), None => part });

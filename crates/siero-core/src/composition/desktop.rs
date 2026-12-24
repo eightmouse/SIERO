@@ -253,4 +253,24 @@ mod tests {
             assert!(result.build.priority >= known.priority, "{raid} {plan:?}: {:?} < {:?}", result.build.priority, known.priority);
         }
     }
+
+    /// Black Dragon's Maw has two skills with the same amount, and one of them has a cost that isn't rated.
+    #[test]
+    fn the_skill_that_counts_is_the_one_named() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../pipeline/out");
+        let db = Connection::open_with_flags(dir.join("game.sqlite"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let json: String = db.query_row("SELECT value FROM meta WHERE key='composition'", [], |r| r.get(0)).unwrap();
+        // The order of a weapon's skills differs from load to load.
+        for _ in 0..8 {
+            let result = recommend(&db, &json, "tiamat-aura-omega-impossible", Plan::Auto).unwrap();
+            let evaluation = result.build.evaluation.unwrap();
+            let atk: Vec<_> = evaluation.effects.iter()
+                .filter(|e| e.source.id == "1040911400" && e.domain == Some(evaluation::Domain::NormalAtk)).collect();
+            assert!(!atk.is_empty(), "choose another team with this weapon");
+            for e in atk {
+                let name = if e.credit.is_some() { "Inferno's Might" } else { "Inferno's Bloodshed" };
+                assert_eq!(e.source.ability.as_deref(), Some(name));
+            }
+        }
+    }
 }

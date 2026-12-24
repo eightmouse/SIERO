@@ -685,6 +685,16 @@ fn conditions(b: &Bonus, element: Element, gate: Option<&Gate>, off: Option<Off>
     list
 }
 
+/// Whether an effect has the free text limits, such as a cost, that this skill's text gives.
+fn same_limits(e: &Effect, b: &Option<Bonus>, text: Option<&String>) -> bool {
+    let Some(mut b) = b.clone() else { return false };
+    engine::limit(&mut b, text);
+    let of = |list: &[Condition]| -> Vec<Option<String>> {
+        list.iter().filter(|c| c.kind == ConditionKind::Text).map(|c| c.subject.clone()).collect()
+    };
+    of(&conditions(&b, Element::Any, None, None)) == of(&e.conditions)
+}
+
 /// An effect of which nothing is evaluated yet.
 fn effect(source: Source, domain: Option<Domain>, key: impl Into<String>) -> Effect {
     Effect {
@@ -1320,6 +1330,8 @@ pub struct Index {
     characters: HashMap<String, Vec<Listed>>,
     /// Skill name with one of its effects, or without any if none was read.
     weapons: HashMap<String, Vec<(String, Option<Bonus>)>>,
+    /// What the text of each weapon's skills says, by skill name.
+    texts: HashMap<String, HashMap<String, String>>,
 }
 
 struct Listed {
@@ -1378,6 +1390,9 @@ impl Index {
                 };
                 let list: &mut Vec<(String, Option<Bonus>)> = index.weapons.entry(r.get(0)?).or_default();
                 let name: String = r.get(2)?;
+                if let Some(text) = r.get::<_, Option<String>>(8)? {
+                    index.texts.entry(r.get(0)?).or_default().insert(name.clone(), text);
+                }
                 // What its text takes away comes with the first effect, unless the pack has it.
                 if b.is_some() && !list.iter().any(|(n, _)| *n == name) {
                     for mut new in engine::penalties(r.get(8).ok().as_ref()) {
@@ -1416,12 +1431,16 @@ impl Evaluation {
                 SourceKind::Weapon => {
                     let Some(listed) = index.weapons.get(&piece.id) else { continue };
                     if self.effects.iter().any(|e| (e.source.kind, e.source.position) == (piece.kind, piece.position) && e.key.starts_with("configured:")) { continue; }
+                    let texts = index.texts.get(&piece.id);
                     let mut named = vec![false; listed.len()];
                     for e in self.effects.iter_mut().filter(|e| (e.source.kind, e.source.position) == (piece.kind, piece.position) && e.source.ability.is_none()) {
                         let same: Vec<_> = listed.iter().enumerate().filter(|(n, (_, b))| !named[*n] && b.as_ref().is_some_and(|b|
                             engine::applies_to_element(b, element) && e.key == format!("{}:{}", b.stat, b.group))).collect();
                         // A copy with a lower skill level has another value, and then only one skill can be meant.
-                        let found = same.iter().find(|(_, (_, b))| b.as_ref().map(|b| b.value) == e.stated.map(|s| s.value))
+                        let equal = |b: &Option<Bonus>| b.as_ref().map(|b| b.value) == e.stated.map(|s| s.value);
+                        // Two skills can give the same amount, and only one of them has a cost.
+                        let found = same.iter().find(|(_, (name, b))| equal(b) && same_limits(e, b, texts.and_then(|t| t.get(name))))
+                            .or_else(|| same.iter().find(|(_, (_, b))| equal(b)))
                             .or_else(|| same.first().filter(|_| same.len() == 1));
                         if let Some((n, (name, _))) = found {
                             named[*n] = true;

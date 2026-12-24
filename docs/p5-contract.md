@@ -833,7 +833,7 @@ The lost Supplemental comes from Grand weapons like Harmonia ("Supplement light 
 
 "No amount in any saved page" says what we have. It doesn't say that the amount is unpublished. No screen names either reason yet. That isn't visible while generated teams use the test inventory, and is needed before they use the player's Inventory.
 
-**Found on the way.** Neither comes from the new data. The sample search is corrected in checkpoint L below. The varying explanation is still open.
+**Found on the way.** Neither comes from the new data. The sample search is corrected in checkpoint L below, the varying explanation in checkpoint M.
 
 - **Sample teams miss better grids.** The generated teams in the app use a simpler search than personal ones: eight slots by weapon ATK, the last two from a shortlist with one weapon per stat, and no swaps afterwards. With the new data, weapons with more ATK also list double or triple attack and take the shortlist place of better ones. Of the 21 sample teams, Celeste (all three strategies) and Leviathan (Normal Attack) show a 14% to 27% lower damage number than on the previous catalog, while their old weapons would now rank higher by 28% to 108%. Yggdrasil misses 2.6%. The encounter priorities are equal. The swaps that personal teams already get, tried in a copy, find all of these. They also raise the damage number of all 21 on both catalogs, by 24% to 1,064% on the new one and 15% to 486% on the approved one, for about 25 ms more per team (p95 142 ms). They change a pinned P4.0 result when switched on everywhere, so this needs a checkpoint of its own.
 - **One explanation varies.** Black Dragon's Maw has two skills with 18% ATK, one of them with a cost SIERO doesn't rate. The engine reads the slots of a weapon in random order, so the explanation sometimes names the wrong one as counted. Team and totals stay the same. The previous catalog does this too.
@@ -885,6 +885,20 @@ The damage number compares teams and isn't an estimate of damage in battle. The 
 **Speed.** A sample team takes 117 to 122 ms at the median instead of 92 ms, and 170 to 190 ms instead of 113 to 131 ms at p95 (two runs each, taken in turns). A third run is left out because other load slowed even the unchanged previews. The slowest team is Celeste on Charge Attack, with a median of 179 ms instead of 113 ms and at most 215 ms in 21 runs.
 
 **Checks.** All 195 core tests, P4.0 to P4.4.1 with `check_p44`, `check_p51c`, `check_p53`, `check_composition` and the presentation check on 42 results. No pinned value changed. The new test `sample_teams_are_no_worse_than_known_grids` holds the four missed Celeste and Leviathan grids and fails without the swaps. Independent qualification by another provider is still deferred.
+
+**Accepted** by the owner on 2026-12-24, with the remaining misses of up to 3.8%. That closes the implementation scope of P5.3.
+
+### Checkpoint M: the skill that counts is the one named
+
+Black Dragon's Maw has two skills with 18% ATK. Inferno's Might counts. Inferno's Bloodshed doesn't, because SIERO can't rate its cost. In some runs the explanation had the two names the wrong way round.
+
+**Cause: evidence selection.** The evaluation was right every time, and so was the order on screen. Skill names were matched to effects by stat and amount only, so with equal amounts the first one won. The order of a weapon's skills differs from load to load. Personal teams weren't affected, because they put the skills in a fixed order first.
+
+**Correction.** A name now also has to match the limits in the skill's text, such as a cost. If none does, the amount decides as before. The evaluator, search and data are unchanged.
+
+**Affected.** Two of the 42 app results: Tiamat on Auto and on Charge Attack. Seven SSR weapons have two skills with the same stat and amount. In three of them the skills also differ in what counts, and SIERO can't use the other two, Blossom Axe and Zhuque Lyrewings, in a personal team.
+
+**Checks.** All 196 core tests, `check_p53`, 945 stored personal requests unchanged, and the presentation check on 42 results. Three runs of the 42 results are identical. Compared with checkpoint L only the names of these two skills differ. The new test fails on the previous code. The P4 replays weren't repeated, because the search and evaluator didn't change and the 21 P4 previews are identical.
 
 ### Verified
 
