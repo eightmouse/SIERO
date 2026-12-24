@@ -2041,6 +2041,59 @@ fn recovery_makes_up_for_a_required_penalty_with_several_weapons() {
     assert!(matches!(refused(&rules, &store, &full), Reason::SearchLimited(_)));
 }
 
+#[test]
+fn equip_limits_hold_in_every_slot_and_never_cost_the_player_a_team() {
+    let series = ["dark opus", "draconic", "draconicprovenance", "ultima", "celestial", "seraphic"];
+    // The rule itself: what one party can take, for every pair.
+    let weapon = |s: &str| { let (_, rules) = setup(0); let mut w = rules.arm("w1").clone(); w.series = Some(s.into()); w };
+    let kinds: Vec<_> = series.iter().map(|s| weapon(s)).collect();
+    for (i, a) in kinds.iter().enumerate() { for (j, b) in kinds.iter().enumerate() {
+        let apart = (i == j && series[i] != "seraphic") || [(0, 1), (1, 0), (1, 2), (2, 1)].contains(&(i, j));
+        assert_eq!(exclude_each_other(a, b), apart, "{} {}", series[i], series[j]);
+    } }
+    assert_eq!(most_together([1, 0, 2, 0, 1].map(|i| &kinds[i]).into_iter()), 2);
+    assert_eq!(most_together([1, 1].map(|i| &kinds[i]).into_iter()), 1);
+
+    // Random series for the six weapons, and random copies. `w1` has the most ATK.
+    let mut seed = 7u64;
+    let mut next = |n: u64| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) % n };
+    let mut limited = 0;
+    for round in 0..60 {
+        let (mut store, mut rules) = setup(0);
+        for i in 1..=6 { if next(3) > 0 { rules.set_series(&format!("w{i}"), series[next(6) as usize]); } }
+        for i in 1..=6 { own(&mut store, Kind::Character, &format!("c{i}"), json!({})); }
+        for i in 1..=7 { own(&mut store, Kind::Summon, &format!("s{i}"), json!({})); }
+        let copies: Vec<_> = (0..next(9) + 4).map(|_| own(&mut store, Kind::Weapon, &format!("w{}", next(6) + 1), json!({}))).collect();
+        let r = run(&rules, &store, &ask(0)).unwrap();
+        let used: Vec<_> = r.build.selections.weapons.iter().map(|w| rules.arm(&w.id)).collect();
+        for (n, a) in used.iter().enumerate() { assert!(!used[..n].iter().any(|b| exclude_each_other(a, b)), "{round}"); }
+        // These weapons only add, so a team is as full as the limits allow.
+        let most = most_together(copies.iter().map(|c| rules.arm(&c.item_id))).min(10);
+        assert_eq!(used.len(), most, "{round}");
+        limited += u32::from(most < copies.len().min(10));
+        // No legal grid of the same size has more ATK. All six have the same skill.
+        let atk = |ws: &[&GridWeapon]| ws.iter().map(|w| w.atk).sum::<f64>();
+        let all: Vec<_> = copies.iter().map(|c| rules.arm(&c.item_id)).collect();
+        let best = (0u32..1 << all.len()).filter(|m| m.count_ones() as usize == most).filter_map(|m| {
+            let ws: Vec<_> = all.iter().enumerate().filter(|(i, _)| m >> i & 1 == 1).map(|(_, w)| *w).collect();
+            (0..ws.len()).all(|n| !ws[..n].iter().any(|b| exclude_each_other(ws[n], b))).then(|| atk(&ws))
+        }).fold(0., f64::max);
+        assert_eq!(atk(&used), best, "{round}");
+    }
+    assert!(limited > 20, "{limited}");
+
+    // Two required weapons that exclude each other are refused by name.
+    let (mut store, mut rules) = setup(0);
+    enough(&mut store);
+    rules.set_series("w1", "dark opus");
+    rules.set_series("w2", "draconic");
+    let uid = |id: &str| store.snapshot().unwrap().copies.iter().find(|c| c.item_id == id).unwrap().uid as u32;
+    let both = Request { required_weapons: vec![uid("w1"), uid("w2")], ..ask(0) };
+    assert_eq!(refused(&rules, &store, &both), Reason::RequiredWeapon(uid("w2")));
+    let one = run(&rules, &store, &Request { required_weapons: vec![uid("w2")], ..ask(0) }).unwrap();
+    assert!(ids(&one.build.selections.weapons).contains(&"w2") && !ids(&one.build.selections.weapons).contains(&"w1"));
+}
+
 /// The screens tell the slots apart by position: 2 to 5 are ordinary subs, 6 and 7 sub aura slots.
 #[test]
 fn a_sub_aura_slot_is_only_filled_when_no_sub_place_is_open() {

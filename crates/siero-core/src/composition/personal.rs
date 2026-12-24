@@ -457,10 +457,13 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request, 
             return Err(Reason::RequiredWeapon(*uid));
         }
     }
-    // Only one of these swords fits in a grid.
-    let mut swords = request.required_weapons.iter().filter(|uid| pool.configured.contains_key(uid));
-    if let (Some(_), Some(second)) = (swords.next(), swords.next()) { return Err(Reason::RequiredWeapon(*second)); }
-    let weapons = pool.weapons.len() - pool.configured.len().saturating_sub(1);
+    // Equip limits hold for required weapons too.
+    for (n, uid) in request.required_weapons.iter().enumerate() {
+        if request.required_weapons[..n].iter().any(|other| exclude_each_other(&pool.weapons[other].1, &pool.weapons[uid].1)) {
+            return Err(Reason::RequiredWeapon(*uid));
+        }
+    }
+    let weapons = most_together(pool.weapons.values().map(|w| &w.1));
     let names = rules.scoped_facts(&request.raid, std::iter::empty(), &pool.actors).actors
         .into_values().map(|a| a.name).collect::<BTreeSet<_>>().len();
     for (kind, usable, needed) in [(Kind::Character, names, 3), (Kind::Weapon, weapons, 1)] {

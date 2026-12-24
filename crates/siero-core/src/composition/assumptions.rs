@@ -455,6 +455,15 @@ impl Rules {
         self.arms[id].as_ref().is_ok_and(|a| a.item.bonuses.iter().any(|b| b.value < 0.))
     }
 
+    #[cfg(test)]
+    pub(super) fn arm(&self, id: &str) -> &GridWeapon { &self.arms[id].as_ref().unwrap().item }
+
+    /// Puts a usable weapon into another series.
+    #[cfg(test)]
+    pub(super) fn set_series(&mut self, id: &str, series: &str) {
+        self.arms.get_mut(id).unwrap().as_mut().unwrap().item.series = Some(series.into());
+    }
+
     /// The element of any item in the catalog, whether or not SIERO can use it.
     pub(super) fn catalog_element(&self, kind: Kind, id: &str) -> Option<Element> {
         self.elements.get(&(kind, id.to_string())).copied()

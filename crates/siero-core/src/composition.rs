@@ -347,6 +347,47 @@ fn bonus(stat: &str, group: &str, value: f64) -> Bonus {
 /// Ordinary series with reviewed slot rules. Weapons without a series count as ordinary too.
 const ORDINARY_SERIES: [&str; 6] = ["omega", "omega rebirth", "xeno", "proven", "olden primal", "regalia"];
 
+/// The equip limits that a weapon falls under. A party takes one weapon of each, in any slot. Dark
+/// Opus and Draconic Provenance each exclude an ordinary Draconic weapon, but not one another.
+/// Source: gbf.wiki, Weapons, "Series-Based Restriction", read on 2026-12-24. Seraphic has none.
+fn equip_limits(w: &GridWeapon) -> &'static [&'static str] {
+    match w.series.as_deref() {
+        Some("ultima") => &["ultima"],
+        Some("celestial") => &["celestial"],
+        Some("destroyer") => &["destroyer"],
+        Some("bahamut") => &["bahamut"],
+        Some("hollowsky") => &["hollowsky"],
+        Some("dark opus") => &["dark opus"],
+        Some("draconicprovenance") => &["provenance"],
+        Some("draconic") => &["dark opus", "provenance"],
+        _ => &[],
+    }
+}
+/// Whether an equip limit keeps these two out of one party.
+fn exclude_each_other(a: &GridWeapon, b: &GridWeapon) -> bool {
+    equip_limits(a).iter().any(|l| equip_limits(b).contains(l))
+}
+/// The most of these weapons that one party can take.
+fn most_together<'a>(weapons: impl Iterator<Item = &'a GridWeapon>) -> usize {
+    let (free, mut limited): (Vec<_>, Vec<_>) = weapons.partition(|w| equip_limits(w).is_empty());
+    // What falls under one limit first, because it leaves more room.
+    limited.sort_by_key(|w| equip_limits(w).len());
+    let mut taken: Vec<&GridWeapon> = Vec::new();
+    for w in limited { if !taken.iter().any(|t| exclude_each_other(t, w)) { taken.push(w); } }
+    free.len() + taken.len()
+}
+
+/// Whether an equip limit keeps this copy out of a grid with these.
+fn clashes(grid: &[Piece], w: Piece) -> bool { grid.iter().any(|x| exclude_each_other(x.1, w.1)) }
+/// Whether one party can take all of these.
+fn legal(grid: &[Piece]) -> bool { (1..grid.len()).all(|n| !clashes(&grid[..n], grid[n])) }
+/// Those that can be equipped together, the first ones first.
+fn together(pieces: Vec<Piece<'_>>) -> Vec<Piece<'_>> {
+    let mut kept = Vec::new();
+    for w in pieces { if !clashes(&kept, w) { kept.push(w); } }
+    kept
+}
+
 /// Why a weapon's skills can't be scored. No key defaults, specialty averaging or
 /// incomplete skill variants.
 fn unsupported_skills(w: &GridWeapon) -> Vec<assumptions::Unsupported> {
@@ -936,7 +977,14 @@ impl Catalog {
         start.extend(fixed);
         if start.len() >= 10 { return vec![start]; }
         let mut spare: Vec<_> = unlocked.iter().copied().filter(|x| x.0.uid != hand.0.uid).collect();
+        spare.retain(|&w| !clashes(&start, w));
         spare.sort_by_key(|(_, w)| std::cmp::Reverse((w.bonuses.iter().any(|b| b.stat == "atk"), w.atk as i64)));
+        // Moves one piece into the grid. What an equip limit then keeps out leaves the rest.
+        let take = |grid: &mut Vec<Piece<'a>>, free: &mut Vec<Piece<'a>>, at: usize| {
+            let w = free.remove(at);
+            free.retain(|&x| !clashes(&[w], x));
+            grid.push(w);
+        };
         // Only a boost to weapon skills lets a main summon change double attack.
         let mut seen = BTreeSet::new();
         let mains: Vec<_> = inv.mains.iter().filter_map(|id| self.summons.get(id)).filter(|s| {
@@ -963,7 +1011,7 @@ impl Catalog {
             let double = |grid: &[Piece]| rate(grid) > BASE_DOUBLE_ATTACK;
             let (mut grid, mut free) = (start.clone(), spare.clone());
             if ca && !charge(&grid) {
-                if let Some(at) = free.iter().position(|(_, w)| self.supports_ca(w, false)) { grid.push(free.remove(at)); }
+                if let Some(at) = free.iter().position(|(_, w)| self.supports_ca(w, false)) { take(&mut grid, &mut free, at); }
             }
             let no_ca = !ca && !charge(&grid);
             let (seed, rest) = (grid.clone(), free.clone());
@@ -974,22 +1022,22 @@ impl Catalog {
                 let best = free.iter().enumerate().filter(|(_, x)| !(lacks && self.supports_ca(x.1, false)))
                     .map(|(at, &w)| (if da { rate(&with(grid, w)) } else { -rate(&with(grid, w)) }, at))
                     .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
-                if let Some((_, at)) = best { grid.push(free.remove(at)); }
+                if let Some((_, at)) = best { take(grid, free, at); }
             };
             if da && grid.len() < 10 && !double(&grid) {
                 if let Some(at) = free.iter().position(|&w| double(&with(&grid, w))) {
-                    grid.push(free.remove(at));
+                    take(&mut grid, &mut free, at);
                 } else {
                     // Only several weapons together do it. Drop what isn't needed, least ATK first.
                     // Weapons that take double attack away only join if nothing works without them.
                     let gains: Vec<_> = free.iter().copied().filter(|x| penalties(x.1).iter().all(|p| p.0 != "double_attack_rate")).collect();
-                    if let Some(mut needed) = [gains, free.clone()].into_iter().find(|all| double(&[&grid[..], all].concat())) {
+                    if let Some(mut needed) = [together(gains), together(free.clone())].into_iter().find(|all| double(&[&grid[..], all].concat())) {
                         for at in (0..needed.len()).rev() {
                             let w = needed.remove(at);
                             if !double(&[&grid[..], &needed].concat()) { needed.insert(at, w); }
                         }
                         if grid.len() + needed.len() <= 10 {
-                            free.retain(|(c, _)| needed.iter().all(|(n, _)| n.uid != c.uid));
+                            free.retain(|&(c, w)| needed.iter().all(|(n, _)| n.uid != c.uid) && !clashes(&needed, (c, w)));
                             grid.extend(needed);
                         }
                     }
@@ -1002,10 +1050,12 @@ impl Catalog {
                 let mut skipped = Vec::new();
                 for w in free {
                     if grid.len() == 10 { break; }
-                    if self.clashes(&grid, w) || (no_ca && self.supports_ca(w.1, false)) || (now == da && double(&with(&grid, w)) != da) { skipped.push(w) } else { grid.push(w) }
+                    if clashes(&grid, w) { continue; }
+                    if (no_ca && self.supports_ca(w.1, false)) || (now == da && double(&with(&grid, w)) != da) { skipped.push(w) } else { grid.push(w) }
                 }
-                let rest = 10 - grid.len();
-                grid.extend(skipped.into_iter().take(rest));
+                for w in skipped {
+                    if grid.len() < 10 && !clashes(&grid, w) { grid.push(w); }
+                }
                 grid
             };
             let first = fill(grid, free);
@@ -1018,7 +1068,7 @@ impl Catalog {
             if double(&second) == da { return second; }
             while grid.len() < 10 && !free.is_empty() { closer(&mut grid, &mut free); }
             if double(&grid) == da { grid } else { first }
-        }).collect()
+        }).filter(|grid| grid.len() == 10).collect()
     }
 
     /// Characters to try in the front line. `anyone` adds those without a relevant tool, who can
@@ -1138,12 +1188,6 @@ impl Catalog {
         reserve
     }
 
-    /// Whether this copy can't join a grid with one of these. Only one sword with such skills fits.
-    fn clashes(&self, grid: &[Piece], w: Piece) -> bool {
-        let key = |(c, _): Piece| self.configured.get(&c.uid).and_then(|c| c.dominion()).is_some();
-        key(w) && grid.iter().any(|&x| key(x))
-    }
-
     /// A copy with its resolved values, if the catalog has them for its state.
     fn piece<'a>(&'a self, w: &'a CopyState) -> Option<Piece<'a>> {
         if let Some(item) = self.resolved.get(&w.uid) {
@@ -1153,11 +1197,15 @@ impl Catalog {
         (*stage == w.uncap && item.skill_level == w.skill_level).then_some((w, item))
     }
 
+    /// The skill of the sword in this grid that needs sabre users. No party takes two of them.
+    fn dominion(&self, grid: &[Piece]) -> Option<(f64, f64)> {
+        grid.iter().filter_map(|(c, _)| self.configured.get(&c.uid)).find_map(|c| c.dominion())
+    }
+
     /// The same setup with other weapons, or `None` if they don't go together or give no ATK.
     fn with_weapons<'a>(&'a self, inv: &'a Inventory, raid: &Encounter, class: &Class, gear: &Gear<'a>, grid: Vec<Piece<'a>>) -> Option<Gear<'a>> {
-        let mut keys = grid.iter().filter_map(|(c, _)| self.configured.get(&c.uid)).filter_map(|c| c.dominion());
-        let dominion = keys.next();
-        if keys.next().is_some() { return None; }
+        if !legal(&grid) { return None; }
+        let dominion = self.dominion(&grid);
         let weapons: Vec<_> = grid.iter().map(|x| x.1).collect();
         let family_count = self.family_count(raid, &weapons);
         let reserve_boost = self.reserve_boost(gear.reserve.into_iter(), &weapons);
@@ -1331,17 +1379,17 @@ impl Catalog {
             let mut hands: Vec<_> = unlocked
                 .iter()
                 .copied()
-                .filter(|(_, w)| class.weapons.contains(&w.weapon_type))
+                .filter(|&w| class.weapons.contains(&w.1.weapon_type) && !clashes(&fixed, w))
                 .collect();
             hands.sort_by(|a, b| b.1.atk.total_cmp(&a.1.atk));
             if routes {
                 // The hand with the most ATK for each thing it does to the locked weapons, and per
-                // type and penalty if others can still join it.
+                // type, penalty and equip limit if others can still join it.
                 let mut seen = BTreeSet::new();
                 hands.retain(|(_, w)| {
                     let mut weapons = vec![*w];
                     weapons.extend(fixed.iter().map(|x| x.1));
-                    seen.insert((self.routes(inv, raid, class, &weapons), (fixed.len() < 9).then(|| (&w.weapon_type, penalties(w)))))
+                    seen.insert((self.routes(inv, raid, class, &weapons), (fixed.len() < 9).then(|| (&w.weapon_type, penalties(w), equip_limits(w)))))
                 });
                 hands.truncate(12);
                 grid_limited = true;
@@ -1376,7 +1424,7 @@ impl Catalog {
                             w.atk as i64,
                         )));
                         let mut grid = base.clone();
-                        grid.extend(pool.into_iter().take(10 - base.len()));
+                        for w in pool { if grid.len() < 10 && !clashes(&grid, w) { grid.push(w); } }
                         alternatives.push(grid);
                     }
                 }
@@ -1391,7 +1439,7 @@ impl Catalog {
                     });
                     grid_limited |= base.len() < 8 || free.len() > 8;
                     while base.len() < 8 {
-                        let next = free.iter().position(|&w| !self.clashes(&base, w)).unwrap_or(0);
+                        let next = free.iter().position(|&w| !clashes(&base, w)).unwrap_or(0);
                         base.push(free.remove(next));
                     }
                     if free.len() > 8 {
@@ -1447,13 +1495,8 @@ impl Catalog {
                         if !tried.insert(key) { continue; }
                     }
                     let weapons: Vec<_> = grid.iter().map(|x| x.1).collect();
-                    let mut dominion = None;
-                    if !self.configured.is_empty() {
-                        let mut keys = grid.iter().filter_map(|(c, _)| self.configured.get(&c.uid))
-                            .filter_map(|c| c.dominion());
-                        dominion = keys.next();
-                        if keys.next().is_some() { continue; }
-                    }
+                    if !legal(&grid) { continue; }
+                    let dominion = self.dominion(&grid);
                     let family_count = self.family_count(raid, &weapons);
                     let ca_weapon = self.any_supports_ca(&weapons);
                     let mains = if self.personal && search != Search::Exhaustive {

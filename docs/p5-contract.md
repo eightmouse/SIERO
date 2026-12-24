@@ -257,6 +257,22 @@ A player without ten usable weapons or five usable summons still gets a team. No
 - Closed or empty sub aura slots aren't open places. The notice `sub_aura_slots_empty` counts them.
 - `too_few` is left for no usable weapon, no usable summon, or fewer than three characters with different names.
 
+<a id="b-equip-limits"></a>
+### Equip limits
+
+A party takes one weapon of each of these, in any slot. Source: gbf.wiki, Weapons, "Series-Based Restriction", read on 2026-12-24. The 778 recorded teams agree.
+
+| One per party | Series |
+| --- | --- |
+| Each on its own | Ultima (with Atma), Celestial, Destroyer (Doombringer), Bahamut, Hollowsky |
+| Together | Dark Opus and Draconic |
+| Together | Draconic Provenance and Draconic |
+
+- A Dark Opus and a Draconic Provenance go together. Seraphic weapons have no limit.
+- The rule is about legal teams, not ownership or worth. Further copies stay in the Inventory as `not_chosen`, and the search compares which one to take.
+- Two required weapons that exclude each other are refused with `required_weapon`, naming the second.
+- Of these series, SIERO can use only the Atma and Ultima Swords so far. The rule comes before the others are admitted.
+
 <a id="b-transcended-copies"></a>
 ### Transcended copies
 
@@ -521,7 +537,7 @@ The values come from [D2.2](d22-weapon-normalization.md), digest `cd8f9224361ef5
 - Values exist for the highest stage: 3 stars and skill level 10 for Atma, 5 stars and skill level 10, 15 or 20 for Ultima. An Ultima needs all three slots stated.
 - "Counted" affects the ranking by the share of the four active members who use sabres. It never changes the party's totals.
 - "Listed" effects are `unsupported` in the evidence with their stated value.
-- Only one of these swords fits in a grid. That is the cautious rule P4 uses, not a documented limit.
+- Only one of these swords fits in a grid. That is an [equip limit](#b-equip-limits) of the whole series.
 - Skills that don't describe the sword give `stated_skills` with `not_stated`, `unknown` or `no_values` per slot. Skills stated for any other copy refuse the request with `weapon_skills`.
 
 **The other five elements.** D2.2 reviewed the Fire swords. Its values are tables per skill, not per weapon. The water, earth, wind, light and dark swords use them only because their own catalog rows list the same skills, texts and values, and the same type, stars, ATK and HP. Both tools stop if a row differs. `check_p42` builds one Atma and one Ultima configuration per element on the pinned P4 pack. It also refuses a missing, locked, disputed or unknown skill, and a second sword.
