@@ -798,7 +798,7 @@ Qualifies the equipment candidate `d596d4ff85492e88b84d6b4ca1a54432d36d2ae3f8b9f
 | Normal ATK | Higher in 30, lower in 1. The largest goes from +166% to +310%: three Executioners with 12% each, under a 300% aura |
 | Triple attack, double attack, damage cap | Higher in 21, 7 and 8 |
 
-The lost Supplemental comes from Grand weapons like Harmonia ("Supplement light allies' DMG"). The approved catalog gave them the numbers of another skill, and their own aren't published, so they are withheld. The game still has that effect. Proven screens don't say so yet, and a missing total must not be read as none.
+The lost Supplemental comes from Grand weapons like Harmonia ("Supplement light allies' DMG"). The approved catalog gave them the numbers of the boostable Pact skills (4,700 to 7,000) because of the name. There is also an unboostable kind, with 1% of the foe's max HP up to 50,000. No saved page says which kind these six weapons have, and their own pages aren't saved, so the values are withheld. The game still has that effect. Proven screens don't say so yet, and a missing total must not be read as none.
 
 **Weapons that can no longer be used.** Eight SSR weapons counted as readable only because of an effect that their text doesn't support: Last Storm Lance, Sealed Claustrum, Gotle Bell Cane, Mysterian Holy Scepter, Architect Frame, Plasma Ripper, Aetherial Bow and Sharom Bow. SIERO leaves them out instead of guessing. No weapon became usable. No screen names the reason yet. That isn't visible while generated teams use the test inventory, and is needed before they use the player's Inventory.
 
