@@ -135,14 +135,18 @@ export function unusable(copy: Fate): { text: string; fix: boolean } | null {
 
 // ---- assumed progression ----
 
+/** Two of them describe the game data, and leave nothing of a copy out. */
 const LIMITS: Record<Limit, string> = {
   transcendence_unknown: "transcendence not specified",
-  transcendence_not_supported: "transcendence not counted",
+  transcendence_not_supported: "",
   level_not_stated: "",
-  plus_marks_not_modelled: "plus marks not counted",
-  awakening_not_modelled: "awakening not counted",
-  extras_not_modelled: "",
+  plus_marks_not_modelled: "plus marks",
+  awakening_not_modelled: "awakening",
+  extras_not_modelled: "other recorded bonuses",
 };
+/** What a copy has recorded that its team doesn't count. */
+export const uncounted = (copy: Extract<Fate, { outcome: "selected" }>): string =>
+  (["plus_marks_not_modelled", "awakening_not_modelled", "extras_not_modelled"] as const).filter((l) => copy.limits.includes(l)).map((l) => LIMITS[l]).join(", ");
 const assumed = (s: Setting | null) => !!s && s.basis !== "confirmed";
 /** The state a copy was evaluated in, as the player would write it. Only the assumed values. */
 export function assumption(copy: Extract<Fate, { outcome: "selected" }>): string {
@@ -159,7 +163,7 @@ export interface Answer { title: string; text: string; list?: string[]; remedy: 
 const SHORT: Record<Shortfall, string> = {
   characters: "Fewer than three characters bring a skill that counts for this fight.",
   equipment: "No main weapon, grid and summons boost ATK together.",
-  protection: "The fight needs protection or healing for the whole party, and no usable team brings it.",
+  protection: "The fight needs protection or healing for the whole party, and none of the characters or classes SIERO can use here brings it.",
   plan: "No team fits the chosen strategy. Another one may work.",
   route: "No team has both a way to attack and what the fight asks for.",
   search_limit: "SIERO stopped looking before it found a team.",

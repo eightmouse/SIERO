@@ -241,6 +241,21 @@ try {
   assert.deepEqual(await app.run("(({ classes, skills, supports }) => [classes.length, skills.length, supports.length])(JSON.parse(localStorage['siero.account']))"),
     [account.classes.length, account.skills.length, account.supports.length]);
   await app.picture("team");
+  const filtered = await app.run(`(async () => {
+    const rest = () => new Promise((r) => setTimeout(r, 400)), button = (css, name) => [...document.querySelectorAll(css)].find((b) => b.innerText.trim().startsWith(name));
+    const shown = () => +document.querySelector(".foot span").innerText.replace(/\\D/g, "");
+    button(".nav button", "Inventory").click(); await rest();
+    button(".kinds .chip", "Weapons").click(); await rest();
+    const all = shown();
+    document.querySelector(".filter").click(); await rest();
+    button("#more-filters .grp button", "Omega").click(); await rest();
+    const some = shown();
+    document.querySelector("#more-filters .clear").click(); await rest();
+    return [all, some, shown()];
+  })()`);
+  const omega = catalog.filter((i) => i.kind === "weapon" && ["omega", "omega rebirth"].includes(i.series)).length, every = catalog.filter((i) => i.kind === "weapon").length;
+  assert.deepEqual(filtered, [every, omega, every]);
+  passed("the Inventory filter shows exactly one weapon family, and clears again");
   assert.deepEqual(app.errors, []);
   passed(`after the account is filled in, ${raid} gets a team from the Inventory, and never one before`);
 

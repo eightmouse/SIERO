@@ -4,7 +4,7 @@
   import { allItems, keyOf, type Item } from "../../lib/owned.svelte";
   import { builder, isOutdated } from "../../lib/current.svelte";
   import { account, className } from "../../lib/account.svelte";
-  import { assumption, unusable, type Personal, type Registered } from "../../lib/personal";
+  import { assumption, uncounted, unusable, type Personal, type Registered } from "../../lib/personal";
   import { openAccount } from "../../lib/state.svelte";
   import { summary } from "./basis";
 
@@ -62,7 +62,8 @@
       {#if account.sub_aura_slots === null}<p>You haven't said whether your sub aura summon slots are open, so they count as not open. <button class="link" onclick={() => { dialog?.close(); openAccount(); }}>Set it</button></p>{/if}
 
       <h4>How much was compared</h4>
-      <p>{#if personal.compared.packages_searched}{compared}{/if} {personal.compared.left_out ? "SIERO didn't try everything, so a better team may exist." : personal.compared.packages_searched ? "No class or friend's summon that could do as well was left out." : "The search didn't start."}
+      <p>{#if personal.compared.packages_searched}{compared}{/if} {personal.compared.left_out ? "SIERO didn't try everything, so a better team may exist." : personal.compared.packages_searched ? personal.compared.packages > 1 && personal.compared.supports > 1
+        ? "No class or friend's summon that could do as well was skipped, but not every pairing of the two was tried." : "No class or friend's summon that could do as well was skipped." : "The search didn't start."}
         {#if sum.early}{count(sum.early, "usable copy", "usable copies")} {sum.early === 1 ? "was" : "were"} set aside early to keep the search short.{/if}</p>
 
       {#if builder.result}
@@ -71,6 +72,11 @@
           <p>You haven't confirmed the progression of these pieces, so SIERO assumed the values below. If a copy is lower, the team is weaker than shown.</p>
           <ul class="pieces">{#each sum.assumed as c (c.kind + c.uid)}<li><span>{named(c)}</span><small>{assumption(c) || "Not confirmed"}</small></li>{/each}</ul>
         {:else}<p>None. You confirmed every piece this team uses.</p>{/if}
+        {#if sum.partly.length}
+          <h4>Recorded, but not counted<em>{sum.partly.length}</em></h4>
+          <p>These pieces have something SIERO doesn't include in the team's numbers yet.</p>
+          <ul class="pieces">{#each sum.partly as c (c.kind + c.uid)}<li><span>{named(c)}</span><small>{uncounted(c)}</small></li>{/each}</ul>
+        {/if}
       {/if}
 
       {#if restate.length}<p>The weapon skills you specified earlier no longer match {restate.map(named).join(", ")}, so SIERO left them out. Specify them again in your Inventory.</p>{/if}

@@ -20,7 +20,7 @@
         {#each list.filter((s) => s.slot === slot) as s (s.key)}<option value={s.key}>{s.name}</option>{/each}
       </select></label>
     {/each}
-    {#if missing}<p>SIERO uses this copy in teams once {slots.length === 1 ? "its skill is" : "all of them are"} specified.</p>{/if}
+    {#if missing}<p>SIERO can't use this copy in teams without {slots.length === 1 ? "its skill" : "all of its skills"}.</p>{/if}
   </div>
 {/if}
 
