@@ -247,6 +247,7 @@ export default {
     ],
     "Standing": [
       "confirmed",
+      "lowered",
       "assumed",
       "unresolved",
       "upgrade"
