@@ -224,11 +224,11 @@ try {
   // The player doesn't have the class: another team without it. Then they have everything the new one uses.
   const click = (css, name) => app.run(`(async () => { [...document.querySelectorAll(${JSON.stringify(css)})].find((b) => b.innerText.trim().startsWith(${JSON.stringify(name)})).click(); await new Promise((r) => setTimeout(r, 4000)); return { team: document.querySelector(".verdict h2")?.innerText, before: document.querySelector(".before")?.innerText, stale: !!document.querySelector(".stale") }; })()`);
   await click(".encounter .mine", "Your Inventory");
-  const other = await click("dialog[open] .ask button", "I don't");
+  const rebuilt = await click("dialog[open] .ask button", "I don't");
   const without = await ask({ classes: { unlocked: [], locked: [request.jobs[0].id] } });
-  assert(without.team.class_id !== request.jobs[0].id && other.team.includes(without.team.class), JSON.stringify(other));
+  assert(without.team.class_id !== request.jobs[0].id && rebuilt.team.includes(without.team.class), JSON.stringify(rebuilt));
   const settled = await click(".before .yes", "I have");
-  assert.deepEqual([settled.team, settled.stale, settled.before.includes("Unlocked?")], [other.team, false, false]);
+  assert.deepEqual([settled.team, settled.stale, settled.before.includes("Unlocked?")], [rebuilt.team, false, false]);
   await app.picture("settled");
   const filtered = await app.run(`(async () => {
     const rest = () => new Promise((r) => setTimeout(r, 400)), button = (css, name) => [...document.querySelectorAll(css)].find((b) => b.innerText.trim().startsWith(name));

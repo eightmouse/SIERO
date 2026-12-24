@@ -170,8 +170,9 @@ The [contract](p5-contract.md#teams-from-the-registered-inventory) is the engine
 
 | What | Where |
 | --- | --- |
-| Class, class skills, friend's summon | Chosen under Strategy in Raids. "Automatic" leaves it to SIERO. Only what the player marked under Account is offered |
-| "Your Inventory" and the number of assumed pieces | Team header. It opens what the team rests on: who picked what, how much was compared, classes SIERO can't tell apart, each assumed value, and every copy SIERO can't use with the reason |
+| Class and class skills | SIERO's pick. Raids asks for a strategy only. One the player hasn't confirmed reads "Unlock not confirmed" and is asked about on Party: "I have it" keeps the team, "I don't" builds another one without it |
+| Friend's summon | "Borrow from a friend" on Party, never as owned and never as certain to be in the support list. Others that work are listed, each with "Build with this one" |
+| "Your Inventory" and the number of assumed pieces | Team header. It opens what the team rests on: the class and skills, what isn't confirmed, the friend's summon and others that work, how much was compared, classes SIERO can't tell apart, each assumed value, and every copy SIERO can't use with the reason |
 | An assumed piece | "Assumed" on its card, and its values where the piece is explained |
 | No team | Its own title, reason and next step. A missing item, a missing statement and a search that ended early never read alike |
 | A team from before a change | "Out of date" in the header, with a button to build again. The old team stays until then |
