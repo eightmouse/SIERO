@@ -219,7 +219,7 @@ try {
   assert.equal(answer.personal.copies.length, (await app.call("list")).copies.length);
   const shown = await onScreen(raid), { support, request } = answer.personal;
   assert(shown.team?.includes(answer.team.class) && shown.label.startsWith("Your Inventory"), JSON.stringify(shown));
-  assert(answer.personal.package.class.unlock === "not_confirmed" && shown.before.includes(`${support.name} ${support.uncap}★`) && shown.before.includes(answer.team.class), shown.before);
+  assert(answer.personal.package.class.unlock === "not_confirmed" && shown.before.replaceAll("\u00a0", " ").includes(`${support.name} ${support.uncap}★`) && shown.before.includes(answer.team.class), shown.before);
   await app.picture("team");
   // The player doesn't have the class: another team without it. Then they have everything the new one uses.
   const click = (css, name) => app.run(`(async () => { [...document.querySelectorAll(${JSON.stringify(css)})].find((b) => b.innerText.trim().startsWith(${JSON.stringify(name)})).click(); await new Promise((r) => setTimeout(r, 4000)); return { team: document.querySelector(".verdict h2")?.innerText, before: document.querySelector(".before")?.innerText, stale: !!document.querySelector(".stale") }; })()`);
