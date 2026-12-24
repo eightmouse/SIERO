@@ -2041,6 +2041,25 @@ fn recovery_makes_up_for_a_required_penalty_with_several_weapons() {
     assert!(matches!(refused(&rules, &store, &full), Reason::SearchLimited(_)));
 }
 
+/// The screens tell the slots apart by position: 2 to 5 are ordinary subs, 6 and 7 sub aura slots.
+#[test]
+fn a_sub_aura_slot_is_only_filled_when_no_sub_place_is_open() {
+    let (mut store, rules) = setup(0);
+    enough(&mut store);
+    for c in store.snapshot().unwrap().copies { if c.kind == Kind::Summon { store.remove(c.kind, c.uid, c.revision).unwrap(); } }
+    own(&mut store, Kind::Summon, "s7", json!({}));
+    // Only `x` has a sub aura, and its ATK is the lowest.
+    own(&mut store, Kind::Summon, "x", json!({}));
+    for more in 0..=4 {
+        if more > 0 { own(&mut store, Kind::Summon, &format!("s{more}"), json!({})); }
+        let r = run(&rules, &store, &Request { sub_aura_slots: true, ..ask(0) }).unwrap();
+        let used = ids(&r.build.selections.summons);
+        let open = r.open_places.iter().find(|o| o.kind == Kind::Summon).map_or(0, |o| o.count);
+        assert_eq!((used.len(), open), (3 + more, 3 - more.min(3)), "{more}");
+        assert_eq!(used.iter().position(|id| *id == "x"), Some(2 + more), "{more}");
+    }
+}
+
 #[test]
 fn a_small_inventory_gets_a_team_with_open_places() {
     let (mut store, rules) = setup(0);
