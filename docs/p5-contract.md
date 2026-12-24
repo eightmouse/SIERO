@@ -256,7 +256,7 @@ The forecast in step 2 counts everything that depends on equipment as reached, s
 | Every package with every support, 48 small accounts, 3,686 combinations | All 37 automatic teams have the best result there is. The other 11 have none either way |
 | 54 larger accounts, against the class stated in the stored request | 23 better, 6 equal, none worse. The other 25 have no team either way |
 | Each automatic answer asked again as its explicit request | Same team |
-| Time with 1,388 packages and eight supports to choose from | 12 accounts of 2,037 to 4,235 copies, three runs each: median 0.39 s, slowest 0.92 s. The machine was also doing other work |
+| Time with 1,388 packages and eight supports to choose from | 12 accounts of 2,037 to 4,235 copies, five runs each on a quiet machine: median 0.23 s, slowest 0.56 s. Under other load up to 0.92 s |
 
 Large accounts were only compared with one stated class, not with every package, so the best one can be missed there. `left_out` says when that is possible.
 
