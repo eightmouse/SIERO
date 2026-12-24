@@ -15,7 +15,7 @@ const storage: InventoryStorage =
   : { state: "ready", reason: null };
 
 const item = (kind: Kind, id: string, name: string, element: string, max_uncap: number, more: Partial<CatalogItem> = {}): CatalogItem =>
-  ({ kind, id, name, element, max_uncap, title: null, rarity: "SSR", race: [], specialty: [], weapon_type: null, series: null, ...more });
+  ({ kind, id, name, element, max_uncap, title: null, rarity: "SSR", race: [], specialty: [], weapon_type: null, series: null, modifiers: kind === "weapon" ? { has: [], can_have: [], complete: false } : null, ...more });
 
 const SAMPLE: CatalogItem[] = [
   item("character", "3040028000", "Zeta", "fire", 5, { title: "Crimson Piercing Light", race: ["Human"], specialty: ["Spear"] }),

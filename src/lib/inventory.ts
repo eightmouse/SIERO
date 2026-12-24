@@ -22,6 +22,18 @@ export interface CatalogItem {
   specialty: string[];
   weapon_type: string | null;
   series: string | null;
+  /** The modifier groups of a weapon's skills. null for characters and summons. */
+  modifiers: Modifiers | null;
+}
+
+export type Modifier = "normal" | "omega" | "ex" | "odious";
+
+export interface Modifiers {
+  has: Modifier[];
+  /** Groups only a selectable skill would give. */
+  can_have: Modifier[];
+  /** false: there may be more groups than listed. An empty `has` means "none" only when true. */
+  complete: boolean;
 }
 
 /** What was observed about one copy. null is unknown, never 0, "none" or an assumed maximum. */

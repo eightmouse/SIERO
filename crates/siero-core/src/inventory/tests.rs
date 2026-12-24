@@ -693,6 +693,38 @@ fn catalog_is_ordered_and_split() {
     assert_eq!(items.find(Kind::Character, "c2").unwrap().title, None);
 }
 
+#[test]
+fn modifiers_keep_none_and_unknown_apart() {
+    let game = game();
+    game.execute_batch(
+        "INSERT INTO weapons (id, name, rarity, element, weapon_type, max_uncap)
+           SELECT 'm' || value, 'M', 'SSR', 'fire', 'sabre', 4 FROM json_each('[1,2,3,4,5,6,7,8]');
+         INSERT INTO weapon_skills (weapon_id, slot, unlock_level, name, icon) VALUES
+           ('m1', 1, 0, 'Might', 'ws_skill_atk_1_2.png'), ('m1', 2, 0, 'Unread EX', 'Ws skill hp a 1 1.png'),
+           ('m2', 1, 0, 'Echo', 'ws_skill_job_weapon.png'), ('m2', 2, 0, 'Chosen skill', 'ws_skill_blank.png'),
+           ('m8', 1, 0, 'Choices missing', 'ws_skill_blank.png'),
+           ('m3', 1, 0, 'Unread', 'ws_skill_atk_1_2.png'),
+           ('m4', 1, 0, 'Fallback', 'ws_skill_job_weapon.png'), ('m5', 1, 0, 'By type', 'ws_skill_weapon_hp_1.png'),
+           ('m6', 1, 0, 'Taboo', 'ws_skill_atk_k_6_3.png'), ('m6', 2, 0, 'Unread', NULL);
+         INSERT INTO weapon_skill_options (weapon_id, ix, key, upgrade, name, icon) VALUES
+           ('m2', 2, 'a1', 0, 'Omega', 'ws_skill_whole_m_1_3.png'), ('m2', 2, 'a2', 0, 'Normal', 'ws_skill_whole_1_3.png');
+         INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json) VALUES
+           ('weapon_skill', 'm1:1:0', 'atk', 'normal', '[]'), ('weapon_skill', 'm2:1:0', 'echo', 'other', '[]'),
+           ('weapon_skill', 'm4:1:0', 'atk', 'normal', '[]'), ('weapon_skill', 'm5:1:0', 'hp', 'normal', '[]'),
+           ('weapon_option', 'm2:2:a1:0', 'atk', 'omega', '[]'), ('weapon_option', 'm2:2:a2:0', 'atk', 'normal', '[]');",
+    ).unwrap();
+    let items = Items::load(&game).unwrap();
+    let of = |id| serde_json::to_value(&items.find(Kind::Weapon, id).unwrap().modifiers).unwrap();
+    let is = |has: &[&str], can_have: &[&str], complete| json!({ "has": has, "can_have": can_have, "complete": complete });
+    assert_eq!(of("m1"), is(&["normal", "ex"], &[], true), "an icon is enough for EX, also when the skill isn't read");
+    assert_eq!(of("m2"), is(&[], &["normal", "omega"], true), "no modifier of its own, and choices kept apart");
+    for id in ["m3", "m4", "m5", "m7", "m8"] {
+        assert_eq!(of(id), is(&[], &[], false), "{id} is unknown, not without modifiers");
+    }
+    assert_eq!(of("m6"), is(&["odious"], &[], false), "one known group doesn't make the rest known");
+    assert_eq!(items.find(Kind::Summon, "s1").unwrap().modifiers, None);
+}
+
 // ---- failures while running ----
 
 #[test]
@@ -832,5 +864,7 @@ fn real_catalog_registers_every_item() {
     for picture in aliases["weapons"].as_object().unwrap().values() {
         assert_eq!(store.add(Kind::Weapon, picture.as_str().unwrap(), 0).unwrap_err(), Error::NotInCatalog);
     }
+    // Every weapon has the field, and an unknown one says so.
+    assert!(store.catalog().iter().all(|i| i.modifiers.is_some() == (i.kind == Kind::Weapon)));
     println!("{} items registered, {} picture numbers refused", list.len(), aliases["weapons"].as_object().unwrap().len());
 }

@@ -73,6 +73,13 @@ Types and wrappers are in `src/lib/inventory.ts`. All commands run off the main 
 | `inventory_remove(kind, uid, revision)` | Removes that one copy |
 | `inventory_restore(kind, uid)` | Undoes a removal: same `uid`, same values, new revision. Works after a restart |
 
+Each weapon in the catalog also carries `modifiers`, for filtering only. It is worked out from the game catalog when the catalog is loaded and stored nowhere:
+
+- `has` lists the groups of the weapon's own skills: `normal`, `omega`, `ex` and `odious`. `can_have` lists groups that only a selectable skill would give.
+- `complete` is false when a skill's group is not known. The weapon may then have more groups than listed. An empty `has` means "none" only when `complete` is true.
+- The skill icon names Omega, EX and Taboo, also for a skill that could not be read. `normal` is the catalog's fallback too, so it counts only on an icon numbered by element.
+- It is not mechanic support. The engine does not use it.
+
 `reason` is a short sentence for the player, without paths or raw database messages.
 
 A write either happens completely or not at all. It returns the new row, or fails with one of these codes:
