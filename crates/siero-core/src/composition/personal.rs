@@ -27,7 +27,7 @@ pub enum Progression {
     Obtainable,
 }
 
-/// The summon a friend lends. Being able to borrow it is the player's statement.
+/// The summon a friend lends. Nothing here says that a friend really offers it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Support {
