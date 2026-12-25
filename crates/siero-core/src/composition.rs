@@ -312,7 +312,6 @@ pub struct Catalog {
     resolved: BTreeMap<u32, GridWeapon>,
     borrowed: Option<Summon>,
     configured: BTreeMap<u32, progression::Configured>,
-    sabre: BTreeSet<String>,
     /// Races by character. One without an entry has none that is known.
     races: BTreeMap<String, Vec<String>>,
     /// Weapon specialties. Empty unless a weapon asks for them.
@@ -498,7 +497,6 @@ impl Catalog {
             resolved: BTreeMap::new(),
             borrowed: None,
             configured: BTreeMap::new(),
-            sabre: BTreeSet::new(),
             specialties: BTreeMap::new(),
             races,
             personal: false,
@@ -529,9 +527,12 @@ fn specialties(game: &Connection) -> crate::Result<BTreeMap<String, Vec<String>>
 /// What decides whether a boost for some members reaches one of them.
 #[derive(Clone, Copy)]
 struct Who<'a> {
-    sabre: bool,
     races: &'a [String],
     types: &'a [String],
+}
+
+impl Who<'_> {
+    fn uses(&self, weapon_type: &str) -> bool { self.types.iter().any(|t| t == weapon_type) }
 }
 
 /// The debuffs that count, each once.
@@ -653,7 +654,8 @@ struct Gear<'a> {
     advantage: f64,
     /// Boosts to normal and Omega weapon skills.
     sub_boosts: [f64; 2],
-    dominion: Option<(f64, f64)>,
+    /// The boost for users of one weapon type, as (type, ATK, HP).
+    dominion: Option<(&'a str, f64, f64)>,
 }
 impl Gear<'_> {
     // The equipment-dependent coordinates of Summary::evaluate_for, in rank order.
@@ -721,14 +723,13 @@ impl Loadout<'_> {
     /// One team for every mix of recipients that these setups can tell apart.
     fn kinds_of_team<'a>(&self, class: &'a Class, catalog: &'a Catalog, pool: &[Pick]) -> Vec<[Who<'a>; 4]> {
         let limited: Vec<_> = self.gear.iter().flat_map(|g| &g.grid.limited).collect();
-        if limited.is_empty() {
-            return (0..=4).map(|count| std::array::from_fn(|i| Who { sabre: i < count, races: &[], types: &[] })).collect();
-        }
+        let stated: BTreeSet<_> = self.gear.iter().filter_map(|g| Some(g.dominion?.0)).collect();
         let mut kinds = BTreeMap::new();
         for p in pool {
             let who = catalog.who(p.id);
             let reached: BTreeSet<_> = limited.iter().filter(|b| b.reaches(who.types, who.races)).map(|b| (&b.types, &b.races)).collect();
-            kinds.entry((who.sabre, reached)).or_insert(who);
+            let users: Vec<_> = stated.iter().filter(|t| who.uses(t)).collect();
+            kinds.entry((users, reached)).or_insert(who);
         }
         let kinds: Vec<_> = kinds.into_values().collect();
         let mc = catalog.mc(class);
@@ -1232,8 +1233,8 @@ impl Catalog {
     /// Whether the player chose skills of this copy. Another copy of the weapon can then be worth something else.
     fn stated(&self, (copy, item): Piece) -> bool { self.configured.contains_key(&copy.uid) || !item.key_slots.is_empty() }
 
-    /// The skill of the sword in this grid that needs sabre users. No party takes two of them.
-    fn dominion(&self, grid: &[Piece]) -> Option<(f64, f64)> {
+    /// The boost of the Atma or Ultima weapon in this grid for users of its type. No party takes two of them.
+    fn dominion(&self, grid: &[Piece]) -> Option<(&str, f64, f64)> {
         grid.iter().filter_map(|(c, _)| self.configured.get(&c.uid)).find_map(|c| c.dominion())
     }
 
@@ -1899,17 +1900,27 @@ impl Catalog {
     }
 
     /// A search that left grids out improves one setup only. A weapon that a party takes once can win the
-    /// start and still lead to less than the rest would. So this also searches without these weapons and
-    /// keeps the better team.
+    /// start and still lead to less than the rest would. So this also searches without the
+    /// weapons of each limit in turn, without those that didn't win, and without any, and keeps the best team.
     fn without_limited(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan, found: (Build, Pruned)) -> (Build, Pruned) {
         if !self.personal || !self.swaps || !found.1.equipment { return found; }
-        let mut rest = inv.clone();
-        rest.weapons.retain(|w| inv.locked_subs.contains(&w.uid) || self.piece(w).is_none_or(|(_, item)| equip_limits(item).is_empty()));
-        if rest.weapons.len() == inv.weapons.len() { return found; }
-        match self.attempt(&rest, raid_id, ca, Search::Bounded, plan, None) {
-            Ok(other) if other.0.priority > found.0.priority => other,
-            _ => found,
+        let used: BTreeSet<u32> = found.0.selections.weapons.iter().filter_map(|w| w.copy_uid).collect();
+        let mut best = found;
+        // The weapons to leave out, each set once.
+        let limited: Vec<(u32, &[EquipRule])> = inv.weapons.iter().filter(|w| !inv.locked_subs.contains(&w.uid))
+            .filter_map(|w| Some((w.uid, equip_limits(self.piece(w)?.1)))).filter(|(_, rules)| !rules.is_empty()).collect();
+        let of = |out: &dyn Fn(u32, &[EquipRule]) -> bool| limited.iter().filter(|(uid, rules)| out(*uid, rules)).map(|(uid, _)| *uid).collect::<BTreeSet<_>>();
+        let rules: BTreeSet<EquipRule> = limited.iter().flat_map(|(_, rules)| rules.iter().copied()).collect();
+        let mut leave: BTreeSet<_> = rules.iter().map(|rule| of(&|_, rules| rules.contains(rule))).collect();
+        leave.extend([of(&|uid, _| !used.contains(&uid)), of(&|_, _| true)]);
+        for out in leave.iter().filter(|out| !out.is_empty()) {
+            let mut rest = inv.clone();
+            rest.weapons.retain(|w| !out.contains(&w.uid));
+            if let Ok(other) = self.attempt(&rest, raid_id, ca, Search::Bounded, plan, None) {
+                if other.0.priority > best.0.priority { best = other; }
+            }
         }
+        best
     }
 
     /// `again` marks the second search, and says whether it needs grids for each attack route.

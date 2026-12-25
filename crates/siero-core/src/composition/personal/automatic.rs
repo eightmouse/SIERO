@@ -388,8 +388,9 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
             .zip(spread(&kinds, |t| fronts.iter().filter_map(|f| Catalog::promise(raid, *f, *t, wish.plan, route, bar)).max())).collect();
         packages.iter().map(|p| of[&p.tools]).collect()
     };
+    // One that a party takes once fits any grid as a sub weapon, so its ATK says nothing about the class.
     let hand: Vec<i64> = packages.iter().map(|p| catalog.resolved.values()
-        .filter(|w| p.weapons.contains(&w.weapon_type)).map(|w| w.atk as i64).max().unwrap_or(-1)).collect();
+        .filter(|w| p.weapons.contains(&w.weapon_type)).map(|w| if equip_limits(w).is_empty() { w.atk as i64 } else { 0 }).max().unwrap_or(-1)).collect();
     // ATK for some members only depends on who is in front, and the package decides who is needed there.
     let by_member = !catalog.configured.is_empty() || catalog.resolved.values().flat_map(|w| &w.bonuses)
         .any(|b| b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p.starts_with("race:") || p.starts_with("users:"))));

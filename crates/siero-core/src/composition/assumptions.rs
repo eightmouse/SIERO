@@ -16,7 +16,7 @@ use std::collections::HashMap;
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-16";
+pub const POLICY: &str = "p5.3-17";
 
 /// Series that personal teams can use on top of the ordinary ones. The
 /// general rules read their skills: conditions, limits, and costs that nothing rates. A weapon with
@@ -253,8 +253,6 @@ pub struct Rules {
     hp: HashMap<(Kind, String), f64>,
     /// HP of weapons and summons by uncap.
     lower_hp: HashMap<(String, u32), f64>,
-    /// Characters with the sabre specialty.
-    pub(super) sabre: BTreeSet<String>,
     pub(super) races: BTreeMap<String, Vec<String>>,
     pub(super) specialties: BTreeMap<String, Vec<String>>,
     choices: HashMap<String, Vec<Choice>>,
@@ -505,7 +503,7 @@ impl Rules {
         }
         Ok(Self {
             hp, lower_hp, elements,
-            catalog: RuntimeCatalog::load(game)?, sabre: progression::sabre_characters(game)?, races: races(game)?, specialties: specialties(game)?,
+            catalog: RuntimeCatalog::load(game)?, races: races(game)?, specialties: specialties(game)?,
             facts, kits, arms, stones, summons, staged: stages::load(), swords, opus, choices, index,
         })
     }

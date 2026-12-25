@@ -531,8 +531,9 @@ fn named(stat: &str, group: &str) -> Domain {
         ("def" | "defense", _) => Domain::Defense,
         ("debuff_resistance", _) => Domain::DebuffResistance,
         ("charge_gain", _) => Domain::ChargeBarGain,
-        ("sabre_atk", _) => Domain::SpecialtyAtk,
-        ("sabre_hp", _) => Domain::SpecialtyHp,
+        // "dagger_atk": only for users of the weapon type.
+        (s, _) if s.ends_with("_atk") => Domain::SpecialtyAtk,
+        (s, _) if s.ends_with("_hp") => Domain::SpecialtyHp,
         _ => Domain::Other,
     }
 }
@@ -1182,20 +1183,22 @@ impl Catalog {
 
     /// Selected options of a configured copy that sit next to the grid's totals.
     fn configured_effects(&self, c: &Chosen, source: &Source, configured: &progression::Configured) -> Vec<Effect> {
-        let (mc, places) = self.sabre_users(c.class, &c.front);
+        let users = configured.dominion().map_or("", |d| d.0);
+        let (mc, places) = self.users(users, c.class, &c.front);
         let mut members: Vec<_> = places.into_iter().map(|n| Subject { kind: SourceKind::Character, position: Some(n) }).collect();
         if mc { members.insert(0, Subject { kind: SourceKind::Class, position: None }); }
-        // On a stated sword, everything in the first slot is for sabre users.
-        let first = configured.skills.get("sabre_atk");
+        // On a stated sword, everything in the first slot is for users of its type.
+        let first = configured.skills.get(&format!("{users}_atk"));
         configured.effects.iter().filter(|(stat, _)| self.personal || !progression::GRID_STATS.contains(&stat.as_str())).map(|(stat, &value)| {
             let source = Source { ability: configured.skills.get(stat).cloned(), ..source.clone() };
-            let sabre = stat.starts_with("sabre_") || (first.is_some() && source.ability.as_ref() == first);
+            let own = configured.for_users(stat);
+            let limited = own || (first.is_some() && source.ability.as_ref() == first);
             let mut e = passive(source, &bonus(stat, "other", value), self.element, None, None);
-            if !sabre { return e; }
+            if !limited { return e; }
             let met = !members.is_empty();
             e.recipients = Recipients { kind: RecipientKind::Named, members: members.clone() };
-            e.conditions = vec![condition(ConditionKind::Specialty, "sabre", if met { ConditionState::Met } else { ConditionState::NotMet })];
-            if !met { e.nothing(Reason::NoRecipient) } else if stat.starts_with("sabre_") { e.counts(value) } else { e }
+            e.conditions = vec![condition(ConditionKind::Specialty, users, if met { ConditionState::Met } else { ConditionState::NotMet })];
+            if !met { e.nothing(Reason::NoRecipient) } else if own { e.counts(value) } else { e }
         }).collect()
     }
 
@@ -1214,11 +1217,11 @@ impl Catalog {
             Domain::ElementalAdvantage => gear.advantage = 0.,
             Domain::ChargeAttackDamage => gear.ca_weapon = false,
             Domain::SpecialtyAtk => {
-                gear.dominion = gear.dominion.map(|(_, hp)| (0., hp));
+                gear.dominion = gear.dominion.map(|(users, _, hp)| (users, 0., hp));
                 gear.grid.limited.retain(|b| b.types.is_empty());
             }
             Domain::RaceAtk => gear.grid.limited.retain(|b| b.races.is_empty()),
-            Domain::SpecialtyHp => gear.dominion = gear.dominion.map(|(atk, _)| (atk, 0.)),
+            Domain::SpecialtyHp => gear.dominion = gear.dominion.map(|(users, atk, _)| (users, atk, 0.)),
             _ => if let Some(total) = log.totals.iter().map(|t| t.0).find(|t| domain(*t) == removed) {
                 changed = *kit;
                 let advantage = log.gate.as_ref().is_some_and(|g| g.fails("advantage").is_none());

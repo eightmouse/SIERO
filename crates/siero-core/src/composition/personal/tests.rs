@@ -1616,6 +1616,37 @@ fn a_sword_counts_only_with_the_skills_the_player_states() {
         && e.key == "double_attack_rate:other" && e.status == Unsupported && e.stated.unwrap().value == 20. && e.counted.is_none()));
 }
 
+/// The skills of the other nine types have their own names and users, with the values of the swords.
+#[test]
+fn an_ultima_of_another_type_counts_for_users_of_that_type() {
+    let team = |specialties: [&str; 6]| {
+        let db = game(ELEMENTS.iter().position(|e| e.0 == "fire").unwrap());
+        db.execute_batch("INSERT INTO weapons(id,name,series,rarity,element,weapon_type,max_uncap,atk_max) VALUES ('1040109700','Ultima Dagger','ultima','SSR','fire','dagger',5,3525);
+            INSERT INTO weapon_skills(weapon_id,slot,name,icon) VALUES ('1040109700',1,'Rubell','i');").unwrap();
+        for (i, s) in specialties.iter().enumerate() {
+            db.execute("UPDATE characters SET specialty=?1 WHERE id=?2", [s.to_string(), format!("c{}", i + 1)]).unwrap();
+        }
+        let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+        enough(&mut store);
+        let uid = own(&mut store, Kind::Weapon, "1040109700", json!({})).uid as u32;
+        run(&rules, &store, &Request { required_weapons: vec![uid], weapon_skills: stated(&[(uid, &[(1, "a1"), (2, "a2"), (3, "a4")])]), ..fire() }).unwrap()
+    };
+    // The class uses sabres, so it gets nothing.
+    let nobody = team(["Sabre"; 6]);
+    let ex = nobody.build.details.iter().find(|d| d.label == "EX ATK").map_or(0., |d| d.value.unwrap());
+    for (specialties, reached) in [(["Sabre"; 6], 0), (["Dagger"; 6], 3), (["Sabre,Dagger"; 6], 3)] {
+        let r = team(specialties);
+        let factor = 1. + 0.35 / (1. + ex / 100.) * reached as f64 / 4.;
+        assert!((r.build.priority[9] as f64 / nobody.build.priority[9] as f64 - factor).abs() < 1e-3);
+        assert_eq!(r.build.priority[10] - nobody.build.priority[10], 500 * reached as i64);
+        let effects: Vec<_> = r.build.evaluation.as_ref().unwrap().effects.iter().filter(|e| e.source.ability.as_deref() == Some("Sica Dominion")).collect();
+        assert_eq!(effects.iter().map(|e| (e.key.as_str(), e.conditions[0].subject.as_deref().unwrap(), e.recipients.members.len(), e.counted)).collect::<Vec<_>>(),
+            [("dagger_atk:other", "dagger", reached, Some(if reached > 0 { 35. } else { 0. })), ("dagger_hp:other", "dagger", reached, Some(if reached > 0 { 20. } else { 0. }))]);
+        let rows: Vec<_> = r.build.details.iter().filter(|d| d.label.contains(" · dagger ")).map(|d| (d.label.rsplit(" · ").next().unwrap(), d.value)).collect();
+        assert_eq!(rows, if reached > 0 { vec![("dagger atk", Some(35.)), ("dagger hp", Some(20.))] } else { vec![] });
+    }
+}
+
 #[test]
 fn stated_skills_are_refused_when_they_do_not_fit() {
     use super::super::weapon_stages::SkillGap::*;
