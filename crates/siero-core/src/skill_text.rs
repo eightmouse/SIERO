@@ -158,6 +158,22 @@ fn penalty(clause: &str) -> Option<(&'static str, f64)> {
     None
 }
 
+/// Whether everything a text says is a gain for the party, in words that leave no doubt. A weapon
+/// can do without such a skill: its other skills then understate it and never overstate it.
+pub(crate) fn only_adds(text: &str) -> bool {
+    const DOUBTS: [&str; 21] = ["lower", "cut", "hit to", "reduc", "decreas", "consum", "lose", "loss", "less", "can't", "cannot", "unable", "take",
+        "drain", "disab", "sacrific", "penalt", "down", "but ", "cost", "foe"];
+    let gains = |clause: &str| {
+        let what = if clause.starts_with("when ") { clause.split_once(": ").map_or("", |x| x.1) } else { clause };
+        let what = what.split_once("% ").filter(|(n, _)| n.parse::<f64>().is_ok()).map_or(what, |x| x.1);
+        let what = ["small ", "medium ", "big ", "massive "].iter().find_map(|size| what.strip_prefix(size)).unwrap_or(what);
+        ["supplement ", "boost to ", "amplify "].iter().any(|verb| what.starts_with(verb))
+    };
+    let low = plain(text).to_lowercase().replace("c.a. ", "ca ");
+    let minus = low.as_bytes().windows(2).any(|w| w[0] == b'-' && w[1].is_ascii_digit());
+    !minus && !DOUBTS.iter().any(|word| low.contains(word)) && sentences(&low).next().is_some() && sentences(&low).all(gains)
+}
+
 /// What a skill takes away that a published rule covers, for a skill that works from every slot.
 pub(crate) fn penalties(text: &str) -> Vec<(&'static str, f64)> {
     let low = text.to_lowercase();
@@ -250,6 +266,22 @@ fn state_limits(text: &str, stat: &str, value: f64) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_skill_can_be_left_out_only_if_it_just_adds() {
+        // Every example is a skill of the pack.
+        for text in ["Supplement dark allies' DMG", "10% boost to Water allies' Special C.A. DMG Cap.", "Supplement earth allies' DMG based on how high their HP is",
+            "When 15 or more weapon skill types are active: Boost to Wind allies' ATK, DEF, and DMG cap (Special)",
+            "Boost to light allies' multiattack rate / Amplify normal attack DMG (Special) (Boost to specs when any of light Omega, light Taboo, or light Optimus weapon skills have a boost of 280% or above)"] {
+            assert!(only_adds(text), "{text}");
+        }
+        for text in ["", "A gate to the summits of power locked within ultima weapons.",
+            "Massive boost to all allies' ATKMultiplier: EX. 10% cut to HP for each Tyranny weapon skill equipped",
+            "Boost to all allies' ATK. Allies take 1000 damage", "Supplement dark allies' DMG but consume HP", "Boost to ATK. -10% DEF",
+            "When main weapon (MC only):\nGuaranteed triple attacks, 35% hit to charge bar gain, and normal attacks deal 3-hit damage to random foes."] {
+            assert!(!only_adds(text), "{text}");
+        }
+    }
 
     #[test]
     fn a_text_limits_its_numbers() {

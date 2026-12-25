@@ -130,6 +130,9 @@ struct Encounter {
     unverified_window: Option<String>,
     #[serde(default)]
     unmodelled: Vec<String>,
+    /// Reviewed as a raid without a special check. See `desktop::REVIEWED`.
+    #[serde(skip)]
+    no_check: bool,
 }
 
 impl Encounter {
@@ -166,6 +169,7 @@ impl Encounter {
                 return false;
             }
         }
+        if self.no_check { return true; }
         // A family boost or generic pressure alone says too little about the fight.
         self.hits.is_some_and(|n| n > 0)
             || self.skill_reduction.is_some_and(|n| n > 0)
@@ -312,6 +316,10 @@ pub struct Catalog {
     resolved: BTreeMap<u32, GridWeapon>,
     borrowed: Option<Summon>,
     configured: BTreeMap<u32, progression::Configured>,
+    /// Copies that can't be the main weapon, because they have another element.
+    sub_only: BTreeSet<u32>,
+    /// Copies that count without one of their skills.
+    partly: BTreeSet<u32>,
     /// Races by character. One without an entry has none that is known.
     races: BTreeMap<String, Vec<String>>,
     /// Weapon specialties. Empty unless a weapon asks for them.
@@ -326,11 +334,15 @@ pub struct Catalog {
     /// The same with weaker boosts to weapon skills, down to the weakest there is. More boost isn't
     /// always better: next to a penalty it decides whether a grid has double attack.
     weaker_subs: BTreeMap<String, Vec<[Vec<String>; 2]>>,
+    /// The two lists above without summons of another element, if there are any.
+    own_subs: Option<(BTreeMap<String, [Vec<String>; 2]>, BTreeMap<String, Vec<[Vec<String>; 2]>>)>,
     /// For a personal search, the strongest boosts to normal and Omega weapon skills that a sub
     /// summon has, and whether the listed subs reach them with every main summon.
     most_boosts: ([f64; 2], bool),
     /// The weakest ones that a full set of listed subs leaves.
     least_boosts: [f64; 2],
+    /// Leaves out the searches of `without_limited`. For comparing many requests, never for an answer.
+    quick: bool,
     /// Report how the chosen team was evaluated.
     explain: bool,
 }
@@ -442,7 +454,8 @@ impl Catalog {
     }
 
     fn read_facts(game: &Connection, json: &str) -> Result<Facts> {
-        let facts: Facts = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let mut facts: Facts = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        desktop::review(&mut facts.raids);
         let built: String = game.query_row("SELECT value FROM meta WHERE key='built_at'", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
         if facts.version != 2 || facts.built_at != built {
@@ -508,8 +521,12 @@ impl Catalog {
             swaps: false,
             subs: BTreeMap::new(),
             weaker_subs: BTreeMap::new(),
+            own_subs: None,
             most_boosts: ([0.; 2], true),
+            sub_only: BTreeSet::new(),
+            partly: BTreeSet::new(),
             least_boosts: [0.; 2],
+            quick: false,
             explain: false,
         })
     }
@@ -1155,11 +1172,13 @@ impl Catalog {
         };
         let pool = self.candidates(inv, raid, ca, Some(3));
         let weapons = |locked: bool| inv.weapons.iter().filter(move |c| inv.locked_subs.contains(&c.uid) == locked)
-            .filter_map(|c| self.resolved.get(&c.uid));
-        let (fixed, spare): (Vec<_>, Vec<_>) = (weapons(true).collect(), weapons(false).collect());
+            .filter_map(|c| Some((self.sub_only.contains(&c.uid), self.resolved.get(&c.uid)?)));
+        let fixed: Vec<_> = weapons(true).map(|(_, w)| w).collect();
+        let spare: Vec<_> = weapons(false).map(|(_, w)| w).collect();
+        let leads: Vec<_> = weapons(false).filter(|(sub_only, _)| !sub_only).map(|(_, w)| w).collect();
         inv.jobs.iter().filter_map(|job| self.package(job, raid)).any(|(class, mc)| {
             let mut offers = BTreeSet::new();
-            let hands = spare.iter().filter(|w| class.weapons.contains(&w.weapon_type));
+            let hands = leads.iter().filter(|w| class.weapons.contains(&w.weapon_type));
             if fixed.len() == 9 {
                 for hand in hands {
                     offers.extend(self.routes(inv, raid, class, &[&[*hand], &fixed[..]].concat())
@@ -1425,7 +1444,7 @@ impl Catalog {
             let mut hands: Vec<_> = unlocked
                 .iter()
                 .copied()
-                .filter(|&w| class.weapons.contains(&w.1.weapon_type) && !clashes(&fixed, w))
+                .filter(|&w| class.weapons.contains(&w.1.weapon_type) && !self.sub_only.contains(&w.0.uid) && !clashes(&fixed, w))
                 .collect();
             hands.sort_by(|a, b| b.1.atk.total_cmp(&a.1.atk));
             if routes {
@@ -1915,8 +1934,41 @@ impl Catalog {
     /// weapons of each limit in turn, without those the best team so far doesn't use, and without any, and keeps
     /// the best team.
     fn without_limited(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan, found: (Build, Pruned)) -> (Build, Pruned) {
-        if !self.personal || !self.swaps || !found.1.equipment { return found; }
+        if !self.personal || !self.swaps || self.quick || !found.1.equipment { return found; }
         let mut best = found;
+        // The same goes for the main summon: what is best with the first grid isn't always best with the
+        // grid that suits it. So each kind of main aura gets a search of its own.
+        let mut kinds: BTreeMap<BTreeSet<(&str, &str)>, Vec<String>> = BTreeMap::new();
+        for id in &inv.mains {
+            let Some(s) = self.summons.get(id) else { continue };
+            let kind = s.main.iter().filter(|b| matches!(b.stat.as_str(), "atk" | "aura_boost") && b.value > 0. && engine::applies_to_element(b, self.element))
+                .map(|b| (b.stat.as_str(), b.group.as_str())).collect();
+            kinds.entry(kind).or_default().push(id.clone());
+        }
+        if kinds.len() > 1 {
+            for (_, mains) in kinds {
+                if mains.contains(&best.0.selections.summons[0].id) { continue; }
+                if let Ok(other) = self.attempt(&Inventory { mains, ..inv.clone() }, raid_id, ca, Search::Bounded, plan, None) {
+                    if other.0.priority > best.0.priority { best = other; }
+                }
+            }
+        }
+        // More to choose from can also lead to less. So this also searches with the equipment of the
+        // team's own element alone, and with what is fully read among that.
+        let others = self.own_subs.is_some() || !self.sub_only.is_empty();
+        if others || !self.partly.is_empty() {
+            let mut own = self.clone();
+            if let Some((subs, weaker)) = own.own_subs.take() { (own.subs, own.weaker_subs) = (subs, weaker); }
+            own.measure_subs();
+            let mut rest = Inventory { mains: own.subs.keys().cloned().collect(), ..inv.clone() };
+            for (applies, out) in [(others, &self.sub_only), (!self.partly.is_empty(), &self.partly)] {
+                rest.weapons.retain(|w| !out.contains(&w.uid) || inv.locked_subs.contains(&w.uid));
+                if !applies { continue; }
+                if let Ok(other) = own.attempt(&rest, raid_id, ca, Search::Bounded, plan, None) {
+                    if other.0.priority > best.0.priority { best = other; }
+                }
+            }
+        }
         // The weapons to leave out, each set once.
         // `None` stands for a skill of which only the strongest counts.
         let limited: Vec<(u32, Vec<Option<EquipRule>>)> = inv.weapons.iter().filter(|w| !inv.locked_subs.contains(&w.uid)).filter_map(|w| {
@@ -1934,7 +1986,8 @@ impl Catalog {
             let used: BTreeSet<u32> = best.0.selections.weapons.iter().filter_map(|w| w.copy_uid).collect();
             let unused = of(&|uid, _| !used.contains(&uid));
             let Some(out) = [unused].into_iter().chain(leave.iter().cloned()).find(|out| !out.is_empty() && !tried.contains(out)) else { break };
-            let mut rest = inv.clone();
+            // With the main summon that is best so far. All of them were compared above.
+            let mut rest = Inventory { mains: vec![best.0.selections.summons[0].id.clone()], ..inv.clone() };
             rest.weapons.retain(|w| !out.contains(&w.uid));
             if let Ok(other) = self.attempt(&rest, raid_id, ca, Search::Bounded, plan, None) {
                 if other.0.priority > best.0.priority { best = other; }
