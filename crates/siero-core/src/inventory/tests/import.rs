@@ -136,3 +136,22 @@ fn a_reading_offers_only_what_was_read() {
     assert_eq!(read(6, json!(0), false, json!(1), json!(1)), json!({ "uncap": 0, "level": 1, "skill_level": 1 }));
     assert_eq!(read(6, no(), false, no(), json!("-")), json!({}), "no skill level shown is not a skill level");
 }
+
+/// Runs on a version 3 file that could not be upgraded.
+#[test]
+fn an_import_works_when_the_upgrade_failed() {
+    let dir = Folder::new();
+    super::account::version_3(&dir);
+    std::fs::write(dir.0.join("backups"), "").unwrap();
+    let mut store = dir.open();
+    std::fs::remove_file(dir.0.join("backups")).unwrap();
+    assert_eq!(version_of(&dir.file()), 3);
+    let before = store.snapshot().unwrap().copies.len();
+    let done = store.import(&one("weapon", "w3", 0, json!([{ "uncap": 3 }, {}]))).unwrap();
+    assert!(done.added.iter().all(|c| c.source == "import"));
+    let after = store.snapshot().unwrap();
+    assert_eq!(after.copies.len(), before + 2);
+    drop(store);
+    let store = dir.open();
+    assert_eq!((version_of(&dir.file()), store.snapshot().unwrap()), (4, after));
+}

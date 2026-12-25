@@ -27,7 +27,7 @@ fn record(store: &Store) -> Value {
 }
 
 /// A file as version 3 left it, with a w1 and a w2 weapon.
-fn version_3(dir: &Folder) {
+pub(super) fn version_3(dir: &Folder) {
     let conn = dir.raw();
     for sql in V { conn.execute_batch(sql).unwrap(); }
     conn.execute_batch("INSERT INTO owned_weapons (weapon_id, item_name, uncap, source) VALUES ('w1', 'Blade', 4, 'manual'), ('w2', 'Axe', 3, 'manual');
