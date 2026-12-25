@@ -73,6 +73,12 @@ def encounter(texts: list[str]) -> dict:
     return result
 
 
+# Weapon skill boost passives whose saved gbf.wiki pages say the two add up (Michael rev 997693,
+# Chichiri rev 997436, Uriel rev 997870). Other same-kind pairs have no such statement.
+STACKING_PASSIVES = {"3040440000": "3040525000", "3040525000": "3040440000",
+                     "3040501000": "3040527000", "3040527000": "3040501000"}
+
+
 # Facts are evidence of tools, never guaranteed casts, uptime or landed statuses.
 def facts(description: str | None, kind: str, element: str) -> dict:
     text = (description or "").lower().strip()
@@ -83,9 +89,10 @@ def facts(description: str | None, kind: str, element: str) -> dict:
             m = re.match(r"(\d+)% boost to all allies' charge bars at battle start", text)
             if m:
                 return {"starting_bar": int(m[1])}
-            m = re.match(r"(\d+)% boost to ([a-z', ]+?) weapon skills\.", text)
-            if m and len(re.findall(r"[a-z]+'s", m[2])) == 1:
-                return {"family_passive": int(m[1]), "family": m[2]}
+            # Light Sandalphon's wording is "skill effects"; their page calls it a weapon skill boost.
+            m = re.match(r"(\d+)% boost to ((?:[a-z]+'s,? (?:and )?)*[a-z]+'s) (?:weapon skills|skill effects)\.", text)
+            if m:
+                return {"family_passive": int(m[1]), "families": re.findall(r"[a-z]+'s", m[2])}
         if re.match(r"guaranteed triple attacks[.,]", text):
             hits = re.search(r"normal attacks deal (\d+)-hit damage", text)
             return {"triple": True, "split": int(hits[1]) if hits else 1,
@@ -168,6 +175,8 @@ def compile_facts(db, raw: dict) -> dict:
                 actor["delayed"] = actor.get("delayed", 0) + 1
                 continue
             effects = facts(desc, kind, actor["element"])
+            if "family_passive" in effects and cid in STACKING_PASSIVES:
+                effects["stacks_with"] = [STACKING_PASSIVES[cid]]
             if effects:
                 actor["skills"].append(dict(source=f"{cid}:{kind}:{ix}", name=name, **effects))
     for cid, name, weapons in db.execute("SELECT id,name,weapons FROM classes ORDER BY id"):
