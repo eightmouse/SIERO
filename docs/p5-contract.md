@@ -1379,11 +1379,19 @@ The comparison of [Sword of Valorblaze with my Ultima Sword](#pre-alpha-contribu
 - Three things stay apart: what SIERO evaluated as better, what could be better under a stated condition, and what SIERO can't evaluate yet.
 - The short explanation comes first. The mechanical evidence is there on demand.
 - A conclusion from an incomplete evaluation is never presented as definitely better in combat.
-- The two missing engine parts, the skills of an alternative and the conditions, need fields agreed with UI/UX first.
+- The two missing engine parts, the skills of an alternative and the conditions, need fields. I design them with UI/UX, and they are approved before either side builds them. Damage caps in the ranking come first.
 
 **Damage caps in the ranking**
 
-- **Data Engineering first verifies** Overskills and Damage Cap Penetration: how they work, conversion rates, stacking, what they apply to, and how they interact with attenuation, amplification and other modifiers. No weapon or character skill text in the catalog names either today.
+- **Data Engineering's findings** (2026-12-26, private report `pipeline/out/damage-cap-research/REPORT.md` with pages and revisions). They come from gbf.wiki, which cites community tests, not from the game's publisher.
+  - Weapon skills raise the damage cap by at most 20%, and "damage cap (Special)" by another 20%. Archangel sub auras, buffs and support skills add on top.
+  - Damage Cap Penetration comes from what weapon skills have above such a limit. Below 2% excess it is nothing, then 1% gives 0.5%, up to 20%. It softens the reduction beyond each threshold and doesn't move the thresholds or hard caps.
+  - At the last threshold of a normal attack, with 20% cap, the full 20% penetration is worth 6.5% more damage. Below the first threshold neither is worth anything.
+  - Not stated: whether general and Special excess add up, whether penetration applies to skills and charge attacks, and how it meets the extra reduction of skill damage. The two formula pages also describe amplification differently.
+- **The engine today, checked:** `engine.rs` adds the damage cap from every source and trims the sum at 70%. It has no limit of 20% for weapon skills and no penetration, so weapons above 20% count too much. In 24 generated teams, 9 had 21 to 23% apart from sub auras.
+  - The order of generated teams doesn't depend on the amount. It only asks whether there is any cap, for a mixed plan. The total shown is too high in such teams.
+  - The damage estimate that helps to order the proven teams does use the amount.
+  - Keeping general and Special apart needs a field in the pack, agreed with Data Engineering first.
 - **The engine then counts the real marginal benefit** for the composition and the encounter. It tells apart a team that
 
   1. struggles to reach the cap it has
