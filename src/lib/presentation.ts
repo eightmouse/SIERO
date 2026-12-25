@@ -217,6 +217,7 @@ export const CODES: { [K in keyof Codes]: Record<Codes[K][number], Wording> } = 
     sub_aura_not_listed: { place: "context", words: "No sub aura on record. It may still have one." },
     transcendence_not_recorded: { place: "context", words: "Counts as 5★. Its transcendence isn't recorded." },
     transcendence_left_out: { place: "context", words: "Counts at 5★. What transcendence adds isn't included." },
+    anklet_skill_left_out: { place: "context", words: "What an anklet adds isn't included." },
     plus_marks_not_evaluated: { place: "context", words: "Plus bonuses aren't counted." },
     awakening_not_evaluated: { place: "context", words: "Awakening isn't counted." },
     extras_not_evaluated: { place: "context", words: "Extra bonuses on this copy aren't counted." },

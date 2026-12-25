@@ -11,8 +11,8 @@ export interface Support { id: string; uncap: number }
 export interface ClassChoice { id: string; name: string; weapons: string[]; own: string[]; /** Keys of the skills it can equip. */ options: string[] }
 export interface SkillChoice { key: string; name: string; /** false: it can never change a team. */ counts: boolean }
 export interface SupportChoice { id: string; name: string; element: string; uncaps: number[]; lending: Lending }
-/** `from_uncap`: the stars from which a copy has this slot. 0 when no limit is known. */
-export interface WeaponSkill { slot: number; from_uncap: number; key: string; upgrade: number; unlock_level: number; name: string }
+/** `from_uncap`: the stars from which a copy has this slot. 0 when no limit is known. `optional`: a copy counts without it. */
+export interface WeaponSkill { slot: number; from_uncap: number; key: string; upgrade: number; unlock_level: number; name: string; optional: boolean }
 export interface Choices { classes: ClassChoice[]; skills: SkillChoice[]; supports: SupportChoice[]; weapon_skills: Record<string, WeaponSkill[]> }
 
 export interface Known { unlocked: string[]; locked: string[] }
@@ -48,7 +48,7 @@ type Gap = { unconfirmed: Field } | { no_values_at_uncap: number } | { no_values
 export type EquipRule = "ultima" | "celestial" | "destroyer" | "bahamut" | "hollowsky" | "opus_draconic" | "provenance_draconic";
 interface Kept { rule: EquipRule; uid: string }
 type Shortfall = "characters" | "equipment" | "protection" | "plan" | "route" | "search_limit" | "request";
-export type Limit = "transcendence_not_supported" | "transcendence_unknown" | "transcendence_left_out" | "level_not_stated" | "plus_marks_not_modelled" | "awakening_not_modelled" | "extras_not_modelled";
+export type Limit = "transcendence_not_supported" | "transcendence_unknown" | "transcendence_left_out" | "anklet_skill_left_out" | "level_not_stated" | "plus_marks_not_modelled" | "awakening_not_modelled" | "extras_not_modelled";
 /** `text` is for diagnostics. No screen shows it. */
 interface Attempt { class: string; why: Shortfall; text: string }
 type Blocker = "uid_out_of_range" | "duplicate_copy" | "missing_from_inventory_catalog" | "missing_from_engine_catalog" | "not_registerable" | "unsupported_catalog_maximum"
@@ -160,6 +160,7 @@ export function unusable(copy: Fate): { text: string; fix: boolean } | null {
 const LIMITS: Record<Limit, string> = {
   transcendence_unknown: "transcendence not specified",
   transcendence_left_out: "what transcendence adds",
+  anklet_skill_left_out: "what an anklet adds",
   transcendence_not_supported: "",
   level_not_stated: "",
   plus_marks_not_modelled: "plus marks",
