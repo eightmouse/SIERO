@@ -1263,7 +1263,7 @@ Black Dragon's Maw has two skills with 18% ATK. Inferno's Might counts. Inferno'
 - Two uses of the summon evidence go beyond what its approval names, and need mine: ATK of an owned copy at an exact confirmed level, and keeping the values with the engine instead of the pack.
 - The Inventory can't record a sword's skills, so only a request can state them. The interface has no input for it.
 
-Yngwie's charge attack depends on Tough Guy mode. The condition comes from a marker in the ability data, never from a rule for one character in the engine. The corrected ability data (`609c8c8` on `engineering/ability-normalization`) is integrated with the character mechanics in P5.5. P5.5 also has to make `party.rs` read conditions on charge attack values, which it ignores today, and assess whether other characters have charge attacks of a mode stored without it. Only Yngwie was checked.
+Yngwie's charge attack depends on Tough Guy mode. The condition comes from a marker in the ability data, never from a rule for one character in the engine. The corrected ability data (`609c8c8` on `engineering/ability-normalization`) is integrated with the character mechanics in P5.5. `party.rs` [reads such conditions](#p55-scope) since P5.5. P5.5 also has to assess whether other characters have charge attacks of a mode stored without it. Only Yngwie was checked.
 
 Not part of P5.3: what one piece of equipment is worth (P5.4), character and encounter mechanics (P5.5), the missing ability rows, catalog promotion and interface work.
 
@@ -1459,7 +1459,7 @@ Required before the first public alpha. None of it is part of P5.3.
 
 1. **Owned character alternatives.** Engine and interface, no catalog change. Each front character is replaced by every other owned one, and the finished team is ranked again as in P5.4: class, equipment, summons and the other characters stay. The proposed fields are below.
 2. **Passives of the Archangel characters.** Implemented, with the results below. The candidate with the values is built aside, and promotion stays a separate decision.
-3. **Yngwie's mode** and conditions on charge attack values in `party.rs`, with the corrected ability data.
+3. **Yngwie's mode** and conditions on charge attack values in `party.rs`. The engine part is done, see below. The corrected ability data isn't integrated yet.
 4. **Encounter needs with timing**, as far as the ability data supports them.
 
 **What the engine reports (step 1).** Agreed with UI/UX on 2026-12-26. The contract stays at version 4.
@@ -1495,6 +1495,12 @@ Results with invented Inventories, compared by the ATK forecast, which is before
 Most of the first row is a passive that was ignored before and now counts. It isn't that much more damage in a team that reaches its damage cap. In 14 of the 36 teams a second passive didn't count, because nothing says whether it adds up.
 
 The last round of the automatic selection is part of this step. Without it, the new values turned the choice of class around in a few teams, and one lost 9%. An answer takes about 0.4 s longer with it (median 4.4 to 4.9 s in the test program, of which 3.6 s is loading the catalog).
+
+**Conditions on charge attacks (step 3).** Only the Proven teams calculation uses the multiplier and cap of a charge attack. Recommendations from the Inventory don't.
+
+- A multiplier or cap with any condition besides its target isn't taken as the character's usual charge attack. Nothing there follows modes, so without an unconditional value the character keeps the common SSR values and counts as incomplete. The rule reads the condition in the data and names no character.
+- No charge attack in the approved catalog or the candidates has such a condition, so nothing changes with them. With the corrected ability data (`609c8c8`) it applies to Yngwie, whose stored 900% needs Tough Guy mode.
+- Still open for Data Engineering: which other characters have a charge attack of a mode stored without it.
 
 ### Unowned character suggestions (P5.7)
 

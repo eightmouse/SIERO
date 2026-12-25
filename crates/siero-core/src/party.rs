@@ -141,6 +141,12 @@ pub fn load_members(game: &Connection, element: Element) -> Result<Vec<Member>> 
         let (kind, src, stat, group, json, cond, note) = row?;
         let Some(&i) = index.get(src.split(':').next().unwrap_or("")) else { continue };
         let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+        // A charge attack that needs a mode or anything else isn't the usual one. Nothing here tracks
+        // when it holds, so the character keeps the common SSR values and counts as incomplete.
+        if matches!(stat.as_str(), "ougi_multiplier" | "ougi_cap") && !unconditional(cond.as_deref()) {
+            if stat == "ougi_multiplier" { members[i].unmodelled += 1; }
+            continue;
+        }
         if stat == "ougi_multiplier" {
             members[i].ougi_multiplier = v["value"].as_f64().unwrap_or(450.0);
             continue;
@@ -169,6 +175,11 @@ pub fn load_members(game: &Connection, element: Element) -> Result<Vec<Member>> 
         });
     }
     Ok(with_modes(members))
+}
+
+/// Whether a condition names only whom the effect reaches.
+fn unconditional(condition: Option<&str>) -> bool {
+    condition.unwrap_or_default().split(';').all(|part| part.is_empty() || part.starts_with("target:"))
 }
 
 /// A character with modes becomes one option per mode (same id, so a party
@@ -557,6 +568,26 @@ mod tests {
 
     fn grid() -> Breakdown {
         Breakdown { base_atk: 40_000.0, normal: 50.0, omega: 150.0, elemental: 50.0, double_attack: 10.0, triple_attack: 5.0, ..Default::default() }
+    }
+
+    #[test]
+    fn a_charge_attack_with_a_condition_is_not_the_usual_one() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE characters (id, name, atk_max, base_da, base_ta, specialty, race, element, rarity);
+            CREATE TABLE effects (source_kind, source_id, stat, modifier_group, value_json, condition, note);
+            INSERT INTO characters VALUES ('a','A',9000,7,3,'','','fire','SSR'), ('b','B',9000,7,3,'','','fire','SSR'), ('c','C',9000,7,3,'','','fire','SSR');
+            INSERT INTO effects VALUES
+                ('ougi','a:ougi:1','ougi_multiplier','other','{\"value\":900}','target:self;battle:Some mode','x'),
+                ('ougi','a:ougi:1','ougi_cap','other','{\"value\":1685000}','target:self;battle:Some mode','x'),
+                ('ougi','b:ougi:1','ougi_multiplier','other','{\"value\":500}','target:self','x'),
+                ('ougi','b:ougi:1','ougi_cap','other','{\"value\":970000}','target:self','x'),
+                ('ougi','b:ougi:1','ougi_multiplier','other','{\"value\":900}','target:self;battle:Some mode','x');").unwrap();
+        let members = load_members(&db, Element::Fire).unwrap();
+        let of = |id: &str| members.iter().find(|m| m.id == id).map(|m| (m.ougi_multiplier, m.ougi_cap, m.unmodelled)).unwrap();
+        assert_eq!(of("a"), (450.0, 0.0, 1));
+        // The usual one stays, whatever the order.
+        assert_eq!(of("b"), (500.0, 970_000.0, 1));
+        assert_eq!(of("c"), (450.0, 0.0, 0));
     }
 
     #[test]
