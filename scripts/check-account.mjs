@@ -2,7 +2,7 @@
 //   node scripts/check-account.mjs "standalone/review/SIERO Review.exe" [folder for pictures]
 // It starts and stops that build itself, on data of its own. See review-app.mjs.
 import assert from "node:assert/strict";
-import { copyFileSync, readdirSync } from "node:fs";
+import { copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { clear, data, file, onEmptyData, passed, start, temp, wait } from "./review-app.mjs";
@@ -10,6 +10,14 @@ import { clear, data, file, onEmptyData, passed, start, temp, wait } from "./rev
 const KEY = "siero.account", sword = "1040011900";
 const record = (more) => ({ version: 1, classes: [], skills: [], locked: { classes: [], skills: [] }, sub_aura_slots: null, weapon_skills: [], ...more });
 let app, other;
+/** A player file as that version made it, with one sword. */
+const older = (version) => {
+  const db = new DatabaseSync(file, { enableForeignKeyConstraints: false });
+  db.exec("PRAGMA journal_mode = WAL");
+  for (let v = 1; v <= version; v++) db.exec(readFileSync(new URL(`../crates/siero-core/schema/user_v${v}.sql`, import.meta.url), "utf8"));
+  db.exec(`INSERT INTO owned_weapons (weapon_id, item_name) VALUES ('${sword}', 'Ultima Sword'); PRAGMA user_version = ${version}`);
+  return db;
+};
 /** Waits for the answers in the player file, up to ten seconds. A session's first one makes a backup before it is saved. */
 const until = async (a, good) => {
   const from = Date.now();
@@ -43,6 +51,7 @@ await onEmptyData(async () => { try {
   let now = await app.answers();
   assert.deepEqual([now.origin, now.record], ["set", record({ classes: [one, two].sort(), sub_aura_slots: true })]);
   assert.deepEqual(JSON.parse(await app.local()), now.record);
+  assert.deepEqual(JSON.parse(await app.local("siero.account.replaced")).weapon_skills, old.weapon_skills);
   await app.account();
   let seen = await app.shown();
   assert.deepEqual([seen.slots, seen.classes, seen.status], ["Open", 2, "Saved with your Inventory."]);
@@ -146,6 +155,63 @@ await onEmptyData(async () => { try {
   assert.deepEqual([(await app.answers()).origin, await app.local()], ["empty", newer]);
   await app.picture("account-newer");
   passed("answers of a newer SIERO stay as they are, and the Inventory still works");
+  await app.stop();
+
+  // 8. A backup from before the answers were in the file
+  clear();
+  older(3).close();
+  app = await open(9639);
+  const mine = record({ classes: [one], sub_aura_slots: true, weapon_skills: [{ uid: "1", item_id: sword, skills: { 1: "a1" } }] });
+  await app.keep(JSON.stringify(mine));
+  await app.stop();
+  clear();
+  older(3).close();
+  app = await open(9640, 9639);
+  now = await app.answers();
+  assert.deepEqual([now.origin, now.record.classes, now.record.sub_aura_slots, now.record.weapon_skills[0].skills], ["set", [one], true, { 1: "a1" }]);
+  assert.equal((await app.call("list")).copies.length, 1);
+  const kept = readdirSync(join(data, "backups")).filter((n) => n.startsWith("user-before-v4-"));
+  assert.equal(kept.length, 1);
+  await app.stop();
+  passed("a backup without answers keeps the current ones, and the file from before the upgrade is kept");
+
+  // 9. Taking over fails, and the Inventory still works
+  clear();
+  const held = older(4);
+  held.exec("BEGIN IMMEDIATE");
+  app = await open(9641, 9639);
+  await wait(7000);
+  await app.account();
+  seen = await app.shown();
+  assert.equal(seen.off, 3);
+  assert.match(seen.status, /^Your earlier answers couldn't be moved into your Inventory file/);
+  assert.equal(JSON.parse(await app.local()).sub_aura_slots, true);
+  held.exec("ROLLBACK");
+  held.close();
+  assert.equal((await app.call("add", { kind: "weapon", itemId: sword, expectedCopies: 1 })).row?.item_id, sword);
+  await app.run("document.querySelector('.kept button').click()");
+  assert.equal((await until(app, (r) => r.sub_aura_slots === true)).classes[0], one);
+  assert.equal((await app.shown()).status, "Saved with your Inventory.");
+  passed("answers that can't be taken over are kept, the Inventory works, and trying again takes them over");
+  await app.stop();
+
+  // 10. The file can't be upgraded
+  clear();
+  older(3).close();
+  writeFileSync(join(data, "backups"), "");
+  app = await open(9642, 9639);
+  await app.account();
+  seen = await app.shown();
+  assert.equal(seen.off, 3);
+  assert.match(seen.status, /couldn't be updated\. SIERO .*tries again at the next start\.$/);
+  await app.picture("account-upgrade-failed");
+  rmSync(join(data, "backups"));
+  assert.equal((await app.call("add", { kind: "weapon", itemId: sword, expectedCopies: 1 })).row.item_id, sword);
+  await app.stop();
+  app = await open(9643, 9639);
+  assert.equal((await app.answers()).record.sub_aura_slots, true);
+  assert.equal((await app.call("list")).copies.length, 2);
+  passed("a file that can't be upgraded still works, and the next start upgrades it and takes the answers over");
   assert.deepEqual(app.errors, []);
   await app.stop();
   app = null;

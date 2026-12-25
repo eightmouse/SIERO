@@ -29,8 +29,8 @@ export const account = $state<AccountRecord>(before.is === "record" ? before.rec
 export const answers = $state({
   /** Answers can be given in `ready`, and in `temporary` until SIERO closes. */
   state: "loading" as "loading" | "ready" | "temporary" | "locked",
-  /** Why they can't: the old ones couldn't be taken over, a newer SIERO wrote them, or the player file can't be used. */
-  lock: null as "failed" | "newer" | "storage" | null,
+  /** Why they can't: the old ones couldn't be taken over, the file couldn't be upgraded, a newer SIERO wrote them, or the player file can't be used. */
+  lock: null as "failed" | "upgrade" | "newer" | "storage" | null,
   reason: "",
   /** Why the last answer wasn't saved. */
   failed: "",
@@ -69,7 +69,8 @@ export async function readAccount(storage: InventoryStorage) {
         const taken = await accountTakeOver(old.is === "record" ? old.record : null);
         record = taken.account.record;
         if (taken.taken) {
-          other = "drop";
+          // What was left out is nowhere else, so the old record is kept beside the new one.
+          other = taken.left_out.length ? "keep" : "drop";
           if (old.is === "damaged" || taken.left_out.length) tell({ damaged: old.is === "damaged", left_out: taken.left_out.map((w) => w.item_id) });
         }
       }
@@ -81,7 +82,8 @@ export async function readAccount(storage: InventoryStorage) {
     answers.lock = null;
   } catch (e) {
     if (old.is === "record") show(old.record);
-    lock("failed", reasonOf(e));
+    // Only a start tries the upgrade, so there is nothing to try again until then.
+    lock(asError(e)?.code === "upgrade_failed" ? "upgrade" : "failed", reasonOf(e));
   }
 }
 
@@ -109,6 +111,7 @@ function answer(change: () => void, send: () => Promise<AccountAnswers>): Promis
 /** Why no answer can be given right now, or "". */
 export const lockedText = () => (answers.state !== "locked" ? "" : answers.lock === "newer" ? "These answers were saved by a newer SIERO. Update SIERO to change them."
   : answers.lock === "storage" ? "Your Inventory can't be opened, so your answers can't be changed right now."
+  : answers.lock === "upgrade" ? `Your account answers can't be changed right now, because your Inventory file couldn't be updated. ${answers.reason ? `${answers.reason} ` : ""}Your Inventory still works, and SIERO tries again at the next start.`
   : `Your earlier answers couldn't be moved into your Inventory file, so they can't be changed right now. ${answers.reason}`.trim());
 
 /** A weapon was removed or put back. Its skills stay, but only a registered copy's count for a team. */
