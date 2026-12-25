@@ -54,7 +54,7 @@ export interface Generated {
     notices: { code: keyof typeof CODES.NoticeCode; subjects: { kind: string; position: number | null }[]; value: number | null }[];
     /** What the raid asks for or does. `clause` is the game's or the review's wording. */
     checks: { kind: string; clause: string | null }[];
-    effects: { reason: string | null; source: { kind: string; ability: string | null; position: number | null } }[];
+    effects: { reason: string | null; conditions?: { kind: string }[]; source: { kind: string; ability: string | null; position: number | null } }[];
   } | null;
   evaluated: number;
 }

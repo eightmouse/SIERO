@@ -1,5 +1,5 @@
 import type { Personal, Registered } from "../../lib/personal";
-import { uncounted, unusable, type Place } from "../../lib/personal";
+import { unusable, type Place } from "../../lib/personal";
 
 type Used = Extract<Registered, { outcome: "selected" }>;
 const rests = (c: Used) => c.standing !== "confirmed" && c.standing !== "lowered";
@@ -10,8 +10,6 @@ export function summary(p: Personal) {
     assumed: used.filter((c) => rests(c)),
     /** Transcended copies, counted below what they are. That is no assumption about the player. */
     lowered: used.filter((c) => c.standing === "lowered"),
-    /** Copies with something recorded that the team doesn't count. */
-    partly: used.filter((c) => uncounted(c)),
     early: p.copies.filter((c) => c.outcome === "not_shortlisted").length,
     unusable: p.copies.filter((c) => unusable(c)).length,
   };

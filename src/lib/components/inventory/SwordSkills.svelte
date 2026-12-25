@@ -23,7 +23,7 @@
     {#each slots as slot}
       <label><span>Skill {slot}</span><select value={mine[slot] ?? ""} onchange={(e) => setWeaponSkill(copy, slot, e.currentTarget.value || null)}>
         <option value="">Not specified</option>
-        {#each list.filter((s) => s.slot === slot) as s (s.key)}<option value={s.key}>{s.name}</option>{/each}
+        {#each list.filter((s) => s.slot === slot) as s (s.key)}<option value={s.key}>{s.key === "none" ? `${s.name} (no Gauph Key)` : s.name}</option>{/each}
       </select></label>
     {/each}
     {#if missing}<p>{needed.length === 1 ? "Choose the skill this copy has. SIERO needs it" : "Choose the skills this copy has. SIERO needs them"} to use it in teams. If one isn't in the list, SIERO can't use it yet.</p>{/if}

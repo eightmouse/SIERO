@@ -24,6 +24,15 @@
     const names = (generated()?.evaluation?.effects ?? []).filter((e) => e.reason === "nothing_read" && e.source.kind === "weapon" && e.source.position === c.position).map((e) => e.source.ability);
     return names.length ? uncounted(c).replace(LIMITS.skill_left_out, [...new Set(names)].join(" and ")) : "";
   };
+  /** What a weapon's skill gives on the first turn only is counted as if it never grew. */
+  const grows = (c: Registered) => c.outcome === "selected" && c.kind === "weapon"
+    && !!generated()?.evaluation?.effects.some((e) => e.source.kind === "weapon" && e.source.position === c.position && e.conditions?.some((k) => k.kind === "first_turn"));
+  /** The pieces that may add more than the team's numbers show, each with what is missing. */
+  const partly = $derived((personal?.copies ?? []).flatMap((c) => {
+    if (c.outcome !== "selected") return [];
+    const text = [unread(c) || uncounted(c), grows(c) && "ATK that grows each turn, counted as on the first turn"].filter(Boolean).join(", ");
+    return text ? [{ c, text }] : [];
+  }));
   /** Copies SIERO can't use, by reason, the most common one first. */
   const left = $derived.by(() => {
     const by = new Map<string, { fix: boolean; names: Map<string, number>; total: number }>();
@@ -130,10 +139,10 @@
           <p>SIERO can't evaluate transcendence yet, so these count at 5★. You don't need to change anything.</p>
           <ul class="pieces">{#each sum.lowered as c (c.kind + c.uid)}<li><span>{named(c)}</span><small>5★</small></li>{/each}</ul>
         {/if}
-        {#if sum.partly.length}
-          <h4>Only partly counted<em>{sum.partly.length}</em></h4>
+        {#if partly.length}
+          <h4>Only partly counted<em>{partly.length}</em></h4>
           <p>SIERO doesn't include the following in the team's numbers yet, so these pieces may add more than shown.</p>
-          <ul class="pieces">{#each sum.partly as c (c.kind + c.uid)}<li><span>{named(c)}</span><small>{unread(c) || uncounted(c)}</small></li>{/each}</ul>
+          <ul class="pieces">{#each partly as { c, text } (c.kind + c.uid)}<li><span>{named(c)}</span><small>{text}</small></li>{/each}</ul>
         {/if}
       {/if}
 
