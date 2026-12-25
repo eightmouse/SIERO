@@ -332,7 +332,7 @@ A transcended weapon stays unusable, because no values from before are known. Th
 
 With a pack of version 9, the twelve Dark Opus weapons count at 3, 4 and 5 stars, with their ATK, HP and first skill there. The approved catalog has no such values, so they stay unusable with it.
 
-The player states the other skills per copy in `weapon_skills`, like those of a sword. `team_choices` lists the options. No field or label is new.
+The player states the other skills per copy in `weapon_skills`, like those of a sword. `team_choices` lists the options. Each entry has `from_uncap`, the stars from which a copy has that slot: 4 for the second skill and 5 for the third. It is 0 for Atma and Ultima Swords, which means that no limit is known.
 
 | Stars | Skills to state |
 | ---: | --- |

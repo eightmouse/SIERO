@@ -570,6 +570,8 @@ fn an_opus_counts_with_the_stated_skills_of_its_stars() {
     assert_eq!(got(at(changes.clone(), Some(both))), (5, 3000., 20, full, Some(300.), true));
     assert!(matches!(at(changes, None), State::Withheld));
 
+    let (_, listed) = rules.stated_skills().find(|(id, _)| *id == "d").unwrap();
+    assert_eq!(listed.iter().map(|c| (c.slot, c.key.as_str(), c.from_uncap)).collect::<Vec<_>>(), [(2, "a1", 4), (2, "a3", 4), (3, "a3", 5)]);
     let gaps = |state| match state { State::Unsupported(why) => why, other => panic!("{other:?}") };
     assert_eq!(gaps(at(json!({}), Some(&[(2, "a1")]))), [Unsupported::StatedSkills(vec![SkillGap::NotStated(3)])]);
     // It has a cost that nothing evaluates, and the pack didn't read that.

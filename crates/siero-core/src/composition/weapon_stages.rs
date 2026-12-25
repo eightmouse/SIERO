@@ -184,6 +184,11 @@ impl Opus {
 
     pub fn has(&self, stars: u32) -> bool { self.stages.contains_key(&stars) }
 
+    /// The lowest stars at which the player chooses a skill for this slot.
+    pub fn opens(&self, slot: u32) -> Option<u32> {
+        self.stages.iter().find(|(_, w)| w.key_slots.iter().any(|(s, _)| *s == slot)).map(|(stars, _)| *stars)
+    }
+
     /// Whether the engine can use this option once its slot is open.
     pub fn knows(&self, slot: u32, key: &str) -> bool {
         self.stages.values().flat_map(|w| &w.key_slots).any(|(s, options)| *s == slot && options.iter().any(|o| o.key == key))

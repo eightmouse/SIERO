@@ -184,6 +184,8 @@ pub struct Choice {
     pub key: String,
     pub upgrade: i64,
     pub unlock_level: i64,
+    /// The stars from which a copy has this slot. 0 means that no limit is known.
+    pub from_uncap: u32,
     pub name: String,
 }
 
@@ -343,7 +345,7 @@ impl Rules {
         let mut rows = query.query([])?;
         while let Some(r) = rows.next()? {
             choices.entry(r.get(0)?).or_default().push(Choice {
-                slot: r.get(1)?, key: r.get(2)?, upgrade: r.get(3)?, unlock_level: r.get(4)?, name: r.get(5)?,
+                slot: r.get(1)?, key: r.get(2)?, upgrade: r.get(3)?, unlock_level: r.get(4)?, from_uncap: 0, name: r.get(5)?,
             });
         }
 
@@ -430,6 +432,11 @@ impl Rules {
             }
         }
         opus.retain(|_, o| o.has(HIGHEST_STAGE as u32));
+        for (id, o) in &opus {
+            for c in choices.get_mut(id).into_iter().flatten() {
+                c.from_uncap = u32::try_from(c.slot).ok().and_then(|slot| o.opens(slot)).unwrap_or(0);
+            }
+        }
         // Anything the engine didn't load has no element it can play.
         for entry in arms.values_mut() {
             if let Err(why) = entry {
