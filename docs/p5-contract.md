@@ -1305,7 +1305,7 @@ Findings come from reliable sources and become verified mechanical contracts. [D
 
 From my review of the P5.4 build on 2026-12-25. A backlog, like the one above. None of it asks for a preference: an Archangel or an Ultima is chosen only if what it does makes the team better. The numbers are from invented Inventories on candidate e3352b76.
 
-**Archangel characters: missing coverage (Data Engineering, then the engine with P5.5)**
+**Archangel characters: missing coverage (part of P5.5, Data Engineering first, then the engine)**
 
 - Michael, Gabriel, Uriel, Raphael, Sariel and the light Sandalphon (3040515000) have a passive of 20% to four kinds of weapon skill, also as a sub ally. SIERO ignores it. `composition.py` reads such a passive only if it names a single kind. The 10% ones of Chichiri, Uruki, Shushuku, Ami, Pijiu and Koku name one, so they count. The pack has them in its composition facts, not as `effects` rows, and the approved catalog has them too. Chichiri's was worth 3.0 to 6.4% ATK in three Fire Inventories, and she was picked in all three. Sandalphon's text also says "skill effects" instead of "weapon skills".
 - In a trial with only the Omega part of these passives added, on Inventories with many Omega weapons, the Archangel was a sub ally in 16 of 18 teams, up from none. ATK changed by -0.2% to +11.6%, and rose in 15.
@@ -1317,7 +1317,8 @@ From my review of the P5.4 build on 2026-12-25. A backlog, like the one above. N
 
 - The sub aura of the six with 4 stars, 15% damage cap for their element, is read, limited to that element, and only the strongest counts.
 - The ATK forecast is a value before damage caps. A cap decides only whether the equipment supports a mixed plan, so 15% more cap never shows as a gain. In an ordinary sub slot the summon competes by its ATK alone.
-- Ranking caps needs the damage a team actually reaches. Until then the explanation has to say that the cap isn't part of the comparison.
+- **Requirement:** damage caps must eventually influence the ranking, not only be recognized and shown. That covers Archangel summons, Ultima weapons and other equipment that raises a cap. It needs the damage a team actually reaches, because a higher cap helps only a team that reaches it. No milestone is set yet.
+- Until then the interface says with every comparison that the ATK estimate doesn't count damage caps.
 
 **Agni in an Earth team: correct**
 
@@ -1339,7 +1340,8 @@ I compared a skill level 15 Sword of Valorblaze with each of the ten Fire Ultima
 - 37 of 50 teams took only the sword, 4 only the Ultima, 6 both and 3 neither.
 - Putting the Ultima in place of the sword cost 6.4 to 12.9% ATK if nobody in the team uses its weapon type, and 0.1 to 9.0% if someone does. The party's weapon types decide.
 - The cap of the second skill has no part in this, for the reason above. In a team that reaches its cap the Ultima can be the better one, and SIERO can't tell.
-- P5.4 shows this comparison if the Ultima is among the three best alternatives. It doesn't yet name the cap as something left out.
+- P5.4 shows this comparison if the Ultima is among the three best alternatives.
+- **Open:** the team this came from. It was for Tiamat Aura Omega (M3) with the strategy on Auto. The Ultima's weapon type and its three skills are still to come. The case is checked then.
 
 <a id="pre-alpha-feedback"></a>
 ## Optional community recognition feedback before the public alpha
