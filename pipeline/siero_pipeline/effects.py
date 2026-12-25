@@ -343,8 +343,32 @@ def _with(cond: str | None, extra: str | None) -> str | None:
     return ";".join(x for x in (cond, extra) if x) or None
 
 
+def _on_allies(desc: str, found: list) -> list:
+    """Hold each effect to the one element of allies the wording names. A wording that
+    also speaks of all allies only corrects an element it contradicts."""
+    low = (desc or "").lower()
+    named = set(re.findall(rf"\b({'|'.join(_ELEMENTS)})[ -](?:all(?:y|ies)|element(?!al| foe)|mc\b)", low))
+    if len(named) != 1:
+        return found
+    tag = f"element:{named.pop()}"
+    out = []
+    for stat, group, value, cond in found:
+        parts = cond.split(";") if cond else []
+        if any(p.startswith("element:") for p in parts):
+            parts = [tag if p.startswith("element:") else p for p in parts]
+        elif stat != "aura_boost" and "all allies" not in low:
+            parts.insert(0, tag)
+        out.append((stat, group, value, ";".join(parts) or None))
+    return out
+
+
 def _read_skill(index: SkillIndex, icon: str, skill_name: str, desc: str):
     """(effects as (stat, group, value_json, condition), note) for one skill, or None."""
+    read = _read_wording(index, icon, skill_name, desc)
+    return read and (_on_allies(desc, read[0]), read[1])
+
+
+def _read_wording(index: SkillIndex, icon: str, skill_name: str, desc: str):
     def usable(r):
         if r is None:
             return False
