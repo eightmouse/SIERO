@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .wiki import Wiki
 from .build_util import ELEMENTS, clean, element, integer, last, text, insert_record  # noqa: F401 (re-exported for tests)
-from . import abilities, roles, strategy, character_effects, class_effects, content, effects, raid_threats, references, sources
+from . import abilities, roles, strategy, character_effects, class_effects, content, effects, raid_threats, references, sources, summon_auras
 from . import art_aliases, coverage, equipment_stats, guards, raid_info_validate
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -104,6 +104,7 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
     index = effects.load_index(wiki)
     ws_matched, ws_total = effects.weapon_skill_effects(db, index)
     aura_rows = effects.summon_aura_effects(db)
+    summon_auras.write(db, summons)
     option_rows = effects.option_effects(db, index)
 
     skill_counts = content.characters(db, wiki)
@@ -157,7 +158,7 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
     counts["raid values from pages"] = f"{raid_report['updated']} ({len(raid_report['conflicts'])} conflicts kept)"
     db.execute("VACUUM")
     coverage.validate(db)
-    if problems := guards.violations(db) + equipment_stats.violations(db):
+    if problems := guards.violations(db) + equipment_stats.violations(db) + summon_auras.violations(db):
         db.close()
         raise ValueError(f"Pack refused, {len(problems)} rows break its rules:\n" + "\n".join(problems))
     report = {"built_at": now.isoformat(timespec="seconds"), "catalogs": coverage.reconcile(db, wiki),
