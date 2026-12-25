@@ -1394,7 +1394,10 @@ The comparison of [Sword of Valorblaze with my Ultima Sword](#pre-alpha-contribu
   - So only the damage cap totals shown in Details can be too high, for generated and proven teams.
   - Keeping general and Special apart needs a field in the pack, agreed with Data Engineering first.
 - **Decided on 2026-12-26:** the limits, Overskills and the part damage caps play in the ranking are built together, in the planned damage cap implementation. There is no separate milestone or catalog revision before that.
-  - **Until then** damage cap totals in Details are marked as unverified. Proposed to UI/UX, not agreed yet: "DMG cap (unverified)", with the explanation "Can be too high. SIERO doesn't yet apply the 20% limit on DMG cap from weapon skills, or Damage Cap Penetration." It goes on the `damage_cap` total of generated and proven teams and in the comparison of two pieces. Single contributions and the charge attack, chain burst and skill caps don't get it. The engine's fields and labels stay as they are.
+  - **Until then** the total reads "DMG cap (incomplete)", agreed with UI/UX: in Details and in the short summary of the grid, for generated and proven teams, and in the comparison of two pieces. Details also says what is missing.
+    - Counted for generated teams: weapon skills, the main and support summon, and the strongest sub aura. For proven teams: weapon skills and the first two summons, without sub auras.
+    - Left out for both: support skills and buffs of characters and the class, the 20% limit, Overskills and penetration. So the real value can be lower or higher.
+    - Single contributions don't get the mark. Charge attack, skill and chain burst caps have no total. The engine's fields and labels stay as they are.
   - **Regression case:** `weapon_skills_raise_the_damage_cap_by_at_most_20_percent` in `engine.rs`. Weapons with 15% and 8% have to give 20%, and 35% with a sub aura of 15%. The engine gives 23% for the first today, so the test is ignored until the implementation. Its 3% excess is also the first case for penetration.
 - **The engine then counts the real marginal benefit** for the composition and the encounter. It tells apart a team that
 
