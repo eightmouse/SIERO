@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { inApp } from "./api";
 import type { AccountRecord } from "./account-record";
+import type { Entry } from "./import-plan";
 
 export type Kind = "character" | "weapon" | "summon";
 export type Rarity = "R" | "SR" | "SSR";
@@ -65,6 +66,41 @@ export interface Copy {
   unverified: Field[];
 }
 
+export type ReadState = "read" | "unread" | "conflict" | "partial" | "none_shown" | "not_applicable";
+
+/** What was read about an item on a picture. `changes` holds only what was read, ready to be saved. */
+export interface Reading {
+  changes: Partial<Progression>;
+  states: Record<"uncap" | "level" | "skill", ReadState>;
+}
+
+/** One item found on a picture. The place is in the picture's own pixels. */
+export interface ImportCell {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** "matched" is one item the player still has to confirm. "review" has nothing to preselect. */
+  match: "matched" | "review";
+  /** Best first. Can be empty. */
+  candidates: { kind: Kind; item_id: string }[];
+  /** null until the player picks an item, for a cell left for review. */
+  fields: Reading | null;
+  /** Goes back unchanged in importFields. */
+  raw: unknown;
+}
+
+export interface ImportPage {
+  outcome: "list" | "levels_incomplete" | "too_small" | "no_items" | "unsupported_screen";
+  item_width: number | null;
+  cells: ImportCell[];
+}
+
+export interface Imported { added: Copy[]; updated: Copy[] }
+
+/** What importRead and importFields reject with. After "failed" the next picture can work again. */
+export interface ImportError { code: "not_available" | "not_a_picture" | "too_large" | "failed" }
+
 export interface InventoryStorage {
   state: "ready" | "temporary" | "unavailable" | "newer_database";
   reason: string | null;
@@ -81,7 +117,7 @@ export type InventoryError =
   /** An answer about the account before the old ones were taken over. */
   | { code: "account_not_taken_over" }
   | { code: "changed"; rows: Copy[] }
-  | { code: "invalid"; field: "ids" | "version" | "unlocked" | "open" | "slot" | "skill" | "kind" | "expected_copies" | "uid" | "revision" | "changes" | Field }
+  | { code: "invalid"; field: "ids" | "version" | "unlocked" | "open" | "slot" | "skill" | "kind" | "entries" | "expected_copies" | "uid" | "revision" | "changes" | Field }
   | { code: "not_saved" | "storage_unavailable"; reason: string };
 
 /** What the player said about their account. `empty`: the answers from before file version 4 weren't taken over yet. */
@@ -100,6 +136,16 @@ export interface InventoryCommands {
   inventoryUpdate(kind: Kind, uid: string, revision: string, changes: Partial<Progression>): Promise<Copy>;
   inventoryRemove(kind: Kind, uid: string, revision: string): Promise<Copy>;
   inventoryRestore(kind: Kind, uid: string): Promise<Copy>;
+  /** Whether this build can read screenshots. */
+  importAvailable(): Promise<boolean>;
+  /** Reads one picture: PNG, JPEG or WebP. Nothing is saved. */
+  importRead(picture: Uint8Array): Promise<ImportPage>;
+  /** Checks what was read on a cell again, for the item the player picked. */
+  importFields(raw: unknown, itemId: string): Promise<Reading>;
+  /** Frees the memory. The next picture starts the recognizer again. */
+  importClose(): Promise<void>;
+  /** Saves everything confirmed, or nothing. The entries come from import-plan.ts. */
+  inventoryImport(entries: Entry[]): Promise<Imported>;
   accountRead(): Promise<AccountAnswers>;
   /** The record from local storage, or null when there is none. */
   accountTakeOver(record: AccountRecord | null): Promise<TakenOver>;
@@ -116,6 +162,11 @@ const app: InventoryCommands = {
   inventoryUpdate: (kind, uid, revision, changes) => invoke("inventory_update", { kind, uid, revision, changes }),
   inventoryRemove: (kind, uid, revision) => invoke("inventory_remove", { kind, uid, revision }),
   inventoryRestore: (kind, uid) => invoke("inventory_restore", { kind, uid }),
+  importAvailable: () => invoke("import_available"),
+  importRead: (picture) => invoke("import_read", picture),
+  importFields: (raw, itemId) => invoke("import_fields", { raw, itemId }),
+  importClose: () => invoke("import_close"),
+  inventoryImport: (entries) => invoke("inventory_import", { entries }),
   accountRead: () => invoke("account_read"),
   accountTakeOver: (record) => invoke("account_take_over", { record }),
   accountSetUnlocks: (kind, ids, unlocked) => invoke("account_set_unlocks", { kind, ids, unlocked }),
@@ -141,6 +192,11 @@ export const inventoryAdd: InventoryCommands["inventoryAdd"] = async (...a) => (
 export const inventoryUpdate: InventoryCommands["inventoryUpdate"] = async (...a) => (await commands()).inventoryUpdate(...a);
 export const inventoryRemove: InventoryCommands["inventoryRemove"] = async (...a) => (await commands()).inventoryRemove(...a);
 export const inventoryRestore: InventoryCommands["inventoryRestore"] = async (...a) => (await commands()).inventoryRestore(...a);
+export const importAvailable: InventoryCommands["importAvailable"] = async () => (await commands()).importAvailable();
+export const importRead: InventoryCommands["importRead"] = async (...a) => (await commands()).importRead(...a);
+export const importFields: InventoryCommands["importFields"] = async (...a) => (await commands()).importFields(...a);
+export const importClose: InventoryCommands["importClose"] = async () => (await commands()).importClose();
+export const inventoryImport: InventoryCommands["inventoryImport"] = async (...a) => (await commands()).inventoryImport(...a);
 export const accountRead: InventoryCommands["accountRead"] = async (...a) => (await commands()).accountRead(...a);
 export const accountTakeOver: InventoryCommands["accountTakeOver"] = async (...a) => (await commands()).accountTakeOver(...a);
 export const accountSetUnlocks: InventoryCommands["accountSetUnlocks"] = async (...a) => (await commands()).accountSetUnlocks(...a);

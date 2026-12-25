@@ -10,7 +10,7 @@ use crate::AppState;
 
 type App<'a> = State<'a, AppState>;
 
-fn with<T>(state: &AppState, run: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
+pub(crate) fn with<T>(state: &AppState, run: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
     let mut store = state.inventory.lock().map_err(|e| Error::StorageUnavailable { reason: e.to_string() })?;
     run(&mut store)
 }

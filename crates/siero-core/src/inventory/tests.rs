@@ -11,6 +11,7 @@ use serde_json::json;
 use super::*;
 
 mod account;
+mod import;
 
 const V1: &str = include_str!("../../schema/user_v1.sql");
 
@@ -61,6 +62,7 @@ fn child_process() {
             let c = first(&store);
             store.remove(Kind::Weapon, c.uid, c.revision).unwrap();
         }
+        "import" => drop(store.import(&import::entries(&store)).unwrap()),
         "restore" => drop(store.restore(Kind::Weapon, 2).unwrap()),
         "take_over" => drop(store.take_over(&account::old()).unwrap()),
         "have_all" => drop(store.set_unlocks(Which::Class, &["x".into(), "y".into(), "z".into()], Some(true)).unwrap()),

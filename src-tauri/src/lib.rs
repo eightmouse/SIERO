@@ -1,3 +1,4 @@
+mod import;
 mod inventory;
 
 use std::borrow::Cow;
@@ -15,6 +16,8 @@ struct AppState {
     db: Mutex<Database>,
     /// Apart from the pack, so an edit never waits for a team being built.
     inventory: Mutex<Store>,
+    /// Reads screenshots. Not in every build.
+    recognizer: import::Recognizer,
     mechanics: Option<String>,
     /// Rules for teams from the player's own Inventory, read from the pack once.
     rules: OnceLock<Rules>,
@@ -297,6 +300,15 @@ fn art_dirs(data_dir: Option<PathBuf>) -> Vec<PathBuf> {
     dirs
 }
 
+/// Where the screenshot recognizer is looked up: beside the executable, and in development
+/// builds also where `recognizer/package.py` puts it.
+fn recognizer_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<_> = exe_dir().map(|d| d.join("recognizer")).into_iter().collect();
+    #[cfg(debug_assertions)]
+    dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../pipeline/out/recognizer-package"));
+    dirs
+}
+
 /// Decodes %XX escapes in a URL path segment.
 fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
@@ -511,6 +523,7 @@ pub fn run() {
                 rules: OnceLock::new(),
                 db: Mutex::new(db),
                 inventory: Mutex::new(inventory),
+                recognizer: import::Recognizer::new(recognizer_dirs()),
                 material,
             });
 
@@ -522,7 +535,8 @@ pub fn run() {
             inventory::inventory_catalog, inventory::inventory_list, inventory::inventory_add,
             inventory::inventory_update, inventory::inventory_remove, inventory::inventory_restore,
             inventory::account_read, inventory::account_take_over, inventory::account_set_unlocks,
-            inventory::account_set_sub_aura_slots, inventory::account_set_weapon_skill])
+            inventory::account_set_sub_aura_slots, inventory::account_set_weapon_skill,
+            import::import_available, import::import_read, import::import_fields, import::import_close, import::inventory_import])
         .run(tauri::generate_context!())
         .expect("error while running SIERO");
 }

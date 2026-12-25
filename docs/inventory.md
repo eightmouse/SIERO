@@ -15,7 +15,7 @@ SIERO builds teams. It is not an account tracker, so the ordinary Inventory asks
 | Characters | Ownership. Nothing else |
 | Weapons, summons | Each physical copy and, for a copy that needs it, its uncap and transcendence |
 
-Level, skill level, SP and plus marks have no input. The fields stay, for values recorded earlier and for later recognition.
+Level, skill level, SP and plus marks have no input. The fields stay, for values recorded earlier and for those read from a screenshot.
 
 Five things are kept apart:
 
@@ -173,9 +173,9 @@ The team engine reads the snapshot through `composition::runtime`, which checks 
 - `in_catalog` means that the item exists, not that it is supported. Check the ID and maximum again in the pack the engine uses.
 - `awakening` and `extras_json` are always unverified.
 
-## Screenshot import later
+## Screenshot import
 
-An import will use the same add and update rules, as one batch, after the player confirms it. `expected_copies` and `revision` keep an old review from overwriting newer edits. Nothing in the Inventory depends on it.
+An import uses the same add and update rules, as one all-or-nothing edit (`inventory_import`), after the player confirms it. `expected_copies` and `revision` keep an old review from overwriting newer edits. Nothing in the Inventory depends on it. It is in development: [Screenshot import](screenshot-import.md).
 
 ## Acceptance
 

@@ -1,0 +1,130 @@
+/**
+ * Turns confirmed items from screenshots into copies to add or complete.
+ * The rules are in docs/screenshot-import.md. Nothing here is saved or guessed.
+ */
+import type { Copy, Field, Kind, Progression } from "./inventory";
+
+export type Changes = Partial<Progression>;
+
+/** One item the player confirmed on one picture. */
+export interface Sighting {
+  /** The picture it is on. The same file twice counts as one picture and is read once. */
+  picture: string;
+  kind: Kind;
+  item_id: string;
+  /** What was read and confirmed for it. Empty when nothing was. */
+  changes: Changes;
+}
+
+export interface Entry {
+  kind: Kind;
+  item_id: string;
+  expected_copies: number;
+  add: Changes[];
+  update: { uid: string; revision: string; changes: Changes }[];
+}
+
+/** One item, with everything the screen needs to ask or say about it. */
+export interface Group {
+  key: string;
+  kind: Kind;
+  item_id: string;
+  sightings: Sighting[];
+  /** Active copies of the item now. */
+  registered: Copy[];
+  /** How many pictures show it, and the most copies on one of them. For saying why the number is asked. */
+  pictures: number;
+  most: number;
+  /** The fewest copies the player can own: what is registered, or what one picture shows. */
+  least: number;
+  /** Copies owned in total. null: the pictures can't tell, so the player has to enter it. */
+  total: number | null;
+}
+
+/** What to save for a group, and the registered values it would replace with others. */
+export interface Outcome {
+  /** null when there is nothing to save. */
+  entry: Entry | null;
+  replaces: { field: Field; from: Progression[Field]; to: Progression[Field] }[];
+}
+
+export const keyOf = (kind: Kind, item_id: string) => `${kind}:${item_id}`;
+
+const FIELDS: Field[] = ["uncap", "transcendence", "level", "skill_level", "plus"];
+
+/** The confirmed items, one group each, in the order they were first seen. `totals` are the player's answers by key. */
+export function groups(sightings: Sighting[], copies: Copy[], totals: Record<string, number> = {}): Group[] {
+  const found = new Map<string, Sighting[]>();
+  for (const s of sightings) {
+    const key = keyOf(s.kind, s.item_id);
+    const list = found.get(key);
+    if (list) list.push(s);
+    else found.set(key, [s]);
+  }
+  return [...found].map(([key, seen]) => {
+    const { kind, item_id } = seen[0];
+    const registered = copies.filter((c) => c.kind === kind && c.item_id === item_id);
+    const perPicture = new Map<string, number>();
+    for (const s of seen) perPicture.set(s.picture, (perPicture.get(s.picture) ?? 0) + 1);
+    const most = Math.max(...perPicture.values());
+    const least = kind === "character" ? 1 : Math.max(registered.length, most);
+    let total: number | null = null;
+    if (kind === "character") total = 1;
+    else if (validTotal(totals[key], least)) total = totals[key];
+    else if (perPicture.size === 1 && (registered.length === 0 || most <= registered.length)) total = least;
+    return { key, kind, item_id, sightings: seen, registered, pictures: perPicture.size, most, least, total };
+  });
+}
+
+/** Whether the player can own this many. Copies are only ever added here. */
+export function validTotal(total: number | null | undefined, least: number): total is number {
+  return typeof total === "number" && Number.isInteger(total) && total >= least && total <= 999;
+}
+
+/** The fields every sighting agrees on. */
+function shared(seen: Sighting[]): Changes {
+  const out: Record<string, unknown> = {};
+  for (const f of FIELDS) {
+    const value = seen[0].changes[f];
+    if (value !== undefined && value !== null && seen.every((s) => s.changes[f] === value)) out[f] = value;
+  }
+  // A stage is only known together with the 5 stars it stands on.
+  if (out.uncap !== 5) delete out.transcendence;
+  return out as Changes;
+}
+
+/** null while the number of copies is still open. */
+export function outcome(group: Group): Outcome | null {
+  const { kind, item_id, sightings, registered, least, total } = group;
+  if (total === null) return null;
+  const count = total - registered.length;
+  const common = shared(sightings);
+  const pictures = [...new Set(sightings.map((s) => s.picture))].map((p) => sightings.filter((s) => s.picture === p));
+  /** The pictures that show every copy there is. */
+  const complete = pictures.filter((p) => p.length === total);
+  let values: Changes[];
+  if (registered.length) values = complete.length ? Array(count).fill(common) : [];
+  else if (complete.length === 1) values = complete[0].map((s) => s.changes);
+  else if (complete.length) values = Array(count).fill(common);
+  else if (pictures.length === 1 || count === sightings.length) values = sightings.map((s) => s.changes);
+  else values = Array(least).fill(common);
+  const add = Array.from({ length: count }, (_, n): Changes => ({ ...values[n] }));
+
+  const update: Entry["update"] = [];
+  const replaces: Outcome["replaces"] = [];
+  // Only a single copy is certainly the one on the pictures.
+  if (registered.length === 1 && total === 1 && registered[0].in_catalog) {
+    const [copy] = registered;
+    const now = copy.progression;
+    const changed = FIELDS.filter((f) => common[f] !== undefined && (common[f] !== now[f] || copy.unverified.includes(f)));
+    if (changed.length) {
+      const changes: Record<string, unknown> = Object.fromEntries(changed.map((f) => [f, common[f]]));
+      // The Inventory takes a stage only together with its 5 stars.
+      if (changes.transcendence !== undefined) changes.uncap = 5;
+      update.push({ uid: copy.uid, revision: copy.revision, changes: changes as Changes });
+      for (const f of changed) if (now[f] !== null && now[f] !== common[f]) replaces.push({ field: f, from: now[f], to: common[f]! });
+    }
+  }
+  const entry = add.length || update.length ? { kind, item_id, expected_copies: registered.length, add, update } : null;
+  return { entry, replaces };
+}

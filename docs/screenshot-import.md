@@ -1,0 +1,108 @@
+# Screenshot import
+
+Registers owned characters, weapons and summons from screenshots of the game's lists. It works offline, and nothing is registered before the player confirms it. The Inventory's own rules are in [Inventory](inventory.md).
+
+**Status:** in development on `engineering/screenshot-import`. The recognizer is not qualified yet, so no accuracy is promised and the import is in no released build.
+
+## What the player does
+
+1. Drops screenshots on the window, or chooses files. Several at once are fine.
+2. Checks what SIERO found: confirms, picks another item, searches the catalog, or skips.
+3. Answers how many copies they own, only where the screenshots can't tell.
+4. Presses one button. Everything confirmed is saved together, or nothing is.
+
+Level and skill level are never asked for. What was read is shown and saved with the item. The rest stays "Not specified".
+
+## Parts
+
+| Part | Where | Does |
+| --- | --- | --- |
+| Recognizer | A helper program in `recognizer/` beside the executable | Reads one picture. Knows nothing about the Inventory |
+| Reading | `src-tauri/src/import.rs` | Starts and stops the helper, passes pictures and answers |
+| Plan | `src/lib/import-plan.ts` | Turns confirmed sightings into copies to add or complete. Pure, no interface |
+| Screen | `src/lib/components/inventory/` | Everything the player sees |
+| Saving | `crates/siero-core/src/inventory/import.rs` | One all-or-nothing edit |
+
+The helper is the frozen recognizer as it is, with its own Python runtime and its own copy of the catalog it was built with. Only a small program that passes pictures in and results out is added. It has no network code, starts with the first picture and ends when the import is closed or SIERO ends. If it is missing, `import_available` says so and the Inventory works as usual.
+
+Pictures go to the helper through memory. SIERO writes no copy of them.
+
+## Commands
+
+| Command | Does |
+| --- | --- |
+| `import_available()` | Whether this build has the recognizer |
+| `import_read(picture)` | Reads one picture, sent as raw bytes: PNG, JPEG or WebP, up to 32 MB. Pictures are read one after the other |
+| `import_fields(raw, item_id)` | Checks what was read on a cell again, for the item the player picked |
+| `import_close()` | Ends the helper at once and frees its memory. A picture being read fails with `failed` |
+| `inventory_import(entries)` | Saves everything confirmed |
+
+`import_read` returns `outcome`, `item_width` and `cells`. Outcomes: `list`, `levels_incomplete`, `too_small`, `no_items`, `unsupported_screen`.
+
+| Cell field | Meaning |
+| --- | --- |
+| `x`, `y`, `width`, `height` | Where the item is in the picture, in its own pixels, so the screen can show that part. A picture with an EXIF rotation is turned first, as browsers do by default |
+| `match` | `matched` (one item, still to be confirmed) or `review` (nothing may be preselected) |
+| `candidates` | Items to offer, best first: `kind`, `item_id`. Can be empty |
+| `fields` | What was read, for a matched cell. Otherwise `null` until the player picks an item |
+| `raw` | Opaque. Goes back unchanged in `import_fields` |
+
+`fields` has `changes`, ready to be saved, and `states` for `uncap`, `level` and `skill`: `read`, `unread`, `conflict`, `partial` (transcended, stage unknown), `none_shown`, `not_applicable`. A field that isn't `read` or `partial` is not in `changes`.
+
+Errors are `not_available`, `not_a_picture`, `too_large` and `failed`. After `failed` the next picture starts a new helper.
+
+## How many copies
+
+A list shows every physical copy once. So two equal items in **one** picture are two copies. Equal items in **different** pictures can be one copy seen twice, and no picture proves which.
+
+For each item, `r` copies are registered and `most` is the largest number in one picture:
+
+| Case | What happens |
+| --- | --- |
+| Character | Never asked. Added when not registered |
+| `r` = 0, all in one picture | That many copies. Not asked |
+| `most` is at most `r`, one picture | Counts as already registered. The player can say they own more |
+| Anything else | The player enters how many they own in total. Nothing is filled in beforehand |
+
+The number can be anything from `least`, the larger of `r` and `most`, up. Copies are only ever added here, never removed. The same file dropped twice is read once.
+
+Values go to a copy only when it is clear which copy they belong to:
+
+- None registered, and exactly one picture shows every copy: each gets the values from that picture. If several do: what all sightings share.
+- None registered, and as many copies as sightings: each sighting is one copy.
+- None registered, one picture, and more copies than it shows: the ones it shows get their values.
+- None registered, anything else: `least` copies get what all sightings share.
+- Some registered: new copies get what all sightings share, and only when a picture shows every copy.
+- All other new copies stay "Not specified".
+- One registered copy that must be the one seen: its values are completed. A value that differs from the registered one is shown as old and new before the player confirms.
+- Several registered copies: they are left as they are.
+
+## Saving
+
+`inventory_import` takes one entry for each item:
+
+```json
+{ "kind": "weapon", "item_id": "1040001000", "expected_copies": 1,
+  "add": [{ "uncap": 4, "level": 150, "skill_level": 15 }, {}],
+  "update": [{ "uid": "12", "revision": "3", "changes": { "uncap": 5 } }] }
+```
+
+- `expected_copies` and `revision` are what the screen showed. If the Inventory changed since, everything is refused with `changed`, and nothing is saved.
+- New copies get the source `import`. The values count as confirmed, because the player saw and confirmed them.
+- The item's own maximum and all other Inventory rules apply.
+- The whole import raises the Inventory revision once. It uses the session's routine backup like any edit.
+- It returns the added and updated copies.
+
+## Limits
+
+- SSR items only. R and SR items are added by hand.
+- Some art is not in the recognizer's library. Those items are left for review.
+- Plus marks, awakenings and chosen weapon skills are not read.
+- An item missing from the screenshots says nothing about whether it is owned.
+
+## Checks
+
+- `cargo test -p siero-core inventory` covers saving.
+- `node --test scripts/import-plan.test.mjs` covers the number of copies and which values they get.
+- `scripts/import-examples.json` has made-up answers of `import_read` for every case, for building and checking the screen without the helper.
+- `python recognizer/package.py check <folder>` compares a packaged recognizer with the frozen one, file by file.
