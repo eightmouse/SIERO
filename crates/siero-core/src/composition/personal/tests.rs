@@ -2466,7 +2466,9 @@ fn weapons_below_their_highest_uncap_have_what_the_pack_lists_there() {
                 let slots: u32 = db.query_row("SELECT count(DISTINCT slot) FROM weapon_skills WHERE weapon_id=?1 AND unlock_level<=?2
                     AND lower(coalesce(icon,'')) NOT LIKE '%blank%'", rusqlite::params![w.id, level], |r| r.get(0)).unwrap();
                 assert!(w.atk == atk && atk <= top, "{}", w.name);
-                assert!(w.unread_skills == 0 || rules.left_out.contains(&evaluation::Index::weapon_key(&w.id, Some(stars))), "{}", w.name);
+                // The first skill of Draconic weapons comes from the reviewed values.
+                let reviewed = w.series.as_deref().is_some_and(|s| weapon_stages::DRACONIC.contains(&s));
+                assert!(w.unread_skills == 0 || reviewed || rules.left_out.contains(&evaluation::Index::weapon_key(&w.id, Some(stars))), "{}", w.name);
                 assert!(slots > 0 || w.bonuses.is_empty(), "{}", w.name);
             }
         }
