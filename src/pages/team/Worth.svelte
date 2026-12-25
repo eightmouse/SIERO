@@ -25,7 +25,7 @@
       {@render totals(a.change)}
     </details>
   {/each}
-  <p class="quiet">{comparedWith(worth, kind)}</p>
+  <p class="quiet">{comparedWith(worth, kind)}{#if worth.without || worth.alternatives.length}{" The ATK estimate doesn't count damage caps."}{/if}</p>
 </section>
 
 <style>

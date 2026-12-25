@@ -152,6 +152,8 @@
     });
     return { shared, copies: configured };
   });
+  /** A summon in one of the four ordinary sub places without a sub aura that counts. The engine lists each one that does. */
+  const statsOnly = $derived(!!build && chosen?.kind === "summon" && chosen.slot >= 2 && chosen.slot <= 5 && !explanation.shared.length);
   /** Which of the player's copies fill the chosen entry, and what was assumed about them. */
   const used = $derived((builder.personal?.copies ?? []).flatMap((c) =>
     c.outcome === "selected" && c.kind === chosen?.kind && chosenGroup.some((m) => m.slot === c.position)
@@ -320,7 +322,7 @@
         <p class="quiet">The other {chosenGroup.length - explanation.copies.length === 1 ? "copy has" : "copies have"} no skill details yet.</p>
       {/if}
       {#if !explanation.shared.length && !explanation.copies.length}
-        <p class="quiet">{chosen.kind === "weapon" ? "Nothing listed for this weapon on its own. The totals of the grid are in Details." : "Nothing listed for this summon yet."}</p>
+        <p class="quiet">{chosen.kind === "weapon" ? "Nothing listed for this weapon on its own. The totals of the grid are in Details." : statsOnly ? "SIERO counts only its ATK and HP here, whatever its element. Its main aura doesn't work as a sub summon." : "Nothing listed for this summon yet."}</p>
       {/if}
       <p class="why">{worths.length ? "SIERO changed one piece at a time and kept the rest. It didn't check changing several at once." : chosen.role === "Support" ? "SIERO compares whole teams. It doesn't say yet what this summon adds on its own." : "SIERO compares whole teams. Why this piece was chosen isn't reported yet."}</p>
     </div>
