@@ -6,7 +6,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Generated, Plan } from "./api";
 import type { Field, Kind } from "./inventory";
-import type { Result, Worth } from "./worth";
+import type { Decider, Result, Worth } from "./worth";
 
 export interface Support { id: string; uncap: number }
 export interface ClassChoice { id: string; name: string; weapons: string[]; own: string[]; /** Keys of the skills it can equip. */ options: string[] }
@@ -289,5 +289,23 @@ export function refusalWords(code: Refusal, raid: string, empty = false): Answer
 /** How the team is with another piece in the place. The rest is in worth.ts. */
 export const VERDICT: Record<Result, string> = { no_team: "No working team", other_strategy: "Other strategy", weaker: "Weaker", same: "As good", stronger: "Better here" };
 
+/** What a change of one piece makes better or worse, as the end of a sentence. ATK and HP are told with their numbers. */
+export const DIFFERS: Record<Exclude<Decider, "attack" | "hp">, { better: string; worse: string }> = {
+  raid_routes: { better: "the team's tools reach more of the raid's goals", worse: "the team's tools reach fewer of the raid's goals" },
+  raid_hits: { better: "the team gets closer to the skill hits the raid asks for", worse: "the team stays further from the skill hits the raid asks for" },
+  raid_checks: { better: "the team covers more of what the raid checks for", worse: "the team covers less of what the raid checks for" },
+  plan_assist: { better: "the characters work together better for this strategy", worse: "the characters work together less well for this strategy" },
+  contributors: { better: "more front characters add something this raid or strategy uses", worse: "fewer front characters add something this raid or strategy uses" },
+  plan_support: { better: "the weapons and summons support this strategy better", worse: "the weapons and summons no longer support this strategy" },
+  protection_and_healing: { better: "the team has both protection and healing", worse: "the team no longer has both protection and healing" },
+  plan_depth: { better: "the team has more tools for this strategy", worse: "the team has fewer tools for this strategy" },
+  plan_resource: { better: "the team has more of what drives this strategy", worse: "the team has less of what drives this strategy" },
+};
+/** `plan_resource` is something else in each strategy. */
+export const RESOURCE: Record<string, { better: string; worse: string }> = {
+  "Charge Attack": { better: "there is more charge bar gain", worse: "there is less charge bar gain" },
+  "Normal Attack": { better: "attacks split into more hits", worse: "attacks split into fewer hits" },
+};
+
 /** Every code with words here, for scripts/check-presentation.mjs. */
-export const WORDED = { Unsupported: UNSUPPORTED, Gap: GAPS, Limit: LIMITS, Shortfall: SHORT, Blocker: BLOCKED, EquipRule: ONCE, SkillBasis: SKILL_BASIS, Verdict: VERDICT };
+export const WORDED = { Unsupported: UNSUPPORTED, Gap: GAPS, Limit: LIMITS, Shortfall: SHORT, Blocker: BLOCKED, EquipRule: ONCE, SkillBasis: SKILL_BASIS, Verdict: VERDICT, Criterion: { ...DIFFERS, attack: "", hp: "" } };

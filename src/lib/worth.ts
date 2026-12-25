@@ -3,25 +3,32 @@
  * The contract is in docs/p5-contract.md. Nothing is worked out here, and nothing here is about damage: `attack` is the
  * change of the ATK estimate SIERO ranks by. Only one piece was changed each time, so nothing here speaks for a new team.
  */
-import type { EquipRule, Fate, Limit, Setting, UsedSkill } from "./personal";
+import { DIFFERS, RESOURCE, type EquipRule, type Fate, type Limit, type Personal, type Setting, type UsedSkill } from "./personal";
 import { CODES } from "./presentation";
 
+type Domain = keyof typeof CODES.Domain;
 export type Result = "no_team" | "other_strategy" | "weaker" | "same" | "stronger";
-/** What settled the result. `plan_support`: whether the equipment supports the strategy, which comes before ATK. */
-export type Decider = "plan_support" | "attack" | "hp" | "party";
+/** What settled the result: the first thing in the ranking that differs. */
+export type Decider = "raid_routes" | "raid_hits" | "raid_checks" | "plan_assist" | "contributors" | "plan_support" | "protection_and_healing" | "plan_depth" | "plan_resource" | "attack" | "hp";
 export interface Change {
   /** Percent. Null if it can't be compared with the team's, as with another strategy. */
   attack: number | null;
   /** Percentage points of the HP boost. */
   hp: number | null;
   decided_by: Decider | null;
+  /** Everything besides ATK and HP that gets better or worse, so a weaker alternative can show its advantage. */
+  differs: { what: Exclude<Decider, "attack" | "hp">; better: boolean }[];
   totals: { domain: keyof typeof CODES.Domain; unit: keyof typeof CODES.Unit; from: number; to: number }[];
 }
 export interface Judged { result: Result; /** Only for another strategy. */ strategy?: string | null; change: Change | null }
 export interface Alternative extends Judged {
   uid: string; item_id: string; name: string; standing: Extract<Fate, { outcome: "selected" }>["standing"];
   uncap: Setting; level: Setting | null; skill_level: Setting | null; limits: Limit[]; weapon_skills?: UsedSkill[];
+  /** Only for characters: the tools the team gains and loses. One kind can be in both, as with other debuffs. */
+  tools?: { gains: Domain[]; loses: Domain[] };
 }
+/** For a front character. An empty place isn't judged, and a character's upgrades aren't either. */
+export type Others = Pick<Worth, "alternatives" | "compared" | "kept_out">;
 export interface State { uncap: number; level: number | null; skill_level: number | null }
 export interface Upgrade {
   /** true: the team counts the copy above what it is. false: it counts it as it is, and `to` is the highest state SIERO supports. */
@@ -63,6 +70,7 @@ export function outcome(j: { result: Result | null; strategy?: string | null; ch
     case "weaker": case "stronger": {
       const worse = j.result === "weaker";
       if (c?.decided_by === "plan_support") return `the weapons and summons ${worse ? "no longer support" : "support"} this strategy${worse ? "" : " better"}.${atk ? ` The ATK estimate ${atk < 0 ? "falls" : "rises"} by ${number.format(Math.abs(atk))}%.` : ""}${also}`;
+      if (c?.decided_by && c.decided_by !== "attack" && c.decided_by !== "hp") return `${DIFFERS[c.decided_by][worse ? "worse" : "better"]}.`;
       if (c?.decided_by === "hp" && hp) return `the HP boost ${hp < 0 ? "falls" : "rises"} by ${points(hp)}, and the ATK estimate stays the same.`;
       if (c?.decided_by === "attack" && atk) return `the ATK estimate ${atk < 0 ? "falls" : "rises"} by ${number.format(Math.abs(atk))}%.${also}`;
       return `SIERO rates the team ${worse ? "lower" : "higher"}.`;
@@ -84,6 +92,30 @@ export function comparedWith(w: Worth, kind: "weapon" | "summon"): string {
   const kept = w.kept_out ? `${w.kept_out} ${w.compared ? "more " : ""}${w.kept_out === 1 ? "is" : "are"} kept out by an equip limit.` : "";
   if (w.compared) return `Compared with ${w.compared} other ${w.compared === 1 ? kind : `${kind}s`} of yours.${more}${kept ? ` ${kept}` : ""}`;
   return kept ? `None of your other ${kind}s can go here. ${kept}` : `You have no other ${kind} that SIERO can use here.`;
+}
+
+/** What gets better or worse with an alternative, the deciding thing first. */
+export const differences = (a: Judged, strategy: string) => (a.change?.differs ?? []).map((d) =>
+  ({ better: d.better, text: ((d.what === "plan_resource" && RESOURCE[strategy]) || DIFFERS[d.what])[d.better ? "better" : "worse"] }));
+
+/** The other characters for a front place. Undefined for the reserve, which isn't judged. */
+export const othersFor = (p: Personal | null, place: number): Others | undefined =>
+  p?.copies.flatMap((c) => (c.outcome === "selected" && c.kind === "character" && c.position === place && c.worth ? [c.worth as Others] : []))[0];
+
+/** How many characters were compared. It never says that nobody better exists. */
+export function comparedCharacters(o: Others): string {
+  const n = o.alternatives.length, them = (k: number) => `${k} other character${k === 1 ? "" : "s"} of yours`;
+  const kept = o.kept_out ? ` ${o.kept_out === 1 ? "One more is another version" : `${o.kept_out} more are other versions`} of a character in the team.` : "";
+  if (!o.compared) return `You have no other character that SIERO can use here.${kept}`;
+  const rest = o.compared - n;
+  return `Compared with ${them(o.compared)}.${!n ? " SIERO finds no working team with any of them." : !rest ? "" : n < 3 ? ` SIERO finds no working team with the other ${rest === 1 ? "one" : rest}.` : ` These are the best ${n}.`}${kept}`;
+}
+
+const domain = (d: Domain) => { const words = CODES.Domain[d]; return typeof words === "object" && "words" in words && words.words ? words.words : "Another effect"; };
+/** The tools the team gains, loses, or has in another form. */
+export function toolWords(t: NonNullable<Alternative["tools"]>) {
+  const both = t.gains.filter((d) => t.loses.includes(d)), only = (list: Domain[]) => list.filter((d) => !both.includes(d)).map(domain).join(" · ");
+  return { gains: only(t.gains), loses: only(t.loses), other: both.map(domain).join(" · ") };
 }
 
 /** Only what differs from the other state. */

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { asRecorded, available, because, generated, gridGap, piecesOf, referenceTeam, team } from "../../lib/current.svelte";
+  import { builder, asRecorded, available, because, generated, gridGap, piecesOf, referenceTeam, team } from "../../lib/current.svelte";
   import { appraisal, brief, limitations, preview } from "./appraisal";
   import { raidById } from "../../lib/raids.svelte";
   import { needName } from "../../lib/needs";
@@ -10,12 +10,15 @@
   import { art } from "../../lib/art";
   import { portrait, blade } from "../../lib/fit";
   import { ui } from "../../lib/state.svelte";
+  import { VERDICT } from "../../lib/personal";
+  import { othersFor } from "../../lib/worth";
+  import Others from "./Others.svelte";
   import { NEEDS, SLIP, WHY, ALT_ART, PARTY, weaponArt, summonArt } from "../../lib/sample";
   import type { DisplaySlot } from "../../lib/api";
 
   let modal = $state<HTMLDialogElement>();
   let entry = $state(0);
-  let section = $state<"limits" | "plan" | "effects">("limits");
+  let section = $state<"limits" | "plan" | "effects" | "others">("limits");
   let hint = $state<number | null>(null);
   async function openReport(page: typeof section, index = 0) {
     entry = index;
@@ -25,7 +28,7 @@
     if (!modal) return;
     modal.showModal();
     modal.querySelector(".paper")?.scrollTo(0, 0);
-    if (page === "effects") modal.querySelector<HTMLElement>("details[open] summary")?.focus();
+    if (page === "effects" || page === "others") modal.querySelector<HTMLElement>("details[open] summary")?.focus();
   }
 
   const build = $derived(generated());
@@ -86,6 +89,10 @@
   // The design is fed by the picked raid's real team when there is one, else the sample.
   const report = $derived(build && appraisal(build));
   const selected = $derived(report?.rows.find(r => r.id === ui.whyLine) ?? report?.rows[1]);
+  /** The player's other characters for the selected front place. */
+  const others = $derived(build && /^c\d$/.test(selected?.id ?? "") ? othersFor(builder.personal, +selected!.id.slice(1)) : undefined);
+  /** Why there is nothing to list for the selected piece. */
+  const without = $derived(selected?.id === "grid" || selected?.id === "sum" ? "Each piece has its own under Grid & summons" : others ? (others.compared ? "No working team with your others" : "You have nobody else for this place") : "Alternatives not evaluated");
   const loadout = $derived(team());
   const real = $derived(build ? undefined : referenceTeam());
   const recorded = $derived(real && asRecorded(real));
@@ -231,10 +238,19 @@
     <div class="panel ra substitutes">
       <div class="pnh"><b>{selected.alternatives}</b></div>
       <div class="alts">
-        {#each [1,2,3] as card}
-          <div class="tl at" aria-hidden="true"><div class="fc"><div class="in"><i>✦</i></div></div></div>
-        {/each}
-        <span>Alternatives not evaluated</span>
+        {#if others?.alternatives.length}
+          {#each others.alternatives as a, i (selected.id + a.uid)}
+            <button class="tl at" aria-haspopup="dialog" aria-label="{a.name}: {VERDICT[a.result]}" onclick={() => openReport("others", i)}><div class="fc"><div class="in">
+              <img class="face" src={art(`npc_t_${a.item_id}.png`)} alt="" onerror={(e) => e.currentTarget.setAttribute("hidden", "")} use:portrait={{ zoom: 1.1, lift: .09, key: a.item_id }} /><span class="sh"></span>
+              <span class="cap"><b>{a.name}</b><em class:up={a.result === "stronger"}>{VERDICT[a.result]}</em></span>
+            </div></div></button>
+          {/each}
+        {:else}
+          {#each [1,2,3] as card}
+            <div class="tl at" aria-hidden="true"><div class="fc"><div class="in"><i>✦</i></div></div></div>
+          {/each}
+          <span>{without}</span>
+        {/if}
       </div>
     </div>
     <button class="panel rj plan" aria-haspopup="dialog" onclick={() => openReport("plan")}>
@@ -244,7 +260,7 @@
     </button>
     <dialog bind:this={modal} aria-labelledby="appraisal-heading" closedby="any" onclose={() => section = "limits"}
       onkeydown={e => e.stopPropagation()}>
-      <header><h2 id="appraisal-heading">{section === "effects" ? selected.heading : section === "limits" ? "Appraisal limitations" : "How SIERO judged it"}</h2>
+      <header><h2 id="appraisal-heading">{section === "effects" ? selected.heading : section === "others" ? selected.alternatives : section === "limits" ? "Appraisal limitations" : "How SIERO judged it"}</h2>
         <button aria-label="Close" onclick={() => modal?.close()}>×</button></header>
       <div class="paper" role="region" aria-label="Appraisal notes">
         {#if section === "effects"}
@@ -257,6 +273,8 @@
               {:else}<small>{say(item.message)}</small>{/if}
             </details>
           {/each}
+        {:else if section === "others"}
+          {#if others}<Others {others} name={selected.name} strategy={build.strategy} {entry} />{/if}
         {:else}
           <b>{raidById(build.raid_id)?.name} · {build.strategy}</b>
           {#if section === "limits"}
@@ -467,6 +485,8 @@
   /* the damage change as a corner ribbon, red for a loss */
   .cap em { position: absolute; right: 2px; bottom: 86px; font-style: normal; font-size: 10px; font-weight: 850; padding: 2px 7px; border-radius: 4px;
     color: #fff; background: linear-gradient(180deg, #e2584a, #a8291c); box-shadow: 0 2px 6px #0005, inset 0 1px 0 #fff5; }
+  .substitutes .cap em { background: linear-gradient(180deg, #5b6880, #343f56); } .substitutes .cap em.up { background: linear-gradient(180deg, #2f9a6c, #17694a); }
+  .substitutes button.at:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; } .substitutes button.at:hover > .fc { background: var(--gold); }
   .at.no { filter: grayscale(1) drop-shadow(0 8px 12px var(--shadow)); opacity: .55; }
   .at.no .cap em { background: #4a4f5c; font-size: 9px; letter-spacing: .06em; }
   .rj { left: 470px; right: 40px; top: 510px; height: 62px; display: flex; align-items: center; gap: 16px; padding: 0 18px; }
