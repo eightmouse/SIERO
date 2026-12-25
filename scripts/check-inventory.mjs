@@ -232,6 +232,23 @@ try {
   assert.deepEqual(await app.run(`[document.querySelectorAll(".pcard.vacant").length, document.querySelectorAll(".wt.vacant").length, document.querySelectorAll(".sm.vacant").length]`), [2, 9, 4]);
   await app.picture("open-places");
   passed("a very small Inventory gets a team, and every place it can't fill is shown as open");
+  // Two copies of a weapon the game lets into a party once. The player states their skills under Account.
+  const sword = "1040011900", copiesOf = async (id) => (await app.call("list")).copies.filter((c) => c.kind === "weapon" && c.item_id === id);
+  const options = (await app.run("__TAURI_INTERNALS__.invoke('team_choices')")).weapon_skills[sword];
+  const skills = Object.fromEntries([...options].reverse().map((o) => [o.slot, o.key]));
+  for (const expectedCopies of [0, 1]) await app.call("add", { kind: "weapon", itemId: sword, expectedCopies });
+  const swords = await copiesOf(sword), stated = { version: 1, weapon_skills: swords.map((c) => ({ uid: c.uid, item_id: sword, skills })) };
+  await app.run(`localStorage.setItem("siero.account", ${JSON.stringify(JSON.stringify(stated))})`);
+  await register([]);
+  await onScreen(fire);
+  const limited = await app.run(`(async () => { document.querySelector(".encounter .mine").click(); await new Promise((r) => setTimeout(r, 600));
+    const title = [...document.querySelectorAll("dialog[open] h4")].find((h) => h.innerText.startsWith("Kept out by an equip limit"));
+    title?.scrollIntoView(); return title && [title.querySelector("em").innerText, title.nextElementSibling.querySelector("summary span").innerText, title.nextElementSibling.querySelector("p").innerText]; })()`);
+  assert.deepEqual(limited, ["1", "Only one Atma or Ultima weapon fits in a party, and Ultima Sword is already in it.", "Ultima Sword"]);
+  await app.picture("equip-limit");
+  passed("a second Ultima Sword is kept out of the team, and the rule is named");
+  for (const c of await copiesOf(sword)) await app.call("remove", { kind: "weapon", uid: c.uid, revision: c.revision });
+  await app.run("localStorage.removeItem('siero.account')");
   const more = catalog.filter((i) => i.rarity === "SSR" && !small.some(([kind, id]) => kind === i.kind && id === i.id)).map((i) => ({ kind: i.kind, itemId: i.id, expectedCopies: 0 }));
   await app.run(`(async () => { for (const a of ${JSON.stringify(more)}) await __TAURI_INTERNALS__.invoke("inventory_add", a); })()`);
   await app.run("setTimeout(() => location.reload(), 50), 0");
