@@ -482,7 +482,7 @@ Every selected weapon and own summon in `copies` has `worth`. The finished team 
 | Field | Meaning |
 | --- | --- |
 | `without` | The place stays empty. Null for the main weapon and the main summon |
-| `alternatives` | Up to three owned copies that aren't in the team, the best first, each a different item. Each has `standing`, `uncap`, `level`, `skill_level`, `limits` and `weapon_skills` as it was counted, like a selected copy |
+| `alternatives` | Up to three owned copies that aren't in the team, the best first, each a different item. If there are fewer than three and fewer than `compared`, the rest leave no working team. Each has `standing`, `uncap`, `level`, `skill_level`, `limits` and `weapon_skills` as it was counted, like a selected copy |
 | `compared` | How many other items could go there. All of them were compared |
 | `kept_out`, `equip_limit` | How many other items an equip limit keeps out, and the weapons of the team it is about |
 | `upgrade` | Null unless the copy has a confirmed state below the highest supported one |
@@ -499,7 +499,7 @@ Each of them is judged the same way:
 
 `stronger` appears beside weapons the request fixed. Elsewhere none should be left: since `p5.4-1` the finished team gets the best single swap until none helps, from every owned weapon and summon, the main ones included. The searches before it only compare some of them. This step never lowers a team, and it doesn't change the characters.
 
-**Checks.** A test puts each changed setup into an Inventory of its own and compares the normal search with the judgement. A team that can't be ranked again exactly as it was found gets no `worth`. That didn't happen in 299 teams from 945 requests. It takes about 3 ms per team, and up to 61 ms with thousands of copies.
+**Checks.** A test puts each changed setup into an Inventory of its own and compares the normal search with the judgement. A team that can't be ranked again exactly as it was found gets no `worth`. That didn't happen in 290 teams from 945 requests. It takes about 3 ms per team, and up to 61 ms with thousands of copies.
 
 ### Automatic selection
 
