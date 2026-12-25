@@ -1355,7 +1355,8 @@ I compared a skill level 15 Sword of Valorblaze with each of the ten Fire Ultima
   - **Proficiency:** Rubell gives 25% ATK and 20% HP to sabre users only. The sword's Majesty gives 12% Normal ATK and HP to every Fire ally, raised by the auras to 12 to 46 points.
   - **Amplification:** 25% against 23%, and only the higher counts. That is 1.6% more damage.
   - **Cap:** Facultas raises the cap of skill damage by 50%. SIERO doesn't count it. It can only matter in a team whose skills reach that cap, and it does nothing for normal or charge attacks.
-  - So the sword is preferable with at most one sabre user, by SIERO's estimate before caps. **Open:** whether that holds for the real team. That takes its front characters and class, the summons and the grid.
+  - **My own team,** rebuilt from two screenshots, not from the Inventory: Street King, Kyojuro Rengoku, Naoise and Cain, with Triple Zero and a friend's Colossus Omega. Nobody in it uses a sabre, so Rubell gives nothing. SIERO chose the same ten weapons again. With the Ultima in place of the sword, ATK is 7.5% and HP 12 points lower, whatever the Ultima's skill level is. Dominion instead of Rubell changes nothing.
+  - So the choice is justified by the estimate before caps. **The limit of that:** the more the team's normal attacks reach their cap, the less the sword's 12% Normal ATK is worth, while the Ultima's 1.6% from amplification stays. In a team fully at its cap the Ultima would be slightly ahead, and skills at their cap would gain from Facultas too. SIERO can't tell yet whether this team gets there. That is the damage cap requirement above.
 
 <a id="pre-alpha-feedback"></a>
 ## Optional community recognition feedback before the public alpha
