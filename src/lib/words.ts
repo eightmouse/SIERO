@@ -11,6 +11,10 @@ const many = (n: string, one: string, more = `${one}s`) => `${n} ${n === "1" ? o
 /** "omega weapon skills" -> "Ω weapon skills" */
 const group = (s: string) => ({ omega: "Ω", normal: "Normal", ex: "EX", odious: "Od", elemental: "Elemental" })[s.toLowerCase()] ?? cap(s);
 
+/** A character's passive for weapon skills: "20% boost to Hellfire's and Ironflame's weapon skills". */
+export const skillBoost = (n: string, families: string[]) =>
+  `${n} boost to ${families.map(cap).join(", ").replace(/, ([^,]+)$/, " and $1")} weapon skills`;
+
 const EFFECTS: Rule[] = [
   [/^party multiattack$/, "Multiattack up, all allies"],
   [/^party bonus damage$/, "Bonus DMG, all allies"],
@@ -27,7 +31,7 @@ const EFFECTS: Rule[] = [
   [/^(\d+) hits per normal attack$/, (_, n) => `Flurry (${n}-hit)`],
   [/^(\d+) skill hits$/, (_, n) => many(n, "skill hit")],
   [/^(\d+%) starting charge from reserve$/, (_, n) => `Charge bar +${n} at battle start, as a sub ally`],
-  [/^(\d+%) boost to (.+) skills from reserve$/, (_, n, family) => `${n} boost to ${cap(family)} weapon skills, as a sub ally`],
+  [/^(\d+%) boost to (.+) skills from reserve$/, (_, n, families) => skillBoost(n, families.split(", "))],
 ];
 /** What a skill brings. Also names the values of one weapon copy, "double attack rate". */
 export function effect(text: string): string {
@@ -108,6 +112,7 @@ const CONDITIONS: Rule[] = [
   [/^Full HP, equipped auras and elemental advantage$/, "At full HP, with these auras and elemental superiority"],
   [/^Full HP · multiplies with ATK$/, "At full HP. Multiplies with ATK"],
   [/^Selected grid, auras and encounter$/, "With this grid, these auras and this raid"],
+  [/^Passives of characters in the team$/, "Passives of characters in the team, for matching weapon skills"],
   [/^Matching family and reserve passive$/, "A sub ally's passive, for matching weapon skills"],
   [/^(.+ only) \((.+)\)\. Separate from grid-wide totals$/, (_, who, names) => `${who} (${names}). Not in the grid's totals`],
   [/^element:(\w+);advantage$/, (_, element) => `${cap(element)} allies only, with elemental superiority`],

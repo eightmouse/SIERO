@@ -114,6 +114,32 @@ await onEmptyData(async () => { try {
   assert(listed, "No front character has an alternative");
   passed(`${listed} front characters list others the player owns, with what changes`);
 
+  // Whoever adds to the boosts under Details says so in Reasoning, in front as well as a sub ally.
+  let boosted = 0;
+  const passives = async () => {
+    assert(await press(".statsbtn")); await wait(400);
+    const listed = (await texts(".details .er")).filter((t) => t.includes("Characters"));
+    assert(await app.run("document.querySelector('.details').getBoundingClientRect().bottom <= innerHeight"), "Details leaves the window");
+    if (listed.length) await app.picture("details-characters");
+    assert(await press(".statsbtn")); await wait(200);
+    if (!listed.length) return;
+    assert(await press("button", "Reasoning")); await wait(700);
+    let counted = 0;
+    for (const place of [1, 2, 3, 4, 5]) {
+      await app.run(`document.querySelectorAll(".slip .ln")[${place}].click()`); await wait(300);
+      if (!await press(".evidence button")) continue;
+      await wait(200);
+      const effects = await app.run("[...document.querySelectorAll('dialog[open] details')].map((d) => d.textContent.replace(/\\s+/g, ' ')).filter((t) => t.includes('weapon skills'))");
+      await app.run("document.querySelector('dialog[open]').close()");
+      for (const text of effects) {
+        assert.match(text, /\d+% boost to [A-Z].+ weapon skills/);
+        if (!text.includes("Not counted")) counted++; else assert.match(text, /isn't confirmed that they add up/);
+      }
+    }
+    assert(counted, "Details lists a boost from characters, but no character has it"); boosted++;
+  };
+  await passives();
+
   let capped = 0;
   const caps = async () => {
     assert(await press(".statsbtn")); await wait(400);
@@ -123,8 +149,10 @@ await onEmptyData(async () => { try {
   };
   await caps();
 
-  for (const raid of raids.slice(1)) { await build(raid); await app.picture(`skills-${raid}`); passed(`${raid} gets a team`); await caps(); }
+  for (const raid of raids.slice(1)) { await build(raid); await app.picture(`skills-${raid}`); passed(`${raid} gets a team`); await caps(); await passives(); }
   assert(capped, "No team here has a total for the damage cap");
+  assert(boosted, "No team here has a character that boosts weapon skills");
+  passed(`boosts from characters are listed and explained in ${boosted} teams`);
   passed(`the total of the damage cap is marked incomplete in ${capped} teams`);
   assert.deepEqual(app.errors, []);
   await app.stop();

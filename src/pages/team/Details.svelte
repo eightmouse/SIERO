@@ -49,7 +49,7 @@
   // What enhances this element's weapon skills, by skill group. The engine reports the
   // contributors but not their total.
   const enhancements = $derived.by(() => {
-    const order = ["Main", "Friend", "Weapons", "Raid", "Sub ally"];
+    const order = ["Main", "Friend", "Weapons", "Raid", "Characters", "Sub ally"];
     const found = rows.map(contributor).filter((c) => !!c).sort((a, b) => order.indexOf(a.from) - order.indexOf(b.from));
     return ([["normal", "Normal skills", "boostn"], ["omega", "Ω skills", "boosto"]] as const)
       .map(([group, name, icon]) => ({ name, icon, from: found.filter((c) => c.group === group) })).filter((g) => g.from.length);
@@ -88,7 +88,7 @@
       <span class="eh">{#if element}<ElementMark el={element} size={14} />{/if}{cap(element) || "Grid"} weapon skill enhancements</span>
       {#each enhancements as g}
         <div class="er"><StatIcon id={g.icon} family="other" size={16} /><i>{g.name}</i>
-          {#each g.from as c}<span title={c.condition ? `Conditional: ${condition(c.condition)}` : undefined}>{c.from}{#if c.condition}<i class="cond" aria-label="conditional">◆</i>{/if}<b>{number.format(c.value)}%</b></span>{/each}
+          <div>{#each g.from as c}<span title={c.condition ? `Conditional: ${condition(c.condition)}` : undefined}>{c.from}{#if c.condition}<i class="cond" aria-label="conditional">◆</i>{/if}<b>{number.format(c.value)}%</b></span>{/each}</div>
         </div>
       {/each}
     </div>
@@ -141,7 +141,7 @@
   .sh svg { width: 14px; height: 14px; fill: var(--gold-2); }
   .sh b { font-size: 14px; font-weight: 850; letter-spacing: .01em; } .sh span { margin-left: auto; font-size: 10px; font-weight: 650; color: #ede5d4; }
 
-  .body { max-height: 590px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #e0ad4a80 transparent; }
+  .body { max-height: 548px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #e0ad4a80 transparent; }
   .hero { padding: 4px 16px 4px; }
   .hl { display: flex; align-items: center; gap: 9px; padding: 4px 0; border-bottom: 1px solid color-mix(in srgb, var(--gold) 28%, transparent); }
   .hl span { font-size: 13px; font-weight: 750; } .hl em { font-style: normal; font-weight: 850; }
@@ -151,8 +151,9 @@
   .eh { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 2px 0 4px; font-size: 11px; font-weight: 850; letter-spacing: .04em; color: var(--accent-text);
     background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--gold) 22%, transparent) 30%, color-mix(in srgb, var(--gold) 22%, transparent) 70%, transparent); padding: 3px 0; }
   .enh { padding: 4px 16px 2px; }
-  .er { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 11px; min-height: 24px; }
-  .er > i { margin-left: -5px; font-style: normal; font-size: 12px; font-weight: 800; }
+  .er { display: flex; align-items: baseline; gap: 11px; padding: 3px 0; }
+  .er > :global(.si) { align-self: flex-start; } .er div { display: flex; flex-wrap: wrap; gap: 2px 11px; }
+  .er > i { flex: none; margin-left: -5px; font-style: normal; font-size: 12px; font-weight: 800; }
   .er span { display: flex; align-items: baseline; gap: 4px; font-size: 11px; font-weight: 650; color: var(--ink-2); }
   .er span .cond { margin-left: 0; }
   .er b { font-size: 12.5px; font-weight: 850; font-variant-numeric: tabular-nums; color: var(--ink); }

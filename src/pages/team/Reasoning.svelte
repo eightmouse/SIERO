@@ -271,7 +271,7 @@
             <details data-kind={item.kind} open={i === entry}>
               <summary><b>{badge}</b> {label}</summary>
               {#if item.kind === "skill"}
-                <small>{item.skill} · {item.source}<br />{item.effects.map(effectWords).join(", ")}</small>
+                <small>{item.skill} · {item.source}<br />{item.effects.map(effectWords).join(", ")}{#if item.note}<br />{item.note}{/if}</small>
               {:else}<small>{say(item.message)}</small>{/if}
             </details>
           {/each}
