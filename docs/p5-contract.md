@@ -128,7 +128,7 @@ The Inventory doesn't record everything, so the request states the rest. Nothing
 | Support | One summon the player can borrow, at an uncap with reviewed values: 0, 3, 4 or 5 stars for the [twelve by stage](#b-summons), the highest one for the rest. It is never matched against owned copies |
 | Progression | `Current` uses what the player has. `Obtainable` uses the highest supported state of each owned copy |
 | Required weapons | Optional physical copies the grid must contain |
-| Weapon skills | `weapon_skills`: the chosen skills of [Atma and Ultima weapons](#c-weapon-progression), [Dark Opus](#b-dark-opus) and [Draconic](#b-draconic) weapons by copy, as slot and catalog key. One that isn't listed can't be used, except an Opus at 3 stars |
+| Weapon skills | `weapon_skills`: the chosen skills of [Atma and Ultima weapons](#c-weapon-progression), [Dark Opus](#b-dark-opus) and [Draconic](#b-draconic) weapons by copy, as slot and catalog key. What isn't stated is [assumed](#b-assumed-skills) |
 
 ### Characters
 
@@ -422,13 +422,41 @@ The player states the other skills per copy in `weapon_skills`, like those of a 
 | 4 | The second (α, β, γ or Δ Revelation) |
 | 5 | The second and the third |
 
-- A missing skill gives `skills_not_stated`, or `stated_skills` with `not_stated` if the other one is stated. A 5-star copy never counts as a 4-star one.
+- A missing skill is [assumed](#b-assumed-skills), transcended or not. A 5-star copy never counts as a 4-star one.
+- A slot nobody used a pendulum or chain on has the key `none`, as with Atma and Ultima weapons. Draconic weapons have it too. It has no effect.
 - **Third skills that work:** Stamina, Enmity, Trium, Celere, Majesty and Glory.
-- **Third skills that don't, `no_values`:** Progression has no published value at the start of a battle. Cunning Temptation, Forbidden Fruit, Wicked Conduct and Deceitful Fallacy have costs that nothing evaluates yet. A copy with one of them can't be used.
+- **Ruination, Honing and Fathoms (`a12` to `a14`):** `unlock_level` is 210, so only a transcended copy has them. A copy recorded as not transcended gives `stated_skills` with `unknown`. They count only with a boost to weapon skills of 280% or more. Their amplified damage isn't in the pack and isn't counted.
+- **Third skills that count in part:** the copy can be used, and the effects say what is missing.
+  - Progression: 1.2% (skill level 15) or 1.5% (20) Elemental ATK per turn is listed, but depends on the battle.
+  - Cunning Temptation: the 30% cut to max HP counts. The buffs of the first 4 turns don't.
+  - Forbidden Fruit and Deceitful Fallacy: `cost_not_evaluated`, so their effects don't count. With Fallacy in the grid no charge bar rises, so there is no Charge Attack team with it. The weapons without it get a search of their own.
+  - Wicked Conduct: `cost_not_evaluated` too, because of the damage to the party every turn.
+- **Skill level:** a copy counts at the highest of 10, 15 and 20 that isn't above its own, with the basis and the standing `lowered`. A level below the highest of its stars is still a gap.
 - The caps for charge attacks, chain bursts and skills, and chain burst damage, are listed as `unsupported` with `no_rule`. They don't change the ranking, so SIERO can't tell β, γ and Δ apart by worth.
 - The pack leaves out the caps of γ and Δ and the chain burst part of Glory. They come from the values Data Engineering prepared from saved pages. The digest is that of the `opus` section of `opus_celestial.json`, as JSON with sorted keys and no spaces: `1c3401e4082682b576739b55289a7268c2a549b308dc78856f59b5a47f67b731`.
-- A transcended copy counts as it was at 5 stars, level 200 and skill level 20. Its standing is `lowered`, with `transcendence_left_out`. A higher skill level gets the basis `lowered` too. Its skills still have to be stated.
+- A transcended copy counts as it was at 5 stars, level 200 and skill level 20. Its standing is `lowered`, with `transcendence_left_out`. A higher skill level gets the basis `lowered` too. Its skills are stated or assumed like those of any other.
 - Two copies with different skills are two candidates. Only one fits in a grid.
+
+<a id="b-assumed-skills"></a>
+### Skills nobody stated
+
+A Dark Opus, Draconic, Atma or Ultima weapon whose skills the player didn't state counts with supported ones. The team then depends on them, so the answer always says so:
+
+- The copy has the standing `assumed` and the limit `skills_assumed`.
+- `weapon_skills` of a selected copy has an entry per open slot: `slot`, `key`, `name` and `basis`. The field is absent on weapons without selectable skills.
+
+| `basis` | Meaning |
+| --- | --- |
+| `confirmed` | The player stated it. It is never changed |
+| `assumed` | Nobody stated it. The copy may have another skill, and the player would have to change it |
+| `left_out` | Not evaluated, and it can only add something. `key` and `name` are null if nobody knows which one it is |
+
+- **Which skills:** only those with values that change the ranking and no drawback. Opus: α and, from 5 stars, Stamina, Enmity, Trium, Celere, Majesty or Glory. Ruination only on a copy recorded as transcended. Draconic: either Majesty. The barrier is left out. Ultima: Dominion and Impetus. The second skill is left out, because nothing ranks it. Atma: Dominion.
+- **How they are chosen:** the search uses the first combination and then swaps in the others, one weapon at a time, for as long as the team gets better. That isn't every combination in every grid. A refusal is therefore `search_limited` if another combination could still make a team.
+- **What stays unknown:** the copy may already have a skill with a drawback, such as Temptation (30% less max HP) or Fallacy (no charge bar). HP and charge attacks hold only for the listed skills.
+- A copy known to have the same skills comes before one that may have them. A second unstated copy in the same state adds nothing, because a party takes only one.
+- Arcanum and Fortis can be stated. The sources disagree on their values, so they are `left_out` with `skill_left_out`, and the rest of the weapon counts.
+- The third skill of Celestial weapons isn't assumed. It stays `left_out` with `anklet_skill_left_out`.
 
 <a id="b-draconic"></a>
 ### Draconic and Draconic Provenance
@@ -477,7 +505,7 @@ Large accounts were only compared with one stated class, not with every package,
 
 - `team` has the fields of a sample result. `refusal` is one of the reasons above. Exactly one of them is set.
 - For each class package, `no_team` and `search_limited` say `why` in a code: `characters`, `equipment`, `protection`, `plan`, `route`, `search_limit` or `request`. The sentence beside it is for diagnostics.
-- `copies` has an outcome for every registered copy. `skills_not_stated` means that a weapon with selectable skills works once the player states its skills. Whatever else keeps it out is reported first, such as an uncap without values. Weapons whose selectable skills SIERO can't use yet are `unsupported`.
+- `copies` has an outcome for every registered copy. A weapon isn't kept out because its selectable skills aren't stated: they are [assumed](#b-assumed-skills), and `skills_not_stated` is left for a weapon without any skill to assume. Whatever else keeps it out is reported first, such as an uncap without values. Weapons whose selectable skills SIERO can't use yet are `unsupported`.
 - UIDs and revisions are decimal text.
 - Every code is listed under `personal` in [evaluation.contract.ts](../src/lib/evaluation.contract.ts), which the engine writes.
 
@@ -611,7 +639,7 @@ Eleven checkpoints, each committed and reviewable on its own. P5.3 is done when 
 | --- | --- | --- |
 | A. Weapon skills | Voltage and Wrath add up to their shared limit. Main weapon, main character and battle conditions stated in a skill's text apply | Independent sums for one, several and too many copies match. No skill in the pack whose text limits it is credited without that limit |
 | B. Summons | The twelve Omega and Optimus summons by stage. Sub auras that the source plainly states | Every value matches the approved evidence. Unpublished stages and levels are refused, not guessed |
-| C. Weapon progression | Reviewed Grand weapons. Atma and Ultima Swords of every element with skills the player states | Values match D2.2 or the item's own catalog row. Missing, locked and disputed skills are refused |
+| C. Weapon progression | Reviewed Grand weapons. Atma and Ultima Swords of every element with skills the player states | Values match D2.2 or the item's own catalog row. Locked skills are refused, missing ones assumed and disputed ones left out |
 | D. Statistics | Numbers in Details that follow from supported inputs | Each has a documented formula and an independent control. Anything without its inputs stays `null` |
 | E. Proven teams | The aura and text rules of generated teams for Proven teams and the comparison tool | No listed effect counts where its text doesn't allow it. Recorded teams keep their pieces and order |
 | F. Stamina and Enmity | Each counts for its own kind, with the published values | Values match the published formulas. An unknown kind counts nowhere. Generated and Proven teams share the rule |
@@ -688,21 +716,21 @@ The values come from [D2.2](d22-weapon-normalization.md), digest `cd8f9224361ef5
 - Several copies of one weapon are allowed, each with its own skill level.
 - Below 4 stars there are no values, because no source links the published ATK numbers to a stage.
 
-**Atma and Ultima weapons.** The Inventory doesn't record their selectable skills and nothing is assumed, so the request states them for each copy. That counts as confirmed. Without it the copy stays withheld.
+**Atma and Ultima weapons.** The Inventory doesn't record their selectable skills so the request states them for each copy. That counts as confirmed. Without it they are [assumed](#b-assumed-skills). A skill level between 10, 15 and 20 counts as the lower one, with the basis `lowered`.
 
-| Slot | Counted | Listed, not counted | Refused |
+| Slot | Counted | Listed, not counted | Left out |
 | --- | --- | --- | --- |
 | 1. For users of the weapon's type | EX ATK and HP of Dominion, Parity, Utopia, Plenum, Ultio and Ars, and of the skill without a Gauph Key (Gladius Rubell on swords) | The multiattack rates of Parity, Stamina of Plenum, Enmity of Ultio, and the critical rate of Ars, which only works against the weaker element | |
 | 2. Ultima only | | Normal attack cap (Aggressio), skill cap (Facultas), chain burst cap (Catena) | Arcanum, whose sources disagree |
 | 3. Ultima only | [Amplified damage](#b-seraphic) (Impetus), for the whole party | Healing cap (Sanatio), charge bar gain (Elatio) | Fortis, whose cap isn't clear |
 
-- Values exist for the highest stage: 3 stars and skill level 10 for Atma, 5 stars and skill level 10, 15 or 20 for Ultima. An Ultima needs all three slots stated.
+- Values exist for the highest stage: 3 stars and skill level 10 for Atma, 5 stars and skill level 10, 15 or 20 for Ultima. A slot that isn't stated is [assumed or left out](#b-assumed-skills).
 - A slot nobody used a Gauph Key on has the key `none`, which SIERO adds to the catalog's options. Its name is the catalog's own: Gladius Rubell, Soulless Passage or Gate of Omnipotence. In slots 2 and 3 it has no effect.
 - The values of Ars and of the skill without a key come from the wiki page "Ultima Weapons", revision 1049806, digest `be96805991b72be7be62fa08a9642312d3dd1a922789d72ce6d17b59b5818a0d`. D2.2 didn't have them.
 - "Counted" in the first slot affects the ranking by the share of the four active members who use the weapon's type. It never changes the party's totals.
 - "Listed" effects are `unsupported` in the evidence with their stated value.
 - Only one of these weapons fits in a grid. That is an [equip limit](#b-equip-limits) of the whole series.
-- Skills that don't describe the weapon give `stated_skills` with `not_stated`, `unknown` or `no_values` per slot. Skills stated for any other copy refuse the request with `weapon_skills`.
+- Skills that don't describe the weapon give `stated_skills` with `unknown` or `no_values` per slot. Skills stated for any other copy refuse the request with `weapon_skills`.
 
 **The other elements and types.** D2.2 reviewed the Fire swords. Its values are tables per skill, not per weapon. The other 118 weapons use them only because their own catalog rows list the same skills, texts and values. Between types, only the names of the first skill (Gladius, Sica, Arcus and so on) and the specialty in its text may differ. Stars, ATK and HP have to be the same for all six elements of a type. `weapon_stages.py` stops if a row differs. Its values fit both the approved catalog and the pinned P4 pack, whose `check_p42` still knows the swords only.
 

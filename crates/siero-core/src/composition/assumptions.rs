@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-23";
+pub const POLICY: &str = "p5.3-25";
 
 /// Series that personal teams can use on top of the ordinary ones. The
 /// general rules read their skills: conditions, limits, and costs that nothing rates. A weapon with
@@ -82,6 +82,8 @@ pub enum Limit {
     AnkletSkillLeftOut,
     /// A skill that only adds something and has no values. It is left out.
     SkillLeftOut,
+    /// Skills the player didn't state. The copy counts with supported ones, and may have others.
+    SkillsAssumed,
     /// The pack gives the values of the highest stage without naming their level.
     LevelNotStated,
     PlusMarksNotModelled,
@@ -98,6 +100,27 @@ pub enum AbilityGap {
     UnlockNotProven,
     /// The pack doesn't identify one ability or one form.
     Ambiguous,
+}
+
+/// One selectable skill of a weapon in the team.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WeaponSkill {
+    pub slot: u32,
+    /// `None` if nobody knows which skill it is.
+    pub key: Option<String>,
+    pub name: Option<String>,
+    pub basis: SkillBasis,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillBasis {
+    /// The player stated it.
+    Confirmed,
+    /// Nobody stated it. The copy may have another one.
+    Assumed,
+    /// Not evaluated. The rest of the weapon counts.
+    LeftOut,
 }
 
 /// What the engine can use. Weapons and summons carry the same values as the reviewed pack
@@ -196,6 +219,9 @@ pub struct Assets {
     pub catalog_built_at: String,
     pub facts_version: u32,
     pub assets: Vec<Asset>,
+    /// The ways to fill the selectable skills nobody stated, by copy. The state of the copy has the first.
+    #[serde(skip)]
+    pub(super) assumed: BTreeMap<u32, Vec<Skills>>,
 }
 
 /// A selectable skill the catalog lists. Listing one says nothing about what a copy has.
@@ -492,14 +518,22 @@ impl Rules {
             true
         };
         let mut opus: BTreeMap<String, Opus> = BTreeMap::new();
-        for uncap in 3..=HIGHEST_STAGE as u32 {
+        // What their selectable slots are called before the player chooses something.
+        let mut unused: HashMap<String, BTreeMap<u32, String>> = HashMap::new();
+        let mut query = game.prepare("SELECT s.weapon_id,s.slot,s.name FROM weapon_skills s JOIN weapons w ON w.id=s.weapon_id
+            WHERE w.series IN ('dark opus','draconic','draconicprovenance') AND EXISTS(SELECT 1 FROM weapon_skill_options o WHERE o.weapon_id=s.weapon_id AND o.ix=s.slot)")?;
+        let mut rows = query.query([])?;
+        while let Some(r) = rows.next()? { unused.entry(r.get(0)?).or_default().insert(r.get(1)?, r.get(2)?); }
+        let unused = |id: &str| unused.get(id).cloned().unwrap_or_default();
+        for (uncap, skill_level) in (3..=HIGHEST_STAGE as u32).flat_map(|n| [10, 15, 20].map(|s| (n, s))).filter(|(n, s)| *s <= engine::skill_level_for_uncap(*n)) {
             for element in Element::PLAYABLE {
-                for mut item in engine::load_weapons_at(game, element, uncap)? {
+                for mut item in engine::load_weapons_with(game, element, uncap, skill_level)? {
                     if item.series.as_deref() == Some("dark opus") {
                         if item.base_unread > 0 { continue; }
-                    } else if !first_skill(&mut item, Some(uncap)) { continue; }
+                    } else if skill_level != engine::skill_level_for_uncap(uncap) || !first_skill(&mut item, Some(uncap)) { continue; }
                     in_order(&mut item);
-                    opus.entry(item.id.clone()).or_insert_with(|| Opus::new(element)).add(uncap, item);
+                    let names = unused(&item.id);
+                    opus.entry(item.id.clone()).or_insert_with(|| Opus::new(element)).add(uncap, item, &names);
                 }
             }
         }
@@ -507,11 +541,17 @@ impl Rules {
             for mut item in engine::load_weapons(game, element)? {
                 if engine::skill_level_for_uncap(HIGHEST_STAGE as u32) != item.skill_level || !first_skill(&mut item, None) { continue; }
                 in_order(&mut item);
-                opus.entry(item.id.clone()).or_insert_with(|| Opus::new(element)).add_top(HIGHEST_STAGE as u32, item);
+                let names = unused(&item.id);
+                opus.entry(item.id.clone()).or_insert_with(|| Opus::new(element)).add_top(HIGHEST_STAGE as u32, item, &names);
             }
         }
         opus.retain(|_, o| o.has(HIGHEST_STAGE as u32));
         for (id, o) in &opus {
+            let listed = choices.entry(id.clone()).or_default();
+            listed.extend(unused(id).into_iter().map(|(slot, name)| Choice {
+                slot: slot.into(), key: weapon_stages::NO_KEY.into(), upgrade: 0, unlock_level: 0, from_uncap: 0, optional: false, name,
+            }));
+            listed.sort_by_key(|c| (c.slot, c.key != weapon_stages::NO_KEY));
             for c in choices.get_mut(id).into_iter().flatten() {
                 c.from_uncap = u32::try_from(c.slot).ok().and_then(|slot| o.opens(slot)).unwrap_or(0);
             }
@@ -642,6 +682,11 @@ impl Rules {
     #[cfg(test)]
     pub(super) fn set_series(&mut self, id: &str, series: &str) {
         self.arms.get_mut(id).unwrap().as_mut().unwrap().item.series = Some(series.into());
+    }
+
+    #[cfg(test)]
+    pub(super) fn add_bonus(&mut self, id: &str, bonus: Bonus) {
+        self.arms.get_mut(id).unwrap().as_mut().unwrap().item.bonuses.push(bonus);
     }
 
     /// The element of any item in the catalog, whether or not SIERO can use it.
@@ -788,6 +833,7 @@ impl Rules {
             return Err("The Inventory was resolved against another game pack.".into());
         }
         Ok(Assets {
+            assumed: BTreeMap::new(),
             policy: POLICY,
             inventory_revision: resolution.revision,
             catalog_built_at: resolution.catalog_built_at,
@@ -799,8 +845,77 @@ impl Rules {
         })
     }
 
+    /// [`Rules::resolve_with`], where missing skills don't keep a weapon out: it counts with supported ones, marked as assumed.
+    pub(super) fn resolve_open(&self, resolution: Resolution, stated: &BTreeMap<u32, Skills>) -> Result<Assets> {
+        let mut assets = self.resolve_with(resolution, stated)?;
+        for a in assets.assets.iter_mut().filter(|a| a.candidate.kind == Kind::Weapon) {
+            let c = &a.candidate;
+            let Ok(uid) = u32::try_from(c.uid) else { continue };
+            let open = match &a.state {
+                State::Withheld => self.skills_missing(c),
+                State::Unsupported(why) => matches!(&why[..], [Unsupported::StatedSkills(gaps)] if gaps.iter().all(|g| matches!(g, SkillGap::NotStated(_)))),
+                _ => false,
+            };
+            if !open { continue; }
+            let known = stated.get(&uid).cloned().unwrap_or_default();
+            let options = match (self.opus.get(&c.item_id), self.swords.get(&c.item_id)) {
+                (Some(o), _) => {
+                    let stars = match number(c.observations.uncap) { Observation::Confirmed(n) => n, _ => HIGHEST_STAGE as u32 };
+                    let transcended = matches!(c.observations.transcendence, Observation::Confirmed(t) if t != Transcendence::None);
+                    o.assumable(stars, &known, transcended)
+                }
+                (_, Some((sword, _))) => sword.assumable(&known),
+                _ => continue,
+            };
+            let Some(first) = options.first() else { continue };
+            a.state = self.assumed_state(c, first);
+            assets.assumed.insert(uid, options);
+        }
+        Ok(assets)
+    }
+
+    /// The state of a copy with skills that nobody stated.
+    pub(super) fn assumed_state(&self, c: &Candidate, skills: &Skills) -> State {
+        let mut state = self.state(c, Some(skills));
+        if let State::Resolved { current, potential, .. } = &mut state {
+            for p in current.iter_mut().chain(potential) { p.limits.push(Limit::SkillsAssumed); }
+        }
+        state
+    }
+
+    /// What a copy's selectable skills are and how SIERO knows, for the slots open at these stars.
+    pub(super) fn skills_used(&self, id: &str, stars: u32, used: &Skills, stated: Option<&Skills>) -> Vec<WeaponSkill> {
+        let slots: BTreeSet<u32> = if let Some(o) = self.opus.get(id) { (2..=3).filter(|s| o.opens(*s).is_some_and(|n| n <= stars)).collect() }
+            else if self.swords.contains_key(id) { used.keys().copied().collect() }
+            else if self.anklets.contains_key(id) { [ANKLET_SLOT].into() } else { return vec![] };
+        slots.into_iter().map(|slot| {
+            let own = stated.and_then(|s| s.get(&slot));
+            let key = own.or(used.get(&slot).filter(|k| *k != weapon_stages::NO_KEY));
+            let disputed = own.is_some_and(|k| self.swords.get(id).is_some_and(|s| s.0.disputed(slot, k)));
+            WeaponSkill {
+                slot, key: key.cloned(),
+                name: key.and_then(|k| self.swords.get(id).and_then(|s| s.0.skill_name(slot, k)).map(String::from)
+                    .or_else(|| self.choices(id).iter().find(|c| c.slot == i64::from(slot) && c.key == *k).map(|c| c.name.clone()))),
+                basis: match (own, key) { (Some(_), _) if !disputed => SkillBasis::Confirmed, (None, Some(_)) => SkillBasis::Assumed, _ => SkillBasis::LeftOut },
+            }
+        }).collect()
+    }
+
+    /// Whether the player only has to state this copy's skills. A transcendence doesn't stand in the way of a Dark Opus.
+    pub(super) fn skills_missing(&self, c: &Candidate) -> bool {
+        matches!(&c.disposition, Disposition::Withheld(why) if why.iter().any(|b| matches!(b, Blocker::UnresolvedWeaponOptions(_)))
+            && why.iter().all(|b| matches!(b, Blocker::UnresolvedWeaponOptions(_)) || (*b == Blocker::IncompleteTranscendence && self.opus.contains_key(&c.item_id))))
+    }
+
     fn state(&self, c: &Candidate, skills: Option<&Skills>) -> State {
-        let Some((below, had)) = before_transcendence(c, self.opus.contains_key(&c.item_id)) else { return self.state_of(c, skills) };
+        let Some((below, had)) = before_transcendence(c, self.opus.contains_key(&c.item_id)) else {
+            // Some skills say that the copy is transcended.
+            let transcended = skills.and_then(|s| s.get(&3)).is_some_and(|key| weapon_stages::TRANSCENDED_OPUS.contains(&key.as_str()));
+            if transcended && self.opus.contains_key(&c.item_id) && c.observations.transcendence == Observation::Confirmed(Transcendence::None) {
+                return State::Unsupported(vec![Unsupported::StatedSkills(vec![SkillGap::Unknown(3)])]);
+            }
+            return self.state_of(c, skills);
+        };
         let mut state = self.state_of(&below, skills);
         if let State::Resolved { current, potential, .. } = &mut state {
             for p in current.iter_mut().chain(potential) {
@@ -957,6 +1072,7 @@ impl Rules {
                 None
             }
         };
+        let opus = self.opus.get(&c.item_id);
         let skill_level = (c.kind == Kind::Weapon).then(|| {
             let cap = engine::skill_level_for_uncap(stars);
             match skill(seen.skill_level) {
@@ -964,6 +1080,11 @@ impl Rules {
                 Some(Observation::Unverified(n)) if n < cap || (n > cap && !stars_confirmed) => {
                     gaps.push(Gap::Unconfirmed(Field::SkillLevel));
                     None
+                }
+                // The values below the skill level of a Dark Opus, Atma or Ultima weapon understate it.
+                Some(Observation::Confirmed(n)) if n < cap && (opus.is_some_and(|o| o.has(stars)) || self.swords.contains_key(&c.item_id)) => {
+                    let value = opus.map_or_else(|| [20, 15, 10].into_iter().find(|l| *l <= n), |o| o.skill_level(stars, n)).unwrap_or(n);
+                    Some(Setting { value, basis: if value == n { Basis::Confirmed } else { Basis::Lowered { from: n } } })
                 }
                 Some(other) => Some(fill(other, cap)),
                 None => { gaps.push(Gap::Unconfirmed(Field::SkillLevel)); None }
@@ -1032,7 +1153,8 @@ impl Rules {
                 && !matches!(uncap.basis, Basis::Upgrade { .. }), Limit::TranscendenceUnknown),
             (c.kind == Kind::Summon && level.is_none(), Limit::LevelNotStated),
             (self.anklets.contains_key(&c.item_id) && (uncap.value != HIGHEST_STAGE as u32 || skills.is_none_or(|s| s.is_empty())), Limit::AnkletSkillLeftOut),
-            (c.kind == Kind::Weapon && self.left_out.contains(&evaluation::Index::weapon_key(&c.item_id, Some(uncap.value).filter(|n| self.below_top(c.kind, &c.item_id, *n)))), Limit::SkillLeftOut),
+            (c.kind == Kind::Weapon && skills.into_iter().flatten().any(|(slot, key)| self.swords.get(&c.item_id).is_some_and(|s| s.0.disputed(*slot, key)))
+                || c.kind == Kind::Weapon && self.left_out.contains(&evaluation::Index::weapon_key(&c.item_id, Some(uncap.value).filter(|n| self.below_top(c.kind, &c.item_id, *n)))), Limit::SkillLeftOut),
             (!matches!(seen.plus, Observation::Absent | Observation::Confirmed(0)), Limit::PlusMarksNotModelled),
             (seen.has_unverified_awakening, Limit::AwakeningNotModelled),
             (seen.has_unverified_extras, Limit::ExtrasNotModelled),

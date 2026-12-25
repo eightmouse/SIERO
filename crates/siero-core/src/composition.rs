@@ -318,6 +318,10 @@ pub struct Catalog {
     configured: BTreeMap<u32, progression::Configured>,
     /// Copies that can't be the main weapon, because they have another element.
     sub_only: BTreeSet<u32>,
+    /// The other ways to fill the skills nobody stated, as copies of their own. Equip limits keep them apart.
+    variants: Vec<CopyState>,
+    /// The copy each of them stands for.
+    variant_of: BTreeMap<u32, u32>,
     /// Copies that count without one of their skills.
     partly: BTreeSet<u32>,
     /// Races by character. One without an entry has none that is known.
@@ -524,6 +528,8 @@ impl Catalog {
             own_subs: None,
             most_boosts: ([0.; 2], true),
             sub_only: BTreeSet::new(),
+            variants: vec![],
+            variant_of: BTreeMap::new(),
             partly: BTreeSet::new(),
             least_boosts: [0.; 2],
             quick: false,
@@ -668,6 +674,8 @@ struct Gear<'a> {
     reserve_names: [&'a str; 2],
     grid: engine::Breakdown,
     ca_weapon: bool,
+    /// A weapon keeps the charge bar from rising.
+    no_bar: bool,
     family_count: usize,
     starting_bar: u16,
     reserve_boost: u16,
@@ -846,6 +854,12 @@ fn at_best(w: &GridWeapon, certain: bool) -> Cow<'_, GridWeapon> {
 fn penalties(w: &GridWeapon) -> Vec<(&str, u64)> {
     w.bonuses.iter().filter(|b| b.value < 0.).map(|b| (b.stat.as_str(), b.value.to_bits())).collect()
 }
+/// Whether nobody's charge bar rises with this weapon, as with Deceitful Fallacy. Nothing evaluates
+/// a smaller cut, which is only named.
+fn stops_bar(w: &GridWeapon) -> bool {
+    w.bonuses.iter().any(|b| b.condition.as_deref().is_some_and(|c| c.contains("cost:100% hit to charge bar gain")))
+}
+
 /// Whether boosts to weapon skills can decide if a grid with this weapon has double attack. That takes
 /// a penalty, or a skill that needs a certain boost: others only give more of what they already give.
 fn boosts_can_decide(w: &GridWeapon) -> bool {
@@ -1168,18 +1182,18 @@ impl Catalog {
     fn feasible(&self, inv: &Inventory, raid: &Encounter, ca: bool, plan: Plan) -> bool {
         let mut gear = Gear {
             hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2], grid: Default::default(),
-            ca_weapon: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: self.personal, dominion: None,
+            ca_weapon: false, no_bar: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: self.personal, dominion: None,
         };
         let pool = self.candidates(inv, raid, ca, Some(3));
         let weapons = |locked: bool| inv.weapons.iter().filter(move |c| inv.locked_subs.contains(&c.uid) == locked)
             .filter_map(|c| Some((self.sub_only.contains(&c.uid), self.resolved.get(&c.uid)?)));
         let fixed: Vec<_> = weapons(true).map(|(_, w)| w).collect();
-        let spare: Vec<_> = weapons(false).map(|(_, w)| w).collect();
+        let spare: Vec<_> = weapons(false).map(|(_, w)| w).chain(self.variants.iter().filter_map(|v| self.resolved.get(&v.uid))).collect();
         let leads: Vec<_> = weapons(false).filter(|(sub_only, _)| !sub_only).map(|(_, w)| w).collect();
         inv.jobs.iter().filter_map(|job| self.package(job, raid)).any(|(class, mc)| {
             let mut offers = BTreeSet::new();
             let hands = leads.iter().filter(|w| class.weapons.contains(&w.weapon_type));
-            if fixed.len() == 9 {
+            if fixed.len() == 9 && self.variants.is_empty() {
                 for hand in hands {
                     offers.extend(self.routes(inv, raid, class, &[&[*hand], &fixed[..]].concat())
                         .into_iter().filter(|r| r.attack).map(|r| (r.charge, r.double)));
@@ -1222,7 +1236,7 @@ impl Catalog {
     fn promise(raid: &Encounter, front: [Pick; 3], mc: Tools, plan: Plan, open: Route, starting_bar: u16) -> Option<[i64; 9]> {
         let mut gear = Gear {
             hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2], grid: Default::default(),
-            ca_weapon: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: false, dominion: None,
+            ca_weapon: false, no_bar: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: false, dominion: None,
         };
         gear.starting_bar = starting_bar;
         let summary = Summary::new(front, mc);
@@ -1259,6 +1273,9 @@ impl Catalog {
         (*stage == w.uncap && item.skill_level == w.skill_level).then_some((w, item))
     }
 
+    /// The registered copy behind a piece.
+    fn real(&self, uid: u32) -> u32 { self.variant_of.get(&uid).copied().unwrap_or(uid) }
+
     /// Whether the player chose skills of this copy. Another copy of the weapon can then be worth something else.
     fn stated(&self, (copy, item): Piece) -> bool { self.configured.contains_key(&copy.uid) || !item.key_slots.is_empty() }
 
@@ -1282,7 +1299,8 @@ impl Catalog {
         g.hp += self.extra_hp(&ctx.auras, gear.sub_hp);
         if !g.raw_per_hit.is_finite() || !has_attack(&g) { return None; }
         let ca_weapon = self.any_supports_ca(&weapons);
-        Some(Gear { hand_and_subs: grid, grid: g, ca_weapon, family_count, reserve_boost, dominion, ..gear.clone() })
+        let no_bar = weapons.iter().any(|w| stops_bar(w));
+        Some(Gear { hand_and_subs: grid, grid: g, ca_weapon, no_bar, family_count, reserve_boost, dominion, ..gear.clone() })
     }
 
     /// Fills the slots that the search seeded by weapon ATK again, now by what each weapon does for
@@ -1295,7 +1313,8 @@ impl Catalog {
         let paired = self.paired(front, job.mc, ca);
         // Copies in the same state are worth the same.
         let mut free: BTreeMap<_, Vec<Piece>> = BTreeMap::new();
-        for piece in inv.weapons.iter().filter(|w| !inv.locked_subs.contains(&w.uid)).filter_map(|w| self.piece(w)) {
+        let variants = self.variants.iter().filter(|v| inv.weapons.iter().any(|w| w.uid == self.real(v.uid)));
+        for piece in inv.weapons.iter().filter(|w| !inv.locked_subs.contains(&w.uid)).chain(variants).filter_map(|w| self.piece(w)) {
             let (w, item) = piece;
             let stated = self.stated(piece).then_some(w.uid);
             free.entry((&w.id, w.uncap, w.skill_level, item.atk.to_bits(), stated)).or_default().push(piece);
@@ -1306,9 +1325,13 @@ impl Catalog {
             let used: BTreeSet<_> = from.hand_and_subs.iter().map(|(w, _)| w.uid).collect();
             let spare: Vec<Piece> = free.values().filter_map(|copies| copies.iter().find(|(w, _)| !used.contains(&w.uid)).copied()).collect();
             let mut better = false;
-            for slot in 1..from.hand_and_subs.len() {
-                if inv.locked_subs.contains(&from.hand_and_subs[slot].0.uid) { continue; }
+            for slot in 0..from.hand_and_subs.len() {
+                // The main weapon and required ones stay, but other skills can be assumed for them.
+                let here = self.real(from.hand_and_subs[slot].0.uid);
+                let stays = slot == 0 || inv.locked_subs.contains(&here);
                 for &piece in &spare {
+                    let copy = self.real(piece.0.uid);
+                    if (stays && copy != here) || (copy != here && inv.locked_subs.contains(&copy)) { continue; }
                     let mut grid = from.hand_and_subs.clone();
                     grid[slot] = piece;
                     let Some(gear) = self.with_weapons(inv, raid, job.class, &from, grid) else { continue };
@@ -1564,6 +1587,7 @@ impl Catalog {
                     let dominion = self.dominion(&grid);
                     let family_count = self.family_count(raid, &weapons);
                     let ca_weapon = self.any_supports_ca(&weapons);
+                    let no_bar = weapons.iter().any(|w| stops_bar(w));
                     let mains = if self.personal && search != Search::Exhaustive {
                         let (mains, hidden) = self.mains(inv, raid, class, &weapons, &setups);
                         grid_limited |= hidden;
@@ -1615,6 +1639,7 @@ impl Catalog {
                                     reserve_names,
                                     grid: g,
                                     ca_weapon,
+                                    no_bar,
                                     family_count,
                                     starting_bar: start,
                                     reserve_boost: boost,
@@ -1770,6 +1795,7 @@ impl Summary {
         // A resource source and a payoff must both be present. The alternative
         // NA route needs multiple compatible tools, not three unrelated attackers.
         let charge = ca
+            && !gear.no_bar
             && self.front_charge
             && (self.charge_buff || self.front_payoff)
             && (self.bar > 0 || self.instant > 0)
@@ -1906,6 +1932,22 @@ impl Catalog {
     /// so searches once more with every character and, if grids were left out, with grids for
     /// each attack route. `open` is set only if one could exist and something was left out.
     fn build_or_recover(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan) -> std::result::Result<(Build, Pruned), Miss> {
+        // A weapon that stops the charge bar rules charge attacks out for the whole grid. The search favors ATK and
+        // wouldn't see that in time, so the rest of the weapons get a search of their own.
+        let stops: BTreeSet<_> = inv.weapons.iter().filter(|w| ca && !inv.locked_subs.contains(&w.uid) && self.piece(w).is_some_and(|p| stops_bar(p.1))).map(|w| w.uid).collect();
+        if stops.is_empty() { return self.search_or_recover(inv, raid_id, ca, plan); }
+        let mut rest = inv.clone();
+        rest.weapons.retain(|w| !stops.contains(&w.uid));
+        let without = self.search_or_recover(&rest, raid_id, ca, plan);
+        if plan == Plan::Charge { return without; }
+        match (self.search_or_recover(inv, raid_id, ca, plan), without) {
+            (Ok(with), Ok(without)) => Ok(if without.0.priority > with.0.priority { without } else { with }),
+            (Err(_), Ok(found)) => Ok(found),
+            (found, _) => found,
+        }
+    }
+
+    fn search_or_recover(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan) -> std::result::Result<(Build, Pruned), Miss> {
         let first = match self.attempt(inv, raid_id, ca, Search::Bounded, plan, None) {
             Err(miss) => miss,
             Ok(found) => return Ok(self.without_limited(inv, raid_id, ca, plan, found)),
@@ -1920,7 +1962,8 @@ impl Catalog {
         }
         match again {
             Err(again) => {
-                let open = first.open || again.open;
+                // Only the first way to fill the open skills had a full search.
+                let open = first.open || again.open || !self.variants.is_empty();
                 let mut reason = again.reason;
                 if open { reason.push_str(" The search was limited. Other configurations may work."); }
                 Err(Miss { reason, why: again.why, open })
@@ -1983,7 +2026,7 @@ impl Catalog {
         let mut tried = BTreeSet::new();
         // Without those the best team doesn't use, and again whenever that is a new set.
         loop {
-            let used: BTreeSet<u32> = best.0.selections.weapons.iter().filter_map(|w| w.copy_uid).collect();
+            let used: BTreeSet<u32> = best.0.selections.weapons.iter().filter_map(|w| Some(self.real(w.copy_uid?))).collect();
             let unused = of(&|uid, _| !used.contains(&uid));
             let Some(out) = [unused].into_iter().chain(leave.iter().cloned()).find(|out| !out.is_empty() && !tried.contains(out)) else { break };
             // With the main summon that is best so far. All of them were compared above.
@@ -2136,7 +2179,7 @@ impl Catalog {
             return Err(Miss { reason, why, open });
         };
         let mut found = (rank, strategy, gear.clone());
-        if self.swaps && search == Search::Bounded && grid_limited {
+        if self.swaps && search == Search::Bounded && (grid_limited || !self.variants.is_empty()) {
             found = self.swap_weapons(inv, raid, job, &front, &t, found, ca, plan);
         }
         // Open places only took part in the search.
@@ -2520,6 +2563,7 @@ mod tests {
             reserve_names: ["first", "second"],
             grid: Default::default(),
             ca_weapon: true,
+            no_bar: false,
             family_count: 0,
             starting_bar: 5,
             reserve_boost: 0,

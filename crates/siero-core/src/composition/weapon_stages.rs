@@ -8,7 +8,7 @@ use super::*;
 const PAGE: &str = "be96805991b72be7be62fa08a9642312d3dd1a922789d72ce6d17b59b5818a0d";
 const EVIDENCE: &str = "cd8f9224361ef56f079f104e6337749dbcb84308929bd0dd75b5a5064464f25f";
 
-/// Stands for a slot nobody used a Gauph Key on.
+/// Stands for a slot nobody used a Gauph Key, pendulum, chain or teluma on.
 pub(super) const NO_KEY: &str = "none";
 
 /// The skills a player chose for a copy, by slot, as the catalog's keys.
@@ -132,9 +132,24 @@ impl Sword {
         slots.into_iter().filter_map(|slot| {
             let Some(key) = skills.get(&slot) else { return Some(SkillGap::NotStated(slot)) };
             let Some(found) = self.slots.get(&slot).and_then(|s| s.get(key)) else { return Some(SkillGap::Unknown(slot)) };
-            let known = found.effects.as_ref().is_some_and(|e| !e.values().any(|v| matches!(v, Value::Disputed(()))));
-            (!known).then_some(SkillGap::NoValues(slot))
+            found.effects.is_none().then_some(SkillGap::NoValues(slot))
         }).collect()
+    }
+
+    pub fn skill_name(&self, slot: u32, key: &str) -> Option<&str> { Some(self.slots.get(&slot)?.get(key)?.name.as_str()) }
+
+    /// Whether the sources disagree on what this skill adds. It is left out, and the rest of the weapon counts.
+    pub fn disputed(&self, slot: u32, key: &str) -> bool {
+        self.slots.get(&slot).and_then(|s| s.get(key)?.effects.as_ref()).is_some_and(|e| e.values().any(|v| matches!(v, Value::Disputed(()))))
+    }
+
+    /// Every way to fill the slots nobody stated, with skills that change what the engine ranks.
+    pub fn assumable(&self, stated: &Skills) -> Vec<Skills> {
+        assumable(&self.gaps(stated), stated, |slot| {
+            // Dominion has the most ATK, and what else the others have isn't ranked. Nor is any second skill.
+            let keys: &[&str] = match slot { 1 => &["a1"], 3 => &["a3"], _ => &[] };
+            keys.iter().copied().filter(|k| self.slots.get(&slot).is_some_and(|s| s.contains_key(*k)) && !self.disputed(slot, k)).collect()
+        })
     }
 
     /// The stated skill that amplifies damage joins the grid, where only the strongest of its kind counts.
@@ -152,7 +167,7 @@ impl Sword {
         let (mut names, mut effects) = (Vec::new(), Vec::new());
         for (slot, key) in skills {
             let skill = &self.slots[slot][key];
-            for (stat, value) in skill.effects.as_ref()?.iter().filter(|(stat, _)| *stat != "damage_amp") {
+            for (stat, value) in skill.effects.as_ref()?.iter().filter(|(stat, v)| *stat != "damage_amp" && !matches!(v, Value::Disputed(()))) {
                 effects.push((skill.name.clone(), stat.clone(), match value {
                     Value::ByLevel(points) => at(points, skill_level)?,
                     Value::Fixed(v) => *v,
@@ -165,15 +180,29 @@ impl Sword {
     }
 }
 
+/// Every combination of `keys` for the slots that aren't stated. None if something else is wrong with the statement.
+/// A slot without such a key stays open, which `NO_KEY` stands for: whatever is in it only adds something.
+fn assumable<'a>(gaps: &[SkillGap], stated: &Skills, keys: impl Fn(u32) -> Vec<&'a str>) -> Vec<Skills> {
+    let mut all = vec![stated.clone()];
+    for gap in gaps {
+        let SkillGap::NotStated(slot) = gap else { return vec![] };
+        let mut keys = keys(*slot);
+        if keys.is_empty() { keys.push(NO_KEY); }
+        all = all.into_iter().flat_map(|s| keys.iter().map(move |k| { let mut s = s.clone(); s.insert(*slot, k.to_string()); s }).collect::<Vec<_>>()).collect();
+    }
+    if gaps.is_empty() { vec![] } else { all }
+}
+
 /// Dark Opus weapons, below their transcendence. The player chooses the second skill from 4 stars on
 /// and the third from 5 on. Only one of these fits in a grid.
 #[derive(Debug, Clone)]
 pub(super) struct Opus {
     pub element: Element,
-    /// By stars, from the pack. The options are still open.
-    stages: BTreeMap<u32, GridWeapon>,
+    /// By stars and skill level, from the pack. The options are still open.
+    stages: BTreeMap<(u32, u32), GridWeapon>,
     /// The highest stars of the weapon, if a stage is for those.
     top: Option<u32>,
+    draconic: bool,
 }
 
 /// Draconic and Draconic Provenance weapons work like a Dark Opus: the player chooses the second and third skill.
@@ -207,9 +236,30 @@ fn draconic_extra(slot: u32, key: &str, skill_level: u32) -> Vec<(&'static str, 
     }
 }
 
-/// The options whose text the engine covers completely, by slot. The others wait for rules: Progression
-/// (a4) has no published value at the start of a battle, and a8 to a11 have costs that nothing evaluates yet.
-const OPUS_OPTIONS: [(u32, &[&str]); 2] = [(2, &["a1", "a2", "a3", "a4"]), (3, &["a1", "a2", "a3", "a5", "a6", "a7"])];
+/// The options the engine can work with, by slot. What it can't count of one is listed with the reason, and a cost keeps
+/// its skill from counting.
+const OPUS_OPTIONS: [(u32, &[&str]); 2] = [(2, &["a1", "a2", "a3", "a4"]), (3, &["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14"])];
+
+/// The third skills that only a transcended Dark Opus can have.
+pub(super) const TRANSCENDED_OPUS: [&str; 3] = ["a12", "a13", "a14"];
+
+/// Temptation, Progression, Forbidden Fruit and Wicked Conduct, of which the pack has no values: "tbe_gaps.json" of Data Engineering,
+/// digest e260d03b86a4d30f05833834626473f4dfcc3e0c7c0bed9dcbe1501cdfbdfca2, and the catalog's own texts.
+fn opus_unread(key: &str, skill_level: u32) -> Vec<Bonus> {
+    let limited = |stat: &str, group: &str, value: f64, limit: &str| Bonus { condition: Some(limit.into()), ..bonus(stat, group, value) };
+    let turns = "battle:based on turns passed";
+    match (key, skill_level) {
+        ("a4", 15) => vec![limited("atk", "elemental", 1.2, turns)],
+        ("a4", 20) => vec![limited("atk", "elemental", 1.5, turns)],
+        // The buffs last four turns, and the cut to max HP stays.
+        ("a8", _) => [("atk", "normal", 50.), ("damage_cap", "other", 10.), ("double_attack_rate", "other", 35.), ("triple_attack_rate", "other", 25.)]
+            .map(|(stat, group, v)| limited(stat, group, v, "battle:for the first 4 turns")).into_iter().chain([bonus("hp", "other", -30.)]).collect(),
+        ("a10", _) => vec![limited("plain_damage", "other", 1_000_000., "cost:Take 5% damage based on max HP every turn")],
+        ("a9", _) => [("ougi_damage", 100.), ("ougi_damage_cap", 30.)]
+            .map(|(stat, v)| limited(stat, "other", v, "cost:Take 10,000 Plain DMG upon charge attack")).into(),
+        _ => vec![],
+    }
+}
 
 /// What the pack leaves out of these options, by skill level. From the `opus` section of the values with the digest
 /// 1c3401e4082682b576739b55289a7268c2a549b308dc78856f59b5a47f67b731.
@@ -223,17 +273,19 @@ fn opus_extra(slot: u32, key: &str, skill_level: u32) -> Vec<(&'static str, f64)
 }
 
 impl Opus {
-    pub fn new(element: Element) -> Self { Self { element, stages: BTreeMap::new(), top: None } }
+    pub fn new(element: Element) -> Self { Self { element, stages: BTreeMap::new(), top: None, draconic: false } }
 
     /// Adds the weapon at its highest uncap.
-    pub fn add_top(&mut self, stars: u32, item: GridWeapon) {
-        self.add(stars, item);
+    pub fn add_top(&mut self, stars: u32, item: GridWeapon, unused: &BTreeMap<u32, String>) {
+        self.add(stars, item, unused);
         self.top = Some(stars);
     }
 
     /// Adds the weapon at one uncap, completing the options the engine knows and dropping the others.
-    pub fn add(&mut self, stars: u32, mut item: GridWeapon) {
+    /// `unused` names the skill of each slot before the player chose one.
+    pub fn add(&mut self, stars: u32, mut item: GridWeapon, unused: &BTreeMap<u32, String>) {
         let draconic = item.series.as_deref().is_some_and(|s| DRACONIC.contains(&s));
+        self.draconic = draconic;
         for (slot, options) in &mut item.key_slots {
             let known = if draconic { DRACONIC_OPTIONS } else { OPUS_OPTIONS }.iter().find(|(s, _)| s == slot).map_or(&[][..], |(_, keys)| keys);
             options.retain(|o| known.contains(&o.key.as_str()));
@@ -245,12 +297,25 @@ impl Opus {
                     o.bonuses.push(Bonus { condition: condition.clone(), ..bonus(stat, &group, value) });
                 }
             }
+            if !draconic && *slot == 3 {
+                for o in options.iter_mut().filter(|o| o.bonuses.is_empty()) { o.bonuses = opus_unread(&o.key, item.skill_level); }
+            }
             options.retain(|o| !o.bonuses.is_empty());
+            // Nothing says that a player used a pendulum, a chain or a teluma at all.
+            options.extend(unused.get(slot).map(|name| engine::KeyOption { key: NO_KEY.into(), name: name.clone(), bonuses: vec![] }));
         }
-        self.stages.insert(stars, item);
+        self.stages.insert((stars, item.skill_level), item);
     }
 
-    pub fn has(&self, stars: u32) -> bool { self.stages.contains_key(&stars) }
+    pub fn has(&self, stars: u32) -> bool { self.stages.keys().any(|k| k.0 == stars) }
+
+    /// The highest skill level with values that isn't above this one.
+    pub fn skill_level(&self, stars: u32, most: u32) -> Option<u32> {
+        self.stages.range((stars, 0)..=(stars, most)).next_back().map(|(k, _)| k.1)
+    }
+
+    /// The stage of these stars with the highest skill level. All have the same slots.
+    fn best(&self, stars: u32) -> Option<&GridWeapon> { self.stages.range((stars, 0)..=(stars, u32::MAX)).next_back().map(|(_, w)| w) }
 
     /// Whether there are values for these stars and the weapon goes further.
     pub fn has_below_top(&self, stars: u32) -> bool { self.has(stars) && self.top != Some(stars) }
@@ -259,12 +324,26 @@ impl Opus {
     pub fn opens(&self, slot: u32) -> Option<u32> {
         // From level 150, also where the pack has no values for 4 stars.
         if slot == 2 && self.stages.values().any(|w| w.series.as_deref() == Some(DRACONIC[0])) { return Some(4); }
-        self.stages.iter().find(|(_, w)| w.key_slots.iter().any(|(s, _)| *s == slot)).map(|(stars, _)| *stars)
+        self.stages.iter().find(|(_, w)| w.key_slots.iter().any(|(s, _)| *s == slot)).map(|(k, _)| k.0)
     }
 
     /// Whether the engine can use this option once its slot is open.
     pub fn knows(&self, slot: u32, key: &str) -> bool {
         self.stages.values().flat_map(|w| &w.key_slots).any(|(s, options)| *s == slot && options.iter().any(|o| o.key == key))
+    }
+
+    /// Every way to fill the slots nobody stated, with skills that change what the engine ranks and have no drawback.
+    pub fn assumable(&self, stars: u32, stated: &Skills, transcended: bool) -> Vec<Skills> {
+        assumable(&self.gaps(stars, stated), stated, |slot| {
+            let mut keys = match (self.draconic, slot) {
+                (true, 3) => vec!["a1", "a2"],
+                (false, 2) => vec!["a1"],
+                (false, 3) => vec!["a1", "a2", "a3", "a5", "a6", "a7"],
+                _ => vec![],
+            };
+            if transcended && !self.draconic && slot == 3 { keys.push("a12"); }
+            keys.into_iter().filter(|k| self.knows(slot, k)).collect()
+        })
     }
 
     /// Options with known values for every slot. They only stand for "the skills are stated".
@@ -274,7 +353,7 @@ impl Opus {
 
     /// Skills of slots that aren't open yet at these stars don't matter.
     pub fn gaps(&self, stars: u32, skills: &Skills) -> Vec<SkillGap> {
-        self.stages.get(&stars).into_iter().flat_map(|w| &w.key_slots).filter_map(|(slot, options)| match skills.get(slot) {
+        self.best(stars).into_iter().flat_map(|w| &w.key_slots).filter_map(|(slot, options)| match skills.get(slot) {
             None => Some(SkillGap::NotStated(*slot)),
             Some(key) => (!options.iter().any(|o| o.key == *key)).then_some(SkillGap::NoValues(*slot)),
         }).collect()
@@ -282,10 +361,12 @@ impl Opus {
 
     /// The weapon with the stated skills. It keeps only those options, so that each effect has its name.
     pub fn at(&self, stars: u32, skills: &Skills, skill_level: u32) -> Option<GridWeapon> {
-        let mut item = self.stages.get(&stars).filter(|w| w.skill_level == skill_level && self.gaps(stars, skills).is_empty())?.clone();
+        let mut item = self.stages.get(&(stars, skill_level)).filter(|_| self.gaps(stars, skills).is_empty())?.clone();
         item.bonuses = item.fixed.clone();
         for (slot, options) in &mut item.key_slots {
             options.retain(|o| skills.get(slot) == Some(&o.key));
+            // Known for these stars, but without a value at this skill level.
+            if options.is_empty() { return None; }
             item.bonuses.extend(options.iter().flat_map(|o| o.bonuses.iter().cloned()));
         }
         item.chosen = vec![0; item.key_slots.len()];
@@ -394,7 +475,14 @@ mod tests {
         assert_eq!(ultima.at(&skills(&[(1, "none"), (2, "none"), (3, "none")]), 15).unwrap().dominion(), Some(("sabre", 20., 15.)));
         assert_eq!(atma.at(&skills(&[(1, "a6")]), 20).unwrap().effects["critical_rate"], 20.);
         // Arcanum and Fortis are disputed.
-        assert_eq!(ultima.gaps(&skills(&[(1, "a6"), (2, "a3"), (3, "a1")])), vec![SkillGap::NoValues(2), SkillGap::NoValues(3)]);
+        let arcanum = skills(&[(1, "a6"), (2, "a3"), (3, "a1")]);
+        assert_eq!(ultima.gaps(&arcanum), vec![]);
+        assert!(ultima.disputed(2, "a3") && ultima.disputed(3, "a1") && !ultima.disputed(2, "a1"));
+        assert_eq!(ultima.at(&arcanum, 20).unwrap().effects, ultima.at(&skills(&[(1, "a6"), (2, "none"), (3, "none")]), 20).unwrap().effects);
+        // What can be assumed never includes them, and keeps what is stated.
+        assert_eq!(ultima.assumable(&Skills::new()), [skills(&[(1, "a1"), (2, "none"), (3, "a3")])]);
+        assert!(ultima.assumable(&skills(&[(2, "a4")])).iter().all(|s| s[&2] == "a4" && s[&3] == "a3"));
+        assert!(ultima.assumable(&full).is_empty() && ultima.assumable(&skills(&[(1, "a9")])).is_empty());
         assert_eq!(atma.gaps(&full), vec![SkillGap::Unknown(2), SkillGap::Unknown(3)], "an Atma has one slot");
         assert_eq!(atma.gaps(&Skills::new()), vec![SkillGap::NotStated(1)]);
         assert_eq!(ultima.at(&full, 20).unwrap().dominion(), Some(("sabre", 35., 20.)));

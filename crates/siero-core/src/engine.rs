@@ -376,7 +376,13 @@ pub fn load_weapons(game: &Connection, element: Element) -> Result<Vec<GridWeapo
 /// without these values.
 pub(crate) fn load_weapons_at(game: &Connection, element: Element, uncap: u32) -> Result<Vec<GridWeapon>> {
     if !has_table(game, "equipment_stats")? { return Ok(vec![]); }
-    load(game, element, true, Some(uncap))
+    load(game, element, true, Some(uncap), None)
+}
+
+/// [`load_weapons_at`] for a copy whose skills aren't at the highest level of that uncap.
+pub(crate) fn load_weapons_with(game: &Connection, element: Element, uncap: u32, skill_level: u32) -> Result<Vec<GridWeapon>> {
+    if !has_table(game, "equipment_stats")? { return Ok(vec![]); }
+    load(game, element, true, Some(uncap), Some(skill_level))
 }
 
 /// Whether the pack has a table that came with version 9.
@@ -387,11 +393,11 @@ pub(crate) fn has_table(game: &Connection, name: &str) -> Result<bool> {
 /// Like [`load_weapons`]; with `same_element_only` false, weapons of every element are
 /// loaded too (teams sometimes run off-element weapons for their element-free skills).
 pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: bool) -> Result<Vec<GridWeapon>> {
-    load(game, element, same_element_only, None)
+    load(game, element, same_element_only, None, None)
 }
 
 /// At the highest uncap, or `at` a lower one.
-fn load(game: &Connection, element: Element, same_element_only: bool, at: Option<u32>) -> Result<Vec<GridWeapon>> {
+fn load(game: &Connection, element: Element, same_element_only: bool, at: Option<u32>, skill_level: Option<u32>) -> Result<Vec<GridWeapon>> {
     // Skills that unlock above this level aren't there yet.
     let reached = at.map_or(i64::MAX, max_level);
     let el = serde_json::to_value(element).unwrap().as_str().unwrap().to_string();
@@ -499,7 +505,7 @@ fn load(game: &Connection, element: Element, same_element_only: bool, at: Option
 
     let mut out = Vec::new();
     for (id, name, wtype, atk, uncap, series) in rows {
-        let sl = skill_level_for_uncap(uncap as u32);
+        let sl = skill_level.unwrap_or(skill_level_for_uncap(uncap as u32));
         // A skill that unlocks later replaces the one in the same slot: keep the latest per slot.
         let mut by_slot: HashMap<String, (i64, Vec<Bonus>)> = HashMap::new();
         let mut read: std::collections::BTreeSet<&str> = Default::default();
@@ -581,7 +587,9 @@ fn load(game: &Connection, element: Element, same_element_only: bool, at: Option
                 keys.sort_by_key(|k| k.trim_start_matches('a').parse::<u32>().unwrap_or(0));
                 for key in keys {
                     let ups = &slots[ix][key];
-                    let Some((up, _, oname)) = ups.iter().filter(|(_, l, _)| *l <= lvl_cap).max_by_key(|(u, _, _)| *u) else { continue };
+                    // A copy counted below its own state keeps the skill the player stated, which its transcendence unlocked.
+                    let later = || ups.iter().filter(|_| skill_level.is_some() && uncap == 5).min_by_key(|(u, _, _)| *u);
+                    let Some((up, _, oname)) = ups.iter().filter(|(_, l, _)| *l <= lvl_cap).max_by_key(|(u, _, _)| *u).or_else(later) else { continue };
                     let mut bonuses = Vec::new();
                     let source = format!("{id}:{ix}:{key}:{up}");
                     for (stat, group, json, cond) in option_effects.get(&source).map(|v| v.as_slice()).unwrap_or(&[]) {

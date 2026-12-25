@@ -905,7 +905,7 @@ impl Catalog {
                 e.source.ability = selected.get(j.wrapping_sub(w.fixed.len())).cloned();
                 effects.push(e);
             }
-            for option in chosen.filter(|o| o.bonuses.is_empty()) {
+            for option in chosen.filter(|o| o.bonuses.is_empty() && o.key != super::weapon_stages::NO_KEY) {
                 let source = Source { ability: Some(option.name.clone()), ..source.clone() };
                 effects.push(effect(source, None, "").set(Status::Unevaluated, Some(Reason::NothingRead)));
             }
@@ -1581,8 +1581,8 @@ impl Evaluation {
             Limit::PlusMarksNotModelled => Some(AssetGap::PlusMarksNotEvaluated),
             Limit::AwakeningNotModelled => Some(AssetGap::AwakeningNotEvaluated),
             Limit::ExtrasNotModelled => Some(AssetGap::ExtrasNotEvaluated),
-            // These describe the source. They leave nothing of this copy out.
-            Limit::TranscendenceNotSupported | Limit::LevelNotStated => None,
+            // These say how something is known. They leave nothing of this copy out.
+            Limit::TranscendenceNotSupported | Limit::LevelNotStated | Limit::SkillsAssumed => None,
         }));
         self.summarize();
     }

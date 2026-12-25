@@ -156,7 +156,7 @@ fn stated_skills_never_move_to_another_item() {
 }
 
 #[test]
-fn sword_skills_are_only_asked_for_when_they_would_help() {
+fn a_sword_without_stated_skills_stays_out_only_for_another_reason() {
     let (mut store, rules) = armory();
     enough(&mut store);
     let fire = ELEMENTS.iter().position(|e| e.0 == "fire").unwrap();
@@ -175,18 +175,17 @@ fn sword_skills_are_only_asked_for_when_they_would_help() {
         }
     };
     let no_values = ("no_current_profile".to_string(), json!([{"no_values_at_uncap": 4}]));
-    let please = ("unusable".to_string(), json!("skills_not_stated"));
     let now = ask(Progression::Current, &[]);
-    assert_eq!((now(full), now(low)), (please.clone(), no_values.clone()));
-    // Whether a skill level has values depends on the skills, so those come first.
-    assert_eq!(now(odd), please);
+    assert_eq!((now(full).0.as_str(), now(low)), ("selected", no_values.clone()));
+    // At skill level 17 it counts as at 15, so the full copy is better.
+    assert_eq!(now(odd).0, "not_chosen");
     // Some of the skills, or all of them, make no difference to the uncap.
     for some in [&[(1, "a1")][..], &[(1, "a1"), (2, "a4"), (3, "a2")]] {
         assert_eq!(ask(Progression::Current, &[(low, some)])(low), no_values);
     }
-    assert_eq!(ask(Progression::Current, &[(full, &[(1, "a1")])])(full).1, json!({"unsupported": [{"stated_skills": [{"not_stated": 2}, {"not_stated": 3}]}]}));
-    // Raised to five stars, the lower copy works too once its skills are known.
-    assert_eq!(ask(Progression::Obtainable, &[])(low), please);
+    assert_eq!(ask(Progression::Current, &[(full, &[(1, "a1")])])(full).0, "selected");
+    // Raised to five stars, the lower copy works too.
+    assert!(["selected", "not_chosen"].contains(&ask(Progression::Obtainable, &[])(low).0.as_str()));
 }
 
 #[test]

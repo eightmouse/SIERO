@@ -355,7 +355,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
     };
 
     let request = ask(vec![first.job.clone()], Some(lender.0.support.clone()));
-    let assets = rules.resolve_with(rules.catalog.resolve(snapshot), &weapon_skills)?;
+    let assets = rules.resolve_open(rules.catalog.resolve(snapshot), &weapon_skills)?;
     let mut pool = collect(rules, &assets, element, &request);
     let jobs = packages.iter().map(|p| p.job.clone()).collect();
     let Ok(Prepared { mut catalog, inventory, .. }) = prepare(rules, &mut pool, element, &request, (jobs, vec![])) else {
