@@ -280,6 +280,10 @@ struct Pool {
     configured: BTreeMap<u32, progression::Configured>,
     /// Weapons of another element. The main weapon gives the main character its element.
     sub_only: BTreeSet<u32>,
+    /// Weapons that count without one of their skills.
+    partly: BTreeSet<u32>,
+    /// Summons of another element.
+    other_summons: BTreeSet<String>,
     summons: BTreeMap<String, Summon>,
     outcomes: Vec<Outcome>,
 }
@@ -313,6 +317,7 @@ fn collect(rules: &Rules, assets: &Assets, element: Element, request: &Request) 
                 }
                 Mechanics::Weapon(w) => {
                     if !own { pool.sub_only.insert(*uid); }
+                    if p.limits.contains(&Limit::SkillLeftOut) { pool.partly.insert(*uid); }
                     let copy = CopyState { uid: *uid, id: c.item_id.clone(), uncap: p.uncap.value, skill_level: w.skill_level };
                     if let Some(skills) = request.weapon_skills.get(uid) {
                         pool.configured.extend(rules.configured(&c.item_id, skills, w.skill_level).map(|c| (*uid, c)));
@@ -322,6 +327,7 @@ fn collect(rules: &Rules, assets: &Assets, element: Element, request: &Request) 
                 }
                 Mechanics::Summon { .. } if ready[c.item_id.as_str()] != c.uid => Outcome::SpareSummon,
                 Mechanics::Summon { atk, main, sub } => {
+                    if !own { pool.other_summons.insert(c.item_id.clone()); }
                     let name = rules.summon_name(&c.item_id).unwrap_or_default().to_string();
                     pool.summons.insert(c.item_id.clone(), Summon {
                         name, stage: p.uncap.value, atk: *atk, main: main.effects.clone(), sub: sub.effects.clone(),
@@ -369,8 +375,7 @@ fn distinct_mains(summons: &BTreeMap<String, Summon>, element: Element) -> Vec<&
 /// Every distinct main summon, with the stat subs and aura candidates that go with it. The subs
 /// are bounded, so another choice could be better. The strongest boost to weapon skills can switch
 /// skills on. It is always among the aura candidates while those slots are open.
-fn shortlist(pool: &Pool, element: Element, aura_slots: bool) -> std::result::Result<BTreeMap<String, [Vec<String>; 2]>, Reason> {
-    let summons = &pool.summons;
+fn shortlist(summons: &BTreeMap<String, Summon>, element: Element, aura_slots: bool) -> std::result::Result<BTreeMap<String, [Vec<String>; 2]>, Reason> {
     if summons.is_empty() { return Err(Reason::TooFew { kind: Kind::Summon, usable: 0, needed: 1 }); }
     let mains = distinct_mains(summons, element);
     if mains.is_empty() { return Err(Reason::NoMainSummon); }
@@ -514,10 +519,18 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request, 
     for (kind, usable, needed) in [(Kind::Character, names, 3), (Kind::Weapon, weapons, 1)] {
         if usable < needed { return Err(Reason::TooFew { kind, usable, needed }); }
     }
-    let subs = shortlist(pool, element, request.sub_aura_slots)?;
+    let subs = shortlist(&pool.summons, element, request.sub_aura_slots)?;
     let weaker_subs = if pool.weapons.values().any(|(_, w)| boosts_can_decide(w)) {
         weaker_subs(&pool.summons, &subs, element, request.sub_aura_slots)
     } else { BTreeMap::new() };
+
+    let own_summons: BTreeMap<_, _> = pool.summons.iter().filter(|(id, _)| !pool.other_summons.contains(*id)).map(|(id, s)| (id.clone(), s.clone())).collect();
+    let own_subs = if own_summons.len() == pool.summons.len() { None } else {
+        shortlist(&own_summons, element, request.sub_aura_slots).ok().map(|own| {
+            let weaker = if weaker_subs.is_empty() { BTreeMap::new() } else { self::weaker_subs(&own_summons, &own, element, request.sub_aura_slots) };
+            (own, weaker)
+        })
+    };
 
     // Scope the facts to what the profiles grant. The stage check then compares the player's
     // stage with itself, and no ability beyond the profile is left to find.
@@ -559,21 +572,31 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request, 
         races: inventory.front.keys().filter_map(|id| Some((id.clone(), rules.races.get(id)?.clone()))).collect(),
         configured: std::mem::take(&mut pool.configured),
         sub_only: std::mem::take(&mut pool.sub_only),
+        partly: std::mem::take(&mut pool.partly),
         personal: true,
         swaps: true,
         subs,
         weaker_subs,
+        own_subs,
         most_boosts: ([0.; 2], true),
         least_boosts: [0.; 2],
+        quick: false,
         explain: true,
     };
-    let most = catalog.sub_boosts(catalog.summons.keys().map(String::as_str));
-    let reached = catalog.subs.values().all(|lists| catalog.sub_boosts(lists.iter().flatten().map(String::as_str)) == most);
-    catalog.most_boosts = (most, reached);
-    let left = |[stat, _]: &[Vec<String>; 2]| catalog.sub_boosts(stat.iter().map(String::as_str));
-    catalog.least_boosts = catalog.subs.values().chain(catalog.weaker_subs.values().flatten()).map(left)
-        .min_by(|a, b| a.iter().sum::<f64>().total_cmp(&b.iter().sum())).unwrap_or(most);
+    catalog.measure_subs();
     Ok(Prepared { catalog, inventory, support, jobs, refused, reserves_pruned })
+}
+
+impl Catalog {
+    /// The strongest and the weakest boosts to weapon skills that the listed subs leave.
+    pub(super) fn measure_subs(&mut self) {
+        let most = self.sub_boosts(self.summons.keys().map(String::as_str));
+        let reached = self.subs.values().all(|lists| self.sub_boosts(lists.iter().flatten().map(String::as_str)) == most);
+        self.most_boosts = (most, reached);
+        let left = |[stat, _]: &[Vec<String>; 2]| self.sub_boosts(stat.iter().map(String::as_str));
+        self.least_boosts = self.subs.values().chain(self.weaker_subs.values().flatten()).map(left)
+            .min_by(|a, b| a.iter().sum::<f64>().total_cmp(&b.iter().sum())).unwrap_or(most);
+    }
 }
 
 /// What a copy still needs in one respect: at least and at most this many levels or stars.

@@ -356,7 +356,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
     let Ok(Prepared { mut catalog, inventory, .. }) = prepare(rules, &mut pool, element, &request, (jobs, vec![])) else {
         return answer(request, compared, vec![], vec![]);
     };
-    catalog.explain = false;
+    (catalog.explain, catalog.quick) = (false, true);
 
     // Rank the packages by what they could reach with some characters, then let full searches
     // decide. Each found team shows which packages would suit it better, which are searched next.

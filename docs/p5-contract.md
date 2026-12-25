@@ -322,6 +322,7 @@ The ten Celestial weapons count at 5 stars, with either catalog. The pack doesn'
 - A weapon that fits once per party can be a sub weapon in any grid, so its ATK no longer decides which classes are searched first.
 - A bounded search improves one setup only, and a weapon that fits once per party can win the start and still lead to less. If the Inventory has any with an [equip limit](#b-equip-limits) and grids were left out, the search runs again without the weapons of each limit in turn, without any, and without those that the best team doesn't use. That last search repeats whenever a better team leaves out others, because two limits together can be in the way. The best team counts. Without this, 4 of 945 requests got worse by up to 12% when Celestial weapons were added.
 - For the same reason every other kind of main aura gets a search of its own, such as Elemental ATK or a boost to Normal skills. Beelzebub can win with the first grid, and a boost to Normal skills with a grid built for it. Without this, 4 of 945 requests got worse by up to 18% when main summons of any element were let in.
+- If there is equipment of another element or a weapon that [counts without one of its skills](#b-left-out-skills), further searches leave it out: first the other elements, then the partly read weapons too. More to choose from could otherwise lead a bounded search to a weaker team.
 
 <a id="b-seraphic"></a>
 ### Seraphic weapons and amplified damage
@@ -351,7 +352,7 @@ The six Doombringer weapons (series `destroyer`) count at 5 stars, with either c
 <a id="b-reviewed-families"></a>
 ### Grand, Revans and Odious weapons
 
-They have no equip limit and pass the same rules as ordinary weapons: at their highest state without transcendence, with an effect in the catalog for every skill and no selectable skill. 40 Grand, 16 Revans and 17 Odious weapons can be used. The ten Grand weapons from D2.2 keep their reviewed values. The rest stays `unsupported`, mostly with `unread_skills`.
+They have no equip limit and pass the same rules as ordinary weapons: at their highest state without transcendence, without a selectable skill, and with an effect in the catalog for every skill except those that [only add something](#b-left-out-skills). The ten Grand weapons from D2.2 keep their reviewed values. The rest stays `unsupported`.
 
 | Skill | What SIERO does |
 | --- | --- |
@@ -366,6 +367,24 @@ They have no equip limit and pass the same rules as ordinary weapons: at their h
 | Supplemental and bonus damage, ignored DEF | Shown as totals. The ranking doesn't use them |
 
 The catalog has no effect for the supplemental skill damage of Tempering or the chain burst part of Glory, on any weapon. Both only understate a weapon.
+
+<a id="b-left-out-skills"></a>
+### Skills without values that only add something
+
+Many weapons were kept out by one skill that the catalog has no values for, such as "Supplement dark allies' DMG". The rest of the weapon now counts if every such skill passes this check on its text:
+
+- Each sentence says that something is supplemented, boosted or amplified, with or without a condition before it.
+- No word hints at a downside: a cut, a hit, a cost, consumed HP, damage taken, "can't", a negative number and similar. A text that merely sounds unclear fails too, and so does a skill without a text.
+- At least one other skill of the weapon was read.
+
+Otherwise the weapon stays `unsupported` with `unread_skills`. The series rules come first, so World or Bahamut weapons stay out.
+
+The weapon has the limit and the gap `skill_left_out`, and the skill is in `effects` with its name as `nothing_read`. This understates the weapon, so another one can win only because its skills could be read.
+
+| Weapon uses in the 778 recorded teams that SIERO can use at 5 stars | Before this and Draconic weapons | Now |
+| --- | ---: | ---: |
+| Approved catalog | 51.7% | 73.7% |
+| Catalog of version 9 | 60.2% | 82.2% |
 
 <a id="b-transcended-copies"></a>
 ### Transcended copies
@@ -417,7 +436,7 @@ It only decides what to ask. The team always comes from `personal::recommend` wi
 
 1. Every considered class is combined with up to three skills that the evaluation reads. A package is dropped if another one covers its tools and main weapon types and needs no more unconfirmed unlocks. Those with the same of both count as one. `same_classes` names the other classes, because the evaluation can't tell them apart.
 2. Packages are ranked by the best encounter priorities they could reach with up to 20 of the player's characters and the attack routes that the owned weapons can open.
-3. Full searches decide, four at a time and twelve at most. Each new best team shows which other packages would suit it better, and those come next.
+3. Searches decide, four at a time and twelve at most. They leave out the extra passes of a full search, such as those for equip limits. Only the final request gets these. Each new best team shows which other packages would suit it better, and those come next.
 4. The best package is then compared with every support summon of the element, 27 at most today. A different package could suit another support better, which isn't searched.
 
 `compared` counts what was searched. `left_out` means that a package or a support summon which could do as well or better had no full search. It doesn't cover the pairings from step 4. `NoTeam` is only given if no available package and support summon could work with anything the player owns. Otherwise the answer is `SearchLimited`.

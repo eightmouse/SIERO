@@ -331,7 +331,7 @@ pub fn codes() -> BTreeMap<&'static str, Vec<String>> {
         })),
         ("Limit", every!(Limit {
             Limit::TranscendenceNotSupported => Limit::TranscendenceNotSupported, Limit::TranscendenceUnknown => Limit::TranscendenceUnknown,
-            Limit::TranscendenceLeftOut => Limit::TranscendenceLeftOut, Limit::AnkletSkillLeftOut => Limit::AnkletSkillLeftOut,
+            Limit::TranscendenceLeftOut => Limit::TranscendenceLeftOut, Limit::AnkletSkillLeftOut => Limit::AnkletSkillLeftOut, Limit::SkillLeftOut => Limit::SkillLeftOut,
             Limit::LevelNotStated => Limit::LevelNotStated, Limit::PlusMarksNotModelled => Limit::PlusMarksNotModelled,
             Limit::AwakeningNotModelled => Limit::AwakeningNotModelled, Limit::ExtrasNotModelled => Limit::ExtrasNotModelled,
         })),

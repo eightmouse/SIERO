@@ -1704,6 +1704,33 @@ fn no_skill_text_of_these_series_names_an_element() {
     }
 }
 
+/// A skill without values that only adds something doesn't keep the weapon out. The answer names it.
+#[test]
+fn a_weapon_counts_without_a_skill_that_only_adds() {
+    let team = |text: &str| {
+        let db = game(ELEMENTS.iter().position(|e| e.0 == "fire").unwrap());
+        db.execute_batch("INSERT INTO weapons(id,name,series,rarity,element,weapon_type,max_uncap,atk_max) VALUES ('g','Edge','grand','SSR','fire','sabre',5,9000);
+            INSERT INTO weapon_skills(weapon_id,slot,unlock_level,name,icon) VALUES ('g',1,0,'Inferno''s Might','i');
+            INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,condition,certainty) VALUES
+                ('weapon_skill','g:1:0','atk','normal','{\"unit\":\"%\",\"levels\":[1,10,15,20],\"values\":[6,15,18,20]}','element:fire','documented');").unwrap();
+        db.execute("INSERT INTO weapon_skills(weapon_id,slot,unlock_level,name,icon,description) VALUES ('g',2,0,'Blaze''s Pact','i',?1)", [text]).unwrap();
+        let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+        enough(&mut store);
+        let uid = own(&mut store, Kind::Weapon, "g", json!({})).uid;
+        (run(&rules, &store, &fire()).unwrap(), uid)
+    };
+    let (adds, uid) = team("Supplement fire allies' DMG");
+    assert!(matches!(outcome(&adds.assets, Kind::Weapon, uid), Outcome::Selected { .. }));
+    let result = serde_json::to_value(adds.build.evaluation.as_ref().unwrap()).unwrap();
+    let piece = result["assets"].as_array().unwrap().iter().find(|a| a["copy_uid"] == json!(uid.to_string())).unwrap();
+    assert!(piece["gaps"].as_array().unwrap().contains(&json!("skill_left_out")), "{piece}");
+    assert!(result["effects"].as_array().unwrap().iter().any(|e| e["source"]["ability"] == "Blaze's Pact" && e["reason"] == "nothing_read"));
+    for text in ["", "Supplement fire allies' DMG. 10% cut to fire allies' DEF"] {
+        let (without, uid) = team(text);
+        assert_eq!(outcome(&without.assets, Kind::Weapon, uid), Outcome::Unusable, "{text}");
+    }
+}
+
 /// A Draconic weapon counts with its stated skills. What it does for defense is shown and changes no rank.
 #[test]
 fn a_draconic_weapon_counts_with_its_stated_skills() {
@@ -2438,7 +2465,8 @@ fn weapons_below_their_highest_uncap_have_what_the_pack_lists_there() {
                     WHERE e.kind='weapon' AND e.id=?1 AND e.uncap=?2", rusqlite::params![w.id, stars], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
                 let slots: u32 = db.query_row("SELECT count(DISTINCT slot) FROM weapon_skills WHERE weapon_id=?1 AND unlock_level<=?2
                     AND lower(coalesce(icon,'')) NOT LIKE '%blank%'", rusqlite::params![w.id, level], |r| r.get(0)).unwrap();
-                assert!(w.atk == atk && atk <= top && w.unread_skills == 0, "{}", w.name);
+                assert!(w.atk == atk && atk <= top, "{}", w.name);
+                assert!(w.unread_skills == 0 || rules.left_out.contains(&evaluation::Index::weapon_key(&w.id, Some(stars))), "{}", w.name);
                 assert!(slots > 0 || w.bonuses.is_empty(), "{}", w.name);
             }
         }

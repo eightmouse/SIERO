@@ -222,7 +222,9 @@ codes! {
         SubAuraNotListed,
         TranscendenceNotRecorded, TranscendenceLeftOut,
         /// The skill an anklet gives, unless the player states it.
-        AnkletSkillLeftOut, PlusMarksNotEvaluated, AwakeningNotEvaluated, ExtrasNotEvaluated,
+        AnkletSkillLeftOut,
+        /// A weapon skill without values that only adds something. Its effect is `nothing_read`.
+        SkillLeftOut, PlusMarksNotEvaluated, AwakeningNotEvaluated, ExtrasNotEvaluated,
     }
     CheckKind {
         Guard, SkillHits, Debuffs, ChargeAttackDamage, SkillDamageReduced, WeaponSkillBoost,
@@ -1569,6 +1571,7 @@ impl Evaluation {
             Limit::TranscendenceUnknown => Some(AssetGap::TranscendenceNotRecorded),
             Limit::TranscendenceLeftOut => Some(AssetGap::TranscendenceLeftOut),
             Limit::AnkletSkillLeftOut => Some(AssetGap::AnkletSkillLeftOut),
+            Limit::SkillLeftOut => Some(AssetGap::SkillLeftOut),
             Limit::PlusMarksNotModelled => Some(AssetGap::PlusMarksNotEvaluated),
             Limit::AwakeningNotModelled => Some(AssetGap::AwakeningNotEvaluated),
             Limit::ExtrasNotModelled => Some(AssetGap::ExtrasNotEvaluated),
