@@ -1311,7 +1311,7 @@ From my review of the P5.4 build on 2026-12-25. A backlog, like the one above. N
 - In a trial with only the Omega part of these passives added, on Inventories with many Omega weapons, the Archangel was a sub ally in 16 of 18 teams, up from none. ATK changed by -0.2% to +11.6%, and rose in 15.
 - The other three kinds are Normal weapon skills. The engine has no path from a character to those yet.
 - The passive counts only for sub allies. "Takes effect even when" the character is a sub ally means that it also works in the front row, where SIERO gives nothing for it.
-- Only the strongest passive counts. Whether Michael's 20% and Chichiri's 10% add up needs a source.
+- Only the strongest passive counts. Whether Michael's 20% and Chichiri's 10% add up needs a source. Data Engineering checks this and the front row when the work starts, and proposes one entry per passive with one value and a list of kinds, so that no passive counts once per kind.
 
 **Archangel summons: read, but little effect on the ranking (engine)**
 
