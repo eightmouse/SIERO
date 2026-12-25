@@ -148,7 +148,9 @@ fn an_owned_team_is_built_for_each_element_and_marked_as_assumed() {
         let snapshot = store.snapshot().unwrap();
         let r = run(&rules, &store, &ask(n)).unwrap();
         check(&r, &snapshot);
-        assert_eq!(r.build.selections.summons.len(), 8);
+        // Two of the seven are left over, and neither has a sub aura.
+        assert_eq!(r.build.selections.summons.len(), 6);
+        assert_eq!(r.open_places, [OpenPlaces { kind: Place::SubAura, count: 2, why: Open::NoneHelps }]);
         assert_eq!(serde_json::to_value(r.element).unwrap(), ELEMENTS[n].0);
         assert!(r.assets.iter().all(|a| !matches!(a.outcome, Outcome::Selected { standing, .. } if standing != Standing::Assumed)));
         assert_eq!(store.snapshot().unwrap(), snapshot);
@@ -260,10 +262,11 @@ fn closed_or_empty_aura_slots_stay_empty() {
     check(&r, &store.snapshot().unwrap());
     assert_eq!(r.build.selections.summons.len(), 6);
     assert!(r.build.limits.iter().any(|l| l == "2 sub aura slots are empty."));
-    // Open slots, but only one summon left for them.
-    let last = store.snapshot().unwrap().copies.into_iter().rfind(|c| c.kind == Kind::Summon).unwrap();
-    store.remove(last.kind, last.uid, last.revision).unwrap();
-    assert_eq!(run(&rules, &store, &ask(3)).unwrap().build.selections.summons.len(), 7);
+    // Nobody said that they are open, so they aren't places the player could fill.
+    assert_eq!(r.open_places, []);
+    // Open slots, and a summon that adds nothing doesn't fill them.
+    let r = run(&rules, &store, &ask(3)).unwrap();
+    assert_eq!((r.build.selections.summons.len(), &r.open_places[..]), (6, &[OpenPlaces { kind: Place::SubAura, count: 2, why: Open::NoneHelps }][..]));
 }
 
 /// Weapons with boostable normal skills, Agni, and sub auras of several kinds.
@@ -410,7 +413,7 @@ fn selectable_weapons_never_fill_a_gap_and_a_new_copy_does() {
     let k = own(&mut store, Kind::Weapon, "k", json!({"uncap": 4, "level": 150, "skill_level": 15}));
     let no = run(&rules, &store, &ask(0)).unwrap();
     assert_eq!((no.build.selections.weapons.len(), outcome(&no.assets, Kind::Weapon, k.uid)), (9, Outcome::Unusable));
-    assert_eq!(no.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NothingLeft }]);
+    assert_eq!(no.open_places, [OpenPlaces { kind: Place::Weapon, count: 1, why: Open::NothingLeft }, OpenPlaces { kind: Place::SubAura, count: 2, why: Open::NoneHelps }]);
     // An unusable copy can't be required either.
     let mut request = ask(0);
     request.required_weapons = vec![u32::try_from(k.uid).unwrap()];
@@ -1647,6 +1650,90 @@ fn an_ultima_of_another_type_counts_for_users_of_that_type() {
     }
 }
 
+/// The owner's example: an Earth Ultima in grids of other elements. What a weapon does is up to each of its
+/// effects, and only the main weapon has to match the team.
+#[test]
+fn a_weapon_of_another_element_gives_what_reaches_the_team() {
+    let team = |ultima: &str, element: &str| {
+        let db = game(ELEMENTS.iter().position(|e| e.0 == "fire").unwrap());
+        db.execute_batch(&format!("INSERT INTO weapons(id,name,series,rarity,element,weapon_type,max_uncap,atk_max) VALUES
+                ('{ultima}','Ultima Sword','ultima','SSR','{element}','sabre',5,3807),
+                ('other','Other',NULL,'SSR','earth','sabre',4,3900);
+            INSERT INTO weapon_skills(weapon_id,slot,name,icon,description) VALUES ('{ultima}',1,'Rubell','i',''),
+                ('other',1,'Might','i','Big boost to earth allies'' ATK');
+            INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,certainty) VALUES
+                ('weapon_skill','other:1:0','atk','normal','{{\"unit\":\"%\",\"levels\":[1,10,15],\"values\":[3,12,15]}}','documented');")).unwrap();
+        let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+        enough(&mut store);
+        let uid = own(&mut store, Kind::Weapon, ultima, json!({})).uid;
+        let other = own(&mut store, Kind::Weapon, "other", json!({})).uid;
+        let request = Request { weapon_skills: stated(&[(uid as u32, &[(1, "a1"), (2, "a2"), (3, "a4")])]), ..fire() };
+        (run(&rules, &store, &request).unwrap(), uid, other, rules, store)
+    };
+    let (same, ..) = team("1040011900", "fire");
+    let (r, uid, other, rules, store) = team("1040012100", "earth");
+    check(&r, &store.snapshot().unwrap());
+    // The search picks it without being asked, never as the main weapon, although it has the most ATK.
+    assert!(matches!(outcome(&r.assets, Kind::Weapon, uid), Outcome::Selected { position: 1.., .. }));
+    assert_eq!(rules.catalog_element(Kind::Weapon, &r.build.selections.weapons[0].id), Some(Element::Fire));
+    // The pack has no element for this skill, but its text does.
+    assert_eq!(outcome(&r.assets, Kind::Weapon, other), Outcome::OtherElement);
+    // It gives the same as the one of the team's element.
+    let ex = |r: &Recommendation| r.build.evaluation.as_ref().unwrap().effects.iter().filter(|e| e.source.ability.as_deref() == Some("Gladius Dominion"))
+        .map(|e| (e.key.clone(), e.status, e.counted)).collect::<Vec<_>>();
+    assert_eq!(ex(&r), ex(&same));
+    assert_eq!(ex(&r)[0], ("sabre_atk:other".into(), evaluation::Status::Active, Some(35.)));
+    // Weapons of another element alone make no team: nobody would be Fire.
+    let mut alone = store;
+    for c in alone.snapshot().unwrap().copies { if c.kind == Kind::Weapon && c.item_id != "1040012100" { alone.remove(c.kind, c.uid, c.revision).unwrap(); } }
+    let request = Request { weapon_skills: stated(&[(uid as u32, &[(1, "a1"), (2, "a2"), (3, "a4")])]), ..fire() };
+    assert_eq!(refused(&rules, &alone, &request), Reason::TooFew { kind: Kind::Weapon, usable: 0, needed: 1 });
+}
+
+/// Why these series count in a grid of any element.
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn no_skill_text_of_these_series_names_an_element() {
+    let db = pack();
+    let mut query = db.prepare("SELECT s.description FROM weapon_skills s JOIN weapons w ON w.id=s.weapon_id WHERE w.series IN ('ultima','celestial')
+        UNION SELECT o.description FROM weapon_skill_options o JOIN weapons w ON w.id=o.weapon_id WHERE w.series IN ('ultima','celestial')").unwrap();
+    let texts: Vec<String> = query.query_map([], |r| Ok(r.get::<_, Option<String>>(0)?.unwrap_or_default().to_lowercase())).unwrap().map(|t| t.unwrap()).collect();
+    assert!(texts.len() > 50);
+    for text in texts {
+        assert!(!text.split(|c: char| !c.is_alphanumeric()).any(|word| ELEMENTS.iter().any(|e| e.0 == word)), "{text}");
+    }
+}
+
+/// Any summon can go into the sub places. Its aura counts for the allies that the text names.
+#[test]
+fn summons_of_another_element_fill_sub_places_and_lead_only_with_an_aura_for_all() {
+    let summon = |id: &str, atk: i64, aura: &str, sub: &str, effects: &str| format!("INSERT INTO summons(id,name,rarity,element,max_uncap,atk_max,aura,sub_aura)
+        VALUES ('{id}','{id}','SSR','dark',4,{atk},'{}','{}');{effects}", aura.replace('\'', "''"), sub.replace('\'', "''"));
+    let effect = |id: &str, slot: &str, group: &str, value: u32, of: &str| format!("INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,condition,certainty)
+        VALUES ('summon_aura','{id}:{slot}','{}','{group}','{{\"value\":{value}}}',{of},'documented');", if group == "elemental" { "atk" } else { "aura_boost" });
+    let (mut store, rules) = setup_with(0, &[
+        ("c1", json!({"instant": true, "ca_up": true, "bar": 20})), ("c2", json!({"protect": true})), ("c3", json!({"debuffs": ["blind"]})),
+    ], &[
+        summon("strong", 9000, "150% boost to Dark Elemental ATK.", "10% boost to Dark allies' damage dealt against Light foes.", &effect("strong", "main", "elemental", 150, "'element:dark'")),
+        summon("skills", 10, "150% boost to Dark Elemental ATK.", "40% boost to Fire's, Hellfire's, and Inferno's weapon skills.",
+            &(effect("skills", "main", "elemental", 150, "'element:dark'") + &effect("skills", "sub", "normal", 40, "NULL"))),
+        summon("all", 20, "300% boost to all Elemental ATK.", "", &effect("all", "main", "elemental", 300, "NULL")),
+    ].concat());
+    enough(&mut store);
+    for id in ["strong", "skills"] { own(&mut store, Kind::Summon, id, json!({})); }
+    let r = run(&rules, &store, &ask(0)).unwrap();
+    let used = ids(&r.build.selections.summons);
+    assert!(used[0].starts_with('s') && !["strong", "skills"].contains(&used[0]));
+    assert!(used[2..6].contains(&"strong"));
+    assert!(r.assets.iter().all(|a| a.asset.candidate.kind != Kind::Summon || a.outcome != Outcome::OtherElement));
+    // The aura for Dark allies is no reason to lead or to count.
+    assert!(!r.build.evaluation.as_ref().unwrap().effects.iter().any(|e| e.source.id == "strong" && e.counted.is_some_and(|v| v != 0.)));
+    own(&mut store, Kind::Summon, "all", json!({}));
+    let led = run(&rules, &store, &ask(0)).unwrap();
+    assert_eq!(led.build.selections.summons[0].id, "all");
+    assert!(led.build.priority > r.build.priority);
+}
+
 /// Seraphic weapons and Fulgor Impetus of an Ultima amplify damage. Only the strongest of them counts.
 #[test]
 fn amplified_damage_counts_once_and_raises_the_rank() {
@@ -1770,7 +1857,7 @@ fn stated_skills_are_refused_when_they_do_not_fit() {
     // Two swords and eight others: one place stays open, because the second sword can't join.
     let r = run(&rules, &store, &Request { weapon_skills: both, ..fire() }).unwrap();
     assert_eq!(r.build.selections.weapons.iter().filter(|w| w.id.starts_with("104001")).count(), 1);
-    assert_eq!(r.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NothingLeft }]);
+    assert_eq!(r.open_places, [OpenPlaces { kind: Place::Weapon, count: 1, why: Open::NothingLeft }, OpenPlaces { kind: Place::SubAura, count: 2, why: Open::NoneHelps }]);
 }
 
 #[test]
@@ -1874,7 +1961,7 @@ fn few_readable_characters_still_get_the_grids_without_penalties() {
         let answer = run(&rules, &owning(&db, &party, &plain, &summons), &request);
         if locks == 0 {
             let r = answer.unwrap();
-            assert!(matches!(r.open_places[..], [OpenPlaces { kind: Kind::Weapon, why: Open::NoneHelps, .. }]));
+            assert!(matches!(r.open_places[..], [OpenPlaces { kind: Place::Weapon, why: Open::NoneHelps, .. }]));
             let used: Vec<_> = r.assets.iter().filter(|a| a.asset.candidate.kind == Kind::Weapon)
                 .map(|a| (matches!(a.outcome, Outcome::Selected { .. }), rules.arms_cost(&a.asset.candidate.item_id))).collect();
             assert!(used.iter().any(|(_, cost)| *cost) && used.iter().all(|(selected, cost)| selected != cost), "{used:?}");
@@ -2161,7 +2248,7 @@ fn a_place_stays_open_rather_than_undo_the_team() {
     let request = Request { plan: Plan::Normal, ..ask(1) };
     let r = run(&rules, &store, &request).unwrap();
     assert_eq!(ids(&r.build.selections.weapons).iter().filter(|w| **w == "w5").count(), 1);
-    assert_eq!(r.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NoneHelps }]);
+    assert_eq!(r.open_places, [OpenPlaces { kind: Place::Weapon, count: 1, why: Open::NoneHelps }, OpenPlaces { kind: Place::SubAura, count: 2, why: Open::NoneHelps }]);
     // Required ones do take away in full.
     let both = store.snapshot().unwrap().copies.iter().filter(|c| c.item_id == "w5").map(|c| c.uid as u32).collect();
     assert!(run(&rules, &store, &Request { required_weapons: both, ..request.clone() }).is_err());
@@ -2258,19 +2345,19 @@ fn equip_limits_hold_in_every_slot_and_never_cost_the_player_a_team() {
 /// The screens tell the slots apart by position: 2 to 5 are ordinary subs, 6 and 7 sub aura slots.
 #[test]
 fn a_sub_aura_slot_is_only_filled_when_no_sub_place_is_open() {
-    let (mut store, rules) = setup(0);
+    let (mut store, rules) = boosted();
     enough(&mut store);
     for c in store.snapshot().unwrap().copies { if c.kind == Kind::Summon { store.remove(c.kind, c.uid, c.revision).unwrap(); } }
     own(&mut store, Kind::Summon, "s7", json!({}));
-    // Only `x` has a sub aura, and its ATK is the lowest.
-    own(&mut store, Kind::Summon, "x", json!({}));
+    // `sun` is the only one with a sub aura, and its ATK is the lowest.
+    own(&mut store, Kind::Summon, "sun", json!({}));
     for more in 0..=4 {
         if more > 0 { own(&mut store, Kind::Summon, &format!("s{more}"), json!({})); }
         let r = run(&rules, &store, &Request { sub_aura_slots: true, ..ask(0) }).unwrap();
         let used = ids(&r.build.selections.summons);
-        let open = r.open_places.iter().find(|o| o.kind == Kind::Summon).map_or(0, |o| o.count);
+        let open = r.open_places.iter().find(|o| o.kind == Place::Summon).map_or(0, |o| o.count);
         assert_eq!((used.len(), open), (3 + more, 3 - more.min(3)), "{more}");
-        assert_eq!(used.iter().position(|id| *id == "x"), Some(2 + more), "{more}");
+        assert_eq!(used.iter().position(|id| *id == "sun"), Some(2 + more), "{more}");
     }
 }
 
@@ -2285,7 +2372,7 @@ fn a_small_inventory_gets_a_team_with_open_places() {
     let s = &r.build.selections;
     assert_eq!((ids(&s.characters).len(), ids(&s.weapons), ids(&s.summons)), (3, vec!["w1"], vec!["s3", "s8"]));
     let open = |kind, count| OpenPlaces { kind, count, why: Open::NothingLeft };
-    assert_eq!(r.open_places, [open(Kind::Character, 2), open(Kind::Weapon, 9), open(Kind::Summon, 4)]);
+    assert_eq!(r.open_places, [open(Place::Character, 2), open(Place::Weapon, 9), open(Place::Summon, 4), open(Place::SubAura, 2)]);
     // Nothing without a name gets out, in any part of the answer.
     assert!(!serde_json::to_string(&r).unwrap().contains("\"id\":\"\""));
     assert!(r.build.reserves.is_empty() && r.build.weapons.len() == 1);

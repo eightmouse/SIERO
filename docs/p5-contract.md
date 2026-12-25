@@ -116,7 +116,7 @@ At this checkpoint 19,160 copies gave 10,846 profiles on each of the development
 
 ## P5.1c personal recommendations
 
-[`personal::recommend`](../crates/siero-core/src/composition/personal.rs) takes the loaded `Rules`, a snapshot and a `Request`. It resolves the snapshot, keeps the usable copies of the encounter's element and runs the shared search on them. Nothing else can enter: the search gets no catalog weapons or summons, no sample collection and no recorded teams. The confirmed P4 path is separate and unchanged.
+[`personal::recommend`](../crates/siero-core/src/composition/personal.rs) takes the loaded `Rules`, a snapshot and a `Request`. It resolves the snapshot, keeps the usable copies that [can help the encounter's element](#b-any-element) and runs the shared search on them. Nothing else can enter: the search gets no catalog weapons or summons, no sample collection and no recorded teams. The confirmed P4 path is separate and unchanged.
 
 The Inventory doesn't record everything, so the request states the rest. Nothing missing is assumed:
 
@@ -139,6 +139,8 @@ The search compares a character's stage with the one in the facts. The personal 
 Reserves are chosen after the front line, so they never keep anyone out of it. The search compares up to three characters with a reserve passive, plus open places. Open places go to whoever the front leaves over, fewest abilities first. Any front line therefore has legal reserves when the player owns five characters with different names. The pack has at most two reserve passives per element, so none is left out today.
 
 ### Main summons
+
+A main summon needs an ATK aura or a boost to weapon skills that reaches the team's element. Its own element doesn't matter: Beelzebub and Versusia boost all Elemental ATK. In the 778 recorded teams, 202 have a main summon of another element.
 
 ATK percentages of different kinds aren't comparable. Baal's 70% Elemental ATK says nothing about Marduk's 50% Normal ATK, and a grid without ATK skills works only with the second. So no main summon is shortlisted by percentage. One is dropped only if another has the same boosts to weapon skills and at least as much of everything else. That leaves 9 to 14 per element in the pack.
 
@@ -255,10 +257,11 @@ A player without ten usable weapons or five usable summons still gets a team. No
 - The main weapon, the main summon and the front line are always filled. Other weapons, the four stat summons and the two reserves can stay open. Lists in the result are then shorter, with the filled places first.
 - In the search an open weapon place is a weapon without ATK, HP or skills. The ranking is unchanged. A place therefore also stays open when every weapon that is left would take away more than it gives, and a weapon's downside is never hidden to fill the grid. Required weapons always count in full.
 - `personal.open_places` lists them by kind, with `count` and `why`. `nothing_left` means that every usable copy is in the team, or an [equip limit](#b-equip-limits) keeps it out. `none_helps` means that other usable ones are left, but none that was compared can join and improves it.
-- Copies of the element that SIERO can't use as they are count in three groups: `to_settle` (the player can state or correct what is missing), `not_supported` (SIERO can't evaluate the item or its state yet) and `spare` (further copies of a summon, because the search takes one of each). The player can still equip all of them. `copies` has the reason for each. `equip_limit` counts usable weapons that a weapon of the team keeps out. No copy is in two groups.
+- Copies that could go there and that SIERO can't use as they are count in three groups. For characters and weapons those are the ones of the team's element, and Atma, Ultima and Celestial weapons of any. For summons it is every one: `to_settle` (the player can state or correct what is missing), `not_supported` (SIERO can't evaluate the item or its state yet) and `spare` (further copies of a summon, because the search takes one of each). The player can still equip all of them. `copies` has the reason for each. `equip_limit` counts usable weapons that a weapon of the team keeps out. No copy is in two groups.
 - In `selections.summons`, 2 to 5 are always ordinary sub places and 6 to 7 sub aura slots. A sub aura slot is only filled when no ordinary sub place is open.
 - What the player adds to an open place doesn't reduce anything the result counts for the other pieces. A weapon that SIERO can't evaluate can still take something away itself, and nothing says so.
-- Closed or empty sub aura slots aren't open places. The notice `sub_aura_slots_empty` counts them.
+- Empty sub aura slots are an entry of their own, with the kind `sub_aura`, if the player stated them as open. `not_supported` then also counts usable summons that are left over with a sub aura that SIERO can't evaluate, such as Belial's supplemental damage. Closed slots and slots nobody stated aren't open places. The notice `sub_aura_slots_empty` counts all of them.
+- A sub aura slot is only filled by a summon with a sub aura that SIERO can count, because the slot gives nothing else. ATK and HP of a summon there don't count.
 - `too_few` is left for no usable weapon, no usable summon, or fewer than three characters with different names.
 
 <a id="b-equip-limits"></a>
@@ -280,6 +283,24 @@ A party takes one weapon of each of these, in any slot. Source: gbf.wiki, Weapon
 - Beelzebub and The Supreme Conqueror exclude each other as summons. The catalog gives them the same ATK and auras, so the search takes only Beelzebub if the player has both. It takes every other summon once, which covers those limited to one copy.
 - Of these series, SIERO can use the Atma and Ultima weapons, [Celestial weapons](#b-celestial) and [Doombringer weapons](#b-doombringer) at 5 stars and [Dark Opus](#b-dark-opus) with a pack of version 9. The rule comes before the others are admitted.
 
+<a id="b-any-element"></a>
+### Equipment of another element
+
+Whether a piece can join and what it does there are two questions.
+
+| Piece | Can join | What counts |
+| --- | --- | --- |
+| Character | Only of the team's element | |
+| Main weapon | Only of the team's element, because it gives the main character theirs | |
+| Other weapons | Of the team's element. Atma, Ultima and Celestial weapons of any | ATK and HP, and every skill by its own conditions: specialty, chosen skills, main weapon, equipped types |
+| Main summon | Any with an aura that reaches the team | The parts of the aura that name the team's element or all |
+| Sub summons and sub auras | Any | ATK and HP in ordinary sub places, and the parts of the sub aura that name the team's element or all |
+| Friend's summon | Only of the team's element, as before | |
+
+- **Why these three weapon series:** no text of their skills, selectable ones included, names an element. A test checks that against the catalog. In the recorded teams 731 of 8,911 weapons have another element: 390 are Celestial and 31 Atma or Ultima.
+- **Why no others yet:** the pack leaves the element out of many effects whose text names one, such as "Boost to Dark allies' skill DMG cap". Without a review they would count for the wrong team. World (219 uses) and Bahamut weapons (49) can't be evaluated at all yet. About 30 old weapons have a skill for another element, and they stay out too.
+- A weapon of another element that stays out has the outcome `other_element`. Summons never have it.
+
 <a id="b-celestial"></a>
 ### Celestial weapons
 
@@ -300,6 +321,7 @@ The ten Celestial weapons count at 5 stars, with either catalog. The pack doesn'
 - Two packages with the same forecast and weapon types can now have different ATK, because the package decides who has to be in front. The same holds for boosts to a race and for sabre skills. Such packages are searched last, and `left_out` says when some remain.
 - A weapon that fits once per party can be a sub weapon in any grid, so its ATK no longer decides which classes are searched first.
 - A bounded search improves one setup only, and a weapon that fits once per party can win the start and still lead to less. If the Inventory has any with an [equip limit](#b-equip-limits) and grids were left out, the search runs again without the weapons of each limit in turn, without any, and without those that the best team doesn't use. That last search repeats whenever a better team leaves out others, because two limits together can be in the way. The best team counts. Without this, 4 of 945 requests got worse by up to 12% when Celestial weapons were added.
+- For the same reason every other kind of main aura gets a search of its own, such as Elemental ATK or a boost to Normal skills. Beelzebub can win with the first grid, and a boost to Normal skills with a grid built for it. Without this, 4 of 945 requests got worse by up to 18% when main summons of any element were let in.
 
 <a id="b-seraphic"></a>
 ### Seraphic weapons and amplified damage

@@ -96,7 +96,7 @@ fn the_app_gets_one_answer_with_a_reason_for_every_copy() {
     // Its skills can't be stated either. A sword would say `skills_not_stated`.
     assert_eq!(of("k", "unusable")["why"], json!({"unsupported": ["selectable_skills"]}));
     assert!(!of("w1", "no_current_profile")["gaps"].as_array().unwrap().is_empty());
-    assert_eq!(copies.iter().filter(|c| c["outcome"] == "selected").count(), 5 + 10 + 7);
+    assert_eq!(copies.iter().filter(|c| c["outcome"] == "selected").count(), 5 + 10 + 5);
     assert_eq!(copies.iter().find(|c| c["outcome"] == "selected").unwrap()["standing"], "assumed");
     w.available.classes = locked(&["j", "bow"]);
     let refused = reply(&w);
@@ -233,7 +233,14 @@ fn open_places_say_what_the_player_can_do_about_the_rest() {
     let reply = |w: &Wish| serde_json::to_value(Reply::new(&rules, answer(&rules, &store, w))).unwrap();
     let place = |kind: &str, count: u32, to_settle: u32, not_supported: u32, spare: u32|
         json!({"kind": kind, "count": count, "why": "nothing_left", "to_settle": to_settle, "not_supported": not_supported, "spare": spare, "equip_limit": 0});
-    assert_eq!(reply(&w)["personal"]["open_places"], json!([place("character", 2, 0, 0, 0), place("weapon", 8, 1, 2, 0), place("summon", 4, 0, 0, 2)]));
+    assert_eq!(reply(&w)["personal"]["open_places"], json!([place("character", 2, 0, 0, 0), place("weapon", 8, 1, 2, 0), place("summon", 4, 0, 0, 2), place("sub_aura", 2, 0, 0, 2)]));
+    // With the sub places full, `x` is left over: its sub aura is unread, which isn't the same as useless.
+    let full = store.snapshot().unwrap().copies.into_iter().filter(|c| c.kind == Kind::Summon && c.item_id == "s3").nth(1).unwrap();
+    store.remove(full.kind, full.uid, full.revision).unwrap();
+    for id in ["s1", "s2", "s4", "s5", "x"] { own(&mut store, Kind::Summon, id, json!({})); }
+    assert_eq!(serde_json::to_value(Reply::new(&rules, answer(&rules, &store, &w))).unwrap()["personal"]["open_places"][2],
+        json!({"kind": "sub_aura", "count": 2, "why": "none_helps", "to_settle": 0, "not_supported": 1, "spare": 1, "equip_limit": 0}));
+    let reply = |w: &Wish| serde_json::to_value(Reply::new(&rules, answer(&rules, &store, w))).unwrap();
     // A refusal repeats exactly, also the part nobody chose.
     w.available = Available { classes: locked(&["j", "bow"]), ..Available::default() };
     let first = reply(&w);

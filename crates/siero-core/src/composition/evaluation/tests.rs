@@ -210,9 +210,10 @@ fn locked_abilities_and_unclear_auras_say_so() {
     assert_eq!((locked.status, &locked.detail, locked.counted), (Status::Inactive, &None, None));
     let [level] = &locked.conditions[..] else { panic!() };
     assert_eq!((level.kind, level.operator, level.threshold, level.state), (ConditionKind::Level, Some(Operator::AtLeast), Some(45.), ConditionState::NotMet));
-    // Only seven summons, so x fills a sub slot. Its text is about another damage cap.
-    let extra = store.snapshot().unwrap().copies.into_iter().find(|c| c.item_id == "s7").unwrap();
-    store.remove(extra.kind, extra.uid, extra.revision).unwrap();
+    // Only four other summons, so x fills a sub place. Its text is about another damage cap.
+    for extra in store.snapshot().unwrap().copies.into_iter().filter(|c| ["s5", "s6", "s7"].contains(&c.item_id.as_str())) {
+        store.remove(extra.kind, extra.uid, extra.revision).unwrap();
+    }
     let (r, _) = answer(&rules, &store, &ask(1));
     let [aura] = find(&r.build, SourceKind::SubSummon, Domain::DamageCap)[..] else { panic!() };
     assert_eq!((aura.status, aura.reason, aura.counted), (Status::Unevaluated, Some(Reason::UnclearText), None));

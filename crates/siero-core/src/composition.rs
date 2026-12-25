@@ -312,6 +312,8 @@ pub struct Catalog {
     resolved: BTreeMap<u32, GridWeapon>,
     borrowed: Option<Summon>,
     configured: BTreeMap<u32, progression::Configured>,
+    /// Copies that can't be the main weapon, because they have another element.
+    sub_only: BTreeSet<u32>,
     /// Races by character. One without an entry has none that is known.
     races: BTreeMap<String, Vec<String>>,
     /// Weapon specialties. Empty unless a weapon asks for them.
@@ -509,6 +511,7 @@ impl Catalog {
             subs: BTreeMap::new(),
             weaker_subs: BTreeMap::new(),
             most_boosts: ([0.; 2], true),
+            sub_only: BTreeSet::new(),
             least_boosts: [0.; 2],
             explain: false,
         })
@@ -1155,11 +1158,13 @@ impl Catalog {
         };
         let pool = self.candidates(inv, raid, ca, Some(3));
         let weapons = |locked: bool| inv.weapons.iter().filter(move |c| inv.locked_subs.contains(&c.uid) == locked)
-            .filter_map(|c| self.resolved.get(&c.uid));
-        let (fixed, spare): (Vec<_>, Vec<_>) = (weapons(true).collect(), weapons(false).collect());
+            .filter_map(|c| Some((self.sub_only.contains(&c.uid), self.resolved.get(&c.uid)?)));
+        let fixed: Vec<_> = weapons(true).map(|(_, w)| w).collect();
+        let spare: Vec<_> = weapons(false).map(|(_, w)| w).collect();
+        let leads: Vec<_> = weapons(false).filter(|(sub_only, _)| !sub_only).map(|(_, w)| w).collect();
         inv.jobs.iter().filter_map(|job| self.package(job, raid)).any(|(class, mc)| {
             let mut offers = BTreeSet::new();
-            let hands = spare.iter().filter(|w| class.weapons.contains(&w.weapon_type));
+            let hands = leads.iter().filter(|w| class.weapons.contains(&w.weapon_type));
             if fixed.len() == 9 {
                 for hand in hands {
                     offers.extend(self.routes(inv, raid, class, &[&[*hand], &fixed[..]].concat())
@@ -1425,7 +1430,7 @@ impl Catalog {
             let mut hands: Vec<_> = unlocked
                 .iter()
                 .copied()
-                .filter(|&w| class.weapons.contains(&w.1.weapon_type) && !clashes(&fixed, w))
+                .filter(|&w| class.weapons.contains(&w.1.weapon_type) && !self.sub_only.contains(&w.0.uid) && !clashes(&fixed, w))
                 .collect();
             hands.sort_by(|a, b| b.1.atk.total_cmp(&a.1.atk));
             if routes {
@@ -1917,6 +1922,23 @@ impl Catalog {
     fn without_limited(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan, found: (Build, Pruned)) -> (Build, Pruned) {
         if !self.personal || !self.swaps || !found.1.equipment { return found; }
         let mut best = found;
+        // The same goes for the main summon: what is best with the first grid isn't always best with the
+        // grid that suits it. So each kind of main aura gets a search of its own.
+        let mut kinds: BTreeMap<BTreeSet<(&str, &str)>, Vec<String>> = BTreeMap::new();
+        for id in &inv.mains {
+            let Some(s) = self.summons.get(id) else { continue };
+            let kind = s.main.iter().filter(|b| matches!(b.stat.as_str(), "atk" | "aura_boost") && b.value > 0. && engine::applies_to_element(b, self.element))
+                .map(|b| (b.stat.as_str(), b.group.as_str())).collect();
+            kinds.entry(kind).or_default().push(id.clone());
+        }
+        if kinds.len() > 1 {
+            for (_, mains) in kinds {
+                if mains.contains(&best.0.selections.summons[0].id) { continue; }
+                if let Ok(other) = self.attempt(&Inventory { mains, ..inv.clone() }, raid_id, ca, Search::Bounded, plan, None) {
+                    if other.0.priority > best.0.priority { best = other; }
+                }
+            }
+        }
         // The weapons to leave out, each set once.
         // `None` stands for a skill of which only the strongest counts.
         let limited: Vec<(u32, Vec<Option<EquipRule>>)> = inv.weapons.iter().filter(|w| !inv.locked_subs.contains(&w.uid)).filter_map(|w| {

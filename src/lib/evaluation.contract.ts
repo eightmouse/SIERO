@@ -549,6 +549,12 @@ export default {
       "no_current_profile",
       "unusable"
     ],
+    "Place": [
+      "character",
+      "weapon",
+      "summon",
+      "sub_aura"
+    ],
     "Refusal": [
       "unsupported_encounter",
       "no_class_given",

@@ -16,7 +16,7 @@ use std::collections::HashMap;
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-19";
+pub const POLICY: &str = "p5.3-20";
 
 /// Series that personal teams can use on top of the ordinary ones. The
 /// general rules read their skills: conditions, limits, and costs that nothing rates. A weapon with
@@ -264,6 +264,8 @@ pub struct Rules {
     elements: HashMap<(Kind, String), Element>,
     /// Name and element.
     summons: HashMap<String, (String, Element)>,
+    /// Usable summons with a sub aura that SIERO can't evaluate, and the elements its text names.
+    unread_subs: HashMap<String, Vec<Element>>,
     /// Summons whose lower stages come from reviewed evidence instead of the pack.
     staged: HashMap<String, stages::Stages>,
     /// Swords whose skills a request can state, with the pack's ATK.
@@ -497,7 +499,7 @@ impl Rules {
                 lower_hp.insert(key, r.get::<_, i64>(2)? as f64);
             }
         }
-        let (mut stones, mut summons) = (HashMap::new(), HashMap::new());
+        let (mut stones, mut summons, mut unread_subs) = (HashMap::new(), HashMap::new(), HashMap::new());
         let mut query = game.prepare("SELECT id,rarity,element,max_uncap,COALESCE(atk_max,0),aura,sub_aura,name FROM summons")?;
         let mut rows = query.query([])?;
         while let Some(r) = rows.next()? {
@@ -517,6 +519,12 @@ impl Rules {
             } else { Err(why) };
             if let Ok(element) = serde_json::from_value(r.get::<_, String>(2)?.into()) {
                 summons.insert(id.clone(), (r.get(7)?, element));
+            }
+            if stone.as_ref().is_ok_and(|s: &Stone| s.sub.effects.is_empty()) {
+                let text = r.get::<_, Option<String>>(6)?.unwrap_or_default().to_lowercase();
+                let words: BTreeSet<&str> = text.split(|c: char| !c.is_alphanumeric()).collect();
+                let named = Element::PLAYABLE.into_iter().filter(|e| serde_json::to_value(e).is_ok_and(|v| v.as_str().is_some_and(|v| words.contains(v))));
+                if !text.trim().is_empty() { unread_subs.insert(id.clone(), named.collect()); }
             }
             stones.insert(id, stone);
         }
@@ -544,7 +552,7 @@ impl Rules {
         Ok(Self {
             hp, lower_hp, elements,
             catalog: RuntimeCatalog::load(game)?, races: races(game)?, specialties: specialties(game)?,
-            facts, kits, arms, stones, summons, staged: stages::load(), swords, opus, anklets, choices, index,
+            facts, kits, arms, stones, summons, unread_subs, staged: stages::load(), swords, opus, anklets, choices, index,
         })
     }
 
@@ -565,6 +573,17 @@ impl Rules {
             Kind::Weapon => self.swords.get(id).map(|(s, _)| s.element).or_else(|| self.opus.get(id).map(|o| o.element)).or_else(|| self.arms.get(id)?.as_ref().ok().map(|a| a.element)),
             Kind::Summon => self.summons.get(id).map(|s| s.1),
         }
+    }
+
+    /// Whether a weapon does the same in a grid of another element. The rest of the catalog isn't reviewed for
+    /// this: the pack leaves the element out of many effects whose text names one.
+    pub(super) fn any_element(&self, weapon: &str) -> bool {
+        self.swords.contains_key(weapon) || self.arms.get(weapon).and_then(|a| a.as_ref().ok()).is_some_and(|a| a.item.series.as_deref() == Some(CELESTIAL))
+    }
+
+    /// Whether a usable summon has a sub aura that could reach this element and that SIERO can't evaluate.
+    pub(super) fn unread_sub(&self, summon: &str, element: Element) -> bool {
+        self.unread_subs.get(summon).is_some_and(|named| named.is_empty() || named.contains(&element))
     }
 
     /// Whether a usable weapon also takes something away.
