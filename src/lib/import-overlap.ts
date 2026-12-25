@@ -17,12 +17,15 @@ export interface Place { list: string; spot: string }
 
 interface Grid { id: string; last: number; at: { row: number; col: number }[]; cells: Map<string, Cell> }
 
-/** The number of each value on an even scale. Close values are the same line. */
+/** From one item to the next in the game's lists, across and down, in widths of an item. Measured on screenshots: 1.04 to 1.08. */
+const STEP = 1.06;
+/** The number of each value on an even scale. Close values are the same line. A line without SSR items leaves a gap. */
 function steps(values: number[], width: number): number[] {
   const lines: number[] = [];
   for (const v of [...values].sort((a, b) => a - b)) if (!lines.length || v - lines[lines.length - 1] > width * 0.3) lines.push(v);
   const gaps = lines.slice(1).map((v, n) => v - lines[n]);
-  const pitch = gaps.length ? Math.min(...gaps) : 1;
+  const least = gaps.length ? Math.min(...gaps) : width * STEP;
+  const pitch = least / Math.max(1, Math.round(least / (width * STEP)));
   return values.map((v) => {
     const near = lines.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
     return Math.round((near - lines[0]) / pitch);

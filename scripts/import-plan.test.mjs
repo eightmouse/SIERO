@@ -139,7 +139,7 @@ test("impossible numbers are not accepted", () => {
 
 /** A screenshot of a list with 4 in a row. "." is an item that isn't SSR, "?" one nobody knows. A number after it is its level. */
 const shot = (id, rows, size = 100) => ({ id, cells: rows.flatMap((r, y) => r.split(" ").flatMap((c, x) => (c === "." ? [] : [{
-  x: 7 + x * size * 1.1, y: 9 + y * size * 1.5, width: size, item: c === "?" ? null : `weapon:${c[0]}`, changes: c.length > 1 ? { level: Number(c.slice(1)) } : {} }]))) });
+  x: 7 + x * size * 1.05, y: 9 + y * size * 1.07, width: size, item: c === "?" ? null : `weapon:${c[0]}`, changes: c.length > 1 ? { level: Number(c.slice(1)) } : {} }]))) });
 /** The number of copies of an item, or null when it has to be asked. */
 const count = (item, ...shots) => {
   const at = places(shots);
@@ -175,6 +175,8 @@ test("whatever isn't clear is asked", () => {
   // An item that was missed in one of them, and one nobody knows.
   assert.equal(count("c", shot("a", ["a b c d", "e f g c"]), shot("b", ["e . g c", "h i k l"])), null);
   assert.equal(count("c", shot("a", ["a b c d", "e f g c"]), shot("b", ["e ? g c", "h i k l"])), 2);
-  // Rows without SSR items count as rows.
+  // Rows without SSR items count as rows, also when no two rows with them touch.
+  assert.equal(count("c", shot("a", ["a b c d", ". . . .", "e f g c"]), shot("b", ["e f g c", ". . . .", ". . . .", "h i c l"])), 3);
+  assert.equal(count("c", shot("a", ["a b c d", ". . . .", "e f g c"]), shot("b", ["a b c d", "e f g c"])), null);
   assert.equal(count("c", shot("a", ["a b c d", ". . . .", "e f g c"]), shot("b", ["e f g c", "h i k l"])), 2);
 });
