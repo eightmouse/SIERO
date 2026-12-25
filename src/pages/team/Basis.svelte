@@ -3,7 +3,7 @@
    *  which progression was assumed, and which copies SIERO can't use. */
   import { allItems, keyOf, type Item } from "../../lib/owned.svelte";
   import { borrow, builder, generated, hasBorrowed, haveUnlocks, isOutdated, lackUnlock, openUnlocks } from "../../lib/current.svelte";
-  import { answers, canAnswer, className, lockedText, type Unconfirmed } from "../../lib/account.svelte";
+  import { answers, canAnswer, choices, className, lockedText, type Unconfirmed } from "../../lib/account.svelte";
   import { assumption, keptOut, LIMITS, openCount, openWords, uncounted, unusable, type Personal, type Registered } from "../../lib/personal";
   import { openAccount } from "../../lib/state.svelte";
   import { summary } from "./basis";
@@ -37,7 +37,7 @@
   const left = $derived.by(() => {
     const by = new Map<string, { fix: boolean; names: Map<string, number>; total: number }>();
     for (const c of personal?.copies ?? []) {
-      const why = unusable(c);
+      const why = unusable(c, !!choices.data?.weapon_skills[c.item_id]);
       if (!why) continue;
       const row = by.get(why.text) ?? { fix: why.fix, names: new Map(), total: 0 };
       row.names.set(named(c), (row.names.get(named(c)) ?? 0) + 1);

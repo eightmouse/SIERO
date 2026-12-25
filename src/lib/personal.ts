@@ -136,8 +136,9 @@ const BLOCKED: Record<Code<Blocker>, string> = {
   missing_from_engine_catalog: MISMATCH, not_registerable: MISMATCH, unsupported_catalog_maximum: MISMATCH,
 };
 
-/** Why a copy can't be used, or null if it can. `fix`: something the player can state. */
-export function unusable(copy: Fate): { text: string; fix: boolean } | null {
+/** Why a copy can't be used, or null if it can. `fix`: something the player can state.
+ *  `choosable`: its skills can be chosen in the Inventory. */
+export function unusable(copy: Fate, choosable = false): { text: string; fix: boolean } | null {
   if (copy.outcome === "no_current_profile") {
     const code = codeOf(copy.gaps[0] ?? "") as Code<Gap>;
     return { text: GAPS[code] ?? "SIERO can't establish this copy's progression.", fix: code === "unconfirmed" || code === "uncap_unknown_at_level" || code === "level_cap_unknown" };
@@ -153,6 +154,8 @@ export function unusable(copy: Fate): { text: string; fix: boolean } | null {
     return { text: first ? UNSUPPORTED[first] : "SIERO can't use this item yet.", fix: first === "stated_skills" };
   }
   if ("contradictory" in copy.why) return { text: BLOCKED.conflict, fix: true };
+  // Once they are stated, SIERO also uses a copy whose transcendence is under way.
+  if (choosable && copy.why.withheld.some((w) => codeOf(w) === "unresolved_weapon_options")) return ASK;
   const code = codeOf(copy.why.withheld[0] ?? "") as Code<Blocker>;
   return { text: BLOCKED[code] ?? MISMATCH, fix: code === "conflict" };
 }

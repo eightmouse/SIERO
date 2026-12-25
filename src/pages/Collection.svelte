@@ -9,6 +9,7 @@
   import { addCopy, allItems, canEdit, copiesOf, keyOf, loadInventory, offerOf, owned, possible, storageText, undoRemoval, type Failure, type Item } from "../lib/owned.svelte";
   import { families, familyOf, modifiers, modifiersOf } from "../lib/families";
   import { ELEMENTS } from "../lib/profile.svelte";
+  import { lacksSkills, loadChoices } from "../lib/account.svelte";
   import { ui } from "../lib/state.svelte";
   import { art } from "../lib/art";
   import ElementMark from "../lib/components/ElementMark.svelte";
@@ -18,6 +19,7 @@
   import Import from "../lib/components/inventory/Import.svelte";
   import ItemPanel from "../lib/components/inventory/ItemPanel.svelte";
   import Picture from "../lib/components/inventory/Picture.svelte";
+  import SkillsNotice from "../lib/components/inventory/SkillsNotice.svelte";
   import Stars from "../lib/components/inventory/Stars.svelte";
 
   const KINDS: [Kind, string][] = [["character", "Characters"], ["weapon", "Weapons"], ["summon", "Summons"]];
@@ -49,9 +51,11 @@
 
   const shownMore = $derived(MORE.filter((m) => m.kinds.includes(kind) && m.values.length > 0));
   const moreCount = $derived(shownMore.reduce((n, m) => n + more[m.key].length, 0));
-  const filtered = $derived(!!query.trim() || elements.length > 0 || rarities.length > 0 || held !== "all" || moreCount > 0);
+  const filtered = $derived(!!query.trim() || elements.length > 0 || rarities.length > 0 || held !== "all" || moreCount > 0 || ui.lacking);
   const flip = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
-  function reset() { query = ""; elements = []; rarities = []; held = "all"; more = NONE(); }
+  function reset() { query = ""; elements = []; rarities = []; held = "all"; more = NONE(); ui.lacking = false; }
+  // Asked for here, after an import or from a team. Other filters could hide some of them.
+  $effect(() => { if (ui.lacking) untrack(() => { query = ""; elements = []; rarities = []; held = "all"; more = NONE(); moreOpen = importing = false; kind = "weapon"; }); });
 
   const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   /** One-off races are listed under Other. */
@@ -64,6 +68,8 @@
     return allItems().filter((i) => {
       if (i.kind !== kind) return false;
       if (words.length) { const text = plain(`${i.name} ${i.title ?? ""}`); if (!words.every((w) => text.includes(w))) return false; }
+      // The open one stays in view after its last skill was chosen.
+      if (ui.lacking && keyOf(i.kind, i.id) !== picked && !copiesOf(i).some(lacksSkills)) return false;
       if (elements.length && !elements.includes(i.element)) return false;
       if (rarities.length && (i.gone || !rarities.includes(i.rarity))) return false;
       // The open item stays in view when registering or removing it changes which side it is on.
@@ -98,7 +104,7 @@
   const toRow = $derived(Math.min(rows, firstRow + Math.ceil(view / rowHeight) + 1 + SPARE));
   const from = $derived(fromRow * COLUMNS), shown = $derived(list.slice(from, toRow * COLUMNS));
   $effect(() => {
-    kind; query; elements; rarities; held; more;
+    kind; query; elements; rarities; held; more; ui.lacking;
     untrack(() => { firstRow = 0; if (scroller) scroller.scrollTop = 0; });
   });
   // Every tile of a category has the same height.
@@ -124,7 +130,7 @@
     await tick();
     scroller.querySelector<HTMLElement>(`[data-at="${i}"]`)?.focus({ preventScroll: true });
   }
-  $effect(() => { if (ui.screen === "collection") untrack(loadInventory); });
+  $effect(() => { if (ui.screen === "collection") untrack(() => { loadInventory(); loadChoices(); }); });
 
   // Importing screenshots. It stays as it is while the player looks at something else.
   let canRead = $state(false), importing = $state(false), dragging = $state(false);
@@ -236,7 +242,7 @@
     <div><h2 class="ptitle">Inventory</h2><p>{importing ? "What I recognized is selected. Nothing is registered until you save." : ui.account ? "Optional: say which classes and skills you have." : owned.copies || !owned.ready ? "Click what you own to register it." : "You can browse, but nothing can be registered right now."}{ui.account || importing ? "" : " SIERO builds your teams from what is registered here."}</p></div>
     <div class="kinds" role="group" aria-label="Category">
       {#each KINDS as [k, text]}
-        <button class="chip" class:on={!ui.account && !importing && kind === k} aria-pressed={!ui.account && !importing && kind === k} onclick={() => { ui.account = importing = false; if (kind !== k) { kind = k; moreOpen = false; more.family = more.modifier = []; } }}>{text}{#if count}<small>{count[k].toLocaleString("en-US")}</small>{/if}</button>
+        <button class="chip" class:on={!ui.account && !importing && kind === k} aria-pressed={!ui.account && !importing && kind === k} onclick={() => { ui.account = importing = false; if (k !== "weapon") ui.lacking = false; if (kind !== k) { kind = k; moreOpen = false; more.family = more.modifier = []; } }}>{text}{#if count}<small>{count[k].toLocaleString("en-US")}</small>{/if}</button>
       {/each}
       <button class="chip" class:on={ui.account} aria-pressed={ui.account} onclick={() => { ui.account = true; moreOpen = false; }}>Account</button>
       {#if canImport}<button class="chip" class:on={importing} aria-pressed={importing} onclick={startImport}>Import screenshots{#if toCheck}<small>{toCheck}</small>{:else if !importing && reading()}<small>…</small>{/if}</button>{/if}
@@ -276,6 +282,7 @@
     </div>
     {#if owned.storage && owned.storage.state !== "ready"}<div class="state" role="status">{storageText(owned.storage)}</div>{/if}
     <AccountNotice />
+    <SkillsNotice on={ui.lacking} toggle={() => (ui.lacking = !ui.lacking)} />
     <div class="lwrap">
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="grid" class:unread={!owned.copies} bind:this={scroller} bind:clientHeight={view} tabindex="-1" onscroll={scrolled} onkeydown={arrows}>
@@ -293,7 +300,8 @@
             </span>
             <span class="nm">{i.name}</span>
             <!-- What matters most about the item right now: the player's own values, else its version. -->
-            {#if copies.length > 1}<small>{copies.length} copies</small>
+            {#if copies.some(lacksSkills)}<small class="lack">Choose skills</small>
+            {:else if copies.length > 1}<small>{copies.length} copies</small>
             {:else if i.gone}<small>Not in game data</small>
             {:else if p && p.uncap !== null && i.kind !== "character"}<small><Stars kind={i.kind} uncap={p.uncap} max={i.max_uncap} transcendence={p.transcendence} size={11} /></small>
             {:else}<small>{i.title ?? (i.weapon_type ? i.weapon_type[0].toUpperCase() + i.weapon_type.slice(1) : "")}</small>{/if}
@@ -380,6 +388,7 @@
   .rar { position: absolute; right: 4px; top: 4px; padding: 1px 5px; border-radius: 5px; font-size: 9px; color: #fff; background: #1b2747b8; }
   .many { position: absolute; right: 4px; bottom: 4px; padding: 1px 6px; border-radius: 6px; font-size: 11px; color: #4a2f04; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
   .nm { display: block; margin-top: 5px; font-size: 11px; font-weight: 750; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile small.lack { font-weight: 800; color: var(--ink); background: color-mix(in srgb, var(--gold) 30%, transparent); border-radius: 5px; }
   .tile small { display: block; height: 14px; font-size: 10px; font-weight: 650; line-height: 14px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* Not registered: grey and faint, words still readable. Registered: full colour in a gold frame. */
   .grid:not(.unread) .tile:not(.mine) .pic > :global(:first-child) { filter: grayscale(1); opacity: .42; }

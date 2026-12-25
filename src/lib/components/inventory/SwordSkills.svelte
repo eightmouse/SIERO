@@ -2,7 +2,7 @@
   /** The skills of one weapon copy, for weapons whose skills the player chooses in the game. */
   import { onMount } from "svelte";
   import type { Copy } from "../../inventory";
-  import { answers, canAnswer, choices, loadChoices, lockedText, setWeaponSkill, skillsOf } from "../../account.svelte";
+  import { answers, canAnswer, choices, loadChoices, lockedText, missingSlots, setWeaponSkill, skillsOf } from "../../account.svelte";
 
   let { copy }: { copy: Copy } = $props();
   onMount(loadChoices);
@@ -15,7 +15,7 @@
   /** The game gives this one only with an anklet, so it's never missing. */
   const optional = $derived(slots.filter((slot) => list.some((s) => s.slot === slot && s.optional)));
   const needed = $derived(slots.filter((s) => !optional.includes(s)));
-  const missing = $derived(needed.filter((s) => !mine[s]).length);
+  const missing = $derived(missingSlots(copy).length);
 </script>
 
 {#if slots.length}

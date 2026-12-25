@@ -207,7 +207,7 @@ A small Inventory still gives a team. Places SIERO can't fill stay **open**, for
 
 The game lets some weapon families into a party only once. **Your Inventory** on a team lists every usable copy such a limit keeps out, with the rule and the weapon that is already in the team. That is a rule of the game. It doesn't say that the copy would have made the team better.
 
-Some weapons let the player choose their skills in the game. SIERO asks for them per copy, and only for the slots a copy has at its stars. Without stated stars it asks for all of them, because it then assumes the highest.
+Some weapons let the player choose their skills in the game. SIERO asks for them per copy, and only for the slots a copy has at its stars. Without stated stars it asks for all of them, because it then assumes the highest. Such a weapon is in no team until its skills are chosen, so the Inventory names how many there are and can show only those. An import and a team lead there too.
 
 Transcended characters and summons count at 5★. They are listed apart from assumed progression, because the player has nothing to correct.
 

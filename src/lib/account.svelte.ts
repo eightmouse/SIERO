@@ -108,6 +108,15 @@ function answer(change: () => void, send: () => Promise<AccountAnswers>): Promis
   return done;
 }
 
+/** The slots of a weapon copy whose skill SIERO needs and the player hasn't chosen. An anklet's slot is never needed. */
+export function missingSlots(copy: Copy): number[] {
+  // Not stated or in doubt: SIERO assumes the highest stars, so every slot counts.
+  const stars = copy.unverified.includes("uncap") ? null : copy.progression.uncap, mine = skillsOf(copy);
+  const open = (choices.data?.weapon_skills[copy.item_id] ?? []).filter((s) => !s.optional && (stars === null || stars >= s.from_uncap) && !mine[s.slot]);
+  return [...new Set(open.map((s) => s.slot))];
+}
+export const lacksSkills = (copy: Copy) => copy.kind === "weapon" && missingSlots(copy).length > 0;
+
 /** Why no answer can be given right now, or "". */
 export const lockedText = () => (answers.state !== "locked" ? "" : answers.lock === "newer" ? "These answers were saved by a newer SIERO. Update SIERO to change them."
   : answers.lock === "storage" ? "Your Inventory can't be opened, so your answers can't be changed right now."

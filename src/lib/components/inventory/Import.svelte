@@ -8,6 +8,7 @@
   import type { CatalogItem, Field, Progression } from "../../inventory";
   import { addPictures, choose, choosing, dropPicture, entryOf, forget, imports, keyOfItem, lines, readAgain, reading, save, unanswered, undecided, type Found, type Line, type Picture as Shot } from "../../import.svelte";
   import { allItems } from "../../owned.svelte";
+  import { openLacking } from "../../state.svelte";
   import ElementMark from "../ElementMark.svelte";
   import ScrollRail from "../ScrollRail.svelte";
   import Picture from "./Picture.svelte";
@@ -150,12 +151,13 @@
         <div class="none" role="status">
           <b>{d.added || d.completed ? "Saved to your Inventory." : "Nothing had to be saved."}</b>
           <p>{[d.added && `${copies(d.added)} added`, d.completed && `${copies(d.completed)} updated`].filter(Boolean).join(", ")}{d.added || d.completed ? "." : ""}{#if d.left}{" "}{d.left} {d.left === 1 ? "item wasn't" : "items weren't"} answered and {d.left === 1 ? "wasn't" : "weren't"} saved.{/if}</p>
-          {#if d.skills}<p>{d.skills === 1 ? "One new weapon" : `${d.skills} of the new weapons`} can have skills you choose. Open {d.skills === 1 ? "it" : "them"} in the Inventory to say which.</p>{/if}
-          <button class="btn dark" onclick={() => { forget(); onclose(); }}>Show my Inventory</button>
+          {#if d.skills}<p>{d.skills === 1 ? "One new weapon" : `${d.skills} of the new weapons`} {d.skills === 1 ? "has" : "have"} skills you choose in the game. SIERO can't use {d.skills === 1 ? "it" : "them"} in teams until you say which.</p>
+            <button class="btn dark" onclick={() => { forget(); onclose(); openLacking(); }}>Choose skills</button>{/if}
+          <button class="btn" class:dark={!d.skills} onclick={() => { forget(); onclose(); }}>Show my Inventory</button>
         </div>
       {:else if !imports.pictures.length}
         <div class="none"><b>Drop screenshots of your lists here.</b>
-          <p>Character, weapon and summon lists work. Several at once are fine. Where they overlap, I ask how many copies you own.</p>
+          <p>Character, weapon and summon lists work. Several at once are fine. Items that two of them share are counted once, and I ask when I can't tell.</p>
           <p>I look for SSR items and read their stars, level and skill level where I can. What I recognize is selected for you, and I only ask about the rest. Nothing is saved until you press Save. Your screenshots aren't kept. If you correct an item, I keep its small cut-out on this computer to improve recognition.</p></div>
       {/if}
       {#if doubts.length}

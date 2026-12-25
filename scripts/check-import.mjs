@@ -85,6 +85,23 @@ await onEmptyData(async () => { try {
   assert(notes.every((n) => n.item.item_id !== n.was?.item_id && /^[0-9a-f]{64}$/.test(n.recognizer) && n.context.candidates));
   passed(`the ${notes.length} corrected items are kept as a cut-out and a note, and only after saving`);
 
+  // Weapons with skills to choose stay out of every team until then, so the way there has to work.
+  if (await press(".none .btn", "Choose skills")) {
+    const open = () => app.run("document.querySelectorAll('.tile .lack').length");
+    await until(5, "No weapon without its skills", async () => (await open()) > 0);
+    const many = await open();
+    await press(".tile");
+    await until(5, "No skills to choose", () => app.run("!!document.querySelector('.skills select')"));
+    await app.picture("import-skills");
+    const slots = await app.run("document.querySelectorAll('.skills select').length");
+    for (let i = 0; i < slots; i++) {
+      assert(await app.run(`(() => { const s = document.querySelectorAll(".skills select")[${i}]; if (!s || s.disabled) return false; s.value = s.options[1].value; s.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`), "A skill can't be chosen");
+      await wait(400);
+    }
+    await until(5, "The weapon still needs its skills", async () => (await open()) === many - 1);
+    passed(`the ${many} imported weapons that need their skills are named, and choosing them settles one`);
+  }
+
   await app.stop();
   app = await start(9652, 9651);
   assert.deepEqual((await app.call("list")).copies, copies);
