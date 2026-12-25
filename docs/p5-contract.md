@@ -278,7 +278,7 @@ A party takes one weapon of each of these, in any slot. Source: gbf.wiki, Weapon
 - The codes are `EquipRule` in the contract file: `ultima`, `celestial`, `destroyer`, `bahamut`, `hollowsky`, `opus_draconic` and `provenance_draconic`.
 - Two required weapons that exclude each other are refused with `required_weapon`, naming the second.
 - Beelzebub and The Supreme Conqueror exclude each other as summons. The catalog gives them the same ATK and auras, so the search takes only Beelzebub if the player has both. It takes every other summon once, which covers those limited to one copy.
-- Of these series, SIERO can use the Atma and Ultima weapons, [Celestial weapons](#b-celestial) at 5 stars and [Dark Opus](#b-dark-opus) with a pack of version 9. The rule comes before the others are admitted.
+- Of these series, SIERO can use the Atma and Ultima weapons, [Celestial weapons](#b-celestial) and [Doombringer weapons](#b-doombringer) at 5 stars and [Dark Opus](#b-dark-opus) with a pack of version 9. The rule comes before the others are admitted.
 
 <a id="b-celestial"></a>
 ### Celestial weapons
@@ -299,7 +299,7 @@ The ten Celestial weapons count at 5 stars, with either catalog. The pack doesn'
 - The rest of what they get on top is `unsupported` with `recipients_not_supported`, because only ATK is worked out for each member.
 - Two packages with the same forecast and weapon types can now have different ATK, because the package decides who has to be in front. The same holds for boosts to a race and for sabre skills. Such packages are searched last, and `left_out` says when some remain.
 - A weapon that fits once per party can be a sub weapon in any grid, so its ATK no longer decides which classes are searched first.
-- A bounded search improves one setup only, and a weapon that fits once per party can win the start and still lead to less. If the Inventory has any with an [equip limit](#b-equip-limits) and grids were left out, the search runs again without the weapons of each limit in turn, without those that didn't win, and without any. The best team counts. Without this, 4 of 945 requests got worse by up to 12% when Celestial weapons were added.
+- A bounded search improves one setup only, and a weapon that fits once per party can win the start and still lead to less. If the Inventory has any with an [equip limit](#b-equip-limits) and grids were left out, the search runs again without the weapons of each limit in turn, without any, and without those that the best team doesn't use. That last search repeats whenever a better team leaves out others, because two limits together can be in the way. The best team counts. Without this, 4 of 945 requests got worse by up to 12% when Celestial weapons were added.
 
 <a id="b-seraphic"></a>
 ### Seraphic weapons and amplified damage
@@ -313,6 +313,18 @@ The twelve SSR Seraphic weapons count at their highest uncap, with either catalo
 - **Inferred:** other amplification in the grid adds to it, as the total already did. No source was read for that.
 - Amplified skill damage is still only listed.
 - If grids were left out, the search also runs again without these weapons, like those with an [equip limit](#b-celestial).
+
+<a id="b-doombringer"></a>
+### Doombringer weapons
+
+The six Doombringer weapons (series `destroyer`) count at 5 stars, with either catalog. Only [one fits in a party](#b-equip-limits).
+
+- **The first two skills count as the catalog has them:** 25% EX ATK, 15% bonus damage and 20% HP. The 5% bonus charge attack damage of the second skill isn't in the catalog and isn't listed.
+- **The third skill, Cycle of Strife, needs an anklet.** The anklet gives it one of three powers: Strife's Godstrike, Godflair or Godheart. Nothing recorded says whether a copy has one. Without a statement that is **not stated**, which doesn't mean that it has none. All powers only add, so the copy counts without it and has the limit and the gap `anklet_skill_left_out`. Its standing stays what it is. `lowered` is for transcendence only.
+- The player can state the power in `weapon_skills`, in slot 3 with the keys `a1` to `a3`. In `team_choices` these entries have `optional: true`, which means that the copy can be used without stating the slot. All other entries have `false`. An empty statement is the same as none. Any other slot or key gives `stated_skills` with `unknown`.
+- A stated power counts at 5 stars and level 200, where it reaches all allies. The slot opens at 4 stars and level 150, but the text there names only the main character, and the ranking counts no such effect. So `from_uncap` is 5, and a statement for a copy below 5 stars is left out with the same limit.
+- A power amplifies damage against the weaker element by 30%, if a boost to weapon skills is 280% or more. [Only the highest counts](#b-seraphic) among these, Seraphic weapons and Fulgor Impetus.
+- **Not evaluated:** the supplemental damage of the powers, their damage reduction, and the raised cap for charge attacks. The raised caps for normal attacks and skills are in the catalog, but for every element except Fire and Light under the wrong element, so SIERO doesn't list them there. The ranking uses none of these.
 
 <a id="b-reviewed-families"></a>
 ### Grand, Revans and Odious weapons
