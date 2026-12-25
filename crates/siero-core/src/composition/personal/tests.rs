@@ -1647,6 +1647,46 @@ fn an_ultima_of_another_type_counts_for_users_of_that_type() {
     }
 }
 
+/// Seraphic weapons and Fulgor Impetus of an Ultima amplify damage. Only the strongest of them counts.
+#[test]
+fn amplified_damage_counts_once_and_raises_the_rank() {
+    use evaluation::{Domain, Influence, Reason as Why, Status};
+    let run_with = |text: &str, wanted: &[&str]| {
+        let db = game(ELEMENTS.iter().position(|e| e.0 == "fire").unwrap());
+        db.execute_batch("INSERT INTO weapons(id,name,series,rarity,element,weapon_type,max_uncap,atk_max) VALUES
+                ('1040011900','Ultima Sword','ultima','SSR','fire','sabre',5,3807),('s1','Valorblaze','seraphic','SSR','fire','sabre',4,2000);
+            INSERT INTO weapon_skills(weapon_id,slot,name,icon,description) VALUES ('1040011900',1,'Rubell','i',''),('s1',2,'Majesty','i','Boost.');
+            INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,condition,certainty) VALUES
+                ('weapon_skill','s1:2:0','atk','normal','{\"unit\":\"%\",\"levels\":[10,15],\"values\":[10,12]}','element:fire','documented');").unwrap();
+        db.execute("INSERT INTO weapon_skills(weapon_id,slot,name,icon,description) VALUES ('s1',1,'Blessing III','i',?1)", [text]).unwrap();
+        let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+        enough(&mut store);
+        let uids: Vec<u32> = wanted.iter().map(|id| own(&mut store, Kind::Weapon, id.trim_end_matches('+'), json!({})).uid as u32).collect();
+        // "+" states Fulgor Impetus, which amplifies. Without it Fulgor Elatio, which doesn't.
+        let skills: Vec<(u32, Vec<(u32, &str)>)> = wanted.iter().zip(&uids).filter(|(id, _)| id.starts_with("104"))
+            .map(|(id, uid)| (*uid, vec![(1, "a1"), (2, "a2"), (3, if id.ends_with('+') { "a3" } else { "a4" })])).collect();
+        let list: Vec<(u32, &[(u32, &str)])> = skills.iter().map(|(uid, s)| (*uid, &s[..])).collect();
+        run(&rules, &store, &Request { required_weapons: uids, weapon_skills: stated(&list), ..fire() })
+    };
+    let known = "Amplify Fire allies' damage against Wind foes by 23%.";
+    // Any other text isn't the known skill, so the weapon stays out.
+    assert!(run_with("Amplify Fire allies' damage against Water foes by 23%.", &["s1"]).is_err());
+    let raw = |r: &Recommendation| r.build.priority[9] as f64;
+    let total = |r: &Recommendation| r.build.details.iter().find(|d| d.label == "Amplification").map_or(0., |d| d.value.unwrap());
+    let amplifying = |r: &Recommendation| r.build.evaluation.as_ref().unwrap().effects.iter().filter(|e| e.domain == Some(Domain::DamageAmplified))
+        .map(|e| (e.source.ability.clone().unwrap(), e.status, e.reason, e.counted, e.influence)).collect::<Vec<_>>();
+    let (plain, ultima) = (run_with(known, &["1040011900"]).unwrap(), run_with(known, &["1040011900+"]).unwrap());
+    assert!((raw(&ultima) / raw(&plain) - 1.25).abs() < 1e-4);
+    assert_eq!((total(&plain), total(&ultima)), (0., 25.));
+    let one = run_with(known, &["s1"]).unwrap();
+    assert_eq!(amplifying(&one), [("Blessing III".to_string(), Status::Active, None, Some(23.), Influence::Ranking)]);
+    let both = run_with(known, &["1040011900+", "s1"]).unwrap();
+    assert_eq!(total(&both), 25.);
+    let mut seen = amplifying(&both);
+    seen.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!((seen[0].0.as_str(), seen[0].2, seen[1].0.as_str(), seen[1].3), ("Blessing III", Some(Why::StrongerSameKind), "Fulgor Impetus", Some(25.)));
+}
+
 #[test]
 fn stated_skills_are_refused_when_they_do_not_fit() {
     use super::super::weapon_stages::SkillGap::*;

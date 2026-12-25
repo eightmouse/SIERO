@@ -278,7 +278,7 @@ A party takes one weapon of each of these, in any slot. Source: gbf.wiki, Weapon
 - The codes are `EquipRule` in the contract file: `ultima`, `celestial`, `destroyer`, `bahamut`, `hollowsky`, `opus_draconic` and `provenance_draconic`.
 - Two required weapons that exclude each other are refused with `required_weapon`, naming the second.
 - Beelzebub and The Supreme Conqueror exclude each other as summons. The catalog gives them the same ATK and auras, so the search takes only Beelzebub if the player has both. It takes every other summon once, which covers those limited to one copy.
-- Of these series, SIERO can use the Atma and Ultima weapons, [Celestial weapons](#b-celestial) at 5 stars, and [Dark Opus](#b-dark-opus) with a pack of version 9. The rule comes before the others are admitted.
+- Of these series, SIERO can use the Atma and Ultima weapons, [Celestial weapons](#b-celestial) at 5 stars and [Dark Opus](#b-dark-opus) with a pack of version 9. The rule comes before the others are admitted.
 
 <a id="b-celestial"></a>
 ### Celestial weapons
@@ -301,6 +301,19 @@ The ten Celestial weapons count at 5 stars, with either catalog. The pack doesn'
 - A weapon that fits once per party can be a sub weapon in any grid, so its ATK no longer decides which classes are searched first.
 - A bounded search improves one setup only, and a weapon that fits once per party can win the start and still lead to less. If the Inventory has any with an [equip limit](#b-equip-limits) and grids were left out, the search runs again without the weapons of each limit in turn, without those that didn't win, and without any. The best team counts. Without this, 4 of 945 requests got worse by up to 12% when Celestial weapons were added.
 
+<a id="b-seraphic"></a>
+### Seraphic weapons and amplified damage
+
+The twelve SSR Seraphic weapons count at their highest uncap, with either catalog. The pack doesn't read their first skill, so SIERO reads its text: "Amplify Fire allies' damage against Wind foes by 23%." It has to be exactly that sentence with the weapon's element, the element it is strong against and a number. Any other text keeps the weapon out. Six amplify by 23% and six by 20%. The second skill is an ordinary boost from the catalog.
+
+- **Documented: only the highest counts** among Seraphic weapons and Fulgor Impetus, the third skill of an Ultima (25%). The others are inactive with `stronger_same_kind`. gbf.wiki states it on both sides: "Template:Weapon Skills/Fulgor Impetus" names Blessing, Godflair, Godheart and Godstrike, and the template for Blessing names that Ultima skill. Data Engineering's copy of these pages is `pipeline/.cache/d2fbb1934710ea4cba070e0d.json` (SHA-256 `3e960e6f49ceb5b51b692441bc7293499cbdd048292084030fcb21084a64e7b6`). The digest of the `amplify_stacking` section of `step4_part2.json`, as JSON with sorted keys and no spaces, is `baf1884f5ac956df855af1f96e5920ead4a6080a1f78dbc174ebec74ad5ff2fb`.
+- "Basic Grids" says that a front-row character's passive for amplified damage doesn't stack with Seraphic weapons either. SIERO counts no such passive.
+- They need elemental advantage and don't have to be the main weapon.
+- **The ranking now uses amplified damage.** It multiplies the ATK that a personal team is compared by. What amplifies normal attacks only counts for the normal attack strategy. The label "Amplification" and the domain `damage_amplified` stay, and its `influence` can now be `ranking`. The strict P4 path keeps its ranking.
+- **Inferred:** other amplification in the grid adds to it, as the total already did. No source was read for that.
+- Amplified skill damage is still only listed.
+- If grids were left out, the search also runs again without these weapons, like those with an [equip limit](#b-celestial).
+
 <a id="b-reviewed-families"></a>
 ### Grand, Revans and Odious weapons
 
@@ -315,7 +328,8 @@ They have no equip limit and pass the same rules as ordinary weapons: at their h
 | Odious Exalto | `unsupported`. Odious skills count without any boost, which understates them |
 | Odious Stamina and Enmity | `unsupported` with `stacking_not_published` |
 | Skill damage cap, charge attack damage cap, supplemental charge attack damage, healing cap, debuff resistance | `unsupported` with `no_rule` |
-| Amplified, supplemental and bonus damage, ignored DEF | Shown as totals. The ranking doesn't use them |
+| Amplified damage | Shown as a total, and [the ranking uses it](#b-seraphic) |
+| Supplemental and bonus damage, ignored DEF | Shown as totals. The ranking doesn't use them |
 
 The catalog has no effect for the supplemental skill damage of Tempering or the chain burst part of Glory, on any weapon. Both only understate a weapon.
 
@@ -599,10 +613,10 @@ The values come from [D2.2](d22-weapon-normalization.md), digest `cd8f9224361ef5
 | --- | --- | --- | --- |
 | 1. For users of the weapon's type | EX ATK and HP of Dominion, Parity, Utopia, Plenum and Ultio | The multiattack rates of Parity, Stamina of Plenum, Enmity of Ultio | Ars, which has no published values |
 | 2. Ultima only | | Normal attack cap (Aggressio), skill cap (Facultas), chain burst cap (Catena) | Arcanum, whose sources disagree |
-| 3. Ultima only | | Healing cap (Sanatio), amplified damage (Impetus), charge bar gain (Elatio) | Fortis, whose cap isn't clear |
+| 3. Ultima only | [Amplified damage](#b-seraphic) (Impetus), for the whole party | Healing cap (Sanatio), charge bar gain (Elatio) | Fortis, whose cap isn't clear |
 
 - Values exist for the highest stage: 3 stars and skill level 10 for Atma, 5 stars and skill level 10, 15 or 20 for Ultima. An Ultima needs all three slots stated.
-- "Counted" affects the ranking by the share of the four active members who use the weapon's type. It never changes the party's totals.
+- "Counted" in the first slot affects the ranking by the share of the four active members who use the weapon's type. It never changes the party's totals.
 - "Listed" effects are `unsupported` in the evidence with their stated value.
 - Only one of these weapons fits in a grid. That is an [equip limit](#b-equip-limits) of the whole series.
 - Skills that don't describe the weapon give `stated_skills` with `not_stated`, `unknown` or `no_values` per slot. Skills stated for any other copy refuse the request with `weapon_skills`.

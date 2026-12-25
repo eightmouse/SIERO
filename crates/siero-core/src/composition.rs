@@ -410,13 +410,18 @@ fn together(pieces: Vec<Piece<'_>>) -> Vec<Piece<'_>> {
     kept
 }
 
+/// Whether it has a skill of which only the strongest in the grid counts.
+fn counts_once(w: &GridWeapon) -> bool {
+    w.bonuses.iter().any(|b| b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p.starts_with("unique:"))))
+}
+
 /// Why a weapon's skills can't be scored. No key defaults, specialty averaging or
 /// incomplete skill variants.
 fn unsupported_skills(w: &GridWeapon) -> Vec<assumptions::Unsupported> {
     use assumptions::Unsupported::*;
     let known = |b: &Bonus| b.condition.as_deref().is_none_or(|c| c.split(';').all(|p| {
         matches!(p, "fixed" | "advantage" | "main_weapon" | "mc_only" | "unclear")
-            || ["battle:", "race:", "users:", "recipients:", "cost:"].iter().any(|kind| p.starts_with(kind))
+            || ["battle:", "race:", "users:", "recipients:", "cost:", "unique:"].iter().any(|kind| p.starts_with(kind))
             || p.starts_with("family:")
             || p.starts_with("weapon_type:")
             || p.starts_with("boost_at_least:")
@@ -654,6 +659,8 @@ struct Gear<'a> {
     advantage: f64,
     /// Boosts to normal and Omega weapon skills.
     sub_boosts: [f64; 2],
+    /// Whether amplified damage takes part in the ranking. The P4 inventories keep their ranking.
+    amplified: bool,
     /// The boost for users of one weapon type, as (type, ATK, HP).
     dominion: Option<(&'a str, f64, f64)>,
 }
@@ -668,7 +675,10 @@ impl Gear<'_> {
         };
         // Compare like-for-like availability, then the equipment contribution.
         // raw_per_hit here has unit DEF and no actor ATK. It is not damage.
+        // Amplified damage multiplies whatever the attack does, also beyond its cap.
+        let amplify = if !self.amplified { 0. } else if strategy == Strategy::Normal { g.amplify } else { g.amplify - g.normal_amplify };
         let equipment = g.raw_per_hit
+            * (1. + amplify / 100.)
             * if strategy == Strategy::Normal {
                 g.expected_hits
             } else {
@@ -1141,7 +1151,7 @@ impl Catalog {
     fn feasible(&self, inv: &Inventory, raid: &Encounter, ca: bool, plan: Plan) -> bool {
         let mut gear = Gear {
             hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2], grid: Default::default(),
-            ca_weapon: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], dominion: None,
+            ca_weapon: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: self.personal, dominion: None,
         };
         let pool = self.candidates(inv, raid, ca, Some(3));
         let weapons = |locked: bool| inv.weapons.iter().filter(move |c| inv.locked_subs.contains(&c.uid) == locked)
@@ -1193,7 +1203,7 @@ impl Catalog {
     fn promise(raid: &Encounter, front: [Pick; 3], mc: Tools, plan: Plan, open: Route, starting_bar: u16) -> Option<[i64; 9]> {
         let mut gear = Gear {
             hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2], grid: Default::default(),
-            ca_weapon: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], dominion: None,
+            ca_weapon: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: false, dominion: None,
         };
         gear.starting_bar = starting_bar;
         let summary = Summary::new(front, mc);
@@ -1593,6 +1603,7 @@ impl Catalog {
                                     sub_hp,
                                     advantage,
                                     sub_boosts,
+                                    amplified: self.personal,
                                     dominion,
                                 });
                             }
@@ -1907,10 +1918,13 @@ impl Catalog {
         let used: BTreeSet<u32> = found.0.selections.weapons.iter().filter_map(|w| w.copy_uid).collect();
         let mut best = found;
         // The weapons to leave out, each set once.
-        let limited: Vec<(u32, &[EquipRule])> = inv.weapons.iter().filter(|w| !inv.locked_subs.contains(&w.uid))
-            .filter_map(|w| Some((w.uid, equip_limits(self.piece(w)?.1)))).filter(|(_, rules)| !rules.is_empty()).collect();
-        let of = |out: &dyn Fn(u32, &[EquipRule]) -> bool| limited.iter().filter(|(uid, rules)| out(*uid, rules)).map(|(uid, _)| *uid).collect::<BTreeSet<_>>();
-        let rules: BTreeSet<EquipRule> = limited.iter().flat_map(|(_, rules)| rules.iter().copied()).collect();
+        // `None` stands for a skill of which only the strongest counts.
+        let limited: Vec<(u32, Vec<Option<EquipRule>>)> = inv.weapons.iter().filter(|w| !inv.locked_subs.contains(&w.uid)).filter_map(|w| {
+            let item = self.piece(w)?.1;
+            Some((w.uid, equip_limits(item).iter().copied().map(Some).chain(counts_once(item).then_some(None)).collect::<Vec<_>>()))
+        }).filter(|(_, rules)| !rules.is_empty()).collect();
+        let of = |out: &dyn Fn(u32, &[Option<EquipRule>]) -> bool| limited.iter().filter(|(uid, rules)| out(*uid, rules)).map(|(uid, _)| *uid).collect::<BTreeSet<_>>();
+        let rules: BTreeSet<Option<EquipRule>> = limited.iter().flat_map(|(_, rules)| rules.iter().copied()).collect();
         let mut leave: BTreeSet<_> = rules.iter().map(|rule| of(&|_, rules| rules.contains(rule))).collect();
         leave.extend([of(&|uid, _| !used.contains(&uid)), of(&|_, _| true)]);
         for out in leave.iter().filter(|out| !out.is_empty()) {
@@ -2453,6 +2467,7 @@ mod tests {
             sub_hp: 0.,
             advantage: 0.,
             sub_boosts: [0.; 2],
+            amplified: false,
             dominion: None,
         }
     }
