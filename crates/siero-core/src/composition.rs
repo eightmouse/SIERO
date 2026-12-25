@@ -77,7 +77,13 @@ struct Skill {
     heal: bool,
     starting_bar: u16,
     family_passive: u16,
+    /// The only family, as older packs write it. Read into `families`.
+    #[serde(skip_serializing)]
     family: String,
+    /// The families of weapon skills that `family_passive` raises.
+    families: Vec<String>,
+    /// Characters whose passive adds to this one. Without a source for that, only the stronger counts.
+    stacks_with: Vec<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -461,6 +467,10 @@ impl Catalog {
     fn read_facts(game: &Connection, json: &str) -> Result<Facts> {
         let mut facts: Facts = serde_json::from_str(json).map_err(|e| e.to_string())?;
         desktop::review(&mut facts.raids);
+        for s in facts.actors.values_mut().flat_map(|a| &mut a.skills).filter(|s| !s.family.is_empty()) {
+            let family = std::mem::take(&mut s.family);
+            if !s.families.contains(&family) { s.families.push(family); }
+        }
         let built: String = game.query_row("SELECT value FROM meta WHERE key='built_at'", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
         if facts.version != 2 || facts.built_at != built {
@@ -679,7 +689,10 @@ struct Gear<'a> {
     no_bar: bool,
     family_count: usize,
     starting_bar: u16,
-    reserve_boost: u16,
+    /// What passives of characters add to Normal and Omega weapon skills.
+    passives: [u16; 2],
+    /// The front characters whose passives count too. Empty until they are chosen.
+    front: [&'a str; 3],
     sub_cap: f64,
     sub_hp: f64,
     advantage: f64,
@@ -927,10 +940,10 @@ impl Catalog {
     }
 
     /// The auras a grid gets besides those of the main and support summon.
-    fn shared_auras(&self, raid: &Encounter, sub_cap: f64, sub_boosts: [f64; 2], family_count: usize, reserve_boost: u16) -> impl Iterator<Item = Bonus> {
+    fn shared_auras(&self, raid: &Encounter, sub_cap: f64, sub_boosts: [f64; 2], family_count: usize, passives: [u16; 2]) -> impl Iterator<Item = Bonus> {
         let family = (family_count > 0).then(|| bonus("aura_boost", "omega", raid.boost.unwrap_or(0) as f64));
         std::iter::once(bonus("damage_cap", "other", sub_cap)).chain(family)
-            .chain(std::iter::once(bonus("aura_boost", "omega", reserve_boost as f64)))
+            .chain(sub_boosts_of(passives.map(f64::from)))
             .chain(sub_boosts_of(sub_boosts))
     }
 
@@ -973,16 +986,48 @@ impl Catalog {
         })).count()
     }
 
-    /// The strongest family passive among these characters that the grid can use.
-    fn reserve_boost<'a>(&self, reserve: impl Iterator<Item = &'a str>, weapons: &[&GridWeapon]) -> u16 {
-        reserve.filter_map(|id| self.facts.actors.get(id)).flat_map(|a| &a.skills)
-            .filter(|s| Some(s.family.as_str()) == engine::omega_family(self.element)
-                && weapons.iter().any(|w| w.families.contains(&s.family)))
-            .map(|s| s.family_passive).max().unwrap_or(0)
+    /// The families of this element that a passive raises, Normal and Omega. The reviewed P4 teams only
+    /// know Omega.
+    fn raised<'s>(&self, s: &'s Skill) -> [Vec<&'s str>; 2] {
+        let (normal, omega) = (engine::normal_families(self.element), engine::omega_family(self.element));
+        let of = |own: &dyn Fn(&str) -> bool| s.families.iter().map(String::as_str).filter(|f| s.family_passive > 0 && own(f)).collect();
+        [of(&|f| self.personal && normal.contains(&f)), of(&|f| Some(f) == omega)]
+    }
+
+    /// The passives among these characters that count for Normal and for Omega skills of the grid, by
+    /// character. They add up only where that is documented. Otherwise the strongest counts.
+    fn counted_passives<'a>(&'a self, ids: impl Iterator<Item = &'a str>, weapons: &[&GridWeapon]) -> [Vec<(&'a str, u16)>; 2] {
+        let all: Vec<_> = ids.filter_map(|id| self.facts.actors.get_key_value(id))
+            .flat_map(|(id, a)| a.skills.iter().filter(|s| s.family_passive > 0).map(move |s| (id.as_str(), s))).collect();
+        if all.is_empty() { return Default::default(); }
+        [0, 1].map(|kind| {
+            let mut usable: Vec<_> = all.iter().filter(|(_, s)| {
+                self.raised(s)[kind].iter().any(|f| weapons.iter().any(|w| w.families.iter().any(|own| own == f)))
+            }).collect();
+            // Few characters have one. The strongest eight are more than any team holds.
+            usable.sort_by_key(|(_, s)| std::cmp::Reverse(s.family_passive));
+            usable.truncate(8);
+            let add_up = |(a, x): &(&str, &Skill), (b, y): &(&str, &Skill)| x.stacks_with.iter().any(|id| id == b) || y.stacks_with.iter().any(|id| id == a);
+            (1u32..1 << usable.len()).filter_map(|set| {
+                let chosen: Vec<_> = usable.iter().enumerate().filter(|(n, _)| set & (1 << n) != 0).map(|(_, s)| **s).collect();
+                let fits = chosen.iter().enumerate().all(|(n, a)| chosen[n + 1..].iter().all(|b| add_up(a, b)));
+                fits.then(|| (chosen.iter().map(|(_, s)| s.family_passive).sum::<u16>(), std::cmp::Reverse(set), chosen))
+            }).max_by_key(|(sum, set, _)| (*sum, *set)).map_or(vec![], |(_, _, chosen)| chosen.into_iter().map(|(id, s)| (id, s.family_passive)).collect())
+        })
+    }
+
+    /// What these characters add to Normal and Omega skills of the grid.
+    fn passives<'a>(&'a self, ids: impl Iterator<Item = &'a str>, weapons: &[&GridWeapon]) -> [u16; 2] {
+        self.counted_passives(ids, weapons).map(|list| list.iter().map(|(_, value)| value).sum())
+    }
+
+    /// The most that passives can add to this grid, whoever is owned.
+    fn most_passives(&self, weapons: &[&GridWeapon]) -> [u16; 2] {
+        self.passives(self.facts.actors.keys().map(String::as_str), weapons)
     }
 
     /// What these weapons are worth with a main summon, as the evaluator reads them.
-    fn judge(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon], main: &Summon, atk: f64, boost: u16, subs: [f64; 2])
+    fn judge(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon], main: &Summon, atk: f64, boost: [u16; 2], subs: [f64; 2])
         -> (Route, engine::Breakdown)
     {
         let g = engine::evaluate(weapons, &self.settings(inv, raid, class, weapons, main, atk, boost, subs));
@@ -991,13 +1036,13 @@ impl Catalog {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn settings(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon], main: &Summon, atk: f64, boost: u16, subs: [f64; 2]) -> Context {
+    fn settings(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon], main: &Summon, atk: f64, boost: [u16; 2], subs: [f64; 2]) -> Context {
         let mut auras = main.main.clone();
         auras.extend(self.borrowed.as_ref().or_else(|| self.summons.get(&inv.support)).into_iter().flat_map(|s| s.main.clone()));
         if self.family_count(raid, weapons) > 0 {
             auras.push(bonus("aura_boost", "omega", raid.boost.unwrap_or(0) as f64));
         }
-        auras.push(bonus("aura_boost", "omega", boost as f64));
+        auras.extend(sub_boosts_of(boost.map(f64::from)));
         auras.extend(sub_boosts_of(subs));
         self.context(raid, class, main.atk + atk, auras)
     }
@@ -1005,10 +1050,10 @@ impl Catalog {
     /// What these weapons offer an attack route with each main summon, the main weapon first: without a
     /// reserve passive or a boost from a sub summon, and with the strongest of each that is owned.
     fn routes(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon]) -> Vec<Route> {
-        let boost = self.reserve_boost(self.facts.actors.keys().map(String::as_str), weapons);
+        let boost = self.most_passives(weapons);
         let subs = self.most_boosts.0;
         inv.mains.iter().filter_map(|id| self.summons.get(id)).flat_map(|main| {
-            [Some((0, [0.; 2])), (boost > 0 || subs != [0.; 2]).then_some((boost, subs))].into_iter().flatten()
+            [Some(([0; 2], [0.; 2])), (boost != [0; 2] || subs != [0.; 2]).then_some((boost, subs))].into_iter().flatten()
                 .map(move |(boost, subs)| self.judge(inv, raid, class, weapons, main, 0., boost, subs).0)
         }).collect()
     }
@@ -1016,9 +1061,9 @@ impl Catalog {
     /// Whether boosts to weapon skills decide if this grid has double attack.
     fn boosts_decide(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon], main: &Summon) -> bool {
         if !weapons.iter().any(|w| boosts_can_decide(w)) { return false; }
-        let boost = self.reserve_boost(self.facts.actors.keys().map(String::as_str), weapons);
+        let boost = self.most_passives(weapons);
         let double = |boost, subs| self.judge(inv, raid, class, weapons, main, 0., boost, subs).0.double;
-        double(0, [0.; 2]) != double(boost, self.most_boosts.0)
+        double([0; 2], [0.; 2]) != double(boost, self.most_boosts.0)
     }
 
     /// The main summons worth comparing in this grid: the strongest for each thing they make
@@ -1028,14 +1073,14 @@ impl Catalog {
         -> (Vec<&'s Setup<'a>>, bool)
     {
         let passive = |id: &String| self.facts.actors.get(id).is_some_and(|a| a.skills.iter()
-            .any(|s| s.family_passive > 0 && Some(s.family.as_str()) == engine::omega_family(self.element)));
-        let boost = self.reserve_boost(self.facts.actors.keys().map(String::as_str), weapons);
+            .any(|s| self.raised(s).iter().any(|f| !f.is_empty())));
+        let boost = self.most_passives(weapons);
         let subs = self.most_boosts.0;
         let mut options: Vec<_> = setups.iter().filter_map(|setup| {
             let main = &self.summons[setup.main];
             let atk = setup.fixed.iter().map(|id| self.summons[id].atk).sum::<f64>();
-            let (route, g) = self.judge(inv, raid, class, weapons, main, atk, 0, [0.; 2]);
-            let most = if boost > 0 || subs != [0.; 2] { self.judge(inv, raid, class, weapons, main, atk, boost, subs).0 } else { route };
+            let (route, g) = self.judge(inv, raid, class, weapons, main, atk, [0; 2], [0.; 2]);
+            let most = if boost != [0; 2] || subs != [0.; 2] { self.judge(inv, raid, class, weapons, main, atk, boost, subs).0 } else { route };
             most.attack.then_some(((route, most), g.raw_per_hit * g.expected_hits, setup))
         }).collect();
         options.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.2.main.cmp(b.2.main)));
@@ -1079,8 +1124,8 @@ impl Catalog {
             let rate = |grid: &[Piece]| {
                 let weapons: Vec<_> = grid.iter().map(|x| x.1).collect();
                 let (boost, subs) = if da {
-                    (self.reserve_boost(self.facts.actors.keys().map(String::as_str), &weapons), self.most_boosts.0)
-                } else { (0, self.least_boosts) };
+                    (self.most_passives(&weapons), self.most_boosts.0)
+                } else { ([0; 2], self.least_boosts) };
                 let found = mains.iter().map(|main| {
                     let mut found = DoubleAttack(0.);
                     engine::trace(&weapons, &self.settings(inv, raid, class, &weapons, main, 0., boost, subs), &mut found);
@@ -1188,7 +1233,7 @@ impl Catalog {
     fn feasible(&self, inv: &Inventory, raid: &Encounter, ca: bool, plan: Plan) -> bool {
         let mut gear = Gear {
             hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2], grid: Default::default(),
-            ca_weapon: false, no_bar: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: self.personal, dominion: None,
+            ca_weapon: false, no_bar: false, family_count: 0, starting_bar: 0, passives: [0; 2], front: [""; 3], sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: self.personal, dominion: None,
         };
         let pool = self.candidates(inv, raid, ca, Some(3));
         let weapons = |locked: bool| inv.weapons.iter().filter(move |c| inv.locked_subs.contains(&c.uid) == locked)
@@ -1242,7 +1287,7 @@ impl Catalog {
     fn promise(raid: &Encounter, front: [Pick; 3], mc: Tools, plan: Plan, open: Route, starting_bar: u16) -> Option<[i64; 9]> {
         let mut gear = Gear {
             hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2], grid: Default::default(),
-            ca_weapon: false, no_bar: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: false, dominion: None,
+            ca_weapon: false, no_bar: false, family_count: 0, starting_bar: 0, passives: [0; 2], front: [""; 3], sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: false, dominion: None,
         };
         gear.starting_bar = starting_bar;
         let summary = Summary::new(front, mc);
@@ -1296,17 +1341,32 @@ impl Catalog {
         let dominion = self.dominion(&grid);
         let weapons: Vec<_> = grid.iter().map(|x| x.1).collect();
         let family_count = self.family_count(raid, &weapons);
-        let reserve_boost = self.reserve_boost(gear.reserve.into_iter(), &weapons);
+        let passives = self.passives(gear.reserve.into_iter().chain(gear.front), &weapons);
         let mut auras = self.summons.get(gear.summons[0])?.main.clone();
         auras.extend(self.borrowed.as_ref().or_else(|| self.summons.get(&inv.support))?.main.iter().cloned());
-        auras.extend(self.shared_auras(raid, gear.sub_cap, gear.sub_boosts, family_count, reserve_boost));
+        auras.extend(self.shared_auras(raid, gear.sub_cap, gear.sub_boosts, family_count, passives));
         let ctx = self.context(raid, class, self.summon_atk(&gear.summons), auras);
         let mut g = engine::evaluate(&weapons, &ctx);
         g.hp += self.extra_hp(&ctx.auras, gear.sub_hp);
         if !g.raw_per_hit.is_finite() || !has_attack(&g) { return None; }
         let ca_weapon = self.any_supports_ca(&weapons);
         let no_bar = weapons.iter().any(|w| stops_bar(w));
-        Some(Gear { hand_and_subs: grid, grid: g, ca_weapon, no_bar, family_count, reserve_boost, dominion, ..gear.clone() })
+        Some(Gear { hand_and_subs: grid, grid: g, ca_weapon, no_bar, family_count, passives, dominion, ..gear.clone() })
+    }
+
+    /// The chosen team with the passives of its front row. The search compares equipment before it knows
+    /// the front, so it only counts those of sub allies. They work from the front too.
+    #[allow(clippy::too_many_arguments)]
+    fn with_front<'a>(&'a self, inv: &'a Inventory, raid: &Encounter, job: &Loadout<'a>, front: &[Pick<'a>; 3], summary: &Summary,
+        found: ([i64; 11], Strategy, Gear<'a>), ca: bool, plan: Plan) -> ([i64; 11], Strategy, Gear<'a>)
+    {
+        if !self.personal { return found; }
+        let gear = Gear { front: front.map(|p| p.id), ..found.2.clone() };
+        let Some(gear) = self.with_weapons(inv, raid, job.class, &gear, gear.hand_and_subs.clone()) else { return found };
+        match self.rank(raid, job.class, front, summary, self.paired(front, job.mc, ca), &gear, ca, plan) {
+            Some((strategy, rank)) => (rank, strategy, gear),
+            None => found,
+        }
     }
 
     /// Fills the slots that the search seeded by weapon ATK again, now by what each weapon does for
@@ -1640,7 +1700,7 @@ impl Catalog {
                                 }
                                 let start = reserve.iter().filter_map(|id| self.facts.actors.get(*id)).flat_map(|a| &a.skills)
                                     .map(|s| s.starting_bar).max().unwrap_or(0);
-                                let boost = self.reserve_boost(reserve.into_iter(), &weapons);
+                                let boost = self.passives(reserve.into_iter(), &weapons);
                                 let mut all = auras.clone();
                                 all.extend(self.shared_auras(raid, sub_cap, sub_boosts, family_count, boost));
                                 let ctx = self.context(raid, class, atk, all);
@@ -1659,7 +1719,8 @@ impl Catalog {
                                     no_bar,
                                     family_count,
                                     starting_bar: start,
-                                    reserve_boost: boost,
+                                    passives: boost,
+                                    front: [""; 3],
                                     sub_cap,
                                     sub_hp,
                                     advantage,
@@ -2251,7 +2312,7 @@ impl Catalog {
             }
             return Err(Miss { reason, why, open });
         };
-        let mut found = (rank, strategy, gear.clone());
+        let mut found = self.with_front(inv, raid, job, &front, &t, (rank, strategy, gear.clone()), ca, plan);
         if self.swaps && search == Search::Bounded {
             if grid_limited || !self.variants.is_empty() { found = self.swap_weapons(inv, raid, job, &front, &t, found, ca, plan, false); }
             if let Some(whole) = whole { found = self.swap_weapons(whole, raid, job, &front, &t, found, ca, plan, true); }
@@ -2489,6 +2550,8 @@ impl Catalog {
                 raid.boost.unwrap_or_default()
             ) });
         }
+        let used: Vec<_> = gear.hand_and_subs.iter().map(|(_, w)| *w).collect();
+        let passives = self.counted_passives(reserve.into_iter().chain(gear.front), &used);
         for id in reserve.into_iter().filter(|id| !id.is_empty()) {
             let a = &self.facts.actors[id];
             for s in &a.skills {
@@ -2498,13 +2561,11 @@ impl Catalog {
                         effects: vec![format!("{}% starting charge from reserve", s.starting_bar)],
                     });
                 }
-                if gear.reserve_boost > 0
-                    && s.family_passive == gear.reserve_boost
-                    && Some(s.family.as_str()) == engine::omega_family(self.element)
-                {
+                let families: Vec<_> = self.raised(s).into_iter().zip(&passives).filter(|(_, counted)| counted.iter().any(|c| c.0 == id)).flat_map(|(f, _)| f).collect();
+                if !families.is_empty() {
                     decisions.push(Evidence::Skill {
                         actor_id: id.into(), actor: a.name.clone(), source: s.source.clone(), skill: s.name.clone(),
-                        effects: vec![format!("{}% boost to {} skills from reserve", s.family_passive, s.family)],
+                        effects: vec![format!("{}% boost to {} skills from reserve", s.family_passive, families.join(", "))],
                     });
                 }
             }
@@ -2637,7 +2698,8 @@ mod tests {
             no_bar: false,
             family_count: 0,
             starting_bar: 5,
-            reserve_boost: 0,
+            passives: [0; 2],
+            front: [""; 3],
             sub_cap: 0.,
             sub_hp: 0.,
             advantage: 0.,

@@ -61,8 +61,12 @@ pub(super) fn setup(gear: &Gear, raid: &Encounter) -> Vec<Stat> {
             row("Weapon skills", "Encounter boost", Some(amount as f64), "%", Some(&format!("{family} weapon skills")));
         }
     }
-    if gear.reserve_boost > 0 {
-        row("Weapon skills", "Reserve boost", Some(gear.reserve_boost as f64), "%", Some("Matching family and reserve passive"));
+    // The reviewed P4 teams only know sub allies and Omega skills.
+    let names = if gear.amplified { [Some("Normal boost from characters"), Some("Omega boost from characters")] } else { [None, Some("Reserve boost")] };
+    let from = if gear.amplified { "Passives of characters in the team" } else { "Matching family and reserve passive" };
+    for (label, value) in names.into_iter().zip(gear.passives).filter(|(_, v)| *v > 0) {
+        let Some(label) = label else { continue };
+        row("Weapon skills", label, Some(value as f64), "%", Some(from));
     }
     for (label, value) in [
         ("Double attack rate incl. base", g.double_attack), ("Triple attack rate incl. base", g.triple_attack),

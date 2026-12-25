@@ -28,7 +28,7 @@ Reasoning explains why: skill evidence, encounter counts and their conditions, e
 | DMG cap, DMG amplified, Bonus DMG, Supplemental DMG | Damage cap (estimate), Amplification, Bonus damage (upper bound), Supplemental damage | DMG cap, Amplify, Echo, Supplemental | |
 | Critical, DEF ignored | Expected critical bonus, DEF ignored | Critical | |
 | Equip. ATK | Equipment ATK | — | Never shown as damage. |
-| Weapon skill enhancements | weapon-sourced skill boosts, Main and Support skill boost auras, Encounter boost, Reserve boost | — | Contributors, listed separately. |
+| Weapon skill enhancements | weapon-sourced skill boosts, Main and Support skill boost auras, Encounter boost, boosts from characters (Reserve boost for the reviewed P4 teams) | — | Contributors, listed separately. |
 
 Values keep the engine's qualifiers: ≈ for estimates and expected values, ≤ for upper bounds, ◆ for conditional rows (the condition is in the hover text). An unavailable value shows `—`. Numbers have at most one decimal. The window's caption says what they stand for, from `evaluation.reference`.
 

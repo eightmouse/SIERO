@@ -1000,7 +1000,7 @@ impl Catalog {
                 places.push(Some(slot));
             }
         }
-        auras.extend(self.shared_auras(raid, gear.sub_cap, gear.sub_boosts, gear.family_count, gear.reserve_boost));
+        auras.extend(self.shared_auras(raid, gear.sub_cap, gear.sub_boosts, gear.family_count, gear.passives));
         places.resize(auras.len(), None);
         (auras, places)
     }
@@ -1085,18 +1085,34 @@ impl Catalog {
                         count(e, s.starting_bar, c.gear.starting_bar, first)
                     });
                 }
-                if s.family_passive > 0 {
-                    let own = Some(s.family.as_str()) == engine::omega_family(self.element);
-                    let held = c.gear.hand_and_subs.iter().any(|(_, w)| w.families.contains(&s.family));
-                    let mut e = new(Domain::OmegaSkillBoost, s.family_passive, Timing::Passive);
-                    e.recipients = recipients(RecipientKind::ElementAllies);
-                    e.conditions = vec![condition(ConditionKind::SkillFamily, &s.family, if own && held { ConditionState::Met } else { ConditionState::NotMet })];
-                    effects.push(if !own { e.nothing(Reason::OtherElement) } else if !held { e.nothing(Reason::NothingToCount) } else {
-                        let first = s.family_passive == c.gear.reserve_boost && taken.insert("reserve boost".into());
-                        count(e, s.family_passive, c.gear.reserve_boost, first)
-                    });
-                }
+                self.boosts(c, id, s, effects, &new);
             }
+        }
+    }
+
+    /// A passive that raises weapon skills, once for Normal and once for Omega skills.
+    fn boosts(&self, c: &Chosen, id: &str, s: &Skill, effects: &mut Vec<Effect>, new: &dyn Fn(Domain, u16, Timing) -> Effect) {
+        if s.family_passive == 0 { return; }
+        let raised = self.raised(s);
+        let weapons: Vec<_> = c.gear.hand_and_subs.iter().map(|(_, w)| *w).collect();
+        let counted = self.counted_passives(c.gear.reserve.into_iter().chain(c.gear.front), &weapons);
+        let add = |domain, families: &str, met: bool| {
+            let mut e = new(domain, s.family_passive, Timing::Passive);
+            e.recipients = recipients(RecipientKind::ElementAllies);
+            e.conditions = vec![condition(ConditionKind::SkillFamily, families, if met { ConditionState::Met } else { ConditionState::NotMet })];
+            e
+        };
+        if raised.iter().all(Vec::is_empty) {
+            let e = add(Domain::OmegaSkillBoost, &s.families.join("|"), false);
+            effects.push(e.nothing(Reason::OtherElement));
+        }
+        for ((families, domain), counted) in raised.iter().zip([Domain::NormalSkillBoost, Domain::OmegaSkillBoost]).zip(&counted) {
+            if families.is_empty() { continue; }
+            let held = weapons.iter().any(|w| w.families.iter().any(|f| families.contains(&f.as_str())));
+            let e = add(domain, &families.join("|"), held);
+            effects.push(if !held { e.nothing(Reason::NothingToCount) }
+                else if counted.iter().any(|(other, _)| *other == id) { e.counts(s.family_passive.into()) }
+                else { e.set(Status::Unevaluated, Some(Reason::StackingNotEstablished)) });
         }
     }
 
@@ -1163,7 +1179,15 @@ impl Catalog {
                 else if taken.insert(format!("debuff {name}")) { usable(e, Some(1.)) }
                 else { e.set(Status::Unevaluated, Some(Reason::SameStatusCountedOnce)) });
         }
-        for (domain, value) in [(Domain::StartingChargeBar, s.starting_bar), (Domain::OmegaSkillBoost, s.family_passive)] {
+        // The front row's passives count once the team is known. The reviewed P4 teams leave them out.
+        let front = source.position.filter(|_| source.kind == SourceKind::Character).map(|n| c.gear.front[n]).filter(|id| !id.is_empty());
+        if let Some(id) = front {
+            self.boosts(c, id, s, effects, &|domain, value, timing| Effect {
+                stated: Some(Amount { value: value.into(), unit: Unit::Percent }), timing, certainty: Certainty::Stated, ..new(domain, RecipientKind::Party)
+            });
+        }
+        let boost = if front.is_some() { 0 } else { s.family_passive };
+        for (domain, value) in [(Domain::StartingChargeBar, s.starting_bar), (Domain::OmegaSkillBoost, boost)] {
             if value > 0 {
                 let mut e = new(domain, RecipientKind::Party);
                 e.stated = Some(Amount { value: value.into(), unit: Unit::Percent });

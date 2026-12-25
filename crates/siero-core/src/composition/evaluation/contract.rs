@@ -76,12 +76,13 @@ fn labels() -> BTreeSet<String> {
     };
     let gear = Gear {
         hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2], grid: Default::default(), ca_weapon: false, no_bar: false,
-        family_count: 1, starting_bar: 0, reserve_boost: 1, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: false, dominion: None,
+        family_count: 1, starting_bar: 0, passives: [1; 2], front: [""; 3], sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: false, dominion: None,
     };
     let mut rows = Vec::new();
     for focus in ["skill_damage", "charge_or_skill", "debuff", "normal_or_skill", "dispel"] {
         let raid = raid(focus);
         rows.extend(report::setup(&gear, &raid));
+        rows.extend(report::setup(&Gear { amplified: true, ..gear.clone() }, &raid));
         interactions::encounter(&raid, Summary::default(), &mut rows);
     }
     report::derived(&mut rows, None);

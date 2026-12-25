@@ -649,6 +649,56 @@ fn reserve_passives_are_used_when_free_and_reported_when_left_out() {
     assert!(r.build.reasons.iter().any(|l| l.contains("5% starting charge from reserve")));
 }
 
+/// A passive for several kinds of weapon skill counts once for each kind, from the front row too, and
+/// adds to another one only where that is documented.
+#[test]
+fn passives_of_characters_raise_normal_and_omega_skills_wherever_they_stand() {
+    use crate::composition::evaluation::{Domain, Reason as Why};
+    let element: Element = serde_json::from_value(json!(ELEMENTS[1].0)).unwrap();
+    let (normal, omega) = (engine::normal_families(element), engine::omega_family(element).unwrap());
+    let all: Vec<&str> = normal.iter().copied().chain([omega]).collect();
+    let names = format!("UPDATE weapon_skills SET name='{} Might' WHERE weapon_id IN ('w1','w2');
+        UPDATE effects SET modifier_group='omega' WHERE source_id IN ('w1:1:0','w2:1:0');
+        UPDATE weapon_skills SET name='{} Might' WHERE weapon_id IN ('w3','w4','w5');", omega.replace('\'', "''"), normal[1].replace('\'', "''"));
+    // What the team counts, and the reasons for passives that don't.
+    let team = |passives: &[(&str, Value)]| {
+        // The front three are the only ones who can attack together.
+        let mut skills: Vec<_> = ["c1", "c2", "c3"].map(|id| (id, json!({"triple": true, "echo": true, "debuffs": ["atk down"]}))).into();
+        for (id, passive) in passives {
+            let mut skill = skills.iter().find(|s| s.0 == *id).map_or(json!({}), |s| s.1.clone());
+            skill.as_object_mut().unwrap().extend(passive.as_object().unwrap().clone());
+            skills.retain(|s| s.0 != *id);
+            skills.push((*id, skill));
+        }
+        let (mut store, rules) = setup_with(1, &skills, &names);
+        enough(&mut store);
+        let r = run(&rules, &store, &ask(1)).unwrap();
+        let row = |label: &str| r.build.details.iter().find(|d| d.label == label).and_then(|d| d.value).unwrap_or(0.);
+        let at = |id: &str| r.build.selections.characters.iter().position(|c| c.id == id);
+        let unclear = r.build.evaluation.as_ref().unwrap().effects.iter().filter(|e| e.domain == Some(Domain::OmegaSkillBoost) && e.reason == Some(Why::StackingNotEstablished)).count();
+        ([row("Normal boost from characters"), row("Omega boost from characters")], [at("c1"), at("c4"), at("c5")], unclear, r.build.priority[9])
+    };
+    let wide = json!({"family_passive": 20, "families": all});
+    let mut both = wide.clone();
+    both["stacks_with"] = json!(["c5"]);
+    let narrow = json!({"family_passive": 10, "family": omega});
+    let none = team(&[]);
+    assert_eq!((none.0, none.2), ([0., 0.], 0));
+    // Sub allies.
+    let one = team(&[("c4", wide.clone())]);
+    assert_eq!((one.0, one.1[1].is_some_and(|n| n > 2)), ([20., 20.], true));
+    assert!(one.3 > none.3);
+    let documented = team(&[("c4", both), ("c5", narrow.clone())]);
+    assert_eq!((documented.0, documented.2), ([20., 30.], 0));
+    let unknown = team(&[("c4", wide.clone()), ("c5", narrow)]);
+    assert_eq!(unknown.0, [20., 20.]);
+    assert_eq!(unknown.2, usize::from(unknown.1[2].is_some()));
+    // The front row.
+    let front = team(&[("c1", wide)]);
+    assert_eq!((front.0, front.1[0].is_some_and(|n| n < 3)), ([20., 20.], true));
+    assert_eq!(front.3, one.3);
+}
+
 /// Nine locked copies, and five hands of which w6 has the least ATK.
 fn locked(n: usize, store: &mut Store) -> Request {
     for i in 1..=6 { own(store, Kind::Character, &format!("c{i}"), json!({})); }

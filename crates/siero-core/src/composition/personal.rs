@@ -567,7 +567,8 @@ fn subs_beside(summons: &BTreeMap<String, Summon>, main: &String, element: Eleme
 /// a place, which is decided per front line. The flag says whether a passive was left out.
 fn bench(actors: &BTreeMap<String, Actor>, element: Element) -> (BTreeMap<String, u32>, bool) {
     let passive = |a: &Actor| a.skills.iter().map(|s| {
-        s.starting_bar + if Some(s.family.as_str()) == engine::omega_family(element) { s.family_passive } else { 0 }
+        let own = |f: &String| Some(f.as_str()) == engine::omega_family(element) || engine::normal_families(element).contains(&f.as_str());
+        s.starting_bar + if s.families.iter().any(own) { s.family_passive } else { 0 }
     }).max().unwrap_or(0);
     let mut order: Vec<_> = actors.iter().filter(|(_, a)| passive(a) > 0).collect();
     order.sort_by_key(|(id, a)| (Reverse(passive(a)), a.skills.len(), id.as_str()));

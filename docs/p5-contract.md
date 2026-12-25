@@ -522,7 +522,7 @@ It only decides what to ask. The team always comes from `personal::recommend` wi
 1. Every considered class is combined with up to three skills that the evaluation reads. A package is dropped if another one covers its tools and main weapon types and needs no more unconfirmed unlocks. Those with the same of both count as one. `same_classes` names the other classes, because the evaluation can't tell them apart.
 2. Packages are ranked by the best encounter priorities they could reach with up to 20 of the player's characters and the attack routes that the owned weapons can open.
 3. Searches decide, four at a time and twelve at most. They leave out the extra passes of a full search, such as those for equip limits. Only the final request gets these. Each new best team shows which other packages would suit it better, and those come next.
-4. The best package is then compared with every support summon of the element, 27 at most today. A different package could suit another support better, which isn't searched. The best support for each kind of main aura, four at most, then gets a full search with that package, because the short one can miss more with one kind than with another.
+4. The best package is then compared with every support summon of the element, 27 at most today. Since `p5.5-2` a last round decides with full searches and finished teams: the best package with the best support for each kind of main aura, four at most, and the next three packages with the best two of those supports. Pairings outside this round aren't searched together.
 
 `compared` counts what was searched. `left_out` means that a package or a support summon which could do as well or better had no full search. It doesn't cover the pairings from step 4. `NoTeam` is only given if no available package and support summon could work with anything the player owns. Otherwise the answer is `SearchLimited`.
 
@@ -1319,7 +1319,9 @@ Findings come from reliable sources and become verified mechanical contracts. [D
 
 From my review of the P5.4 build on 2026-12-25. A backlog, like the one above. None of it asks for a preference: an Archangel or an Ultima is chosen only if what it does makes the team better. The numbers are from invented Inventories on candidate e3352b76.
 
-**Archangel characters: missing coverage (part of P5.5, Data Engineering first, then the engine)**
+**Archangel characters: missing coverage ([done in P5.5](#p55-scope), except for the promotion of the catalog)**
+
+What I found then:
 
 - Michael, Gabriel, Uriel, Raphael, Sariel and the light Sandalphon (3040515000) have a passive of 20% to four kinds of weapon skill, also as a sub ally. SIERO ignores it. `composition.py` reads such a passive only if it names a single kind. The 10% ones of Chichiri, Uruki, Shushuku, Ami, Pijiu and Koku name one, so they count. The pack has them in its composition facts, not as `effects` rows, and the approved catalog has them too. Chichiri's was worth 3.0 to 6.4% ATK in three Fire Inventories, and she was picked in all three. Sandalphon's text also says "skill effects" instead of "weapon skills".
 - In a trial with only the Omega part of these passives added, on Inventories with many Omega weapons, the Archangel was a sub ally in 16 of 18 teams, up from none. ATK changed by -0.2% to +11.6%, and rose in 15.
@@ -1456,7 +1458,7 @@ Required before the first public alpha. None of it is part of P5.3.
 ### P5.5: scope and order
 
 1. **Owned character alternatives.** Engine and interface, no catalog change. Each front character is replaced by every other owned one, and the finished team is ranked again as in P5.4: class, equipment, summons and the other characters stay. The proposed fields are below.
-2. **Passives of the Archangel characters.** Data Engineering first establishes stacking and the front row, then the format is agreed. A new candidate is built aside, and promotion stays a separate decision.
+2. **Passives of the Archangel characters.** Implemented, with the results below. The candidate with the values is built aside, and promotion stays a separate decision.
 3. **Yngwie's mode** and conditions on charge attack values in `party.rs`, with the corrected ability data.
 4. **Encounter needs with timing**, as far as the ability data supports them.
 
@@ -1473,6 +1475,26 @@ Required before the first public alpha. None of it is part of P5.3.
 In 36 generated teams on e3352b76, 97 of 108 places got three alternatives and 3 got none. All 15 alternatives that were the same had different tools.
 
 **The finished team looks at its characters again.** The search picks characters before the last equipment swaps. In one of 240 generated teams another owned character was then `stronger`: Vane instead of Noire, with 1.5% more ATK. Since `p5.5-1` the finished team also gets the best single change of a front character with the same attack plan, followed by the equipment swaps for that front row, until nothing helps. A team never gets lower. That one team now has Vane. In 108 other teams, on both catalogs, nothing changed, and the time stayed the same.
+
+**Passives of characters (step 2).** Policy `p5.5-2`. The contract stays at version 4.
+
+- A passive has one value and a list of the weapon skill families it raises (`families`). The engine also reads the older form with a single `family`, so the approved catalog still works. An engine before this step refuses a catalog in the new form. So the engine has to be integrated first and the catalog promoted afterwards.
+- It counts for Omega skills, for Normal skills or for both, if the team has a weapon of such a family for its element. It adds to the summon auras.
+- It counts for sub allies and, new, for the three front characters.
+- Two passives add up only if the catalog names the other character in `stacks_with`. That is documented for Michael with Chichiri and for Uriel with Shushuku. Otherwise only the stronger counts, and the weaker is reported as `unevaluated` with `stacking_not_established`.
+- Details has "Normal boost from characters" and "Omega boost from characters" in place of "Reserve boost". The reviewed P4 teams keep the old row and their results.
+- The search compares equipment before it knows the front row. So it counts only the passives of sub allies then, adds those of the front row to the team it found, and uses them in the last swaps. A team that would only win through a front passive can be missed.
+
+Results with invented Inventories, compared by the ATK forecast, which is before damage caps:
+
+| Catalog | Teams | Result |
+| --- | --- | --- |
+| Candidate 5eee9205, with the passives, next to e3352b76 and the engine before | 36 | All higher, by 7.4 to 30.9%. An Archangel is a sub ally in 33 and in front in 3 |
+| e3352b76 and the approved 771870c8, next to the engine before | 72 | 14 higher by 0.8 to 13.1%, 57 equal, one 1.1% lower |
+
+Most of the first row is a passive that was ignored before and now counts. It isn't that much more damage in a team that reaches its damage cap. In 14 of the 36 teams a second passive didn't count, because nothing says whether it adds up.
+
+The last round of the automatic selection is part of this step. Without it, the new values turned the choice of class around in a few teams, and one lost 9%. An answer takes about 0.4 s longer with it (median 4.4 to 4.9 s in the test program, of which 3.6 s is loading the catalog).
 
 ### Unowned character suggestions (P5.7)
 

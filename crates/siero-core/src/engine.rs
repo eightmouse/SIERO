@@ -650,6 +650,11 @@ pub(crate) fn omega_family(element: Element) -> Option<&'static str> {
     Some(FAMILIES[18 + index])
 }
 
+/// The three families whose Normal skills the element's Primal auras raise.
+pub(crate) fn normal_families(element: Element) -> &'static [&'static str] {
+    omega_family(element).and_then(|own| FAMILIES.iter().position(|f| *f == own)).map_or(&[], |n| &FAMILIES[(n - 18) * 3..(n - 17) * 3])
+}
+
 pub fn boostable_family(skill_name: &str) -> bool {
     let n = skill_name.to_lowercase();
     FAMILIES.iter().any(|f| n.starts_with(f))

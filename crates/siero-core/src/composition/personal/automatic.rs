@@ -273,7 +273,9 @@ struct Scout {
 
 fn scout(catalog: &Catalog, inventory: &Inventory, job: &Job, wish: &Wish) -> Option<Scout> {
     let inventory = Inventory { jobs: vec![job.clone()], ..inventory.clone() };
-    let (build, _) = catalog.build_or_recover(&inventory, &wish.raid, wish.plan != Plan::Normal, wish.plan).ok()?;
+    let (mut build, _) = catalog.build_or_recover(&inventory, &wish.raid, wish.plan != Plan::Normal, wish.plan).ok()?;
+    // The full search is judged by the finished team, like the final request.
+    if !catalog.quick { catalog.polish(&inventory, &wish.raid, wish.plan != Plan::Normal, wish.plan, &mut build); }
     Some(Scout { priority: build.priority, front: build.selections.characters[..3].iter().map(|c| c.id.clone()).collect() })
 }
 
@@ -453,7 +455,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
         Some(i) => vec![i],
         None => { let mut all: Vec<_> = done.keys().copied().collect(); all.sort_by_key(|&i| (Reverse(sampled[i]), i)); all }
     };
-    let Some(&main) = tried.first() else {
+    let Some(&(mut main)) = tried.first() else {
         // No class has a main weapon to use, which the refusal explains.
         return answer(request, compared, vec![], vec![]);
     };
@@ -469,20 +471,33 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
         if let Some(s) = scout.filter(|s| most.as_ref().is_none_or(|m| s.priority > *m)) { (most, lender) = (Some(s.priority), other); }
     }
     if most.is_some() {
-        // The short search can miss more with one kind of aura than with another, so the best of
-        // each kind compete once more with the full one.
+        // The short search can miss more with one kind of aura or one package than with another, and
+        // another package can suit another support better. So the best support of each kind and the best
+        // few packages compete once more with the full one. The other packages only get the best two.
         working.sort_by(|a, b| b.0.cmp(&a.0));
         let mut kinds = BTreeSet::new();
         let finalists: Vec<_> = working.iter().map(|w| w.1).filter(|l| kinds.insert(aura_kinds(&l.1))).take(AT_ONCE).collect();
-        if finalists.len() > 1 {
-            let full = spread(&finalists, |lender| {
+        let mut close: Vec<_> = done.iter().filter_map(|(i, s)| Some((&s.as_ref()?.priority, Reverse(*i)))).collect();
+        close.sort_by(|a, b| b.cmp(a));
+        let pairs: Vec<_> = close.iter().take(AT_ONCE).flat_map(|(_, i)| {
+            finalists.iter().take(if i.0 == main { AT_ONCE } else { 2 }).map(move |l| (i.0, *l))
+        }).collect();
+        if pairs.len() > 1 {
+            let full = spread(&pairs, |(i, lender)| {
                 let (mut c, inv) = with(lender);
                 c.quick = false;
-                scout(&c, &inv, &packages[main].job, wish)
+                scout(&c, &inv, &packages[*i].job, wish)
             });
-            let mut top: Option<Vec<i64>> = None;
-            for (l, s) in finalists.iter().zip(full) {
-                if let Some(s) = s.filter(|s| top.as_ref().is_none_or(|t| s.priority > *t)) { (top, lender) = (Some(s.priority), l); }
+            let found: Vec<_> = pairs.iter().zip(full).filter_map(|(&(i, l), s)| Some((s?.priority, i, l))).collect();
+            // The first of equals, which the short searches preferred.
+            if let Some((_, i, l)) = found.iter().rev().max_by(|a, b| a.0.cmp(&b.0)) {
+                lender = l;
+                if *i != main {
+                    main = *i;
+                    // The other supports were compared with another package. Keep those that work with this one.
+                    working = found.iter().filter(|f| f.1 == main).map(|f| (f.0.clone(), f.2)).collect();
+                    working.sort_by(|a, b| b.0.cmp(&a.0));
+                }
             }
         }
     }
