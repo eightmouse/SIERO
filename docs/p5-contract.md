@@ -1460,7 +1460,7 @@ Required before the first public alpha. None of it is part of P5.3.
 1. **Owned character alternatives.** Engine and interface, no catalog change. Each front character is replaced by every other owned one, and the finished team is ranked again as in P5.4: class, equipment, summons and the other characters stay. The proposed fields are below.
 2. **Passives of the Archangel characters.** Implemented, with the results below. The candidate with the values is built aside, and promotion stays a separate decision.
 3. **Yngwie's mode** and conditions on charge attack values in `party.rs`. The engine part is done, see below. The corrected ability data isn't integrated yet.
-4. **Encounter needs with timing**, as far as the ability data supports them.
+4. **Encounter needs with timing**, as far as the ability data supports them. Assessed below, not started.
 
 **What the engine reports (step 1).** Agreed with UI/UX on 2026-12-26. The contract stays at version 4.
 
@@ -1501,6 +1501,20 @@ The last round of the automatic selection is part of this step. Without it, the 
 - A multiplier or cap with any condition besides its target isn't taken as the character's usual charge attack. Nothing there follows modes, so without an unconditional value the character keeps the common SSR values and counts as incomplete. The rule reads the condition in the data and names no character.
 - No charge attack in the approved catalog or the candidates has such a condition, so nothing changes with them. With the corrected ability data (`609c8c8`) it applies to Yngwie, whose stored 900% needs Tough Guy mode.
 - Still open for Data Engineering: which other characters have a charge attack of a mode stored without it.
+
+**Encounter needs with timing (step 4): assessment.** Checked on 2026-12-26 with 5eee9205 and the saved raid pages. Nothing is implemented.
+
+| Question | What there is |
+| --- | --- |
+| How long is a need open? | 26 of the 79 saved pages have a goal for hits or debuffs, and 24 of these say that such a condition has to be met before the foe's next action. The windows SIERO knows say "within 1 turn". So a need is about what the team can do in one turn |
+| When does it come? | Atum's page gives triggers, such as 70% HP for "Land 5 debuffs". The others aren't read for that yet. The pack has none: its facts hold one number per raid for hits and one for debuffs, without when or how often |
+| Can the team do it then? | Cooldowns are in `effects` for 826 of the 841 abilities the search reads, and for all 276 with hits that it could match. The median is 6 turns. The composition facts don't have them |
+| Can it do it again? | Not known. It depends on how many turns pass between two triggers, and no source SIERO has gives the pace of a fight |
+
+- The ranking today adds up everything the front row and the class can do once. That fits a single need with all abilities ready. It doesn't see that two needs may come shortly after each other, or that an ability was used just before.
+- **Possible without assumptions:** store each need with its trigger and goal, and say for each ability that answers it how many turns it takes to come back. Then the interface can explain it, and the ranking stays as it is.
+- **Not possible without an assumption:** ranking teams by whether they can answer every need in time. That needs a pace of the fight, which would be SIERO's own rule. It is a product decision.
+- First steps, if I want it: Data Engineering reads the triggers from the saved pages into a candidate, and the fields are agreed with the interface.
 
 ### Unowned character suggestions (P5.7)
 
