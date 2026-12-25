@@ -105,6 +105,90 @@ fn an_upgrade_from_version_3_killed_at_any_step_leaves_version_3() {
     assert_eq!(stopped, 5);
 }
 
+/// Copies don't depend on the account answers, so they work until the next start upgrades the file.
+#[test]
+fn a_failed_upgrade_from_version_3_keeps_the_copies_usable() {
+    let dir = Folder::new();
+    version_3(&dir);
+    let before = dump(&dir.file());
+    let blocked = dir.0.join("backups");
+    std::fs::write(&blocked, "").unwrap();
+    let mut store = dir.open();
+    assert_eq!(store.storage(), &Storage { state: State::Ready, reason: None });
+    assert_eq!((version_of(&dir.file()), dump(&dir.file())), (3, before));
+    let copies = store.snapshot().unwrap().copies;
+    assert_eq!(copies.len(), 2);
+    for refused in [
+        store.account().unwrap_err(), store.take_over(&old()).unwrap_err(), store.set_sub_aura_slots(None).unwrap_err(),
+        store.set_unlocks(Which::Class, &["a".into()], Some(true)).unwrap_err(), store.set_weapon_skill(1, 1, Some("a")).unwrap_err(),
+    ] {
+        let shown = serde_json::to_value(&refused).unwrap();
+        assert_eq!(shown["code"], "upgrade_failed");
+        assert!(shown["reason"].as_str().unwrap().starts_with("SIERO "), "{shown}");
+    }
+    // An edit still needs its backup.
+    assert!(matches!(store.add(Kind::Weapon, "w1", 1), Err(Error::NotSaved { .. })));
+    std::fs::remove_file(&blocked).unwrap();
+    let added = store.add(Kind::Weapon, "w1", 1).unwrap().row;
+    store.remove(Kind::Weapon, added.uid, added.revision).unwrap();
+    store.restore(Kind::Weapon, added.uid).unwrap();
+    store.update(Kind::Weapon, copies[0].uid, copies[0].revision, all(full())).unwrap();
+    assert!(matches!(store.account(), Err(Error::UpgradeFailed { .. })), "only a start tries again");
+    let edited = store.snapshot().unwrap();
+    drop(store);
+
+    let mut store = dir.open();
+    assert_eq!((version_of(&dir.file()), store.snapshot().unwrap()), (4, edited));
+    assert!(store.take_over(&old()).unwrap().taken);
+    assert_eq!(record(&store), kept());
+    assert_eq!(dir.backups("user-before-v4-").len(), 1);
+}
+
+/// A window that could not upgrade stays right when another one does it later.
+#[test]
+fn a_later_window_can_upgrade_beside_one_that_could_not() {
+    let dir = Folder::new();
+    version_3(&dir);
+    std::fs::write(dir.0.join("backups"), "").unwrap();
+    let mut first = dir.open();
+    std::fs::remove_file(dir.0.join("backups")).unwrap();
+    let mut second = dir.open();
+    second.take_over(&old()).unwrap();
+    first.add(Kind::Weapon, "w1", 1).unwrap();
+    assert!(matches!(first.set_sub_aura_slots(Some(true)), Err(Error::UpgradeFailed { .. })));
+    assert_eq!((second.snapshot().unwrap().copies.len(), record(&second)), (3, kept()));
+}
+
+#[test]
+fn a_failed_upgrade_never_opens_an_older_or_damaged_file() {
+    // Version 2 stores its copies differently.
+    let two = Folder::new();
+    for sql in &V[..2] { two.raw().execute_batch(sql).unwrap(); }
+    two.raw().execute_batch("PRAGMA user_version = 2;").unwrap();
+    // Damage inside an index passes the quick check made before opening.
+    let index = Folder::new();
+    version_3(&index);
+    let conn = index.raw();
+    conn.execute_batch("CREATE INDEX names ON owned_weapons (item_name)").unwrap();
+    let number = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap() as usize;
+    let (page, size) = (number("SELECT rootpage FROM sqlite_master WHERE name = 'names'"), number("PRAGMA page_size"));
+    let _ = conn.close();
+    let mut bytes = std::fs::read(index.file()).unwrap();
+    let names = &mut bytes[(page - 1) * size..page * size];
+    let at = names.windows(5).position(|w| w == b"Blade").unwrap();
+    names[at + 4] = b'f';
+    std::fs::write(index.file(), bytes).unwrap();
+    assert_eq!(rows(&index.raw(), "PRAGMA quick_check(1)"), rows(&two.raw(), "PRAGMA quick_check(1)"));
+    for (dir, version) in [(two, 2), (index, 3)] {
+        std::fs::write(dir.0.join("backups"), "").unwrap();
+        let store = dir.open();
+        assert_eq!(store.storage().state, State::Unavailable, "version {version}");
+        assert!(store.snapshot().is_err());
+        drop(store);
+        assert_eq!(version_of(&dir.file()), version);
+    }
+}
+
 /// A later version can rebuild the weapons like version 2 did, and a lost reference is noticed.
 #[test]
 fn a_rebuild_keeps_references_and_a_broken_one_stops_the_upgrade_and_the_backup() {

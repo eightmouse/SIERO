@@ -455,6 +455,9 @@ pub enum Error {
     /// The answers from before file version 4 have to be taken over before a new one is saved.
     #[error("the account answers were not taken over yet")]
     AccountNotTakenOver,
+    /// The file could not be upgraded and has no place for account answers yet. Copies work.
+    #[error("the player file was not upgraded: {reason}")]
+    UpgradeFailed { reason: String },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -475,6 +478,8 @@ pub struct Store {
     /// The player's data folder. Missing for a temporary Inventory.
     dir: Option<PathBuf>,
     backed_up: bool,
+    /// Why the file is still at the version without account answers.
+    not_upgraded: Option<String>,
 }
 
 impl Store {

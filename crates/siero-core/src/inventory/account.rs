@@ -145,9 +145,17 @@ pub fn slot_from(text: &str) -> Result<i64> {
 }
 
 impl Store {
+    /// The file, if it has a place for answers.
+    fn account_conn(&self) -> Result<&Connection> {
+        match &self.not_upgraded {
+            Some(reason) => Err(Error::UpgradeFailed { reason: reason.clone() }),
+            None => self.conn(),
+        }
+    }
+
     /// Every answer, read together.
     pub fn account(&self) -> Result<Account> {
-        let conn = self.conn()?;
+        let conn = self.account_conn()?;
         let read = || -> rusqlite::Result<Account> { stored(&*conn.unchecked_transaction()?) };
         read().map_err(|e| Error::StorageUnavailable { reason: storage::plain(&e) })
     }
@@ -156,7 +164,7 @@ impl Store {
     /// there were none (`null`). The file has no answers yet and keeps its copies as they are, so
     /// this needs no routine backup, and the session's first edit still makes one.
     pub fn take_over(&mut self, record: &Value) -> Result<Taken> {
-        let conn = self.conn()?;
+        let conn = self.account_conn()?;
         let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
         let now = stored(&tx)?;
         if now.origin == Origin::Set {
@@ -244,7 +252,7 @@ impl Store {
     /// Inventory revision stays: no copy changed, and a team's request carries the answers.
     fn answer(&mut self, change: impl FnOnce(&Self, &Transaction) -> Result<()>) -> Result<Account> {
         // Asked first, so a refused answer doesn't use up a backup.
-        taken_over(self.conn()?)?;
+        taken_over(self.account_conn()?)?;
         self.transact(|store, tx| {
             taken_over(tx)?;
             change(store, tx)?;
