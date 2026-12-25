@@ -182,6 +182,7 @@ An import will use the same add and update rules, as one batch, after the player
 
 - `cargo test -p siero-core inventory` covers storage: upgrades of empty, populated and odd files, large numbers, unverified values, stops at every step, full disk, locked and damaged files, copies, undo and refusals. With `SIERO_PACK` set to a game pack, `cargo test -p siero-core real_catalog -- --ignored` registers every item in it.
 - `node scripts/check-inventory.mjs "standalone/review/SIERO Review.exe"` runs a private review build with a populated file: restarts, a kill, a second window, unusable files, and teams built, refused and corrected through the real buttons. It needs Node.js 24 and uses the review build's own data folder.
+- `node scripts/check-account.mjs "standalone/review/SIERO Review.exe"` does the same for the account answers: taking old ones over, two windows, a failed save, a backup put back, and damaged and newer answers.
 
 ## Account
 
@@ -197,10 +198,10 @@ The game lets some weapon families into a party only once. **Your Inventory** on
 
 Transcended characters and summons count at 5★. They are listed apart from assumed progression, because the player has nothing to correct.
 
-The answers are not in `user.sqlite`. They are one versioned JSON object, `siero.account`, in the app's local storage, written by [account.svelte.ts](../src/lib/account.svelte.ts). It holds classes and class skills the player has or doesn't have, whether the sub aura slots are open, and the skills of weapons that have a choice.
+The answers are in `user.sqlite`, see [Account answers](#account-answers). [account.svelte.ts](../src/lib/account.svelte.ts) shows them and saves each one. An answer shows at once. If it can't be saved, the saved ones come back and the screen says why.
 
 - `sub_aura_slots` is `null` until the player answers. A team is then built with the slots closed, and says so.
-- Weapon skills are kept with the copy's `uid` and `item_id`. A restored Inventory can give a `uid` to another item. The engine then leaves the skills out, and the team says so.
-- A record from a newer version is never read or overwritten.
+- Skills of a weapon the player removed are kept for an undo and not sent to the engine.
+- If the old answers can't be taken over, or a newer SIERO wrote them, no answer can be changed. The Inventory works as usual.
 
-**Backup.** An Inventory backup doesn't contain this record yet. The backup and restore workflow has to include it, and restoring an Inventory without it has to leave it alone.
+**The second copy.** Local storage has the same record under `siero.account`, written by [account-record.ts](../src/lib/account-record.ts). It counts only while the player file has no answers: at the first start after the upgrade, and after a backup from before it was put back. A record that would be lost is kept first: under `siero.account.damaged` if it can't be read, under `siero.account.replaced` if a backup says something else. What was left out or damaged is said under Inventory until the player closes the notice.

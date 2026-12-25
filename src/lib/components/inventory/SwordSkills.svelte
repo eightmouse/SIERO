@@ -2,7 +2,7 @@
   /** The skills of one weapon copy, for weapons whose skills the player chooses in the game. */
   import { onMount } from "svelte";
   import type { Copy } from "../../inventory";
-  import { choices, loadChoices, setWeaponSkill, skillsOf } from "../../account.svelte";
+  import { answers, canAnswer, choices, loadChoices, lockedText, setWeaponSkill, skillsOf } from "../../account.svelte";
 
   let { copy }: { copy: Copy } = $props();
   onMount(loadChoices);
@@ -15,11 +15,12 @@
 {#if slots.length}
   <div class="skills"><b>Its skills</b>
     {#each slots as slot}
-      <label><span>Skill {slot}</span><select value={mine[slot] ?? ""} onchange={(e) => setWeaponSkill(copy, slot, e.currentTarget.value || null)}>
+      <label><span>Skill {slot}</span><select disabled={!canAnswer()} value={mine[slot] ?? ""} onchange={(e) => setWeaponSkill(copy, slot, e.currentTarget.value || null)}>
         <option value="">Not specified</option>
         {#each list.filter((s) => s.slot === slot) as s (s.key)}<option value={s.key}>{s.name}</option>{/each}
       </select></label>
     {/each}
+    {#if lockedText() || answers.failed}<p role="alert"><b>{lockedText() || answers.failed}</b></p>{/if}
     {#if missing}<p>{slots.length === 1 ? "Choose the skill this copy has. SIERO needs it" : "Choose the skills this copy has. SIERO needs them"} to use it in teams. If one isn't in the list, SIERO can't use it yet.</p>{/if}
   </div>
 {/if}

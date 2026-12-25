@@ -1,9 +1,11 @@
 <script lang="ts">
-  /** What the player has or hasn't unlocked. Optional, kept apart from the Inventory. */
+  /** What the player has or hasn't unlocked. Optional, saved with the Inventory. */
   import { onMount } from "svelte";
   import { art } from "../../art";
   import { go, ui } from "../../state.svelte";
-  import { account, choices, loadChoices, nextUnlock, saved, setSlots, setUnlock, unlockOf } from "../../account.svelte";
+  import { account, answers, canAnswer, choices, loadChoices, lockedText, nextUnlock, readAccount, setSlots, setUnlock, unlockOf } from "../../account.svelte";
+  import { owned } from "../../owned.svelte";
+  import AccountNotice from "./AccountNotice.svelte";
   import ScrollRail from "../ScrollRail.svelte";
 
   onMount(loadChoices);
@@ -30,10 +32,11 @@
 
 {#snippet all(name: string, which: "classes" | "skills", ids: string[])}
   {@const on = has(account[which], ids)}
-  <button class="all" aria-label="{on ? 'Clear' : 'I have all'}: {name}" onclick={() => setUnlock(which, ids, on ? null : "unlocked")}>{on ? "Clear" : "I have all of these"}</button>
+  <button class="all" disabled={!canAnswer()} aria-label="{on ? 'Clear' : 'I have all'}: {name}" onclick={() => setUnlock(which, ids, on ? null : "unlocked")}>{on ? "Clear" : "I have all of these"}</button>
 {/snippet}
 
 <div class="panel shelf">
+  <AccountNotice />
   <div class="tools">
     <div class="set" role="group" aria-label="Account">
       {#each PAGES as [id, text, n]}<button class:on={ui.accountPage === id} aria-pressed={ui.accountPage === id} onclick={() => (ui.accountPage = id)}>{text} <small>{n}</small></button>{/each}
@@ -51,7 +54,7 @@
             <div class="tiles">
               {#each row.list as c (c.id)}
                 {@const is = unlockOf("classes", c.id)}
-                <button class="cls" class:on={is === "unlocked"} class:off={is === "locked"} aria-label="{c.name}: {SAID[is ?? 'none']}" onclick={() => nextUnlock("classes", c.id)}>
+                <button class="cls" disabled={!canAnswer()} class:on={is === "unlocked"} class:off={is === "locked"} aria-label="{c.name}: {SAID[is ?? 'none']}" onclick={() => nextUnlock("classes", c.id)}>
                   <span class="face"><img src={art(`class_${c.name.toLowerCase().replace(/ /g, "_")}.png`)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = "hidden")} /></span>
                   <b>{c.name}</b>{#if is}<i aria-hidden="true">{is === "unlocked" ? "✓" : "✕"}</i>{/if}</button>
               {/each}
@@ -60,7 +63,7 @@
       {:else if ui.accountPage === "skills"}
         <section><h4>Skills you can equip on another class{@render all("class skills", "skills", useful.map((s) => s.key))}</h4>
           <p class="lead">Only the skills that can change a team are listed. Click once if you have it, twice if you don't, and a third time to clear it.</p>
-          <div class="chips">{#each useful as s (s.key)}{@const is = unlockOf("skills", s.key)}<button class:on={is === "unlocked"} class:off={is === "locked"} aria-label="{s.name}: {SAID[is ?? 'none']}" onclick={() => nextUnlock("skills", s.key)}>{is === "locked" ? "✕ " : ""}{s.name}</button>{/each}</div></section>
+          <div class="chips">{#each useful as s (s.key)}{@const is = unlockOf("skills", s.key)}<button disabled={!canAnswer()} class:on={is === "unlocked"} class:off={is === "locked"} aria-label="{s.name}: {SAID[is ?? 'none']}" onclick={() => nextUnlock("skills", s.key)}>{is === "locked" ? "✕ " : ""}{s.name}</button>{/each}</div></section>
       {/if}
     </div>
     <ScrollRail target={scroller} right={3} />
@@ -76,12 +79,13 @@
     {/each}
   </dl>
   <div class="slots" role="group" aria-labelledby="slots-q"><b id="slots-q">Are your two sub aura summon slots open?</b>
-    <div class="set">{#each SLOTS as [v, text]}<button class:on={account.sub_aura_slots === v} aria-pressed={account.sub_aura_slots === v} onclick={() => setSlots(v)}>{text}</button>{/each}</div>
+    <div class="set">{#each SLOTS as [v, text]}<button disabled={!canAnswer()} class:on={account.sub_aura_slots === v} aria-pressed={account.sub_aura_slots === v} onclick={() => setSlots(v)}>{text}</button>{/each}</div>
     {#if account.sub_aura_slots === null}<small>Until you say so, SIERO counts them as not open.</small>{/if}
   </div>
   {#if data}<button class="btn dark" onclick={() => go("raids")}>Pick a raid →</button>{/if}
-  <p class="kept" class:warn={!saved.ok} role="status">{saved.newer ? "These settings were saved by a newer SIERO. Changes here only last until you close it."
-    : saved.ok ? "Saved on this computer, apart from your Inventory." : "Couldn't be saved. Your changes only last until you close SIERO."}</p>
+  <div class="kept" class:warn={answers.state === "locked" || !!answers.failed} role="status"><p>{lockedText() || answers.failed || (answers.state === "ready" ? "Saved with your Inventory."
+    : answers.state === "temporary" ? "Test session: what you say here is gone when SIERO closes." : "Loading…")}</p>
+    {#if answers.lock === "failed" && owned.storage}<button class="btn" onclick={() => readAccount(owned.storage!)}>Try again</button>{/if}</div>
 </aside>
 
 <style>

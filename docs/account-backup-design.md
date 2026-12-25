@@ -1,6 +1,6 @@
 # Account answers in Inventory backups
 
-Status: **draft, reviewed by Collection Systems Engineering, not approved, nothing built.** It needs a new version of the player file (`user.sqlite` version 4), so it needs my approval before any code.
+Status: **approved and built on `engineering/account-backup`, not merged.** It brings a new version of the player file (`user.sqlite` version 4). Upgrading my own file still needs my approval.
 
 ## The problem
 
@@ -79,10 +79,10 @@ In the second case a weapon's skills could only reach the wrong copy if an older
 - A session with only answers uses one of the routine backups. It holds the whole Inventory, so nothing current is lost, but the backups reach back less far.
 - Backups are on the same disk as the Inventory. This change doesn't protect against losing the disk.
 
-## My decisions
+## Decided
 
 1. Build this, including version 4 of the player file.
-2. Keep five routine backups instead of three. Recommended, because answers now use them too.
+2. Keep five routine backups instead of three, because answers now use them too.
 
 ## Not included
 

@@ -3,7 +3,7 @@
    *  which progression was assumed, and which copies SIERO can't use. */
   import { allItems, keyOf, type Item } from "../../lib/owned.svelte";
   import { borrow, builder, hasBorrowed, haveUnlocks, isOutdated, lackUnlock, openUnlocks } from "../../lib/current.svelte";
-  import { className, type Unconfirmed } from "../../lib/account.svelte";
+  import { answers, canAnswer, className, lockedText, type Unconfirmed } from "../../lib/account.svelte";
   import { assumption, keptOut, openCount, openWords, uncounted, unusable, type Personal, type Registered } from "../../lib/personal";
   import { openAccount } from "../../lib/state.svelte";
   import { summary } from "./basis";
@@ -66,7 +66,8 @@
       : "No class or friend's summon that could do as well was skipped.";
   });
   const asks = $derived(openUnlocks());
-  const lacks = (u: Unconfirmed) => { dialog?.close(); lackUnlock(u); };
+  /** The dialog stays open with the reason if the answer couldn't be saved. */
+  const lacks = async (u: Unconfirmed) => { if (await lackUnlock(u)) dialog?.close(); };
 </script>
 
 <dialog bind:this={dialog} aria-labelledby="basis-title" onclick={(e) => { if (e.target === dialog) dialog?.close(); }}>
@@ -83,7 +84,8 @@
         {#if asks.length}
           <h4>Do you have these?<em>{asks.length}</em></h4>
           <p>The team uses them, but you haven't said that they're unlocked. If you don't have one, SIERO builds another team without it.</p>
-          <ul class="ask">{#each asks as u (u.id)}<li><span>{u.name}</span><button onclick={() => haveUnlocks([u])}>I have it</button><button onclick={() => lacks(u)}>I don't</button></li>{/each}</ul>
+          <ul class="ask">{#each asks as u (u.id)}<li><span>{u.name}</span><button disabled={!canAnswer()} onclick={() => haveUnlocks([u])}>I have it</button><button disabled={!canAnswer()} onclick={() => lacks(u)}>I don't</button></li>{/each}</ul>
+          {#if lockedText() || answers.failed}<p role="alert"><b>{lockedText() || answers.failed}</b></p>{/if}
         {/if}
         <h4>The friend's summon</h4>
         <p>Pick {personal.support.name} {personal.support.uncap}★ as the support summon in the game. At a lower uncap, the team can be weaker. SIERO can't see your support list.{#if personal.support.lending === "not_checked"} It also hasn't checked that the game lets friends set this one as support, so check that first.{/if}

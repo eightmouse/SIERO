@@ -5,7 +5,8 @@
  * ?inventory=unavailable | newer_database | temporary shows that storage state,
  * ?inventory=failing makes every edit fail, ?inventory=empty starts with nothing registered.
  */
-import { UNKNOWN, type Added, type CatalogItem, type Copy, type Field, type InventoryError, type InventoryList, type InventoryStorage, type Kind, type Progression } from "./inventory";
+import { UNKNOWN, type Added, type CatalogItem, type Copy, type Field, type InventoryError, type InventoryList, type InventoryStorage, type Kind, type Progression, type AccountAnswers, type TakenOver } from "./inventory";
+import { nothingSaid, type AccountRecord } from "./account-record";
 
 const mode = new URLSearchParams(location.search).get("inventory") ?? "";
 const storage: InventoryStorage =
@@ -147,3 +148,37 @@ export async function inventoryRestore(kind: Kind, uid: string): Promise<Copy> {
   revision++;
   return out(row);
 }
+
+// ---- the account answers ----
+
+let answers: AccountAnswers = { origin: storage.state === "temporary" ? "set" : "empty", record: nothingSaid() };
+const given = (): AccountAnswers => JSON.parse(JSON.stringify(answers));
+/** Like the file: nothing can be said before the old answers were taken over. */
+async function say(change: (r: AccountRecord) => void) {
+  await open();
+  if (answers.origin === "empty") fail({ code: "account_not_taken_over" });
+  writable();
+  change(answers.record);
+  return given();
+}
+export async function accountRead() { await open(); return given(); }
+export async function accountTakeOver(record: AccountRecord | null): Promise<TakenOver> {
+  await open();
+  writable();
+  const taken = answers.origin === "empty";
+  if (taken) answers = { origin: "set", record: { ...nothingSaid(), ...record } };
+  return { account: given(), taken, left_out: [] };
+}
+export const accountSetUnlocks = (kind: "class" | "skill", ids: string[], unlocked: boolean | null) => say((r) => {
+  const which = kind === "class" ? "classes" : "skills", rest = (l: string[]) => l.filter((x) => !ids.includes(x));
+  r[which] = [...rest(r[which]), ...(unlocked === true ? ids : [])].sort();
+  r.locked[which] = [...rest(r.locked[which]), ...(unlocked === false ? ids : [])].sort();
+});
+export const accountSetSubAuraSlots = (open: boolean | null) => say((r) => { r.sub_aura_slots = open; });
+export const accountSetWeaponSkill = (uid: string, slot: string, skill: string | null) => say((r) => {
+  const row = rows.find((c) => c.kind === "weapon" && c.uid === uid && !c.removed);
+  if (!row) return fail({ code: "changed", rows: [] });
+  const w = r.weapon_skills.find((x) => x.uid === uid) ?? { uid, item_id: row.item_id, skills: {} as Record<string, string> };
+  if (skill) w.skills[slot] = skill; else delete w.skills[slot];
+  r.weapon_skills = [...r.weapon_skills.filter((x) => x !== w), ...(Object.keys(w.skills).length ? [w] : [])];
+});

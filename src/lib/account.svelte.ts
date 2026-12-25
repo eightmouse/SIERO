@@ -1,60 +1,121 @@
 /**
  * What the player said about their account: classes and class skills they have or don't have, sub
- * aura slots and the skills of single weapons. One versioned object on this computer, apart from
- * the Inventory, so a backup can take it as it is. All of it is optional.
+ * aura slots and the skills of single weapons. It is in the player file, so every Inventory backup holds it. All of it is optional.
+ * Local storage has a second copy, see `account-record.ts`.
  *
  * Whatever isn't stated is unknown. SIERO may still use it, and then says that it isn't confirmed.
  */
-import type { Copy } from "./inventory";
+import { accountRead, accountSetSubAuraSlots, accountSetUnlocks, accountSetWeaponSkill, accountTakeOver, type AccountAnswers, type Copy, type InventoryError, type InventoryStorage } from "./inventory";
+import { find, mirror, nothingSaid, type AccountRecord, type SwordSkills } from "./account-record";
 import { untrack } from "svelte";
 import { teamChoices, type Choices, type Personal, type Wish } from "./personal";
 import type { Plan } from "./api";
 
-export const ACCOUNT_KEY = "siero.account";
-const VERSION = 1;
-
-export interface SwordSkills { uid: string; /** A restored backup can use a uid again. */ item_id: string; skills: Record<string, string> }
-export interface Account {
-  version: number;
-  /** Unlocked. */
-  classes: string[];
-  skills: string[];
-  /** Said to be not unlocked, which isn't the same as not said. */
-  locked: { classes: string[]; skills: string[] };
-  /** null: not stated. */
-  sub_aura_slots: boolean | null;
-  weapon_skills: SwordSkills[];
+/** Something the player has to know once. It stays until they close it, also after a restart. */
+export interface Notice { /** The old answers couldn't be read. */ damaged: boolean; /** Weapons whose skills were left out, by item. */ left_out: string[] }
+const NOTICE_KEY = "siero.account.notice";
+function readNotice(): Notice | null {
+  try { const n = JSON.parse(localStorage.getItem(NOTICE_KEY) ?? "null"); return n && Array.isArray(n.left_out) ? { damaged: !!n.damaged, left_out: n.left_out } : null; } catch { return null; }
 }
-const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
-/** A record from a newer SIERO is left alone: not read, and never written over. */
-let newer = false;
-function read(): Record<string, unknown> {
+function tell(notice: Notice | null) {
+  answers.notice = notice;
+  try { if (notice) localStorage.setItem(NOTICE_KEY, JSON.stringify(notice)); else localStorage.removeItem(NOTICE_KEY); } catch { /* It shows for this session. */ }
+}
+export const closeNotice = () => tell(null);
+
+const before = find();
+/** What the screens show: the saved answers, and the one being saved. */
+export const account = $state<AccountRecord>(before.is === "record" ? before.record : nothingSaid());
+export const answers = $state({
+  /** Answers can be given in `ready`, and in `temporary` until SIERO closes. */
+  state: "loading" as "loading" | "ready" | "temporary" | "locked",
+  /** Why they can't: the old ones couldn't be taken over, a newer SIERO wrote them, or the player file can't be used. */
+  lock: null as "failed" | "newer" | "storage" | null,
+  reason: "",
+  /** Why the last answer wasn't saved. */
+  failed: "",
+  notice: readNotice(),
+});
+export const canAnswer = () => answers.state === "ready" || answers.state === "temporary";
+
+const copy = (r: AccountRecord): AccountRecord => JSON.parse(JSON.stringify(r));
+/** The answers as the player file last gave them. */
+let stored = nothingSaid();
+const show = (r: AccountRecord) => void Object.assign(account, copy(r));
+function lock(why: NonNullable<typeof answers.lock>, reason = "") { answers.state = "locked"; answers.lock = why; answers.reason = reason; }
+
+const asError = (e: unknown): InventoryError | null => (e && typeof e === "object" && "code" in e ? (e as InventoryError) : null);
+const reasonOf = (e: unknown) => { const error = asError(e), text = error && "reason" in error ? error.reason : ""; return text && !/[.!?]$/.test(text) ? `${text}.` : text; };
+
+/**
+ * Reads the answers when the Inventory is opened, and takes over the ones from local storage while the player file has none.
+ * It never throws: the Inventory works without them.
+ */
+export async function readAccount(storage: InventoryStorage) {
+  answers.failed = "";
+  const old = find();
+  if (storage.state === "unavailable" || storage.state === "newer_database") {
+    if (old.is === "record") show(old.record);
+    return lock("storage");
+  }
   try {
-    const found = JSON.parse(localStorage.getItem(ACCOUNT_KEY) ?? "{}");
-    if (!found || typeof found !== "object") return {};
-    if ((found.version ?? VERSION) > VERSION) { newer = true; return {}; }
-    return found;
-  } catch {
-    return {};
+    let { origin, record } = await accountRead();
+    // A test session is gone when SIERO closes, and leaves the real answers alone.
+    if (storage.state !== "temporary") {
+      let other: "keep" | "drop" = "keep";
+      if (origin === "empty") {
+        if (old.is === "newer") { show(record); return lock("newer"); }
+        if (old.is === "unreadable") throw null;
+        const taken = await accountTakeOver(old.is === "record" ? old.record : null);
+        record = taken.account.record;
+        if (taken.taken) {
+          other = "drop";
+          if (old.is === "damaged" || taken.left_out.length) tell({ damaged: old.is === "damaged", left_out: taken.left_out.map((w) => w.item_id) });
+        }
+      }
+      mirror(record, other);
+    }
+    stored = record;
+    show(stored);
+    answers.state = storage.state === "temporary" ? "temporary" : "ready";
+    answers.lock = null;
+  } catch (e) {
+    if (old.is === "record") show(old.record);
+    lock("failed", reasonOf(e));
   }
 }
-function loadAccount(): Account {
-  const a = read(), locked = (a.locked ?? {}) as Partial<Account["locked"]>;
-  return {
-    version: VERSION, classes: texts(a.classes), skills: texts(a.skills),
-    locked: { classes: texts(locked.classes), skills: texts(locked.skills) },
-    sub_aura_slots: typeof a.sub_aura_slots === "boolean" ? a.sub_aura_slots : null,
-    weapon_skills: (Array.isArray(a.weapon_skills) ? a.weapon_skills : []).filter((w): w is SwordSkills =>
-      typeof w?.uid === "string" && typeof w.item_id === "string" && !!w.skills && typeof w.skills === "object"),
-  };
-}
-export const account = $state<Account>(loadAccount());
-/** `ok` is false when the last change couldn't be written, so it only lasts for this session. */
-export const saved = $state({ ok: !newer, newer });
 
-export function saveAccount() {
-  if (newer) return;
-  try { localStorage.setItem(ACCOUNT_KEY, JSON.stringify(account)); saved.ok = true; } catch { saved.ok = false; }
+let queue: Promise<unknown> = Promise.resolve(), waiting = 0;
+/** Shows an answer at once and saves it. If that fails, the saved answers are back on the screen. Gives whether it was saved. */
+function answer(change: () => void, send: () => Promise<AccountAnswers>): Promise<boolean> {
+  if (!canAnswer()) return Promise.resolve(false);
+  answers.failed = "";
+  change();
+  waiting++;
+  const done = queue.then(send).then(({ record }) => {
+    stored = record;
+    if (answers.state === "ready") mirror(stored, "drop");
+    return true;
+  }, (e) => {
+    const code = asError(e)?.code;
+    if (code === "storage_unavailable" || code === "newer_database") lock("storage");
+    answers.failed = code === "changed" ? "Not saved. This copy changed somewhere else, for example in another SIERO window." : `Not saved. ${reasonOf(e) || "Something went wrong."} Your saved answers are shown.`;
+    return false;
+  }).finally(() => { if (!--waiting) show(stored); });
+  queue = done;
+  return done;
+}
+
+/** Why no answer can be given right now, or "". */
+export const lockedText = () => (answers.state !== "locked" ? "" : answers.lock === "newer" ? "These answers were saved by a newer SIERO. Update SIERO to change them."
+  : answers.lock === "storage" ? "Your Inventory can't be opened, so your answers can't be changed right now."
+  : `Your earlier answers couldn't be moved into your Inventory file, so they can't be changed right now. ${answers.reason}`.trim());
+
+/** A weapon was removed or put back. Its skills stay, but only a registered copy's count for a team. */
+export function weaponRemoved(uid: string, removed: boolean) {
+  if (!stored.weapon_skills.some((w) => w.uid === uid)) return;
+  for (const list of [stored.weapon_skills, account.weapon_skills]) for (const w of list) if (w.uid === uid) w.removed = removed;
+  if (answers.state === "ready") mirror(stored, "drop");
 }
 
 // ---- what can be stated ----
@@ -75,12 +136,11 @@ export const className = (id: string) => choices.data?.classes.find((c) => c.id 
 type Which = "classes" | "skills";
 export type Unlock = "unlocked" | "locked" | null;
 export const unlockOf = (which: Which, id: string): Unlock => (account[which].includes(id) ? "unlocked" : account.locked[which].includes(id) ? "locked" : null);
-export function setUnlock(which: Which, ids: string[], to: Unlock) {
+export const setUnlock = (which: Which, ids: string[], to: Unlock) => answer(() => {
   const rest = (list: string[]) => list.filter((x) => !ids.includes(x));
   account[which] = [...rest(account[which]), ...(to === "unlocked" ? ids : [])];
   account.locked[which] = [...rest(account.locked[which]), ...(to === "locked" ? ids : [])];
-  saveAccount();
-}
+}, () => accountSetUnlocks(which === "classes" ? "class" : "skill", ids, to && to === "unlocked"));
 /** Not said, have it, don't have it, not said. */
 export const nextUnlock = (which: Which, id: string) => setUnlock(which, [id], ({ unlocked: "locked", locked: null, none: "unlocked" } as const)[unlockOf(which, id) ?? "none"]);
 
@@ -95,30 +155,31 @@ export function unconfirmed(personal: Personal | null): Unconfirmed[] {
   ].filter((u) => u.unlock === "not_confirmed" && unlockOf(u.which, u.id) !== "unlocked");
 }
 
-export function setSlots(open: boolean | null) { account.sub_aura_slots = open; saveAccount(); }
+export const setSlots = (open: boolean | null) => answer(() => { account.sub_aura_slots = open; }, () => accountSetSubAuraSlots(open));
 
 // ---- the skills of one weapon copy ----
 
 const isFor = (copy: Copy) => (w: SwordSkills) => w.uid === copy.uid && w.item_id === copy.item_id;
 export const skillsOf = (copy: Copy): Record<string, string> => account.weapon_skills.find(isFor(copy))?.skills ?? {};
 export function setWeaponSkill(copy: Copy, slot: number, key: string | null) {
-  const skills = { ...skillsOf(copy) };
-  if (key) skills[slot] = key; else delete skills[slot];
-  const rest = account.weapon_skills.filter((w) => w.uid !== copy.uid);
-  account.weapon_skills = Object.keys(skills).length ? [...rest, { uid: copy.uid, item_id: copy.item_id, skills }] : rest;
-  saveAccount();
+  return answer(() => {
+    const skills = { ...skillsOf(copy) };
+    if (key) skills[slot] = key; else delete skills[slot];
+    const rest = account.weapon_skills.filter((w) => w.uid !== copy.uid);
+    account.weapon_skills = Object.keys(skills).length ? [...rest, { uid: copy.uid, item_id: copy.item_id, skills }] : rest;
+  }, () => accountSetWeaponSkill(copy.uid, String(slot), key));
 }
 
 // ---- the request ----
 
 /** Everything a team is asked with. Class, skills and the friend's summon are the engine's to choose. It leaves out
- *  weapon skills whose copy is another item now, and says so. */
+ *  weapon skills whose copy is another item now, and says so. Skills of removed copies aren't sent. */
 export function wishFor(raid: string, plan: Plan): Wish {
   const known = (which: Which) => ({ unlocked: [...account[which]].sort(), locked: [...account.locked[which]].sort() });
   return {
     raid, plan, progression: "current",
     available: { classes: known("classes"), skills: known("skills") },
     sub_aura_slots: account.sub_aura_slots ?? undefined,
-    weapon_skills: Object.fromEntries(account.weapon_skills.map((w) => [w.uid, { item_id: w.item_id, skills: { ...w.skills } }])),
+    weapon_skills: Object.fromEntries(account.weapon_skills.filter((w) => !w.removed).map((w) => [w.uid, { item_id: w.item_id, skills: { ...w.skills } }])),
   };
 }

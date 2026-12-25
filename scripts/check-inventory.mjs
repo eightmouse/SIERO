@@ -1,71 +1,12 @@
 // Checks the Inventory in a private review build, through the app's own commands:
 //   node scripts/check-inventory.mjs "standalone/review/SIERO Review.exe" [folder for pictures]
-// It starts and stops that build itself. The review build has its own data folder, never the
-// player's; what is in there is set aside first and put back at the end.
+// It starts and stops that build itself, on data of its own. See review-app.mjs.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { once } from "node:events";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { clear, data, exe, file, hash, onEmptyData, passed, start, wait } from "./review-app.mjs";
 
-const exe = resolve(process.argv[2]);
-assert(existsSync(join(dirname(exe), "review.json")), "Not a review build");
-const data = join(process.env.APPDATA, "app.siero.desktop.review"), file = join(data, "user.sqlite");
-const temp = mkdtempSync(join(tmpdir(), "siero-check-"));
-const aside = join(temp, "aside");
-const MINE = ["user.sqlite", "user.sqlite-wal", "user.sqlite-shm", "backups"];
-const hash = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
-const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-
-/** One running copy of the app, driven through its own page. */
-async function start(port, web = port) {
-  const app = spawn(exe, [], { stdio: "ignore", env: { ...process.env, SIERO_QUALIFICATION_DIR: undefined,
-    WEBVIEW2_USER_DATA_FOLDER: join(temp, `web${web}`), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } });
-  let page;
-  for (let i = 0; i < 150 && !page; i++) {
-    await wait(200);
-    page = await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json()).then((l) => l.find((p) => p.type === "page" && p.url.startsWith("http://tauri.localhost")), () => null);
-  }
-  assert(page, "The window did not open");
-  const socket = new WebSocket(page.webSocketDebuggerUrl);
-  await once(socket, "open");
-  const waiting = new Map(), errors = [];
-  let id = 0;
-  socket.addEventListener("message", (e) => {
-    const m = JSON.parse(e.data);
-    if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.text);
-    waiting.get(m.id)?.(m);
-  });
-  const send = (method, params = {}) => new Promise((done) => { waiting.set(++id, done); socket.send(JSON.stringify({ id, method, params })); });
-  await send("Runtime.enable");
-  const run = async (expression) => {
-    const { result } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-    assert(!result.exceptionDetails, result.exceptionDetails?.exception?.description ?? result.exceptionDetails?.text);
-    return result.result.value;
-  };
-  for (let i = 0; i < 50 && !(await run("!!window.__TAURI_INTERNALS__ && !!document.querySelector('.nav button')")); i++) await wait(100);
-  /** The answer, or { code } for a refusal. */
-  const call = (name, args = {}) => run(`__TAURI_INTERNALS__.invoke(${JSON.stringify("inventory_" + name)}, ${JSON.stringify(args)}).catch(e => e)`);
-  const exited = once(app, "exit");
-  const stop = async (kill) => {
-    if (kill) app.kill();
-    else await run("__TAURI_INTERNALS__.invoke('plugin:window|close', { label: 'main' }).catch(() => {}), 0").catch(() => {});
-    if (!(await Promise.race([exited.then(() => true), wait(5000)]))) { app.kill(); await exited; }
-    socket.close();
-  };
-  const picture = async (name) => {
-    if (!process.argv[3]) return;
-    const { result } = await send("Page.captureScreenshot", { format: "png" });
-    writeFileSync(join(process.argv[3], `${name}.png`), Buffer.from(result.data, "base64"));
-  };
-  return { call, run, stop, errors, picture, status: () => run("__TAURI_INTERNALS__.invoke('status')") };
-}
-
-const clear = () => { for (const n of MINE) rmSync(join(data, n), { recursive: true, force: true }); };
-const passed = (text) => console.log("ok  " + text);
 const HIGH = 2n ** 53n + 1n;
 const none = { uncap: null, transcendence: null, level: null, skill_level: null, plus: null };
 
@@ -95,13 +36,8 @@ function populate(schema) {
   return rows;
 }
 
-mkdirSync(data, { recursive: true });
-mkdirSync(aside);
-let app, other, saved = false, registerable;
-try {
-  for (const n of MINE) if (existsSync(join(data, n))) copyTree(join(data, n), join(aside, n));
-  saved = true;
-  clear();
+let app, other, registerable;
+await onEmptyData(async () => { try {
   const schema = readFileSync(new URL("../crates/siero-core/schema/user_v1.sql", import.meta.url), "utf8");
 
   // 1. Upgrade of a populated file
@@ -237,8 +173,7 @@ try {
   const options = (await app.run("__TAURI_INTERNALS__.invoke('team_choices')")).weapon_skills[sword];
   const skills = Object.fromEntries([...options].reverse().map((o) => [o.slot, o.key]));
   for (const expectedCopies of [0, 1]) await app.call("add", { kind: "weapon", itemId: sword, expectedCopies });
-  const swords = await copiesOf(sword), stated = { version: 1, weapon_skills: swords.map((c) => ({ uid: c.uid, item_id: sword, skills })) };
-  await app.run(`localStorage.setItem("siero.account", ${JSON.stringify(JSON.stringify(stated))})`);
+  for (const { uid } of await copiesOf(sword)) for (const [slot, skill] of Object.entries(skills)) await app.run(`__TAURI_INTERNALS__.invoke("account_set_weapon_skill", ${JSON.stringify({ uid, slot, skill })})`);
   await register([]);
   await onScreen(fire);
   const limited = await app.run(`(async () => { document.querySelector(".encounter .mine").click(); await new Promise((r) => setTimeout(r, 600));
@@ -248,7 +183,6 @@ try {
   await app.picture("equip-limit");
   passed("a second Ultima Sword is kept out of the team, and the rule is named");
   for (const c of await copiesOf(sword)) await app.call("remove", { kind: "weapon", uid: c.uid, revision: c.revision });
-  await app.run("localStorage.removeItem('siero.account')");
   const more = catalog.filter((i) => i.rarity === "SSR" && !small.some(([kind, id]) => kind === i.kind && id === i.id)).map((i) => ({ kind: i.kind, itemId: i.id, expectedCopies: 0 }));
   await app.run(`(async () => { for (const a of ${JSON.stringify(more)}) await __TAURI_INTERNALS__.invoke("inventory_add", a); })()`);
   await app.run("setTimeout(() => location.reload(), 50), 0");
@@ -322,16 +256,4 @@ try {
 } finally {
   await other?.stop(true);
   await app?.stop(true).catch(() => {});
-  if (saved) {
-    clear();
-    for (const n of readdirSync(aside)) copyTree(join(aside, n), join(data, n));
-  }
-  await wait(500);
-  try { rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { console.log("left behind: " + temp); }
-}
-
-function copyTree(from, to) {
-  if (!from.endsWith("backups")) return copyFileSync(from, to);
-  mkdirSync(to, { recursive: true });
-  for (const n of readdirSync(from)) copyFileSync(join(from, n), join(to, n));
-}
+} });

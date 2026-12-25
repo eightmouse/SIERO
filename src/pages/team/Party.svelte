@@ -4,6 +4,7 @@
   import { ui, toast, go } from "../../lib/state.svelte";
   import { PARTY, HEADLINE, NUMBERS } from "../../lib/sample";
   import { asRecorded, builder, team, current, generated, haveUnlocks, lackUnlock, openUnlocks } from "../../lib/current.svelte";
+  import { answers, canAnswer, lockedText } from "../../lib/account.svelte";
   const build = $derived(generated());
 
   import { isAssumed, openOf } from "./basis";
@@ -109,7 +110,8 @@
       {#if lent.lending === "not_checked"}<p><span>Check in the game that a friend can set it as support.</span></p>{/if}
       {#if asks.length}
         <p class="asks"><span>Unlocked?</span><b class="full" title={asks.map((u) => u.name).join(", ")}>{asking}</b></p>
-        <div><button class="yes" onclick={() => haveUnlocks(asks)}>{asks.length === 1 ? "I have it" : "I have them all"}</button><button onclick={() => (asks.length === 1 ? lackUnlock(asks[0]) : more())}>{asks.length === 1 ? "I don't" : "I'm missing one"}</button></div>
+        {#if canAnswer()}<div><button class="yes" onclick={() => haveUnlocks(asks)}>{asks.length === 1 ? "I have it" : "I have them all"}</button><button onclick={() => (asks.length === 1 ? lackUnlock(asks[0]) : more())}>{asks.length === 1 ? "I don't" : "I'm missing one"}</button></div>{/if}
+        {#if lockedText() || answers.failed}<p><b class="full" role="alert">{lockedText() || answers.failed}</b></p>{/if}
       {/if}
     </div>
   {/if}

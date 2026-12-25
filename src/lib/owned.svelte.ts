@@ -2,6 +2,7 @@
 import { untrack } from "svelte";
 import { inventoryAdd, inventoryCatalog, inventoryList, inventoryRemove, inventoryRestore, inventoryUpdate,
   type Added, type CatalogItem, type Copy, type InventoryError, type Field, type InventoryStorage, type Kind, type Previous, type Progression } from "./inventory";
+import { readAccount, weaponRemoved } from "./account.svelte";
 
 /** `gone` marks an item that is registered but no longer in the game data. */
 export interface Item extends CatalogItem { gone?: boolean }
@@ -71,6 +72,8 @@ async function readInventory() {
     items = [...gone, ...found];
     owned.copies = list.copies && grouped;
     owned.storage = list.storage;
+    // Before anything can be added: a new copy could get the uid of one the old answers are about.
+    await readAccount(list.storage);
     owned.ready = true;
   } catch (e) {
     const error = asError(e);
@@ -130,6 +133,7 @@ export const saveCopy = (item: Item, copy: Copy, confirmed: Partial<Progression>
 export const removeCopy = (item: Item, copy: Copy): Promise<Result<Copy>> => run(item, async () => {
   const row = await inventoryRemove(copy.kind, copy.uid, copy.revision);
   put(item.kind, item.id, copiesOf(item).filter((c) => c.uid !== copy.uid));
+  if (copy.kind === "weapon") weaponRemoved(copy.uid, true);
   owned.removed.push({ copy: row, name: item.name });
   return row;
 });
@@ -140,6 +144,7 @@ export async function undoRemoval(): Promise<Result<Copy>> {
   const result = await run({ kind: last.copy.kind, id: last.copy.item_id }, async () => {
     const row = await inventoryRestore(last.copy.kind, last.copy.uid);
     putRow(row);
+    if (row.kind === "weapon") weaponRemoved(row.uid, false);
     return row;
   });
   // Kept when it can be tried again.

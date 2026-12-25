@@ -141,16 +141,19 @@ async function ask(raid: string, plan: Plan): Promise<Kept> {
 }
 
 /** The player has these. The team already uses them, so it stays as it is. */
-export function haveUnlocks(all: Unconfirmed[]) {
-  const wasCurrent = !isOutdated();
-  for (const u of all) setUnlock(u.which, [u.id], "unlocked");
-  const kept = built.get(builder.for);
-  if (wasCurrent && kept) builder.asked = kept.asked = question(ui.pick, builder.plan);
+export async function haveUnlocks(all: Unconfirmed[]) {
+  const wasCurrent = !isOutdated(), kept = built.get(builder.for);
+  const settle = () => { if (wasCurrent && kept && built.get(builder.for) === kept) builder.asked = kept.asked = question(ui.pick, builder.plan); };
+  const saving = all.map((u) => setUnlock(u.which, [u.id], "unlocked"));
+  settle();
+  // An answer that couldn't be saved is taken back. The team doesn't depend on it either way.
+  if ((await Promise.all(saving)).includes(false)) settle();
 }
 /** The player doesn't have it, so SIERO looks for another team. */
-export function lackUnlock(u: Unconfirmed) {
-  setUnlock(u.which, [u.id], "locked");
-  return generate(ui.pick);
+export async function lackUnlock(u: Unconfirmed): Promise<boolean> {
+  if (!(await setUnlock(u.which, [u.id], "locked"))) return false;
+  void generate(ui.pick);
+  return true;
 }
 export const openUnlocks = () => unconfirmed(builder.personal);
 

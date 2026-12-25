@@ -13,6 +13,7 @@
   import ElementMark from "../lib/components/ElementMark.svelte";
   import ScrollRail from "../lib/components/ScrollRail.svelte";
   import Account from "../lib/components/inventory/Account.svelte";
+  import AccountNotice from "../lib/components/inventory/AccountNotice.svelte";
   import ItemPanel from "../lib/components/inventory/ItemPanel.svelte";
   import Picture from "../lib/components/inventory/Picture.svelte";
   import Stars from "../lib/components/inventory/Stars.svelte";
@@ -241,6 +242,7 @@
       {/if}
     </div>
     {#if owned.storage && owned.storage.state !== "ready"}<div class="state" role="status">{storageText(owned.storage)}</div>{/if}
+    <AccountNotice />
     <div class="lwrap">
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="grid" class:unread={!owned.copies} bind:this={scroller} bind:clientHeight={view} tabindex="-1" onscroll={scrolled} onkeydown={arrows}>

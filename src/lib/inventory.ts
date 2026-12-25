@@ -1,6 +1,7 @@
 /** The player's Inventory. The contract is in docs/inventory.md. */
 import { invoke } from "@tauri-apps/api/core";
 import { inApp } from "./api";
+import type { AccountRecord } from "./account-record";
 
 export type Kind = "character" | "weapon" | "summon";
 export type Rarity = "R" | "SR" | "SSR";
@@ -77,9 +78,16 @@ export interface Added { row: Copy; previous: Previous | null }
 /** What a failed command rejects with. */
 export type InventoryError =
   | { code: "not_in_catalog" | "not_registerable" | "already_owned" | "newer_database" }
+  /** An answer about the account before the old ones were taken over. */
+  | { code: "account_not_taken_over" }
   | { code: "changed"; rows: Copy[] }
-  | { code: "invalid"; field: "kind" | "expected_copies" | "uid" | "revision" | "changes" | Field }
+  | { code: "invalid"; field: "ids" | "version" | "unlocked" | "open" | "slot" | "skill" | "kind" | "expected_copies" | "uid" | "revision" | "changes" | Field }
   | { code: "not_saved" | "storage_unavailable"; reason: string };
+
+/** What the player said about their account. `empty`: the answers from before file version 4 weren't taken over yet. */
+export interface AccountAnswers { origin: "empty" | "set"; record: AccountRecord }
+/** `taken` is false when another window was first. `left_out`: skills of weapons that aren't in the file. */
+export interface TakenOver { account: AccountAnswers; taken: boolean; left_out: { uid: string; item_id: string; skills: Record<string, string> }[] }
 
 export const UNKNOWN: Readonly<Progression> = { uncap: null, transcendence: null, level: null, skill_level: null, plus: null };
 
@@ -92,6 +100,13 @@ export interface InventoryCommands {
   inventoryUpdate(kind: Kind, uid: string, revision: string, changes: Partial<Progression>): Promise<Copy>;
   inventoryRemove(kind: Kind, uid: string, revision: string): Promise<Copy>;
   inventoryRestore(kind: Kind, uid: string): Promise<Copy>;
+  accountRead(): Promise<AccountAnswers>;
+  /** The record from local storage, or null when there is none. */
+  accountTakeOver(record: AccountRecord | null): Promise<TakenOver>;
+  /** true: has them, false: doesn't, null: not said. */
+  accountSetUnlocks(kind: "class" | "skill", ids: string[], unlocked: boolean | null): Promise<AccountAnswers>;
+  accountSetSubAuraSlots(open: boolean | null): Promise<AccountAnswers>;
+  accountSetWeaponSkill(uid: string, slot: string, skill: string | null): Promise<AccountAnswers>;
 }
 
 const app: InventoryCommands = {
@@ -101,6 +116,11 @@ const app: InventoryCommands = {
   inventoryUpdate: (kind, uid, revision, changes) => invoke("inventory_update", { kind, uid, revision, changes }),
   inventoryRemove: (kind, uid, revision) => invoke("inventory_remove", { kind, uid, revision }),
   inventoryRestore: (kind, uid) => invoke("inventory_restore", { kind, uid }),
+  accountRead: () => invoke("account_read"),
+  accountTakeOver: (record) => invoke("account_take_over", { record }),
+  accountSetUnlocks: (kind, ids, unlocked) => invoke("account_set_unlocks", { kind, ids, unlocked }),
+  accountSetSubAuraSlots: (open) => invoke("account_set_sub_aura_slots", { open }),
+  accountSetWeaponSkill: (uid, slot, skill) => invoke("account_set_weapon_skill", { uid, slot, skill }),
 };
 
 const unavailable: InventoryError = { code: "storage_unavailable", reason: "The Inventory needs the desktop app." };
@@ -121,3 +141,8 @@ export const inventoryAdd: InventoryCommands["inventoryAdd"] = async (...a) => (
 export const inventoryUpdate: InventoryCommands["inventoryUpdate"] = async (...a) => (await commands()).inventoryUpdate(...a);
 export const inventoryRemove: InventoryCommands["inventoryRemove"] = async (...a) => (await commands()).inventoryRemove(...a);
 export const inventoryRestore: InventoryCommands["inventoryRestore"] = async (...a) => (await commands()).inventoryRestore(...a);
+export const accountRead: InventoryCommands["accountRead"] = async (...a) => (await commands()).accountRead(...a);
+export const accountTakeOver: InventoryCommands["accountTakeOver"] = async (...a) => (await commands()).accountTakeOver(...a);
+export const accountSetUnlocks: InventoryCommands["accountSetUnlocks"] = async (...a) => (await commands()).accountSetUnlocks(...a);
+export const accountSetSubAuraSlots: InventoryCommands["accountSetSubAuraSlots"] = async (...a) => (await commands()).accountSetSubAuraSlots(...a);
+export const accountSetWeaponSkill: InventoryCommands["accountSetWeaponSkill"] = async (...a) => (await commands()).accountSetWeaponSkill(...a);
