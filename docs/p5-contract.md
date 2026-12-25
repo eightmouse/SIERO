@@ -1337,11 +1337,25 @@ I compared a skill level 15 Sword of Valorblaze with each of the ten Fire Ultima
 | HP | Raised by the aura too | 20%, only for the same users |
 | Cap of normal attacks | None | 10%, not compared |
 
-- 37 of 50 teams took only the sword, 4 only the Ultima, 6 both and 3 neither.
-- Putting the Ultima in place of the sword cost 6.4 to 12.9% ATK if nobody in the team uses its weapon type, and 0.1 to 9.0% if someone does. The party's weapon types decide.
+- 43 of 50 teams took the sword and 7 the Ultima. None took both.
+- Putting the Ultima in place of the sword cost 4.4 to 12.9% ATK if nobody in the team uses its weapon type, and 0.1 to 9.0% if someone does. The party's weapon types decide.
 - The cap of the second skill has no part in this, for the reason above. In a team that reaches its cap the Ultima can be the better one, and SIERO can't tell.
 - P5.4 shows this comparison if the Ultima is among the three best alternatives.
-- **Open:** the team this came from. It was for Tiamat Aura Omega (M3) with the strategy on Auto. The Ultima's weapon type and its three skills are still to come. The case is checked then.
+- **The case this came from:** Tiamat Aura Omega (M3), strategy Auto, an Earth Ultima Sword with Gladius Rubell, Scandere Facultas and Fulgor Impetus. I compared the two swords in 38 invented Fire teams with the other weapons fixed, the Ultima at skill level 20 and the sword at 15:
+
+  | Sabre users among the three front characters and the main character | Teams | Chosen | ATK with the other sword instead |
+  | --- | --- | --- | --- |
+  | None | 9 | Sword of Valorblaze | -0.9 to -8.8% |
+  | One | 7 | Sword of Valorblaze | -1.9 to -5.1% |
+  | Two | 2 | One each | -2.4% and -0.7% |
+  | Three | 19 | Ultima | -2.9 to -6.8% |
+  | Four | 1 | Ultima | -11.1% |
+
+  - **Element:** the Ultima's skills name no element, so all of them count in a Fire team. Its ATK counts in full (3,807 against 2,980).
+  - **Proficiency:** Rubell gives 25% ATK and 20% HP to sabre users only. The sword's Majesty gives 12% Normal ATK and HP to every Fire ally, raised by the auras to 12 to 46 points.
+  - **Amplification:** 25% against 23%, and only the higher counts. That is 1.6% more damage.
+  - **Cap:** Facultas raises the cap of skill damage by 50%. SIERO doesn't count it. It can only matter in a team whose skills reach that cap, and it does nothing for normal or charge attacks.
+  - So the sword is preferable with at most one sabre user, by SIERO's estimate before caps. **Open:** whether that holds for the real team. That takes its front characters and class, the summons and the grid.
 
 <a id="pre-alpha-feedback"></a>
 ## Optional community recognition feedback before the public alpha
