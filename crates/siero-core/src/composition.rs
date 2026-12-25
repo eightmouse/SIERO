@@ -432,7 +432,7 @@ fn counts_once(w: &GridWeapon) -> bool {
 fn unsupported_skills(w: &GridWeapon) -> Vec<assumptions::Unsupported> {
     use assumptions::Unsupported::*;
     let known = |b: &Bonus| b.condition.as_deref().is_none_or(|c| c.split(';').all(|p| {
-        matches!(p, "fixed" | "advantage" | "main_weapon" | "mc_only" | "unclear")
+        matches!(p, "fixed" | "first_turn" | "advantage" | "main_weapon" | "mc_only" | "unclear")
             || ["battle:", "race:", "users:", "recipients:", "cost:", "unique:"].iter().any(|kind| p.starts_with(kind))
             || p.starts_with("family:")
             || p.starts_with("weapon_type:")
