@@ -13,14 +13,20 @@ assert(existsSync(join(dirname(exe), "review.json")), "Not a review build");
 export const data = join(process.env.APPDATA, "app.siero.desktop.review"), file = join(data, "user.sqlite");
 export const temp = mkdtempSync(join(tmpdir(), "siero-check-"));
 const aside = join(temp, "aside");
+// Whoever reads the output may stop early. The check still has to put the data back.
+for (const out of [process.stdout, process.stderr]) out.on("error", () => {});
 const MINE = ["user.sqlite", "user.sqlite-wal", "user.sqlite-shm", "backups"];
 export const hash = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 export const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
+/** Every app started here, with its end. */
+const started = [];
 /** One running copy of the app, driven through its own page. */
 export async function start(port, web = port) {
   const app = spawn(exe, [], { stdio: "ignore", env: { ...process.env, SIERO_QUALIFICATION_DIR: undefined,
     WEBVIEW2_USER_DATA_FOLDER: join(temp, `web${web}`), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } });
+  const exited = once(app, "exit");
+  started.push({ app, exited });
   let page;
   for (let i = 0; i < 150 && !page; i++) {
     await wait(200);
@@ -44,9 +50,10 @@ export async function start(port, web = port) {
     return result.result.value;
   };
   for (let i = 0; i < 50 && !(await run("!!window.__TAURI_INTERNALS__ && !!document.querySelector('.nav button')")); i++) await wait(100);
+  // A stopped build can leave an empty style sheet behind that the next one packs. Everything still works then, but nothing has a design.
+  if (!(await run("[...document.styleSheets].some((s) => s.href && s.cssRules.length > 100)"))) assert.fail("The window has no design: its style sheet is missing or empty");
   /** The answer, or { code } for a refusal. */
   const call = (name, args = {}) => run(`__TAURI_INTERNALS__.invoke(${JSON.stringify("inventory_" + name)}, ${JSON.stringify(args)}).catch(e => e)`);
-  const exited = once(app, "exit");
   const stop = async (kill) => {
     if (kill) app.kill();
     else await run("__TAURI_INTERNALS__.invoke('plugin:window|close', { label: 'main' }).catch(() => {}), 0").catch(() => {});
@@ -77,6 +84,9 @@ export async function onEmptyData(check) {
     // Said at once: a problem while putting the data back must not hide it.
     await check().catch((e) => { console.error(e); process.exitCode = 1; });
   } finally {
+    // An app that is still open holds the files.
+    for (const { app } of started) if (app.exitCode === null && app.signalCode === null) app.kill();
+    await Promise.all(started.map((s) => s.exited));
     if (saved) {
       try {
         clear();
