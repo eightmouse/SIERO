@@ -468,15 +468,22 @@ def _aura_effects(text: str) -> list[tuple[str, str, float, str | None]]:
     return out
 
 
+def aura_effects(db, source_kind: str, source_id: str, role: str, text: str | None) -> int:
+    """The effects read from one aura text, `role` being main or sub."""
+    n = 0
+    for stat, group, val, cond in _aura_effects(text):
+        db.execute(
+            "INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition, certainty, note)"
+            " VALUES (?, ?, ?, ?, ?, ?, 'documented', ?)",
+            (source_kind, source_id, stat, group, json.dumps({"value": val, "unit": "%"}), cond, role),
+        )
+        n += 1
+    return n
+
+
 def summon_aura_effects(db) -> int:
     n = 0
     for sid, aura, sub in db.execute("SELECT id, aura, sub_aura FROM summons").fetchall():
-        for kind, text in (("main", aura), ("sub", sub)):
-            for stat, group, val, cond in _aura_effects(text):
-                db.execute(
-                    "INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition, certainty, note)"
-                    " VALUES ('summon_aura', ?, ?, ?, ?, ?, 'documented', ?)",
-                    (f"{sid}:{kind}", stat, group, json.dumps({"value": val, "unit": "%"}), cond, kind),
-                )
-                n += 1
+        for role, text in (("main", aura), ("sub", sub)):
+            n += aura_effects(db, "summon_aura", f"{sid}:{role}", role, text)
     return n
