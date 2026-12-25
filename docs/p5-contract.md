@@ -499,6 +499,8 @@ Each of them is judged the same way:
 
 `stronger` appears beside weapons the request fixed. Elsewhere none should be left: since `p5.4-1` the finished team gets the best single swap until none helps, from every owned weapon and summon, the main ones included. The searches before it only compare some of them. This step never lowers a team, and it doesn't change the characters.
 
+How the reasons should read is on the [roadmap](#equipment-explanations), with a reference example.
+
 **Checks.** A test puts each changed setup into an Inventory of its own and compares the normal search with the judgement. A team that can't be ranked again exactly as it was found gets no `worth`. That didn't happen in 290 teams from 945 requests. It takes about 3 ms per team, and up to 61 ms with thousands of copies.
 
 ### Automatic selection
@@ -1317,7 +1319,7 @@ From my review of the P5.4 build on 2026-12-25. A backlog, like the one above. N
 
 - The sub aura of the six with 4 stars, 15% damage cap for their element, is read, limited to that element, and only the strongest counts.
 - The ATK forecast is a value before damage caps. A cap decides only whether the equipment supports a mixed plan, so 15% more cap never shows as a gain. In an ordinary sub slot the summon competes by its ATK alone.
-- **Requirement:** damage caps must eventually influence the ranking, not only be recognized and shown. That covers Archangel summons, Ultima weapons and other equipment that raises a cap. It needs the damage a team actually reaches, because a higher cap helps only a team that reaches it. No milestone is set yet.
+- **Requirement:** damage caps must eventually influence the ranking, not only be recognized and shown. That covers Archangel summons, Ultima weapons and other equipment that raises a cap. It needs the damage a team actually reaches, because a higher cap helps only a team that reaches it. No milestone is set yet. [What it has to tell apart](#equipment-explanations) is recorded separately.
 - Until then the interface says with every comparison that the ATK estimate doesn't count damage caps.
 
 **Agni in an Earth team: correct**
@@ -1357,6 +1359,40 @@ I compared a skill level 15 Sword of Valorblaze with each of the ten Fire Ultima
   - **Cap:** Facultas raises the cap of skill damage by 50%. SIERO doesn't count it. It can only matter in a team whose skills reach that cap, and it does nothing for normal or charge attacks.
   - **My own team,** rebuilt from two screenshots, not from the Inventory: Street King, Kyojuro Rengoku, Naoise and Cain, with Triple Zero and a friend's Colossus Omega. Nobody in it uses a sabre, so Rubell gives nothing. SIERO chose the same ten weapons again. With the Ultima in place of the sword, ATK is 7.5% and HP 12 points lower, whatever the Ultima's skill level is. Dominion instead of Rubell changes nothing.
   - So the choice is justified by the estimate before caps. **The limit of that:** the more the team's normal attacks reach their cap, the less the sword's 12% Normal ATK is worth, while the Ultima's 1.6% from amplification stays. In a team fully at its cap the Ultima would be slightly ahead, and skills at their cap would gain from Facultas too. SIERO can't tell yet whether this team gets there. That is the damage cap requirement above.
+
+<a id="equipment-explanations"></a>
+## Explaining equipment choices, and damage caps
+
+On the roadmap, not a current assignment. No finished milestone is reopened for it.
+
+**What an explanation has to answer (P5.4 presentation and later interface work)**
+
+The comparison of [Sword of Valorblaze with my Ultima Sword](#pre-alpha-contributions) is the reference example for the reasoning, not a rule for these two weapons.
+
+| Question | In the example | What the engine gives today |
+| --- | --- | --- |
+| Why does this piece help this composition? | 12% Normal ATK and HP reach every Fire ally | `worth.without`, and the evaluation of the selected piece |
+| Why not the owned alternative that looks stronger? | 7.5% less ATK with it | `worth.alternatives`, but only for the best three |
+| Which of its skills apply, and which don't? | Rubell gives nothing, because nobody uses a sabre. Impetus counts. Facultas isn't evaluated | Only for selected pieces. An alternative lists its skills without saying what each did |
+| When would it be preferable? | With allies who use a sabre, or in a team at its damage cap | Nothing |
+
+- Three things stay apart: what SIERO evaluated as better, what could be better under a stated condition, and what SIERO can't evaluate yet.
+- The short explanation comes first. The mechanical evidence is there on demand.
+- A conclusion from an incomplete evaluation is never presented as definitely better in combat.
+- The two missing engine parts, the skills of an alternative and the conditions, need fields agreed with UI/UX first.
+
+**Damage caps in the ranking**
+
+- **Data Engineering first verifies** Overskills and Damage Cap Penetration: how they work, conversion rates, stacking, what they apply to, and how they interact with attenuation, amplification and other modifiers. No weapon or character skill text in the catalog names either today.
+- **The engine then counts the real marginal benefit** for the composition and the encounter. It tells apart a team that
+
+  1. struggles to reach the cap it has
+  2. gains from a higher cap
+  3. gains from going past the limits of weapon skills through Damage Cap Penetration
+  4. gains more from another offensive modifier or from utility
+- A damage cap is neither undervalued nor a priority in every case.
+
+No comparison is hardcoded, no equipment is preferred, and no usual order of progression is enforced.
 
 <a id="pre-alpha-feedback"></a>
 ## Optional community recognition feedback before the public alpha
