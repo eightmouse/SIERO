@@ -477,7 +477,7 @@ These twelve weapons count at 5 stars with both catalogs, and at 4 stars where t
 <a id="p54-worth"></a>
 ### What one piece is worth (P5.4)
 
-Every selected weapon and own summon in `copies` has `worth`. The finished team is ranked again with one change, and everything else stays: characters, class, the friend's summon and all other equipment. It isn't a search for another team, and it says nothing about changing several pieces at once. Characters follow in P5.5, and the friend's summon has `other_supports`.
+Every selected weapon and own summon in `copies` has `worth`. The finished team is ranked again with one change, and everything else stays: characters, class, the friend's summon and all other equipment. It isn't a search for another team, and it says nothing about changing several pieces at once. Front characters have [their own](#p55-scope), and the friend's summon has `other_supports`.
 
 | Field | Meaning |
 | --- | --- |
@@ -491,13 +491,13 @@ Each of them is judged the same way:
 
 - `result` is `no_team`, `other_strategy`, `weaker`, `same` or `stronger`, seen from the team shown. `no_team` means that no working team is left after this one change. It doesn't mean that the piece is required, because other characters or equipment could make up for it.
 - `change` is null without a team. `attack` is the change in percent of the ATK forecast that the ranking uses. It is not damage. `hp` is in percentage points of the HP boost. `totals` lists what else changes, by domain, with its unit.
-- `decided_by` names the first thing in the ranking that differs: `plan_support` (whether the equipment supports the attack plan, which comes before ATK), `attack`, or `hp` if ATK is equal. So a change can be `weaker` with more ATK. `party` is about characters, and no single piece of equipment causes it today. No piece of equipment decides a raid need either.
+- `decided_by` names the first thing in the ranking that differs: `plan_support` (whether the equipment supports the attack plan, which comes before ATK), `attack`, or `hp` if ATK is equal. So a change can be `weaker` with more ATK. The other names are about [characters](#p55-scope), and no single piece of equipment causes them today.
 - `other_strategy` has the new plan in `strategy`. ATK of two plans can't be compared, so `attack` and `decided_by` are null.
 - `attack` and `hp` are rounded to 0.1. If what decides rounds to 0, the result is `same`.
 
 `upgrade` has the states `from` and `to`. With `counted` the team already counts the upgrade, and the result says what happens with the copy as it is now: `no_team` or `weaker` means that this team depends on it. Without `counted` the player asked for current states, and the result says what the upgrade would bring. If SIERO has no values for the current state, `result` and `change` are null and `gaps` says why. A value nobody confirmed is an assumption and no upgrade. Transcendence isn't part of it, because SIERO doesn't evaluate it.
 
-`stronger` appears beside weapons the request fixed. Elsewhere none should be left: since `p5.4-1` the finished team gets the best single swap until none helps, from every owned weapon and summon, the main ones included. The searches before it only compare some of them. This step never lowers a team, and it doesn't change the characters.
+`stronger` appears beside weapons the request fixed. Elsewhere none should be left: since `p5.4-1` the finished team gets the best single swap until none helps, from every owned weapon and summon, the main ones included. The searches before it only compare some of them. This step never lowers a team. Since `p5.5-1` it also [looks at the front characters](#p55-scope) again.
 
 How the reasons should read is on the [roadmap](#equipment-explanations), with a reference example.
 
@@ -1460,7 +1460,19 @@ Required before the first public alpha. None of it is part of P5.3.
 3. **Yngwie's mode** and conditions on charge attack values in `party.rs`, with the corrected ability data.
 4. **Encounter needs with timing**, as far as the ability data supports them.
 
-Proposed to UI/UX, not agreed yet: `worth` on each front character, with `compared` and `alternatives` (at most three, each with ID, progression, `result`, `strategy` and `change`, as for equipment). `decided_by` gets names for what is about characters in place of `party`: `raid_routes`, `raid_hits`, `raid_checks`, `plan_assist`, `contributors`, `protection_and_healing`, `plan_depth` and `plan_resource`. `change.differs` lists every one of them that is better or worse, so that a weaker alternative can still show its advantage. Reserve characters come after the front row.
+**What the engine reports (step 1).** Agreed with UI/UX on 2026-12-26. The contract stays at version 4.
+
+- A selected front character has `worth` with `alternatives`, `compared` and `kept_out`. There is no `without`, because no team goes without three of them, and no `upgrade` yet. Reserves have no `worth`.
+- `compared` counts the other owned characters who could stand there, all of them compared. Reserves of the team aren't among them. `kept_out` counts other versions of characters who are in the team.
+- `alternatives` lists up to three, in the order of the ranking. Each also has `tools`, with `gains` and `loses` against the character who is replaced, as domains. A domain can be in both, such as `debuffs` with other statuses.
+- `change.differs` lists what else in the ranking is better or worse, for equipment too. It has no amounts, because most are ranking values and not values of the game. ATK and HP stay in `attack` and `hp`. Which demand of the raid it is about isn't said yet.
+- The names in place of `party`: `raid_routes`, `raid_hits`, `raid_checks`, `plan_assist`, `contributors`, `protection_and_healing`, `plan_depth` and `plan_resource`.
+
+**What it doesn't say.** The ATK forecast is about equipment. The characters' own damage isn't compared, so `attack` changes only through what the equipment gives them. A tool says that a skill exists, not when it is used. `same` means that the ranking sees no difference, and `tools` can still name one.
+
+In 36 generated teams on e3352b76, 97 of 108 places got three alternatives and 3 got none. All 15 alternatives that were the same had different tools.
+
+**The finished team looks at its characters again.** The search picks characters before the last equipment swaps. In one of 240 generated teams another owned character was then `stronger`: Vane instead of Noire, with 1.5% more ATK. Since `p5.5-1` the finished team also gets the best single change of a front character with the same attack plan, followed by the equipment swaps for that front row, until nothing helps. A team never gets lower. That one team now has Vane. In 108 other teams, on both catalogs, nothing changed, and the time stayed the same.
 
 ### Unowned character suggestions (P5.7)
 

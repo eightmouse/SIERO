@@ -101,6 +101,14 @@ pub struct Registered {
     pub equip_limit: Vec<Taken>,
 }
 
+/// By the kind of the copy.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum Worth {
+    Piece(PieceWorth),
+    Character(CharacterWorth),
+}
+
 #[derive(Debug, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum Fate {
@@ -115,9 +123,9 @@ pub enum Fate {
         /// Only for a weapon with selectable skills.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         weapon_skills: Vec<WeaponSkill>,
-        /// Only for weapons and summons.
+        /// Not for reserves and the friend's summon.
         #[serde(skip_serializing_if = "Option::is_none")]
-        worth: Option<Box<PieceWorth>>,
+        worth: Option<Box<Worth>>,
     },
     NotChosen,
     NotShortlisted,
@@ -243,7 +251,8 @@ impl Reply {
                 }
                 for c in &mut copies {
                     if let Fate::Selected { position, worth: own, .. } = &mut c.fate {
-                        *own = match c.kind { Kind::Weapon => worth.weapons.remove(position), Kind::Summon => worth.summons.remove(position), Kind::Character => None }.map(Box::new);
+                        *own = match c.kind { Kind::Weapon => worth.weapons.remove(position).map(Worth::Piece), Kind::Summon => worth.summons.remove(position).map(Worth::Piece),
+                            Kind::Character => worth.characters.remove(position).map(Worth::Character) }.map(Box::new);
                     }
                 }
                 let open_places = open_places.into_iter().map(|o| Unfilled::new(o, rules, element, &copies)).collect();
@@ -353,7 +362,10 @@ pub fn codes() -> BTreeMap<&'static str, Vec<String>> {
             Verdict::Same => Verdict::Same, Verdict::Stronger => Verdict::Stronger,
         })),
         ("Criterion", every!(Criterion {
-            Criterion::PlanSupport => Criterion::PlanSupport, Criterion::Party => Criterion::Party, Criterion::Attack => Criterion::Attack, Criterion::Hp => Criterion::Hp,
+            Criterion::RaidRoutes => Criterion::RaidRoutes, Criterion::RaidHits => Criterion::RaidHits, Criterion::RaidChecks => Criterion::RaidChecks,
+            Criterion::PlanAssist => Criterion::PlanAssist, Criterion::Contributors => Criterion::Contributors, Criterion::PlanSupport => Criterion::PlanSupport,
+            Criterion::ProtectionAndHealing => Criterion::ProtectionAndHealing, Criterion::PlanDepth => Criterion::PlanDepth,
+            Criterion::PlanResource => Criterion::PlanResource, Criterion::Attack => Criterion::Attack, Criterion::Hp => Criterion::Hp,
         })),
         ("Limit", every!(Limit {
             Limit::TranscendenceNotSupported => Limit::TranscendenceNotSupported, Limit::TranscendenceUnknown => Limit::TranscendenceUnknown,
