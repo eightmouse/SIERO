@@ -1,9 +1,10 @@
-//! What single pieces of equipment do for a finished team. The team is ranked again with one place
-//! empty, with another owned copy in it, or with the piece in another state. Characters, class,
-//! the friend's summon and all other equipment stay. Nothing here searches for another team.
+//! What single pieces of equipment and front characters do for a finished team. The team is ranked again with one place
+//! empty, with another owned copy in it, or with the piece in another state. Everything else stays,
+//! and so it does when a front character is replaced. Nothing here searches for another team.
 
 use super::evaluation::{Domain, Unit};
 use super::*;
+use std::cmp::Reverse;
 
 /// The team after the change, next to the one that was chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -37,27 +38,50 @@ pub struct Change {
     pub hp: f64,
     /// The first thing in the ranking that differs. Only with `Weaker` and `Stronger`.
     pub decided_by: Option<Criterion>,
+    /// What else in the ranking differs, the most important first. `attack` and `hp` have their own
+    /// fields. Empty with another plan.
+    pub differs: Vec<Differs>,
     /// Only what changes.
     pub totals: Vec<Moved>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Differs {
+    pub what: Criterion,
+    pub better: bool,
 }
 
 /// What the ranking compares, the most important first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Criterion {
+    /// Ways to meet the raid's demands that the team has tools for.
+    RaidRoutes,
+    RaidHits,
+    /// Debuffs and buff removal the raid asks for.
+    RaidChecks,
+    /// Whether tools for the attack plan work together.
+    PlanAssist,
+    /// Front characters with a tool the raid or the plan uses.
+    Contributors,
     /// Whether the equipment supports the attack plan. It comes before ATK.
     PlanSupport,
+    /// Whether the team has both.
+    ProtectionAndHealing,
+    /// How many tools support the attack plan.
+    PlanDepth,
+    /// Charge bar gain, or attacks that hit several times.
+    PlanResource,
     Attack,
     /// Only if ATK is equal.
     Hp,
-    /// Something about the characters. No single piece of equipment changes that today.
-    Party,
 }
 
 impl Criterion {
     /// By place in `Summary::evaluate_for`.
     fn of(place: usize) -> Self {
-        match place { 5 => Self::PlanSupport, 9 => Self::Attack, 10 => Self::Hp, _ => Self::Party }
+        [Self::RaidRoutes, Self::RaidHits, Self::RaidChecks, Self::PlanAssist, Self::Contributors, Self::PlanSupport,
+            Self::ProtectionAndHealing, Self::PlanDepth, Self::PlanResource, Self::Attack, Self::Hp][place]
     }
 }
 
@@ -84,6 +108,39 @@ pub(super) struct Worth<Id> {
     pub other_state: Option<Judged>,
 }
 
+/// Another front character.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Member {
+    pub id: String,
+    pub judged: Judged,
+    pub tools: ToolChange,
+}
+
+/// Tools that the evaluation reads, against the character who is replaced.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ToolChange {
+    /// Those only the other one has, or has more of.
+    pub gains: Vec<Domain>,
+    pub loses: Vec<Domain>,
+}
+
+/// Who could stand in one front place.
+pub(super) struct Others {
+    /// The best ones.
+    pub best: Vec<Member>,
+    /// How many were compared.
+    pub compared: usize,
+    /// Other versions of characters who are in the team.
+    pub kept_out: usize,
+}
+
+/// Everything about a finished team, by position.
+pub(super) struct TeamWorth {
+    pub weapons: Vec<Worth<u32>>,
+    pub summons: BTreeMap<usize, Worth<String>>,
+    pub front: Vec<Others>,
+}
+
 /// How many alternatives a piece lists.
 const LISTED: usize = 3;
 /// A summon that is nothing, for an empty place.
@@ -105,6 +162,7 @@ pub(super) struct Finished<'a> {
     pub summon_states: BTreeMap<usize, Summon>,
 }
 
+#[derive(Clone)]
 struct Fixed<'a> {
     raid: &'a Encounter,
     class: &'a Class,
@@ -118,10 +176,21 @@ struct Fixed<'a> {
     totals: Vec<(Domain, f64)>,
 }
 
+/// The finished team, ready to be ranked again.
+struct Seated<'a> {
+    fixed: Fixed<'a>,
+    gear: Gear<'a>,
+    grid: Vec<Piece<'a>>,
+    summons: Vec<&'a str>,
+    copies: BTreeMap<u32, &'a CopyState>,
+    bench: Vec<&'a str>,
+    mc: Tools,
+}
+
 impl Catalog {
     /// Every weapon and own summon of the team, by position. `None` if the team can't be put together
     /// again as it was ranked.
-    pub(super) fn worth(&self, inv: &Inventory, team: &Finished) -> Option<(Vec<Worth<u32>>, BTreeMap<usize, Worth<String>>)> {
+    pub(super) fn worth(&self, inv: &Inventory, team: &Finished) -> Option<TeamWorth> {
         let mut all = self.clone();
         all.summons.insert(NOTHING.into(), Summon { name: String::new(), stage: 0, atk: 0., main: vec![], sub: vec![] });
         for (n, s) in &team.summon_states {
@@ -137,9 +206,8 @@ impl Catalog {
         all.judge_pieces(inv, team, &states)
     }
 
-    fn judge_pieces<'a>(&'a self, inv: &'a Inventory, team: &'a Finished, states: &'a BTreeMap<usize, CopyState>)
-        -> Option<(Vec<Worth<u32>>, BTreeMap<usize, Worth<String>>)>
-    {
+    /// Puts the team together again and finds the reserves its rank counts.
+    fn seated<'a>(&'a self, inv: &'a Inventory, team: &'a Finished) -> Option<Seated<'a>> {
         let raid = self.facts.raids.get(team.raid)?;
         let (class, mc) = self.package(&team.job, raid)?;
         let picks = &team.build.selections;
@@ -172,7 +240,42 @@ impl Catalog {
             (rank == fixed.rank).then_some((strategy, gear))
         })?;
         let fixed = Fixed { strategy, totals: self.totals(raid, class, &gear, &self.team(class, &front)), ..fixed };
-        let judged = |gear: Option<&Gear>| self.compare(&fixed, gear);
+        Some(Seated { fixed, gear, grid, summons, copies, bench, mc })
+    }
+
+    /// The team with every other owned character in one front place, and how many are kept out because
+    /// another version is in the team. Nobody is in a team twice, in whatever version.
+    fn others<'a>(&'a self, inv: &'a Inventory, seated: &Seated<'a>, slot: usize) -> (Vec<Fixed<'a>>, usize) {
+        let (f, bench) = (&seated.fixed, &seated.bench);
+        let taken: BTreeSet<&str> = (0..3).filter(|n| *n != slot).map(|n| f.front[n].actor.name.as_str())
+            .chain(bench.iter().filter_map(|id| self.facts.actors.get(*id)).map(|a| a.name.as_str())).collect();
+        let (mut found, mut kept_out) = (Vec::new(), 0);
+        for (id, stage) in inv.front.iter().filter(|(id, _)| f.front.iter().all(|p| p.id != *id) && !bench.contains(&id.as_str())) {
+            let Some(actor) = self.actor(id, *stage) else { continue };
+            if taken.contains(actor.name.as_str()) { kept_out += 1; continue; }
+            let mut front = f.front;
+            front[slot] = Pick { id: id.as_str(), actor, tools: Tools::read(actor.skills.iter(), f.raid.foe) };
+            found.push(Fixed { front, summary: Summary::new(front, seated.mc), paired: self.paired(&front, seated.mc, f.ca), ..f.clone() });
+        }
+        (found, kept_out)
+    }
+
+    /// The front row after the best single change of a character, if one ranks higher with the same plan.
+    pub(super) fn better_front(&self, inv: &Inventory, team: &Finished) -> Option<[String; 3]> {
+        let seated = self.seated(inv, team)?;
+        let now = (true, seated.fixed.rank);
+        (0..3).flat_map(|slot| self.others(inv, &seated, slot).0)
+            .filter_map(|f| Some((self.order(&f, &seated.gear).filter(|o| *o > now)?, Reverse(f.front.map(|p| p.id.to_string())))))
+            .max().map(|(_, front)| front.0)
+    }
+
+    fn judge_pieces<'a>(&'a self, inv: &'a Inventory, team: &'a Finished, states: &'a BTreeMap<usize, CopyState>)
+        -> Option<TeamWorth>
+    {
+        let seated = self.seated(inv, team)?;
+        let Seated { fixed, gear, grid, summons, copies, .. } = &seated;
+        let (raid, class) = (fixed.raid, fixed.class);
+        let judged = |gear: Option<&Gear>| self.compare(&fixed, &fixed, gear);
 
         // Weapons. Copies in the same state are worth the same.
         let used: BTreeSet<u32> = grid.iter().map(|(c, _)| self.real(c.uid)).collect();
@@ -234,7 +337,19 @@ impl Catalog {
                 other_state: team.summon_states.contains_key(&slot).then(|| judged(with(slot, &other).as_ref())),
             })
         }).collect();
-        Some((weapons, summons))
+
+        let front = (0..3).map(|slot| {
+            let (found, kept_out) = self.others(inv, &seated, slot);
+            let best = found.into_iter().map(|now| (now.front[slot].id, (self.order(&now, &gear), now.front[slot].id.to_string(), Some(now)))).collect();
+            let (compared, list) = top(best, |now: Option<&Fixed>| self.compare(&fixed, now.unwrap_or(&fixed), now.map(|_| gear)));
+            let best = list.into_iter().filter_map(|(id, judged)| {
+                let actor = self.actor(inv.front.get_key_value(&id)?.0, inv.front[&id])?;
+                let tools = tool_change(&fixed.front[slot].tools, &Tools::read(actor.skills.iter(), raid.foe));
+                Some(Member { id, judged, tools })
+            }).collect();
+            Others { best, compared, kept_out }
+        }).collect();
+        Some(TeamWorth { weapons, summons, front })
     }
 
     /// The same setup with these summons.
@@ -254,27 +369,41 @@ impl Catalog {
         self.ranked(f, gear).map(|(strategy, rank)| (strategy == f.strategy, rank))
     }
 
-    fn compare(&self, f: &Fixed, gear: Option<&Gear>) -> Judged {
-        let Some((gear, (strategy, rank))) = gear.and_then(|g| Some((g, self.ranked(f, g)?))) else { return Judged { result: Verdict::NoTeam, strategy: None, change: None } };
+    /// `now` has the characters after the change.
+    fn compare(&self, f: &Fixed, now: &Fixed, gear: Option<&Gear>) -> Judged {
+        let Some((gear, (strategy, rank))) = gear.and_then(|g| Some((g, self.ranked(now, g)?))) else { return Judged { result: Verdict::NoTeam, strategy: None, change: None } };
         let same = strategy == f.strategy;
         let (attack, hp) = (tenth(100. * (rank[9] as f64 / f.rank[9] as f64 - 1.)), tenth((rank[10] - f.rank[10]) as f64 / 100.));
-        let decided_by = (0..rank.len()).find(|n| same && rank[*n] != f.rank[*n]).map(Criterion::of)
-            .filter(|c| match c { Criterion::Attack => attack != 0., Criterion::Hp => hp != 0., _ => true });
+        let first = (0..rank.len()).find(|n| same && rank[*n] != f.rank[*n]).map(Criterion::of);
+        let decided_by = first.filter(|c| match c { Criterion::Attack => attack != 0., Criterion::Hp => hp != 0., _ => true });
+        let differs = (0..rank.len()).filter(|n| same && rank[*n] != f.rank[*n]).map(|n| Differs { what: Criterion::of(n), better: rank[n] > f.rank[n] })
+            .filter(|d| !matches!(d.what, Criterion::Attack | Criterion::Hp)).collect();
         let result = match decided_by {
             _ if !same => Verdict::OtherStrategy,
             None => Verdict::Same,
             Some(_) if rank < f.rank => Verdict::Weaker,
             Some(_) => Verdict::Stronger,
         };
-        let now = self.totals(f.raid, f.class, gear, &self.team(f.class, &f.front));
+        let now = self.totals(f.raid, f.class, gear, &self.team(f.class, &now.front));
         let of = |list: &[(Domain, f64)], d: Domain| list.iter().find(|t| t.0 == d).map_or(0., |t| t.1);
         let domains = f.totals.iter().map(|t| t.0).chain(now.iter().map(|t| t.0).filter(|d| !f.totals.iter().any(|t| t.0 == *d)));
         let totals = domains.map(|domain| Moved { domain, unit: super::evaluation::unit(domain), from: of(&f.totals, domain), to: of(&now, domain) }).filter(|m| m.from != m.to).collect();
-        Judged { result, strategy: (!same).then(|| strategy.name()), change: Some(Change { attack: same.then_some(attack), hp, decided_by, totals }) }
+        Judged { result, strategy: (!same).then(|| strategy.name()), change: Some(Change { attack: same.then_some(attack), hp, decided_by, differs, totals }) }
     }
 }
 
 type Order = (bool, [i64; 11]);
+
+fn tool_change(old: &Tools, new: &Tools) -> ToolChange {
+    let more = |a: &Tools, b: &Tools| -> Vec<Domain> {
+        let pairs = super::evaluation::tools(a).into_iter().zip(super::evaluation::tools(b));
+        let mut list: Vec<_> = pairs.filter(|(a, b)| a.found && (!b.found || a.amount > b.amount)).map(|(a, _)| a.domain).collect();
+        if a.debuffs & !b.debuffs != 0 { list.push(Domain::Debuffs); }
+        if a.protect && !b.protect { list.push(Domain::Protection); }
+        list
+    };
+    ToolChange { gains: more(new, old), loses: more(old, new) }
+}
 
 /// The grid with another weapon in one place, or none.
 fn replaced<'a>(grid: &[Piece<'a>], slot: usize, piece: Option<Piece<'a>>) -> Vec<Piece<'a>> {

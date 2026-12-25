@@ -10,7 +10,7 @@ use super::lending::{lending, Lending, RIVALS};
 use super::weapon_stages::{Skills, NO_KEY};
 use super::evaluation::SourceKind;
 use super::runtime::Candidate;
-use super::worth::{Change, Finished, Judged, Verdict};
+use super::worth::{Change, Finished, Judged, ToolChange, Verdict};
 use super::*;
 use crate::inventory::{Kind, Snapshot};
 use std::cmp::Reverse;
@@ -140,7 +140,7 @@ pub struct Recommendation {
     pub weapon_skills: BTreeMap<u32, Vec<WeaponSkill>>,
     /// What each selected weapon and own summon does for the team, by position. Empty if the
     /// team can't be judged again.
-    pub worth: EquipmentWorth,
+    pub worth: TeamWorth,
     /// What the search for this class package left out. Another team could be better.
     pub pruned: Pruned,
     /// Every registered copy, in kind and UID order.
@@ -149,9 +149,10 @@ pub struct Recommendation {
     pub refused_jobs: Vec<(String, Vec<JobGap>)>,
 }
 
-/// By position in the team. The friend's summon isn't judged.
+/// By position in the team. The friend's summon and the reserves aren't judged.
 #[derive(Debug, Clone, Default, Serialize)]
-pub struct EquipmentWorth {
+pub struct TeamWorth {
+    pub characters: BTreeMap<usize, CharacterWorth>,
     pub weapons: BTreeMap<usize, PieceWorth>,
     pub summons: BTreeMap<usize, PieceWorth>,
 }
@@ -171,6 +172,16 @@ pub struct PieceWorth {
     pub upgrade: Option<UpgradeWorth>,
 }
 
+/// Other owned characters for one front place.
+#[derive(Debug, Clone, Serialize)]
+pub struct CharacterWorth {
+    pub alternatives: Vec<Alternative>,
+    /// Everyone who could stand there. All of them were compared. Reserves of the team weren't.
+    pub compared: usize,
+    /// Other versions of characters who are in the team.
+    pub kept_out: usize,
+}
+
 /// An owned copy outside the team.
 #[derive(Debug, Clone, Serialize)]
 pub struct Alternative {
@@ -185,6 +196,9 @@ pub struct Alternative {
     pub limits: Vec<Limit>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub weapon_skills: Vec<WeaponSkill>,
+    /// Only for characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools: Option<ToolChange>,
     #[serde(flatten)]
     pub judged: Judged,
 }
@@ -778,7 +792,7 @@ fn prefer_ready(build: &mut Build, assets: &Assets, request: &Request) {
 /// ones in their other state.
 #[allow(clippy::too_many_arguments)]
 fn worth(rules: &Rules, catalog: &Catalog, inv: &Inventory, assets: &Assets, pool: &Pool, request: &Request, build: &Build, weapons: Vec<u32>)
-    -> EquipmentWorth
+    -> TeamWorth
 {
     let copy = |kind: Kind, of: &dyn Fn(&Candidate) -> bool| assets.assets.iter().zip(&pool.outcomes)
         .find(|(a, o)| a.candidate.kind == kind && **o != Outcome::SpareSummon && of(&a.candidate)).map(|(a, _)| a);
@@ -824,7 +838,7 @@ fn worth(rules: &Rules, catalog: &Catalog, inv: &Inventory, assets: &Assets, poo
     let team = Finished { raid: &request.raid, job, ca: request.plan != Plan::Normal, plan: request.plan, build, weapons, weapon_states, summon_states };
     let found = catalog.worth(inv, &team);
     debug_assert!(found.is_some(), "the finished team can't be ranked again");
-    let Some((weapons, summons)) = found else { return EquipmentWorth::default() };
+    let Some(super::worth::TeamWorth { weapons, summons, front }) = found else { return TeamWorth::default() };
     let mut upgrade = |at: (bool, usize), judged: Option<Judged>| upgrades.remove(&at).map(|(gaps, [from, to])| {
         let (result, strategy, change) = judged.map_or((None, None, None), |j| (Some(j.result), j.strategy, j.change));
         UpgradeWorth { counted, from, to, result, strategy, change, gaps }
@@ -832,9 +846,16 @@ fn worth(rules: &Rules, catalog: &Catalog, inv: &Inventory, assets: &Assets, poo
     let alternative = |a: &Asset, name: &str, weapon_skills, judged| {
         let (p, standing) = usable(&a.state, request.progression)?;
         Some(Alternative { uid: a.candidate.uid.to_string(), item_id: a.candidate.item_id.clone(), name: name.into(), standing,
-            uncap: p.uncap, level: p.level, skill_level: p.skill_level, limits: p.limits.clone(), weapon_skills, judged })
+            uncap: p.uncap, level: p.level, skill_level: p.skill_level, limits: p.limits.clone(), weapon_skills, tools: None, judged })
     };
-    let mut all = EquipmentWorth::default();
+    let mut all = TeamWorth::default();
+    for (n, others) in front.into_iter().enumerate() {
+        let alternatives = others.best.into_iter().filter_map(|m| {
+            let found = alternative(copy(Kind::Character, &|c| c.item_id == m.id)?, &catalog.facts.actors.get(&m.id)?.name, vec![], m.judged)?;
+            Some(Alternative { tools: Some(m.tools), ..found })
+        }).collect();
+        all.characters.insert(n, CharacterWorth { alternatives, compared: others.compared, kept_out: others.kept_out });
+    }
     for (n, w) in weapons.into_iter().enumerate() {
         let alternatives = w.alternatives.into_iter().filter_map(|(used, judged)| {
             let uid = catalog.real(used);

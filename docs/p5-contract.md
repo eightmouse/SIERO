@@ -477,7 +477,7 @@ These twelve weapons count at 5 stars with both catalogs, and at 4 stars where t
 <a id="p54-worth"></a>
 ### What one piece is worth (P5.4)
 
-Every selected weapon and own summon in `copies` has `worth`. The finished team is ranked again with one change, and everything else stays: characters, class, the friend's summon and all other equipment. It isn't a search for another team, and it says nothing about changing several pieces at once. Characters follow in P5.5, and the friend's summon has `other_supports`.
+Every selected weapon and own summon in `copies` has `worth`. The finished team is ranked again with one change, and everything else stays: characters, class, the friend's summon and all other equipment. It isn't a search for another team, and it says nothing about changing several pieces at once. Front characters have [their own](#p55-scope), and the friend's summon has `other_supports`.
 
 | Field | Meaning |
 | --- | --- |
@@ -491,13 +491,27 @@ Each of them is judged the same way:
 
 - `result` is `no_team`, `other_strategy`, `weaker`, `same` or `stronger`, seen from the team shown. `no_team` means that no working team is left after this one change. It doesn't mean that the piece is required, because other characters or equipment could make up for it.
 - `change` is null without a team. `attack` is the change in percent of the ATK forecast that the ranking uses. It is not damage. `hp` is in percentage points of the HP boost. `totals` lists what else changes, by domain, with its unit.
-- `decided_by` names the first thing in the ranking that differs: `plan_support` (whether the equipment supports the attack plan, which comes before ATK), `attack`, or `hp` if ATK is equal. So a change can be `weaker` with more ATK. `party` is about characters, and no single piece of equipment causes it today. No piece of equipment decides a raid need either.
+- `decided_by` names the first thing in the ranking that differs: `plan_support` (whether the equipment supports the attack plan, which comes before ATK), `attack`, or `hp` if ATK is equal. So a change can be `weaker` with more ATK. The other names are about [characters](#p55-scope), and no single piece of equipment causes them today.
 - `other_strategy` has the new plan in `strategy`. ATK of two plans can't be compared, so `attack` and `decided_by` are null.
 - `attack` and `hp` are rounded to 0.1. If what decides rounds to 0, the result is `same`.
 
 `upgrade` has the states `from` and `to`. With `counted` the team already counts the upgrade, and the result says what happens with the copy as it is now: `no_team` or `weaker` means that this team depends on it. Without `counted` the player asked for current states, and the result says what the upgrade would bring. If SIERO has no values for the current state, `result` and `change` are null and `gaps` says why. A value nobody confirmed is an assumption and no upgrade. Transcendence isn't part of it, because SIERO doesn't evaluate it.
 
-`stronger` appears beside weapons the request fixed. Elsewhere none should be left: since `p5.4-1` the finished team gets the best single swap until none helps, from every owned weapon and summon, the main ones included. The searches before it only compare some of them. This step never lowers a team, and it doesn't change the characters.
+`stronger` appears beside weapons the request fixed. Elsewhere none should be left: since `p5.4-1` the finished team gets the best single swap until none helps, from every owned weapon and summon, the main ones included. The searches before it only compare some of them. This step never lowers a team. Since `p5.5-1` it also [looks at the front characters](#p55-scope) again.
+
+How the reasons should read is on the [roadmap](#equipment-explanations), with a reference example.
+
+<a id="p54-status"></a>
+**Status on 2026-12-26: implemented.** No separate list of acceptance criteria was written for P5.4, so I hold it against its scope in the delivery order.
+
+| Scope | State | Evidence |
+| --- | --- | --- |
+| Reasoning for each piece | `without` and the evaluation of each selected piece | 185 engine tests pass, 31 tests on the real catalog pass on 771870c8, db56807e and e3352b76 |
+| Alternatives | Up to three owned ones, with what changes and what decides | Same tests. The added swaps made 40 of 945 fixed requests and 35 of 108 automatic ones better, and none worse |
+| Upgrade requirements | `upgrade` for weapons and own summons | Same tests |
+| Interface | On `engineering/equipment-reasons` with engine `a9f10b3` | 52 of 52 desktop checks on `e4281c7`, reported by UI/UX. Later label changes were checked in a browser only |
+
+The engine has not changed since then, apart from one ignored regression test. Still open: the independent review, my practical test, and the next review build with the later labels. Damage caps, the skills of alternatives and conditions for them are later work and not part of P5.4.
 
 **Checks.** A test puts each changed setup into an Inventory of its own and compares the normal search with the judgement. A team that can't be ranked again exactly as it was found gets no `worth`. That didn't happen in 290 teams from 945 requests. It takes about 3 ms per team, and up to 61 ms with thousands of copies.
 
@@ -1272,12 +1286,12 @@ Report assumptions, necessary upgrades, beneficial improvements and unresolved r
 - P5.1c — Headless personal recommendations. Accepted.
 - P5.2 — Evaluation transparency, completeness and presentation safeguards before substantial mechanical expansion. Accepted.
 - P5.3 — [Equipment correctness, progression and summon expansion](#p53-equipment-and-progression). Implemented, waiting for independent review.
-- P5.4 — Individual equipment reasoning, alternatives and upgrade requirements. [In progress](#p54-worth).
-- P5.5 — Character, class and encounter intelligence, including [owned character alternatives](#owned-character-alternatives-p55).
+- P5.4 — Individual equipment reasoning, alternatives and upgrade requirements. [Implemented](#p54-status), waiting for independent review.
+- P5.5 — Character, class and encounter intelligence, including [owned character alternatives](#owned-character-alternatives-p55). [Scope and order](#p55-scope).
 - P5.6 — Integrated desktop and personal Inventory qualification.
 - P5.7 — Progression Advisor: [unowned characters](#unowned-character-suggestions-p57) and [equipment](#equipment-suggestions-p57). Required for the first public alpha. Implementation needs its own authorization.
 
-Also required before the first public alpha: [Dark Opus and artwork](#pre-alpha-opus-artwork). It doesn't hold up P5.4.
+Also required before the first public alpha: [Dark Opus and artwork](#pre-alpha-opus-artwork). [Archangels, off-element summons and Ultima](#pre-alpha-contributions) are in the same backlog, and so are [community recognition feedback](#pre-alpha-feedback) and the [fresh start](#alpha-reset). It doesn't hold up P5.4.
 
 <a id="pre-alpha-opus-artwork"></a>
 ## Dark Opus and artwork before the public alpha
@@ -1300,6 +1314,136 @@ A backlog, not a current assignment. Starting on it, merging and releasing each 
 
 Findings come from reliable sources and become verified mechanical contracts. [Dark Opus](#b-dark-opus) has what is supported today.
 
+<a id="pre-alpha-contributions"></a>
+## Archangels, off-element summons and Ultima before the public alpha
+
+From my review of the P5.4 build on 2026-12-25. A backlog, like the one above. None of it asks for a preference: an Archangel or an Ultima is chosen only if what it does makes the team better. The numbers are from invented Inventories on candidate e3352b76.
+
+**Archangel characters: missing coverage (part of P5.5, Data Engineering first, then the engine)**
+
+- Michael, Gabriel, Uriel, Raphael, Sariel and the light Sandalphon (3040515000) have a passive of 20% to four kinds of weapon skill, also as a sub ally. SIERO ignores it. `composition.py` reads such a passive only if it names a single kind. The 10% ones of Chichiri, Uruki, Shushuku, Ami, Pijiu and Koku name one, so they count. The pack has them in its composition facts, not as `effects` rows, and the approved catalog has them too. Chichiri's was worth 3.0 to 6.4% ATK in three Fire Inventories, and she was picked in all three. Sandalphon's text also says "skill effects" instead of "weapon skills".
+- In a trial with only the Omega part of these passives added, on Inventories with many Omega weapons, the Archangel was a sub ally in 16 of 18 teams, up from none. ATK changed by -0.2% to +11.6%, and rose in 15.
+- The other three kinds are Normal weapon skills. The engine has no path from a character to those yet.
+- The passive counts only for sub allies. "Takes effect even when" the character is a sub ally means that it also works in the front row, where SIERO gives nothing for it.
+- Only the strongest passive counts. Whether Michael's 20% and Chichiri's 10% add up needs a source. Data Engineering checks this and the front row when the work starts, and proposes one entry per passive with one value and a list of kinds, so that no passive counts once per kind.
+
+**Archangel summons: read, but little effect on the ranking (engine)**
+
+- The sub aura of the six with 4 stars, 15% damage cap for their element, is read, limited to that element, and only the strongest counts.
+- The ATK forecast is a value before damage caps. A cap decides only whether the equipment supports a mixed plan, so 15% more cap never shows as a gain. In an ordinary sub slot the summon competes by its ATK alone.
+- **Requirement:** damage caps must eventually influence the ranking, not only be recognized and shown. That covers Archangel summons, Ultima weapons and other equipment that raises a cap. It needs the damage a team actually reaches, because a higher cap helps only a team that reaches it. No milestone is set yet. [What it has to tell apart](#equipment-explanations) is recorded separately.
+- Until then the interface says with every comparison that the ATK estimate doesn't count damage caps.
+
+**Agni in an Earth team: correct**
+
+- An ordinary sub slot gives the ATK of the summon, whatever its element, and Agni has one of the highest. At 5 stars it was in the first of these slots in 19 of 20 teams of other elements, never as the main summon. Leaving the slot empty cost 7.2 to 10.1% ATK, the best other summon mostly 1 to 2%.
+- What was wrong is the picture: every summon had the team's element icon, so Agni looked like an Earth summon. Fixed in the interface (3a787a7).
+- The interface should say that such a summon gives only its ATK and that its aura does nothing there.
+
+**Sword of Valorblaze or an Ultima: justified by what SIERO counts, but incomplete**
+
+I compared a skill level 15 Sword of Valorblaze with each of the ten Fire Ultima weapons at skill level 20 in five Inventories, with Dominion, Aggressio and Impetus.
+
+| | Sword of Valorblaze | Ultima |
+| --- | --- | --- |
+| Amplified damage, only the highest counts | 23% | 25% |
+| ATK | Normal, raised by the main and support aura: 35 to 38 points in the teams I looked at | 35%, only for users of its weapon type |
+| HP | Raised by the aura too | 20%, only for the same users |
+| Cap of normal attacks | None | 10%, not compared |
+
+- 43 of 50 teams took the sword and 7 the Ultima. None took both.
+- Putting the Ultima in place of the sword cost 4.4 to 12.9% ATK if nobody in the team uses its weapon type, and 0.1 to 9.0% if someone does. The party's weapon types decide.
+- The cap of the second skill has no part in this, for the reason above. In a team that reaches its cap the Ultima can be the better one, and SIERO can't tell.
+- P5.4 shows this comparison if the Ultima is among the three best alternatives.
+- **The case this came from:** Tiamat Aura Omega (M3), strategy Auto, an Earth Ultima Sword with Gladius Rubell, Scandere Facultas and Fulgor Impetus. I compared the two swords in 38 invented Fire teams with the other weapons fixed, the Ultima at skill level 20 and the sword at 15:
+
+  | Sabre users among the three front characters and the main character | Teams | Chosen | ATK with the other sword instead |
+  | --- | --- | --- | --- |
+  | None | 9 | Sword of Valorblaze | -0.9 to -8.8% |
+  | One | 7 | Sword of Valorblaze | -1.9 to -5.1% |
+  | Two | 2 | One each | -2.4% and -0.7% |
+  | Three | 19 | Ultima | -2.9 to -6.8% |
+  | Four | 1 | Ultima | -11.1% |
+
+  - **Element:** the Ultima's skills name no element, so all of them count in a Fire team. Its ATK counts in full (3,807 against 2,980).
+  - **Proficiency:** Rubell gives 25% ATK and 20% HP to sabre users only. The sword's Majesty gives 12% Normal ATK and HP to every Fire ally, raised by the auras to 12 to 46 points.
+  - **Amplification:** 25% against 23%, and only the higher counts. That is 1.6% more damage.
+  - **Cap:** Facultas raises the cap of skill damage by 50%. SIERO doesn't count it. It can only matter in a team whose skills reach that cap, and it does nothing for normal or charge attacks.
+  - **My own team,** rebuilt from two screenshots, not from the Inventory: Street King, Kyojuro Rengoku, Naoise and Cain, with Triple Zero and a friend's Colossus Omega. Nobody in it uses a sabre, so Rubell gives nothing. SIERO chose the same ten weapons again. With the Ultima in place of the sword, ATK is 7.5% and HP 12 points lower, whatever the Ultima's skill level is. Dominion instead of Rubell changes nothing.
+  - So the choice is justified by the estimate before caps. **The limit of that:** the more the team's normal attacks reach their cap, the less the sword's 12% Normal ATK is worth, while the Ultima's 1.6% from amplification stays. In a team fully at its cap the Ultima would be slightly ahead, and skills at their cap would gain from Facultas too. SIERO can't tell yet whether this team gets there. That is the damage cap requirement above.
+
+<a id="equipment-explanations"></a>
+## Explaining equipment choices, and damage caps
+
+On the roadmap, not a current assignment. No finished milestone is reopened for it.
+
+**What an explanation has to answer (P5.4 presentation and later interface work)**
+
+The comparison of [Sword of Valorblaze with my Ultima Sword](#pre-alpha-contributions) is the reference example for the reasoning, not a rule for these two weapons.
+
+| Question | In the example | What the engine gives today |
+| --- | --- | --- |
+| Why does this piece help this composition? | 12% Normal ATK and HP reach every Fire ally | `worth.without`, and the evaluation of the selected piece |
+| Why not the owned alternative that looks stronger? | 7.5% less ATK with it | `worth.alternatives`, but only for the best three |
+| Which of its skills apply, and which don't? | Rubell gives nothing, because nobody uses a sabre. Impetus counts. Facultas isn't evaluated | Only for selected pieces. An alternative lists its skills without saying what each did |
+| When would it be preferable? | With allies who use a sabre, or in a team at its damage cap | Nothing |
+
+- Three things stay apart: what SIERO evaluated as better, what could be better under a stated condition, and what SIERO can't evaluate yet.
+- The short explanation comes first. The mechanical evidence is there on demand.
+- A conclusion from an incomplete evaluation is never presented as definitely better in combat.
+- The two missing engine parts, the skills of an alternative and the conditions, need fields. I design them with UI/UX, and they are approved before either side builds them. Damage caps in the ranking come first.
+
+**Damage caps in the ranking**
+
+- **Data Engineering's findings** (2026-12-26, private report `pipeline/out/damage-cap-research/REPORT.md` with pages and revisions). They come from gbf.wiki, which cites community tests, not from the game's publisher.
+  - Weapon skills raise the damage cap by at most 20%, and "damage cap (Special)" by another 20%. Archangel sub auras, buffs and support skills add on top.
+  - Damage Cap Penetration comes from what weapon skills have above such a limit. Below 2% excess it is nothing, then 1% gives 0.5%, up to 20%. It softens the reduction beyond each threshold and doesn't move the thresholds or hard caps.
+  - At the last threshold of a normal attack, with 20% cap, the full 20% penetration is worth 6.5% more damage. Below the first threshold neither is worth anything.
+  - Not stated: whether general and Special excess add up, whether penetration applies to skills and charge attacks, and how it meets the extra reduction of skill damage. The two formula pages also describe amplification differently.
+- **The engine today, checked:** `engine.rs` adds the damage cap from every source and trims the sum at 70%. It has no limit of 20% for weapon skills and no penetration, so weapons above 20% count too much. In 24 generated teams, 9 had 21 to 23% apart from sub auras.
+  - The order of generated teams doesn't depend on the amount. It only asks whether there is any cap, for a mixed plan. The total shown is too high in such teams.
+  - Neither does the order of the 778 proven teams. Their damage estimate would use the amount, but none of them has one in either catalog. Their orders are the same with a limit of 20%.
+  - So only the damage cap totals shown in Details can be too high, for generated and proven teams.
+  - Keeping general and Special apart needs a field in the pack, agreed with Data Engineering first.
+- **Decided on 2026-12-26:** the limits, Overskills and the part damage caps play in the ranking are built together, in the planned damage cap implementation. There is no separate milestone or catalog revision before that.
+  - **Until then** the total reads "DMG cap (incomplete)", agreed with UI/UX: in Details and in the short summary of the grid, for generated and proven teams, and in the comparison of two pieces. Details also says what is missing.
+    - Counted for generated teams: weapon skills, the main and support summon, and the strongest sub aura. For proven teams: weapon skills and the first two summons, without sub auras.
+    - Left out for both: support skills and buffs of characters and the class, the 20% limit, Overskills and penetration. So the real value can be lower or higher.
+    - UI/UX built it in `669fc84` and `35ccdbf` on `engineering/equipment-reasons`. It comes with the next review build. The mark goes away when the engine applies the limits, so the implementation has to tell UI/UX.
+    - Single contributions don't get the mark. Charge attack, skill and chain burst caps have no total. The engine's fields and labels stay as they are.
+  - **Regression case:** `weapon_skills_raise_the_damage_cap_by_at_most_20_percent` in `engine.rs`. Weapons with 15% and 8% have to give 20%, and 35% with a sub aura of 15%. The engine gives 23% for the first today, so the test is ignored until the implementation. Its 3% excess is also the first case for penetration.
+- **The engine then counts the real marginal benefit** for the composition and the encounter. It tells apart a team that
+
+  1. struggles to reach the cap it has
+  2. gains from a higher cap
+  3. gains from going past the limits of weapon skills through Damage Cap Penetration
+  4. gains more from another offensive modifier or from utility
+- A damage cap is neither undervalued nor a priority in every case.
+
+No comparison is hardcoded, no equipment is preferred, and no usual order of progression is enforced.
+
+<a id="pre-alpha-feedback"></a>
+## Optional community recognition feedback before the public alpha
+
+A requirement, not a current assignment. The way it works is proposed for approval when the alpha is prepared, and nothing is built before that. It builds on the local feedback of the screenshot import.
+
+- Nothing leaves the computer without explicit consent. The player can have the choice remembered and take it back in Settings.
+- Only the cut-out picture of the item, its corrected identity and the metadata recognition needs are shared. Never whole screenshots, Inventories, account identifiers or unrelated personal data.
+- Recognition and import work offline, and also if the player declines.
+- Submissions are deduplicated and validated before any update of the recognizer. Unverified ones never change its library on their own.
+- It should be light, secure and preferably free, with little effort for players and for upkeep. A GitHub-based way, an export file and a free endpoint are options. Automated pull requests may not fit.
+- Open question for the proposal: the cut-outs are game artwork whose rights aren't cleared, so they can't simply go to a public place.
+
+<a id="alpha-reset"></a>
+## Fresh start at the public alpha
+
+At the alpha I start with an empty Inventory and new account settings and import everything again, to judge recognition and registration as a new player would. The reset needs its own authorization at that point. Nothing is reset or deleted before.
+
+- First back up the Inventory and the account settings, and verify the backup.
+- Save the local recognition feedback separately. `recognition-feedback` is in the same data folder as `user.sqlite`, so it is copied elsewhere and compared by checksum. The whole data folder is never deleted.
+- The reset keeps recognition improvements, catalog data and application assets.
+- Until then the review Inventory is kept across review builds. Moving it to the standard build isn't needed for me. Migration and compatible backups stay on the roadmap for other players.
+
 ## Alternatives and progression advice
 
 Required before the first public alpha. None of it is part of P5.3.
@@ -1307,6 +1451,28 @@ Required before the first public alpha. None of it is part of P5.3.
 ### Owned character alternatives (P5.5)
 
 "Others you could use" in Reasoning becomes functional. For each selected character it lists up to three characters the player owns, judged inside the same composition. Each comes with a short explanation of what changes: encounter requirements, its responsibilities in the team, interactions, offense and defense, utility, consistency and fit with the strategy. An alternative doesn't have to be stronger. A workable one with another advantage or trade-off counts. Places stay empty when nothing supported fits.
+
+<a id="p55-scope"></a>
+### P5.5: scope and order
+
+1. **Owned character alternatives.** Engine and interface, no catalog change. Each front character is replaced by every other owned one, and the finished team is ranked again as in P5.4: class, equipment, summons and the other characters stay. The proposed fields are below.
+2. **Passives of the Archangel characters.** Data Engineering first establishes stacking and the front row, then the format is agreed. A new candidate is built aside, and promotion stays a separate decision.
+3. **Yngwie's mode** and conditions on charge attack values in `party.rs`, with the corrected ability data.
+4. **Encounter needs with timing**, as far as the ability data supports them.
+
+**What the engine reports (step 1).** Agreed with UI/UX on 2026-12-26. The contract stays at version 4.
+
+- A selected front character has `worth` with `alternatives`, `compared` and `kept_out`. There is no `without`, because no team goes without three of them, and no `upgrade` yet. Reserves have no `worth`.
+- `compared` counts the other owned characters who could stand there, all of them compared. Reserves of the team aren't among them. `kept_out` counts other versions of characters who are in the team.
+- `alternatives` lists up to three, in the order of the ranking. Each also has `tools`, with `gains` and `loses` against the character who is replaced, as domains. A domain can be in both, such as `debuffs` with other statuses.
+- `change.differs` lists what else in the ranking is better or worse, for equipment too. It has no amounts, because most are ranking values and not values of the game. ATK and HP stay in `attack` and `hp`. Which demand of the raid it is about isn't said yet.
+- The names in place of `party`: `raid_routes`, `raid_hits`, `raid_checks`, `plan_assist`, `contributors`, `protection_and_healing`, `plan_depth` and `plan_resource`.
+
+**What it doesn't say.** The ATK forecast is about equipment. The characters' own damage isn't compared, so `attack` changes only through what the equipment gives them. A tool says that a skill exists, not when it is used. `same` means that the ranking sees no difference, and `tools` can still name one.
+
+In 36 generated teams on e3352b76, 97 of 108 places got three alternatives and 3 got none. All 15 alternatives that were the same had different tools.
+
+**The finished team looks at its characters again.** The search picks characters before the last equipment swaps. In one of 240 generated teams another owned character was then `stronger`: Vane instead of Noire, with 1.5% more ATK. Since `p5.5-1` the finished team also gets the best single change of a front character with the same attack plan, followed by the equipment swaps for that front row, until nothing helps. A team never gets lower. That one team now has Vane. In 108 other teams, on both catalogs, nothing changed, and the time stayed the same.
 
 ### Unowned character suggestions (P5.7)
 

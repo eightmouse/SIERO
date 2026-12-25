@@ -1969,13 +1969,31 @@ impl Catalog {
         }
     }
 
-    /// The finished team with the single equipment swaps that the searches don't try: every owned main
-    /// weapon and summon, and weapons that a search had left out. Never a lower one. Characters stay.
+    /// The finished team with the single swaps that the searches don't try: every owned main weapon and
+    /// summon, weapons that a search had left out, and front characters for this equipment. Never a lower one.
     fn polish(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan, build: &mut Build) {
+        self.polish_equipment(inv, raid_id, ca, plan, build, None);
+        loop {
+            let team = worth::Finished {
+                raid: raid_id, job: Job { id: build.class_id.clone(), skills: build.skills.clone() }, ca, plan, build,
+                weapons: build.selections.weapons.iter().filter_map(|w| w.copy_uid).collect(), weapon_states: BTreeMap::new(), summon_states: BTreeMap::new(),
+            };
+            let Some(front) = self.better_front(inv, &team) else { return };
+            let before = build.priority.clone();
+            self.polish_equipment(inv, raid_id, ca, plan, build, Some(front));
+            if build.priority <= before { return; }
+        }
+    }
+
+    /// With another front row the reserves stay.
+    fn polish_equipment(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan, build: &mut Build, front: Option<[String; 3]>) {
         let picks = &build.selections;
         let ids = |list: &[Selection]| list.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
         let used: Vec<u32> = picks.weapons.iter().filter_map(|w| w.copy_uid).collect();
-        let team: BTreeSet<&str> = picks.characters.iter().map(|c| c.id.as_str()).collect();
+        let team: BTreeSet<&str> = match &front {
+            Some(front) => front.iter().map(String::as_str).chain(picks.characters.iter().skip(3).map(|c| c.id.as_str())).collect(),
+            None => picks.characters.iter().map(|c| c.id.as_str()).collect(),
+        };
         let subs = picks.summons.get(2..).unwrap_or_default();
         let (stat, aura) = subs.split_at(subs.len().min(4));
         // Nothing but this team, so the search can only find it again.

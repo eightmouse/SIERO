@@ -498,8 +498,15 @@ export default {
       "unlock_not_confirmed"
     ],
     "Criterion": [
+      "raid_routes",
+      "raid_hits",
+      "raid_checks",
+      "plan_assist",
+      "contributors",
       "plan_support",
-      "party",
+      "protection_and_healing",
+      "plan_depth",
+      "plan_resource",
       "attack",
       "hp"
     ],

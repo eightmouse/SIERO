@@ -1478,6 +1478,18 @@ mod tests {
         }
     }
 
+    /// Known discrepancy, kept for the damage cap implementation: weapon skills count
+    /// up to 20%, and sub auras add on top. Today every source is added without that limit.
+    /// See "Damage caps in the ranking" in docs/p5-contract.md.
+    #[test]
+    #[ignore = "known discrepancy until damage caps are implemented"]
+    fn weapon_skills_raise_the_damage_cap_by_at_most_20_percent() {
+        let (a, b) = (weapon("a", "", "damage_cap", 15.0), weapon("b", "", "damage_cap", 8.0));
+        let sub = Bonus { stat: "damage_cap".into(), ..aura("", 15.0) };
+        assert_eq!(evaluate(&[&a, &b], &ctx(vec![])).damage_cap, 20.0);
+        assert_eq!(evaluate(&[&a, &b], &ctx(vec![sub])).damage_cap, 35.0);
+    }
+
     fn ctx(auras: Vec<Bonus>) -> Context {
         Context { element: Element::Fire, foe: Some(Element::Wind), base_atk: 9000.0, summon_atk: 6000.0,
                   hp: 1.0, auras, main_types: vec![], enemy_def: 10.0, survival_weight: 0.0, party_specialties: vec![], party_races: vec![], threats: Default::default() }

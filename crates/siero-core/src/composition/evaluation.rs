@@ -821,15 +821,15 @@ pub(super) struct Chosen<'a> {
 type Kit = [Tools; 4];
 
 /// A tool: its mechanic, whether the evaluator reads it, its amount, and who receives it.
-struct Tool {
-    domain: Domain,
-    found: bool,
-    amount: Option<f64>,
+pub(super) struct Tool {
+    pub domain: Domain,
+    pub found: bool,
+    pub amount: Option<f64>,
     to: RecipientKind,
     charge: bool,
 }
 
-fn tools(t: &Tools) -> [Tool; 13] {
+pub(super) fn tools(t: &Tools) -> [Tool; 13] {
     use RecipientKind::*;
     let tool = |domain, found, amount: Option<u16>, to, charge| Tool { domain, found, amount: amount.map(f64::from), to, charge };
     [

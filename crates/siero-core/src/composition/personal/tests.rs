@@ -2581,6 +2581,37 @@ fn a_celestial_gives_everyone_its_skill_and_more_to_users_of_its_type() {
     }
 }
 
+/// The search picks the characters before the last equipment swaps, so the finished team looks at them again.
+#[test]
+fn the_finished_team_gets_a_better_front_character_back() {
+    let (mut store, rules) = setup(0);
+    enough(&mut store);
+    let (snapshot, request) = (store.snapshot().unwrap(), ask(0));
+    let assets = rules.resolve_open(rules.catalog.resolve(&snapshot), &request.weapon_skills).unwrap();
+    let element = rules.encounter(&request.raid).unwrap();
+    let mut pool = collect(&rules, &assets, element, &request);
+    let jobs = packages(&rules, &request).unwrap();
+    let Ok(Prepared { catalog, mut inventory, jobs, .. }) = prepare(&rules, &mut pool, element, &request, jobs) else { panic!("no team") };
+    inventory.jobs = jobs;
+    let search = |inv: &Inventory| catalog.build_or_recover(inv, &request.raid, true, request.plan).ok().map(|b| b.0);
+    let best = search(&inventory).unwrap();
+    let mut raised = 0;
+    for c in &best.selections.characters[..3] {
+        let mut without = inventory.clone();
+        without.front.remove(&c.id);
+        without.reserves.remove(&c.id);
+        let Some(mut build) = search(&without) else { continue };
+        let (before, plan) = (build.priority.clone(), build.strategy.clone());
+        catalog.polish(&inventory, &request.raid, true, request.plan, &mut build);
+        assert!(build.priority >= before);
+        raised += usize::from(build.priority > before);
+        // A character who only helps another plan isn't brought back, because ATK of two plans can't be compared.
+        let same_plan = plan == best.strategy;
+        if before < best.priority && same_plan { assert!(build.priority > before, "{}", c.name); }
+    }
+    assert!(raised > 0);
+}
+
 /// What a piece is worth is what the normal search finds if nothing but the changed setup is owned.
 #[test]
 fn a_judged_change_ranks_like_a_team_made_of_exactly_that() {
@@ -2593,16 +2624,23 @@ fn a_judged_change_ranks_like_a_team_made_of_exactly_that() {
         let mut some = snapshot.clone();
         some.copies.retain(|c| add == Some((c.kind, c.uid)) || (out != Some((c.kind, c.uid))
             && (c.kind == Kind::Character || matches!(outcome(&r.assets, c.kind, c.uid), Outcome::Selected { .. }))));
-        recommend(&rules, &some, request).unwrap().unwrap().build.priority
+        let found = recommend(&rules, &some, request).unwrap().unwrap();
+        (found.build.strategy, found.build.priority)
     };
-    let same = |r: &Recommendation, judged: &Judged, found: &[i64]| {
+    let same = |r: &Recommendation, judged: &Judged, found: &(String, Vec<i64>)| {
+        let (plan, found) = found;
+        if *plan != r.build.strategy {
+            let change = judged.change.as_ref().unwrap();
+            assert_eq!((judged.result, judged.strategy, change.attack, change.differs.len()), (Verdict::OtherStrategy, Some(plan.as_str()), None, 0));
+            return;
+        }
         let (old, change) = (&r.build.priority, judged.change.as_ref().unwrap());
         assert_eq!(change.attack, Some(super::super::worth::tenth(100. * (found[9] as f64 / old[9] as f64 - 1.))));
         assert_eq!(change.hp, super::super::worth::tenth((found[10] - old[10]) as f64 / 100.));
         // Less than 0.05 of what decides counts as the same.
         let decides = (0..11).find(|n| found[*n] != old[*n]);
         let tiny = (decides == Some(9) && change.attack == Some(0.)) || (decides == Some(10) && change.hp == 0.);
-        assert_eq!(judged.result, match found.cmp(&old[..]) { _ if tiny => Verdict::Same, std::cmp::Ordering::Less => Verdict::Weaker, std::cmp::Ordering::Equal => Verdict::Same, _ => Verdict::Stronger });
+        assert_eq!(judged.result, match found.cmp(old) { _ if tiny => Verdict::Same, std::cmp::Ordering::Less => Verdict::Weaker, std::cmp::Ordering::Equal => Verdict::Same, _ => Verdict::Stronger });
         assert!(change.totals.iter().all(|t| t.from != t.to));
     };
     let at = |r: &Recommendation, kind: Kind, n: usize| r.assets.iter().find(|a| a.asset.candidate.kind == kind
@@ -2640,6 +2678,16 @@ fn a_judged_change_ranks_like_a_team_made_of_exactly_that() {
             for a in s.alternatives.iter().filter(|_| *n > 0) {
                 same(&r, &a.judged, &only(&r, Some((Kind::Summon, uid)), Some((Kind::Summon, a.uid.parse().unwrap())), &request));
                 compared += 1;
+            }
+        }
+        // Reserves of the team stay out of the front row, so an alternative is never one of them.
+        assert_eq!(r.worth.characters.len(), 3);
+        for (n, w) in &r.worth.characters {
+            assert!(w.compared >= w.alternatives.len());
+            for a in &w.alternatives {
+                assert!(r.build.selections.characters.iter().all(|c| c.id != a.item_id && c.name != a.name));
+                assert!(a.tools.is_some() && a.judged.result != Verdict::Stronger);
+                same(&r, &a.judged, &only(&r, Some((Kind::Character, at(&r, Kind::Character, *n))), Some((Kind::Character, a.uid.parse().unwrap())), &request));
             }
         }
         assert!(compared > 10);
