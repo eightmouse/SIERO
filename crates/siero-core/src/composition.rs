@@ -130,6 +130,9 @@ struct Encounter {
     unverified_window: Option<String>,
     #[serde(default)]
     unmodelled: Vec<String>,
+    /// Reviewed as a raid without a special check. See `desktop::REVIEWED`.
+    #[serde(skip)]
+    no_check: bool,
 }
 
 impl Encounter {
@@ -166,6 +169,7 @@ impl Encounter {
                 return false;
             }
         }
+        if self.no_check { return true; }
         // A family boost or generic pressure alone says too little about the fight.
         self.hits.is_some_and(|n| n > 0)
             || self.skill_reduction.is_some_and(|n| n > 0)
@@ -450,7 +454,8 @@ impl Catalog {
     }
 
     fn read_facts(game: &Connection, json: &str) -> Result<Facts> {
-        let facts: Facts = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let mut facts: Facts = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        desktop::review(&mut facts.raids);
         let built: String = game.query_row("SELECT value FROM meta WHERE key='built_at'", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
         if facts.version != 2 || facts.built_at != built {

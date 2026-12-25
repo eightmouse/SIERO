@@ -122,7 +122,7 @@ The Inventory doesn't record everything, so the request states the rest. Nothing
 
 | Input | Rule |
 | --- | --- |
-| Encounter and strategy | One of the seven supported encounters. Auto, Charge or Normal |
+| Encounter and strategy | One of the 19 [supported encounters](#b-encounters). Auto, Charge or Normal |
 | Class packages and unlocks | Up to four. Each skill has to be in `unlocked`. Refused packages are listed with the reason |
 | Sub aura slots | Used only if stated as open. Closed or unfilled slots stay empty |
 | Support | One summon the player can borrow, at an uncap with reviewed values: 0, 3, 4 or 5 stars for the [twelve by stage](#b-summons), the highest one for the rest. It is never matched against owned copies |
@@ -282,6 +282,20 @@ A party takes one weapon of each of these, in any slot. Source: gbf.wiki, Weapon
 - Two required weapons that exclude each other are refused with `required_weapon`, naming the second.
 - Beelzebub and The Supreme Conqueror exclude each other as summons. The catalog gives them the same ATK and auras, so the search takes only Beelzebub if the player has both. It takes every other summon once, which covers those limited to one copy.
 - Of these series, SIERO can use the Atma and Ultima weapons, [Celestial weapons](#b-celestial) and [Doombringer weapons](#b-doombringer) at 5 stars, [Draconic weapons](#b-draconic) and [Dark Opus](#b-dark-opus) with a pack of version 9. The rule comes before the others are admitted.
+
+<a id="b-encounters"></a>
+### Supported encounters
+
+| Encounters | What the search aims for |
+| --- | --- |
+| Atum and the six Omega III raids at Impossible | The raid's own check, such as a number of hits in one turn, then the general ranking |
+| Omega at Impossible: Tiamat, Colossus, Leviathan, Yggdrasil, Luminiera, Celeste | The general ranking |
+| Omega II at Impossible: Shiva, Europa, Godsworn Alexiel, Grimnir, Metatron, Avatar | The general ranking. Where normal attacks can hit all allies (Godsworn Alexiel, Grimnir, Avatar), the front line needs protection or healing |
+
+- The owner approved the twelve Omega and Omega II raids on 2026-12-25. The saved page of each was read. None asks for a certain action in one turn, so there is no check to meet, and two raids against the same element can get the same team.
+- Each of them lists what matters in the fight and isn't evaluated, as `other_raid_effect` in the checks: Avatar's 99,999,999 damage to all allies at 10% HP, Tiamat's debuffs at 75% HP, or the second target of Colossus. A team is no promise to survive these.
+- The list is `REVIEWED` in [desktop.rs](../crates/siero-core/src/composition/desktop.rs). If a later catalog names a check for one of these raids, it is no longer supported until someone reviews it again. A raid that only has an element stays unsupported.
+- The pinned P4 test inventories were made for the first seven, so the app offers only those seven with them.
 
 <a id="b-any-element"></a>
 ### Equipment of another element
