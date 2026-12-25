@@ -401,6 +401,7 @@ fn real_pack_gives_owned_copies_the_values_the_engine_already_uses() {
     }
     let mut counts = BTreeMap::<_, u32>::new();
     let mut found = (0, 0);
+    let mut left_out = 0;
     let mut reviewed = BTreeMap::<String, u32>::new();
     for a in &assets.assets {
         let label = match &a.state {
@@ -410,16 +411,24 @@ fn real_pack_gives_owned_copies_the_values_the_engine_already_uses() {
         *counts.entry(format!("{:?} {label}", a.candidate.kind)).or_default() += 1;
         let State::Resolved { current: Ok(p), .. } = &a.state else { continue };
         match &p.mechanics {
-            // The pack has the same ATK, and only values that the reviewed list has too.
+            // The pack has the same ATK, and only values that the reviewed list has too or leaves out on purpose.
             Mechanics::Weapon(w) if w.series.as_deref().is_some_and(|s| REVIEWED_SERIES.contains(&s)) => {
                 let pack = &grand[&w.id];
                 let highest: u32 = db.query_row("SELECT max_uncap FROM weapons WHERE id=?1", [&w.id], |r| r.get(0)).unwrap();
                 assert_eq!((pack.atk, pack.skill_level, highest), (w.atk, w.skill_level, p.uncap.value), "{}", w.name);
                 let values = |w: &GridWeapon| w.bonuses.iter().map(|b| format!("{b:?}")).collect::<BTreeSet<_>>();
-                assert!(values(pack).is_subset(&values(w)), "{}: {:?} {:?}", w.name, values(pack), values(w));
+                let gone = values(pack).difference(&values(w)).cloned().collect::<Vec<_>>();
+                // The skill for an anklet doesn't count, and the copy says so.
+                assert!(gone.is_empty() || p.limits.contains(&Limit::AnkletSkillLeftOut), "{}: {gone:?}", w.name);
                 *reviewed.entry(w.series.clone().unwrap()).or_insert(0) += 1;
                 let more = values(w).difference(&values(pack)).cloned().collect::<Vec<_>>();
                 if !more.is_empty() { eprintln!("{}: only reviewed {more:?}", w.name); }
+            }
+            // The general list refuses a weapon with a skill the engine can't count. An owned copy
+            // counts with the rest and says that something was left out.
+            Mechanics::Weapon(w) if !weapons.contains_key(&w.id) => {
+                assert!(rules.selectable(&w.id) || p.limits.contains(&Limit::SkillLeftOut), "{} [{}] {:?}", w.name, w.id, p.limits);
+                left_out += 1;
             }
             Mechanics::Weapon(w) => {
                 assert_eq!(weapons[&w.id], (p.uncap.value, serde_json::to_value(w).unwrap()));
@@ -448,10 +457,10 @@ fn real_pack_gives_owned_copies_the_values_the_engine_already_uses() {
     // Nothing the engine supports is lost, apart from finished transcendence it reads through stage 5.
     assert_eq!(found.0, weapons.len());
     // Ten Grand weapons have values of their own. The rest passes the general rules.
-    assert_eq!(reviewed, BTreeMap::from([("grand".into(), 40), ("odious".into(), 17), ("revans".into(), 16)]));
+    assert_eq!(reviewed, BTreeMap::from([("celestial", 10), ("destroyer", 6), ("grand", 70), ("odious", 23), ("revans", 24), ("seraphic", 12)].map(|(s, n)| (s.to_string(), n))));
     let finished: i64 = db.query_row("SELECT count(*) FROM summons WHERE rarity='SSR' AND max_uncap=6 AND element<>'any'", [], |r| r.get(0)).unwrap();
     assert_eq!(found.1 + finished as usize, summons.len());
-    println!("{counts:#?}");
+    println!("{counts:#?}, {left_out} weapons beyond the general list");
 }
 
 /// Weapon w at 3 of its 4 stars, with a skill that comes at level 120, and weapon v with one nobody read.
