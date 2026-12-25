@@ -453,6 +453,8 @@ A Dark Opus, Draconic, Atma or Ultima weapon whose skills the player didn't stat
 
 - **Which skills:** only those with values that change the ranking and no drawback. Opus: α and, from 5 stars, Stamina, Enmity, Trium, Celere, Majesty or Glory. Ruination only on a copy recorded as transcended. Draconic: either Majesty. The barrier is left out. Ultima: Dominion and Impetus. The second skill is left out, because nothing ranks it. Atma: Dominion.
 - **How they are chosen:** the search uses the first combination and then swaps in the others, one weapon at a time, for as long as the team gets better. That isn't every combination in every grid. A refusal is therefore `search_limited` if another combination could still make a team.
+- **Stating them later:** the listed skills give a team that is at least as good in every case I compared, but not always the same one. In 7 of 36 Inventories with several of these weapons the new search chose other pieces, five times with the same ranking and twice with a better one.
+- **Known limit:** in 2 of 121 full grids with an Omega weapon that has Glory, the search missed a grid that was 8 to 9% stronger.
 - **What stays unknown:** the copy may already have a skill with a drawback, such as Temptation (30% less max HP) or Fallacy (no charge bar). HP and charge attacks hold only for the listed skills.
 - A copy known to have the same skills comes before one that may have them. A second unstated copy in the same state adds nothing, because a party takes only one.
 - Arcanum and Fortis can be stated. The sources disagree on their values, so they are `left_out` with `skill_left_out`, and the rest of the weapon counts.
@@ -1247,6 +1249,29 @@ Report assumptions, necessary upgrades, beneficial improvements and unresolved r
 - P5.5 — Character, class and encounter intelligence, including [owned character alternatives](#owned-character-alternatives-p55).
 - P5.6 — Integrated desktop and personal Inventory qualification.
 - P5.7 — Progression Advisor: [unowned characters](#unowned-character-suggestions-p57) and [equipment](#equipment-suggestions-p57). Required for the first public alpha. Implementation needs its own authorization.
+
+Also required before the first public alpha: [Dark Opus and artwork](#pre-alpha-opus-artwork). It doesn't hold up P5.4.
+
+<a id="pre-alpha-opus-artwork"></a>
+## Dark Opus and artwork before the public alpha
+
+A backlog, not a current assignment. Starting on it, merging and releasing each need their own authorization.
+
+**Artwork completeness (Data Engineering)**
+
+- The correct artwork for each progression and transcendence appearance of the Dark Opus weapons.
+- Artwork for all Ultima weapon variants.
+- Artwork that depends on progression is mapped to the right state of the equipment.
+- Where another appearance affects screenshot recognition, this is coordinated with Collection Recognition.
+
+**Dark Opus mechanics (Data Engineering and Team Building Engine)**
+
+- Enhanced variants of the existing selectable skills that transcendence unlocks are verified and supported.
+- So are the additional skills that only a transcended weapon can have.
+- Progression requirements, effect sizes, applicability and relevant interactions are represented correctly.
+- The skills a player can choose from match the actual progression of the weapon.
+
+Findings come from reliable sources and become verified mechanical contracts. [Dark Opus](#b-dark-opus) has what is supported today.
 
 ## Alternatives and progression advice
 
