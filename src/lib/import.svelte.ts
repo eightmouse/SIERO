@@ -55,8 +55,8 @@ export const imports = $state({
   typed: {} as Record<string, string>,
   /** Items the player says they own more of than the pictures show. */
   more: {} as Record<string, boolean>,
-  /** Whether lower values from a screenshot replace the registered ones, by what would be replaced. */
-  lower: {} as Record<string, "take" | "keep">,
+  /** Whether values from a screenshot replace different registered ones, by what would be replaced. */
+  swaps: {} as Record<string, "take" | "keep">,
   /** A picture that was already here, by name. */
   repeated: "",
   saving: false,
@@ -169,15 +169,16 @@ export const unanswered = () => imports.pictures.reduce((n, p) => n + p.found.fi
 
 export interface Line {
   group: Group; item: CatalogItem; result: Outcome | null; wrong: boolean;
-  /** Set when a registered value would go down. Progress is never lost in the game, so one of the two is wrong and the player decides. */
-  lower: string | null;
+  /** Set when a registered value would be replaced by another one. It could be misread, so the player decides. */
+  swap: string | null;
+  /** One of them would go down. Progress is never lost in the game, so one of the two is wrong. */
+  lower: boolean;
 }
 const ORDER = ["none", "started", "1", "2", "3", "4", "5"];
 const height = (v: unknown) => (v === "sp" ? Infinity : typeof v === "string" ? ORDER.indexOf(v) : Number(v));
-const lowerIn = (key: string, r: Outcome | null) => (r?.replaces.some((x) => height(x.to) < height(x.from)) ? `${key} ${JSON.stringify(r.replaces)}` : null);
-/** What a line saves. Lower values wait for the player's answer. */
-export const entryOf = (l: Line) => (l.lower && imports.lower[l.lower] !== "take" ? null : l.result?.entry ?? null);
-export const undecided = (plan: Line[]) => plan.filter((l) => l.lower && !imports.lower[l.lower]).length;
+/** What a line saves. Keeping the registered values leaves the whole update out: a level read may not fit the other stars. */
+export const entryOf = (l: Line) => (l.swap && imports.swaps[l.swap] !== "take" ? null : l.result?.entry ?? null);
+export const undecided = (plan: Line[]) => plan.filter((l) => l.swap && !imports.swaps[l.swap]);
 /** One line for each confirmed item: what is saved about it, or what still has to be said. */
 export function lines(): Line[] {
   const seen: Sighting[] = imports.pictures.flatMap((p) => p.found.filter((f) => f.answer === "yes" && f.item)
@@ -187,7 +188,8 @@ export function lines(): Line[] {
     const typed = imports.typed[group.key]?.trim() ?? "";
     // A number that can't be right is said, not quietly replaced by the one from the pictures.
     const result = outcome(group);
-    return { group, item: itemOf(group.kind, group.item_id)!, result, lower: lowerIn(group.key, result), wrong: typed !== "" && !validTotal(totals[group.key], group.least) };
+    return { group, item: itemOf(group.kind, group.item_id)!, result, swap: result?.replaces.length ? `${group.key} ${JSON.stringify(result.replaces)}` : null,
+      lower: !!result?.replaces.some((x) => height(x.to) < height(x.from)), wrong: typed !== "" && !validTotal(totals[group.key], group.least) };
   });
 }
 
@@ -195,7 +197,7 @@ export async function save(entries: Entry[]) {
   if (imports.saving || choosing() || !entries.length) return;
   imports.saving = true;
   imports.failed = "";
-  const left = unanswered() + undecided(lines());
+  const left = unanswered() + undecided(lines()).length;
   const { ok, failure } = await saveImport($state.snapshot(entries) as Entry[]);
   imports.saving = false;
   if (!ok) { imports.failed = failure!.text; return; }
@@ -213,7 +215,7 @@ export function forget() {
   running = false;
   files.clear();
   for (const p of imports.pictures) for (const f of p.found) f.cut?.close();
-  Object.assign(imports, { pictures: [], typed: {}, more: {}, lower: {}, repeated: "", failed: "", done: null });
+  Object.assign(imports, { pictures: [], typed: {}, more: {}, swaps: {}, repeated: "", failed: "", done: null });
   importClose().catch(() => { /* It ends with SIERO at the latest. */ });
 }
 

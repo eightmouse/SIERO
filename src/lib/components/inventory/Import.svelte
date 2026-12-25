@@ -23,12 +23,14 @@
   };
   const plan = $derived(lines());
   const entries = $derived(plan.flatMap((l) => entryOf(l) ?? []));
-  const open = $derived(unanswered() + undecided(plan));
+  const open = $derived(unanswered() + undecided(plan).length);
+  /** Higher values are what progress looks like, so they can be taken together. Lower ones are always answered one by one. */
+  const higher = $derived(undecided(plan).filter((l) => !l.lower));
   const asked = $derived(plan.filter((l) => l.wrong || !l.result).length);
   const busy = $derived(reading()), waiting = $derived(choosing());
   const fresh = $derived(entries.reduce((n, e) => n + e.add.length, 0)), filled = $derived(entries.reduce((n, e) => n + e.update.length, 0));
-  /** Where the player has to give a number comes first, and stays there while they type it. Then what replaces a registered value. */
-  const last = (l: Line) => (!l.result || (imports.typed[l.group.key] !== undefined && !imports.more[l.group.key]) || l.lower ? 0 : l.result.replaces.length ? 1 : 2);
+  /** Where the player has to give a number comes first, and stays there while they type it. So does what would replace a registered value. */
+  const last = (l: Line) => (!l.result || (imports.typed[l.group.key] !== undefined && !imports.more[l.group.key]) || l.swap ? 0 : 1);
   const sorted = $derived([...plan].sort((a, b) => last(a) - last(b)));
   /** What needs the player, from all screenshots. An answered one stays where it is. */
   const doubts = $derived(imports.pictures.flatMap((p) => p.found.filter((f) => f.asks)));
@@ -196,17 +198,18 @@
   <h3>To save</h3>
   <div class="lwrap">
     <div class="scroll sums" bind:this={sums}>
+      {#if higher.length > 1}<div class="many all"><span>{higher.length} items have higher values on your screenshots.</span><button onclick={() => { for (const l of higher) imports.swaps[l.swap!] = "take"; }}>Use all higher values</button></div>{/if}
       {#each sorted as l (l.group.key)}
         {@const g = l.group}
-        <div class="line" class:ask={!l.result || l.wrong || (l.lower && !imports.lower[l.lower])}>
+        <div class="line" class:ask={!l.result || l.wrong || (l.swap && !imports.swaps[l.swap])}>
           <span class="mini {g.kind}"><Picture item={l.item} /></span>
           <div>
             <b>{l.item.name}</b>
-            {#if l.result && !l.wrong}<small>{l.lower ? "Your screenshot shows less than you registered." : says(l)}</small>{/if}
+            {#if l.result && !l.wrong}<small>{l.lower ? "Your screenshot shows less than you registered." : l.swap ? "Your screenshot shows more than you registered." : says(l)}</small>{/if}
             {#each l.result?.replaces ?? [] as r}<small class="swap">{NAME[r.field]}: {shown(r.field, r.from)} → {shown(r.field, r.to)}</small>{/each}
-            {#if l.lower}{@const key = l.lower}<div class="many" role="group" aria-label="Which values of {l.item.name} are right?">
-                <button class:on={imports.lower[key] === "keep"} aria-pressed={imports.lower[key] === "keep"} onclick={() => (imports.lower[key] = "keep")}>Keep mine</button>
-                <button class:on={imports.lower[key] === "take"} aria-pressed={imports.lower[key] === "take"} onclick={() => (imports.lower[key] = "take")}>Use the screenshot</button></div>{/if}
+            {#if l.swap}{@const key = l.swap}<div class="many" role="group" aria-label="Which values of {l.item.name} are right?">
+                <button class:on={imports.swaps[key] === "keep"} aria-pressed={imports.swaps[key] === "keep"} onclick={() => (imports.swaps[key] = "keep")}>Keep mine</button>
+                <button class:on={imports.swaps[key] === "take"} aria-pressed={imports.swaps[key] === "take"} onclick={() => (imports.swaps[key] = "take")}>Use new</button></div>{/if}
             {#if !l.result || l.wrong || imports.typed[g.key] !== undefined || imports.more[g.key]}
               {#if !l.result}<small>{reason(l)}</small>{/if}
               <div class="many" role="group" aria-label="How many {l.item.name} do you own in total?"><span>How many do you own in total?</span>
@@ -262,6 +265,7 @@
   .seek { margin-top: 6px; } .seek .offers { max-height: 170px; overflow-y: auto; scrollbar-width: thin; }
   input:not([type="file"]) { font: inherit; font-weight: 650; color: var(--ink); background: var(--card); border: 1px solid var(--edge-2); border-radius: 8px; outline: none; } input:focus { border-color: var(--gold); box-shadow: 0 0 0 2px #e0ad4a44; }
   .seek input { width: 100%; height: 28px; margin-top: 6px; padding: 0 9px; font-size: 11px; }
+  .all { margin: 0 0 12px; }
   .why { margin-top: 6px; font-size: 11px; font-weight: 600; line-height: 1.4; color: var(--ink-2); }
   .doubts { padding: 12px 14px 14px; border-radius: 16px; background: color-mix(in srgb, var(--warn) 12%, transparent); } .doubts + section { border-top: 0; }
   .tiles { margin-top: 10px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; align-items: start; } .wide { grid-column: span 2; }

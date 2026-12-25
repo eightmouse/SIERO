@@ -74,7 +74,7 @@ Values go to a copy only when it is clear which copy they belong to:
 - None registered, anything else: `least` copies get what all sightings share.
 - Some registered: new copies get what all sightings share, and only when a picture shows every copy.
 - All other new copies stay "Not specified".
-- One registered copy that must be the one seen: its values are completed. A value that differs from the registered one is shown as old and new before the player saves. A lower value is never saved without an answer: progress isn't lost in the game, so one of the two is wrong.
+- One registered copy that must be the one seen: its values are completed. A value that differs from the registered one is shown as old and new before the player saves. It is never replaced without an answer, because it could be misread. Keeping the registered values leaves the whole update out. Filling in unknown values needs no question.
 - Several registered copies: they are left as they are.
 
 ## The screen
@@ -84,7 +84,7 @@ Values go to a copy only when it is clear which copy they belong to:
 - "Needs your attention" comes first, for all screenshots together: `review` items, items with a value in `conflict`, and items without a cut-out. Each needs its own answer. Unanswered ones are never saved, and the screen says so.
 - Below it, each screenshot has its recognized items, already selected: the cut-out with the values below the item, the catalog picture, the name and the values. One press leaves an item out. Opening it shows every value and offers another item, and "Leave out values" registers it without what was read.
 - This only decides what the player is asked. What counts as `matched` is the recognizer's decision, and its limits stay as they are.
-- The right side has what will be saved, asks for the number of copies where the rules above need it, and shows a replaced value as old and new. For a lower one the player chooses between their own and the screenshot's. Its button is the only thing that saves.
+- The right side has what will be saved, asks for the number of copies where the rules above need it, and shows a replaced value as old and new. The player chooses between their own and the screenshot's. Higher values, the usual progress, can be taken for all items together. Lower ones are answered one by one, since progress isn't lost in the game. Its button is the only thing that saves.
 - Leaving for another part of SIERO keeps everything. Closing the import asks first, then forgets it and ends the helper.
 - Files can be dropped anywhere on the Inventory page. A file dropped elsewhere in the window does nothing, so it can't open in place of SIERO.
 
