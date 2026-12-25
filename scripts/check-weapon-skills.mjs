@@ -37,6 +37,14 @@ await onEmptyData(async () => { try {
   await build(raids[0]);
   await press("button", "Grid"); await wait(700);
   assert((await texts(".tl")).some((t) => t.includes("Check skills") || t.includes("check skills")), "No weapon is marked");
+  // Summons of other elements are common, so the team's element says nothing about them.
+  const marks = await app.run(`Promise.all([...document.querySelectorAll(".tl[data-tip]")].map(async (t) => {
+    const [kind, id] = t.dataset.tip.split(":"), info = await __TAURI_INTERNALS__.invoke("item_info", { kind, id });
+    return [id, info?.element ?? "", (t.querySelector(".sel:not([hidden]) .em, .el .em")?.title ?? "").toLowerCase()]; }))`);
+  assert(marks.length > 3 && marks.some(([, el]) => el));
+  for (const [id, own, shown] of marks) assert.equal(shown, own === "any" ? "" : own, `The element of ${id}`);
+  passed(`the ${marks.length} weapons and summons show their own element`);
+
   assert(await press(".wlist button", "Renunciation"), "No Dark Opus in the team"); await wait(400);
   const [about] = await texts(".epop");
   assert.match(about, /Skill 2 .+ · SIERO's pick/); assert.match(about, /Skill 3 .+ · SIERO's pick/);

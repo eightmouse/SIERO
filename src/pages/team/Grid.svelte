@@ -95,16 +95,17 @@
   ] : []);
   const chosen = $derived(items[selection]);
 
-  // Each weapon's own element, never the party's: the proven team's map, else the item record.
+  // Each piece's own element, never the party's: the proven team's map, else the item record.
   const looked = $state<Record<string, string | null>>({});
   $effect(() => {
-    const ids = [main.id, ...grid.map((w) => w.id)].filter((id): id is string => !!id);
+    const ids = [...[main.id, ...grid.map((w) => w.id)].map((id) => ["weapon", id] as const),
+      ...(real ? summons.flatMap((g) => g.items.map((s) => ["summon", s.id] as const)) : [])].filter((x): x is readonly ["weapon" | "summon", string] => !!x[1]);
     const known = real?.reference?.elements ?? {};
     untrack(() => {
-      for (const id of ids) {
+      for (const [kind, id] of ids) {
         if (id in looked || known[id]) continue;
         looked[id] = null;
-        itemInfo("weapon", id).then((info) => { looked[id] = info?.element ?? null; });
+        itemInfo(kind, id).then((info) => { looked[id] = info?.element ?? null; });
       }
     });
   });
@@ -290,7 +291,7 @@
             <div class="tl sm {g.size}" class:chosen={!!s.id && isChosen(index)} class:vacant={build && !s.id} class:main={s.role === "MAIN"} data-tip={s.id ? `summon:${s.id}` : undefined}><div class="fc"><div class="in">
               {#if s.id || !build}{@render inspect(index)}{/if}
               {#if s.id}<img src={art(summonArt(s.id))} alt="" />{/if}<span class="shd"></span><span class="sheen"></span>
-              <span class="sel" hidden={!s.id}><ElementMark el={(real && s.id && real.reference?.elements[s.id]) || real?.element || "fire"} size={g.size === "ex" ? 15 : 17} /></span>
+              <span class="sel" hidden={!s.id || !!real && !elementOf(s.id)}><ElementMark el={real ? elementOf(s.id) : "fire"} size={g.size === "ex" ? 15 : 17} /></span>
               <span class="lab"><small>{s.role}</small><b>{s.name}</b><span class:guess={s.note === "assumed"}>{s.note}</span></span>
             </div></div></div>
           {/each}
