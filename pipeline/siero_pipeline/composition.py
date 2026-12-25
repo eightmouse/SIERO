@@ -73,10 +73,16 @@ def encounter(texts: list[str]) -> dict:
     return result
 
 
-# Weapon skill boost passives whose saved gbf.wiki pages say the two add up (Michael rev 997693,
-# Chichiri rev 997436, Uriel rev 997870). Other same-kind pairs have no such statement.
-STACKING_PASSIVES = {"3040440000": "3040525000", "3040525000": "3040440000",
-                     "3040501000": "3040527000", "3040527000": "3040501000"}
+# Weapon skill boost passives that add up. gbf.wiki Advanced Grids (rev 1038451), "Additional Aura
+# Boost Sources": all of them stack with each other within the same element. One pair per element.
+STACKING_PASSIVES = {one: other for pair in (
+    ("3040440000", "3040525000"),  # Michael, Chichiri
+    ("3040492000", "3040526000"),  # Gabriel, Uruki
+    ("3040501000", "3040527000"),  # Uriel, Shushuku
+    ("3040568000", "3040528000"),  # Raphael, Ami
+    ("3040515000", "3040587000"),  # Sandalphon, Pijiu
+    ("3040611000", "3040571000"),  # Sariel, Koku
+) for one, other in (pair, pair[::-1])}
 
 
 # Facts are evidence of tools, never guaranteed casts, uptime or landed statuses.
