@@ -168,6 +168,7 @@ export async function importRead(_: Uint8Array): Promise<ImportPage> {
 }
 export async function importFields(): Promise<Reading> { await wait(); return structuredClone(pages.fields_after_picking); }
 export async function importClose() {}
+export async function importFeedback() { return true; }
 export async function inventoryImport(entries: Entry[]): Promise<Imported> {
   await open();
   for (const e of entries) {

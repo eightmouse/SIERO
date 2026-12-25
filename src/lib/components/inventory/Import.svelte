@@ -156,7 +156,7 @@
       {:else if !imports.pictures.length}
         <div class="none"><b>Drop screenshots of your lists here.</b>
           <p>Character, weapon and summon lists work. Several at once are fine. Where they overlap, I ask how many copies you own.</p>
-          <p>I look for SSR items and read their stars, level and skill level where I can. What I recognize is selected for you, and I only ask about the rest. Nothing is saved until you press Save. The pictures stay on this computer.</p></div>
+          <p>I look for SSR items and read their stars, level and skill level where I can. What I recognize is selected for you, and I only ask about the rest. Nothing is saved until you press Save. Your screenshots aren't kept. If you correct an item, I keep its small cut-out on this computer to improve recognition.</p></div>
       {/if}
       {#if doubts.length}
         <section class="doubts" aria-label="Needs your attention">

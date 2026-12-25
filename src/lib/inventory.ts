@@ -88,6 +88,8 @@ export interface ImportCell {
   fields: Reading | null;
   /** Goes back unchanged in importFields. */
   raw: unknown;
+  /** Goes back unchanged in importFeedback. */
+  context: unknown;
 }
 
 export interface ImportPage {
@@ -146,6 +148,8 @@ export interface InventoryCommands {
   importFields(raw: unknown, itemId: string): Promise<Reading>;
   /** Frees the memory. The next picture starts the recognizer again. */
   importClose(): Promise<void>;
+  /** Keeps an item the player identified by hand, packed by import-feedback.ts. Whether it was kept. Nothing depends on it. */
+  importFeedback(packed: Uint8Array): Promise<boolean>;
   /** Saves everything confirmed, or nothing. The entries come from import-plan.ts. */
   inventoryImport(entries: Entry[]): Promise<Imported>;
   accountRead(): Promise<AccountAnswers>;
@@ -168,6 +172,7 @@ const app: InventoryCommands = {
   importRead: (picture) => invoke("import_read", picture),
   importFields: (raw, itemId) => invoke("import_fields", { raw, itemId }),
   importClose: () => invoke("import_close"),
+  importFeedback: (packed) => invoke("import_feedback", packed),
   inventoryImport: (entries) => invoke("inventory_import", { entries }),
   accountRead: () => invoke("account_read"),
   accountTakeOver: (record) => invoke("account_take_over", { record }),
@@ -198,6 +203,7 @@ export const importAvailable: InventoryCommands["importAvailable"] = async () =>
 export const importRead: InventoryCommands["importRead"] = async (...a) => (await commands()).importRead(...a);
 export const importFields: InventoryCommands["importFields"] = async (...a) => (await commands()).importFields(...a);
 export const importClose: InventoryCommands["importClose"] = async () => (await commands()).importClose();
+export const importFeedback: InventoryCommands["importFeedback"] = async (...a) => (await commands()).importFeedback(...a);
 export const inventoryImport: InventoryCommands["inventoryImport"] = async (...a) => (await commands()).inventoryImport(...a);
 export const accountRead: InventoryCommands["accountRead"] = async (...a) => (await commands()).accountRead(...a);
 export const accountTakeOver: InventoryCommands["accountTakeOver"] = async (...a) => (await commands()).accountTakeOver(...a);

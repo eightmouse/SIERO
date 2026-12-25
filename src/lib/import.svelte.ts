@@ -4,6 +4,7 @@
  */
 import { importClose, importFields, importRead, type CatalogItem, type ImportError, type ImportPage, type Imported, type Kind, type Reading } from "./inventory";
 import { groups, outcome, validTotal, type Entry, type Group, type Outcome, type Sighting } from "./import-plan";
+import { keepCorrections } from "./import-feedback";
 import { places } from "./import-overlap";
 import { choices } from "./account.svelte";
 import { allItems, keyOf, owned, saveImport } from "./owned.svelte";
@@ -20,6 +21,9 @@ export interface Found {
   asks: "item" | "values" | "sight" | null;
   offers: CatalogItem[];
   raw: unknown;
+  context: unknown;
+  /** What it was matched with at first. */
+  match: CatalogItem | null;
   item: CatalogItem | null;
   fields: Reading | null;
   /** The player doesn't want the values that were read. */
@@ -124,7 +128,7 @@ async function read(p: Picture, mine: number) {
       const cut = whole && cutOut(whole, c);
       const doubt = !!c.fields && Object.values(c.fields.states).includes("conflict");
       const asks = !first ? "item" : doubt ? "values" : !cut ? "sight" : null;
-      found.push({ id: next++, cut, at: { x: c.x, y: c.y, width: c.width }, asks, offers, raw: c.raw, item: first, fields: first ? c.fields : null, bare: false, answer: asks ? "open" : "yes", busy: false, failed: "" });
+      found.push({ id: next++, cut, at: { x: c.x, y: c.y, width: c.width }, asks, offers, raw: c.raw, context: c.context, match: first, item: first, fields: first ? c.fields : null, bare: false, answer: asks ? "open" : "yes", busy: false, failed: "" });
     }
     whole?.close();
     if (mine !== session) return;
@@ -211,7 +215,16 @@ export async function save(entries: Entry[]) {
   if (!ok) { imports.failed = failure!.text; return; }
   finish(ok, left);
 }
+/** Items the player picked by hand, whether SIERO didn't know them or had them wrong. */
+function corrections() {
+  return imports.pictures.flatMap((p) => p.found.flatMap((f) => {
+    if (f.answer !== "yes" || !f.item || !f.cut || (f.match && keyOfItem(f.match) === keyOfItem(f.item))) return [];
+    const id = (i: CatalogItem) => ({ kind: i.kind, item_id: i.id });
+    return [{ cut: f.cut, note: $state.snapshot({ picture: p.id, x: f.at.x, y: f.at.y, item: id(f.item), was: f.match && id(f.match), raw: f.raw, context: f.context }) }];
+  }));
+}
 function finish(saved: Imported, left: number) {
+  keepCorrections(corrections());
   forget();
   imports.done = { added: saved.added.length, completed: saved.updated.length, left,
     skills: saved.added.filter((c) => c.kind === "weapon" && choices.data?.weapon_skills[c.item_id]?.some((s) => !s.optional)).length };
