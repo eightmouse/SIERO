@@ -127,6 +127,29 @@ The Team Building Engineer confirmed both scopes on 23 December 2026. Either val
 
 None of these contracts is assumed. The places above work with version 3 as it is.
 
+### Reference example for equipment reasons
+
+For a later refinement of the P5.4 screens, not started. The explanation of a weapon or summon should say, in a digestible way:
+
+1. why the piece benefits this particular team
+2. why a seemingly stronger piece the player owns wasn't chosen
+3. which of that piece's skills apply here and which are inactive
+4. under what conditions it could become the better choice
+
+It keeps three things apart: what SIERO evaluated as better, what could be better under a condition, and what SIERO can't evaluate yet. It is short by default, with the mechanical evidence on demand.
+
+The example is a team for Tiamat Aura Omega (Impossible) in which nobody uses a sabre. SIERO chose Sword of Valorblaze over an Earth Ultima Sword. The measurements are in the engine's review notes in `p5-contract.md`, on `engineering/inventory-teams` until that is merged.
+
+| Part | In the example | Today |
+| --- | --- | --- |
+| Why this piece | Its Normal ATK and HP reach every Fire ally and are raised by the auras | The change of ATK and HP without it, and the totals that change. Not who benefits |
+| Why not the other | With the Ultima the ATK estimate is 7.5% lower and the HP boost 12 points | Shown, if the Ultima is among the three best alternatives |
+| Its skills | Gladius Rubell gives nothing, because nobody uses a sabre. Fulgor Impetus counts, but only the higher amplification applies: 25% against 23%. Scandere Facultas isn't counted | Not shown. `worth` has no state for each skill of an alternative |
+| When it could be better | Evaluated: with three or four sabre users SIERO chose the Ultima in all 20 test teams. Conditional: a team that reaches its damage caps | Not shown. The engine doesn't report conditions |
+| What SIERO can't tell | Whether this team reaches its caps | Only the general sentence that the ATK estimate doesn't count damage caps |
+
+Before the last three rows can be shown, the engine has to report the state of each skill of an alternative with its reason, and the conditions it evaluated. That is a contract change and needs approval first. The interface doesn't work out either from skill texts or from the party. The counts of test teams are evidence for this document and don't belong on a screen.
+
 ## Order of work
 
 Each step can be reviewed and shipped on its own. The first four don't wait for P5.3.
