@@ -91,6 +91,8 @@
   const selected = $derived(report?.rows.find(r => r.id === ui.whyLine) ?? report?.rows[1]);
   /** The player's other characters for the selected front place. */
   const others = $derived(build && /^c\d$/.test(selected?.id ?? "") ? othersFor(builder.personal, +selected!.id.slice(1)) : undefined);
+  // The list can be read once more while the team before it is on its way out.
+  const listed = $derived(others?.alternatives ?? []);
   /** Why there is nothing to list for the selected piece. */
   const without = $derived(selected?.id === "grid" || selected?.id === "sum" ? "Each piece has its own under Grid & summons" : others ? (others.compared ? "No working team with your others" : "You have nobody else for this place") : "Alternatives not evaluated");
   const loadout = $derived(team());
@@ -238,8 +240,8 @@
     <div class="panel ra substitutes">
       <div class="pnh"><b>{selected.alternatives}</b></div>
       <div class="alts">
-        {#if others?.alternatives.length}
-          {#each others.alternatives as a, i (selected.id + a.uid)}
+        {#if listed.length}
+          {#each listed as a, i (selected.id + a.uid)}
             <button class="tl at" aria-haspopup="dialog" aria-label="{a.name}: {VERDICT[a.result]}" onclick={() => openReport("others", i)}><div class="fc"><div class="in">
               <img class="face" src={art(`npc_t_${a.item_id}.png`)} alt="" onerror={(e) => e.currentTarget.setAttribute("hidden", "")} use:portrait={{ zoom: 1.1, lift: .09, key: a.item_id }} /><span class="sh"></span>
               <span class="cap"><b>{a.name}</b><em class:up={a.result === "stronger"}>{VERDICT[a.result]}</em></span>

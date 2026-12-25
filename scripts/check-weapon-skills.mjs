@@ -98,6 +98,22 @@ await onEmptyData(async () => { try {
   assert.doesNotMatch((await texts(".epop"))[0], /Why it's here/i);
   passed("the main summon is only compared with others, and nothing is claimed about the friend's");
 
+  assert(await press("button", "Reasoning")); await wait(900);
+  let listed = 0;
+  for (const place of [1, 2, 3]) {
+    await app.run(`document.querySelectorAll(".slip .ln")[${place}].click()`); await wait(300);
+    const [panel] = await texts(".substitutes");
+    assert.doesNotMatch(panel, /not evaluated/, "A front character isn't compared");
+    if (!await press(".substitutes button.at")) continue;
+    listed++; await wait(300);
+    const said = await app.run("document.querySelector('dialog[open]').innerText.replace(/\\s+/g, ' ')");
+    assert.match(said, /Compared with \d+ other character.*doesn't compare the characters' own damage/);
+    if (listed === 1) await app.picture("others-character");
+    await app.run("document.querySelector('dialog[open]').close()");
+  }
+  assert(listed, "No front character has an alternative");
+  passed(`${listed} front characters list others the player owns, with what changes`);
+
   let capped = 0;
   const caps = async () => {
     assert(await press(".statsbtn")); await wait(400);

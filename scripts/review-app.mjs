@@ -41,7 +41,7 @@ export async function start(port, web = port) {
   let id = 0;
   socket.addEventListener("message", (e) => {
     const m = JSON.parse(e.data);
-    if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.text);
+    if (m.method === "Runtime.exceptionThrown") { const d = m.params.exceptionDetails; errors.push([d.text, d.exception?.description, `${d.url ?? ""}:${d.lineNumber}:${d.columnNumber}`].filter(Boolean).join(" ")); }
     waiting.get(m.id)?.(m); waiting.delete(m.id);
   });
   // Without this a check would wait for an answer that never comes, and end without a word.
