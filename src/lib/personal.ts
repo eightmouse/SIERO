@@ -6,7 +6,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Generated, Plan } from "./api";
 import type { Field, Kind } from "./inventory";
-import type { Worth } from "./worth";
+import type { Result, Worth } from "./worth";
 
 export interface Support { id: string; uncap: number }
 export interface ClassChoice { id: string; name: string; weapons: string[]; own: string[]; /** Keys of the skills it can equip. */ options: string[] }
@@ -286,5 +286,8 @@ export function refusalWords(code: Refusal, raid: string, empty = false): Answer
   }
 }
 
+/** How the team is with another piece in the place. The rest is in worth.ts. */
+export const VERDICT: Record<Result, string> = { no_team: "No working team", other_strategy: "Other strategy", weaker: "Weaker", same: "As good", stronger: "Better here" };
+
 /** Every code with words here, for scripts/check-presentation.mjs. */
-export const WORDED = { Unsupported: UNSUPPORTED, Gap: GAPS, Limit: LIMITS, Shortfall: SHORT, Blocker: BLOCKED, EquipRule: ONCE, SkillBasis: SKILL_BASIS };
+export const WORDED = { Unsupported: UNSUPPORTED, Gap: GAPS, Limit: LIMITS, Shortfall: SHORT, Blocker: BLOCKED, EquipRule: ONCE, SkillBasis: SKILL_BASIS, Verdict: VERDICT };

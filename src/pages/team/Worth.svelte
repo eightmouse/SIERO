@@ -1,10 +1,10 @@
 <script lang="ts">
   /** Why a piece is in the team, by what happens when only this piece changes. */
-  import { assumption, below, uncounted, SKILL_BASIS } from "../../lib/personal";
-  import { changed, comparedWith, totalsOf, upgradeWords, VERDICT, without, type Alternative, type Worth } from "../../lib/worth";
+  import { assumption, below, uncounted, SKILL_BASIS, VERDICT } from "../../lib/personal";
+  import { changed, comparedWith, totalsOf, upgradeWords, without, type Alternative, type Worth } from "../../lib/worth";
   let { worth, kind, label = "" }: { worth: Worth; kind: "weapon" | "summon"; /** Which of several copies. */ label?: string } = $props();
   /** What the alternative was counted with, where that isn't simply the player's copy as it is. */
-  const notes = (a: Alternative) => [assumption(a) && `Assumed: ${assumption(a)}`, below(a) && `Counts at ${below(a)}`,
+  const notes = (a: Alternative) => [a.change?.decided_by === "plan_support" && a.result === "weaker" && "With it, the weapons and summons no longer support this strategy.", assumption(a) && `Assumed: ${assumption(a)}`, below(a) && `Counts at ${below(a)}`,
     ...(a.weapon_skills ?? []).filter((s) => s.basis === "assumed" && s.name).map((s) => `Skill ${s.slot}: ${s.name} (${SKILL_BASIS.assumed})`),
     uncounted(a) && `Not counted: ${uncounted(a)}`].filter((x) => !!x) as string[];
 </script>
@@ -20,7 +20,7 @@
   {#if worth.upgrade}<p>{upgradeWords(worth.upgrade)}</p>{/if}
   <b class="lbl">Other {kind}s of yours</b>
   {#each worth.alternatives as a (a.uid)}
-    <details><summary><span class="name">{a.name}</span><em class:up={a.result === "stronger"}>{VERDICT[a.result]}</em><small>{changed(a.change) || (a.result === "other_strategy" && a.strategy ? a.strategy : "")}</small></summary>
+    <details><summary><span class="name">{a.name}</span><em class:up={a.result === "stronger"}>{VERDICT[a.result]}</em><small>{[a.result === "other_strategy" && a.strategy, changed(a.change)].filter(Boolean).join(" · ")}</small></summary>
       {#each notes(a) as note}<p class="quiet">{note}</p>{/each}
       {@render totals(a.change)}
     </details>

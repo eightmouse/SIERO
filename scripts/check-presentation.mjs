@@ -26,7 +26,7 @@ for (const [name, codes] of Object.entries(contract.codes)) same(name, codes, Ob
 // A reply about the player's Inventory has its own codes and words.
 for (const [name, words] of Object.entries(WORDED)) same(`Inventory ${name}`, contract.personal[name], Object.keys(words));
 /** Read by the interface, but without a table of words. Refusal is checked below. A new group has to be put in one of the two. */
-const READ = ["Basis", "ClassGap", "Field", "Lending", "Open", "Origin", "Outcome", "Place", "Refusal", "SkillGap", "Standing", "Unlock", "Unusable"];
+const READ = ["Basis", "ClassGap", "Criterion", "Field", "Lending", "Open", "Origin", "Outcome", "Place", "Refusal", "SkillGap", "Standing", "Unlock", "Unusable"];
 same("Inventory group", Object.keys(contract.personal), [...Object.keys(WORDED), ...READ]);
 for (const code of contract.personal.Refusal) {
   const { title } = refusalWords({ [code]: code === "too_few" ? { kind: "weapon", usable: 0, needed: 1 } : [] }, "a raid");

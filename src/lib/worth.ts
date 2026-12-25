@@ -15,7 +15,7 @@ export interface Change {
   /** Percentage points of the HP boost. */
   hp: number | null;
   decided_by: Decider | null;
-  totals: { domain: keyof typeof CODES.Domain; unit: "percent" | "flat" | null; from: number; to: number }[];
+  totals: { domain: keyof typeof CODES.Domain; unit: keyof typeof CODES.Unit; from: number; to: number }[];
 }
 export interface Judged { result: Result; /** Only for another strategy. */ strategy?: string | null; change: Change | null }
 export interface Alternative extends Judged {
@@ -27,7 +27,7 @@ export interface Upgrade {
   /** true: the team counts the copy above what it is. false: it counts it as it is, and `to` is the highest state SIERO supports. */
   counted: boolean; from: State; to: State;
   /** Null when SIERO has no values for the state it would compare with. */
-  result: Result | null; strategy?: string | null; change: Change | null;
+  result: Result | null; strategy?: string | null; change: Change | null; /** Why there are no values. */ gaps: unknown[];
 }
 export interface Worth {
   /** The team with the place left empty. Null for the main weapon and the main summon, which a team can't be without. */
@@ -76,8 +76,6 @@ export function without(w: Worth, kind: "weapon" | "summon"): string {
   return w.without ? `Without it, ${outcome(w.without)}` : `Every team needs a main ${kind}, so SIERO only compared it with others.`;
 }
 
-export const VERDICT: Record<Result, string> = { no_team: "No working team", other_strategy: "Other strategy", weaker: "Weaker", same: "As good", stronger: "Better here" };
-
 /** How much was compared for the place. It never says that nothing better exists. */
 export function comparedWith(w: Worth, kind: "weapon" | "summon"): string {
   const n = w.alternatives.length;
@@ -105,6 +103,6 @@ export function upgradeWords(u: Upgrade): string {
 /** The totals that change, by the names of Details. */
 export const totalsOf = (c: Change | null) => (c?.totals ?? []).map((t) => {
   const words = CODES.Domain[t.domain], name = typeof words === "object" && "words" in words && words.words ? words.words.replace("{specialty}", "Specialty").replace("{race}", "Race") : "Another effect";
-  const unit = t.unit === "percent" ? "%" : "";
+  const u = CODES.Unit[t.unit], unit = t.unit === "percent" ? "%" : typeof u === "object" && "words" in u && u.words ? ` ${u.words}` : "";
   return { name, from: `${number.format(t.from)}${unit}`, to: `${number.format(t.to)}${unit}` };
 });

@@ -155,7 +155,8 @@
   const used = $derived((builder.personal?.copies ?? []).flatMap((c) =>
     c.outcome === "selected" && c.kind === chosen?.kind && chosenGroup.some((m) => m.slot === c.position)
       ? [below(c) && `Counts at ${below(c)}.${c.limits.includes("transcendence_left_out") ? " What transcendence adds isn't included." : ""}`,
-        restsOnProgress(c) && `Assumed: ${assumption(c) || "progression not confirmed"}. You haven't confirmed this copy.`].filter((line) => !!line) : [])
+        // One counted with an upgrade says so where the upgrade is explained. What it has now is known.
+        restsOnProgress(c) && !c.worth?.upgrade?.counted && `Assumed: ${assumption(c) || "progression not confirmed"}. You haven't confirmed this copy.`].filter((line) => !!line) : [])
     .filter((line, i, all) => all.indexOf(line) === i));
   /** The skills the player chooses in the game, for each copy of the chosen entry: theirs, or picked by SIERO. */
   const chosenSkills = $derived((builder.personal?.copies ?? []).flatMap((c) => {
