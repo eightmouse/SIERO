@@ -41,7 +41,11 @@ const WITH_VALUES = 250 / 280;
 function cutOut(whole: ImageBitmap, c: { x: number; y: number; width: number; height: number }) {
   const x = Math.max(0, Math.round(c.x)), y = Math.max(0, Math.round(c.y));
   const width = Math.min(whole.width - x, Math.round(c.width)), height = Math.min(whole.height - y, Math.round(Math.max(c.height, c.width * WITH_VALUES)));
-  return width > 0 && height > 0 ? createImageBitmap(whole, x, y, width, height).catch(() => null) : null;
+  if (width <= 0 || height <= 0) return null;
+  // Not createImageBitmap(whole, x, y, …): on a picture with an EXIF rotation the web view cuts that from the unturned one.
+  const canvas = new OffscreenCanvas(width, height);
+  canvas.getContext("2d")?.drawImage(whole, x, y, width, height, 0, 0, width, height);
+  return canvas.transferToImageBitmap();
 }
 
 export const LARGEST = 32 * 1024 * 1024;
@@ -112,7 +116,7 @@ async function read(p: Picture, mine: number) {
       const offers = c.candidates.map((o) => itemOf(o.kind, o.item_id)).filter((i) => i !== null);
       // An item this catalog doesn't have can't be proposed as the one that was found.
       const first = c.match === "matched" && c.candidates.length ? itemOf(c.candidates[0].kind, c.candidates[0].item_id) : null;
-      const cut = whole && (await cutOut(whole, c));
+      const cut = whole && cutOut(whole, c);
       found.push({ id: next++, cut, matched: !!first, offers, raw: c.raw, item: first, fields: first ? c.fields : null, bare: false, answer: "open", busy: false, failed: "" });
     }
     whole?.close();

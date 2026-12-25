@@ -9,13 +9,13 @@ import { clear, data, file, onEmptyData, passed, start, temp, wait } from "./rev
 
 const KEY = "siero.account", sword = "1040011900";
 const record = (more) => ({ version: 1, classes: [], skills: [], locked: { classes: [], skills: [] }, sub_aura_slots: null, weapon_skills: [], ...more });
-let app, other;
+let app, other, held;
 /** A player file as that version made it, with one sword. */
 const older = (version) => {
-  const db = new DatabaseSync(file, { enableForeignKeyConstraints: false });
+  const db = held = new DatabaseSync(file, { enableForeignKeyConstraints: false });
   db.exec("PRAGMA journal_mode = WAL");
   for (let v = 1; v <= version; v++) db.exec(readFileSync(new URL(`../crates/siero-core/schema/user_v${v}.sql`, import.meta.url), "utf8"));
-  db.exec(`INSERT INTO owned_weapons (weapon_id, item_name) VALUES ('${sword}', 'Ultima Sword'); PRAGMA user_version = ${version}`);
+  db.exec(`INSERT INTO owned_weapons (weapon_id, item_name, source) VALUES ('${sword}', 'Ultima Sword', 'manual'); PRAGMA user_version = ${version}`);
   return db;
 };
 /** Waits for the answers in the player file, up to ten seconds. A session's first one makes a backup before it is saved. */
@@ -177,7 +177,7 @@ await onEmptyData(async () => { try {
 
   // 9. Taking over fails, and the Inventory still works
   clear();
-  const held = older(4);
+  older(4);
   held.exec("BEGIN IMMEDIATE");
   app = await open(9641, 9639);
   await wait(7000);
@@ -216,6 +216,8 @@ await onEmptyData(async () => { try {
   await app.stop();
   app = null;
 } finally {
-  await other?.stop(true);
+  // An open file couldn't be put back.
+  if (held?.isOpen) held.close();
+  await other?.stop(true).catch(() => {});
   await app?.stop(true).catch(() => {});
 } });

@@ -61,22 +61,33 @@ export async function start(port, web = port) {
   return { call, run, send, stop, errors, picture, status: () => run("__TAURI_INTERNALS__.invoke('status')") };
 }
 
-export const clear = () => { for (const n of MINE) rmSync(join(data, n), { recursive: true, force: true }); };
+export const clear = () => { for (const n of MINE) rmSync(join(data, n), { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); };
 export const passed = (text) => console.log("ok  " + text);
 /** Runs a check on an empty data folder, and puts back what was in it. */
 export async function onEmptyData(check) {
+  const left = readdirSync(tmpdir()).filter((n) => n.startsWith("siero-check-") && existsSync(join(tmpdir(), n, "aside", "user.sqlite")));
+  assert(!left.length, `An earlier check may not have put its data back: ${left.join(", ")} in ${tmpdir()}`);
   mkdirSync(data, { recursive: true });
   mkdirSync(aside);
-  let saved = false;
+  let saved = false, restored = false;
   try {
     for (const n of MINE) if (existsSync(join(data, n))) copyTree(join(data, n), join(aside, n));
     saved = true;
     clear();
-    await check();
+    // Said at once: a problem while putting the data back must not hide it.
+    await check().catch((e) => { console.error(e); process.exitCode = 1; });
   } finally {
     if (saved) {
-      clear();
-      for (const n of readdirSync(aside)) copyTree(join(aside, n), join(data, n));
+      try {
+        clear();
+        for (const n of readdirSync(aside)) copyTree(join(aside, n), join(data, n));
+        restored = readdirSync(aside).every((n) => n === "backups" || hash(join(aside, n)) === hash(join(data, n)));
+      } catch (e) { console.error(e); }
+      if (!restored) {
+        // The next check would set aside what this one left behind.
+        console.error(`NOT PUT BACK. What was in ${data} before is in ${aside}. Copy it back before anything else.`);
+        process.exit(2);
+      }
     }
     await wait(500);
     try { rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { console.log("left behind: " + temp); }

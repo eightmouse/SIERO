@@ -195,7 +195,7 @@ await onEmptyData(async () => { try {
   assert(answer.personal.package.class.unlock === "not_confirmed" && shown.before.replaceAll("\u00a0", " ").includes(`${support.name} ${support.uncap}★`) && shown.before.includes(answer.team.class), shown.before);
   await app.picture("team");
   // The player doesn't have the class: another team without it. Then they have everything the new one uses.
-  const click = (css, name) => app.run(`(async () => { [...document.querySelectorAll(${JSON.stringify(css)})].find((b) => b.innerText.trim().startsWith(${JSON.stringify(name)})).click(); await new Promise((r) => setTimeout(r, 4000)); return { team: document.querySelector(".verdict h2")?.innerText, before: document.querySelector(".before")?.innerText, stale: !!document.querySelector(".stale") }; })()`);
+  const click = (css, name) => app.run(`(async () => { [...document.querySelectorAll(${JSON.stringify(css)})].find((b) => b.innerText.trim().startsWith(${JSON.stringify(name)})).click(); await new Promise((r) => setTimeout(r, 1000)); for (let i = 0; i < 300 && !document.querySelector(".verdict h2"); i++) await new Promise((r) => setTimeout(r, 100)); await new Promise((r) => setTimeout(r, 500)); return { team: document.querySelector(".verdict h2")?.innerText, before: document.querySelector(".before")?.innerText, stale: !!document.querySelector(".stale") }; })()`);
   await click(".encounter .mine", "Your Inventory");
   const rebuilt = await click("dialog[open] .ask button", "I don't");
   const without = await ask({ classes: { unlocked: [], locked: [request.jobs[0].id] } });
