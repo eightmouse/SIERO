@@ -1,0 +1,71 @@
+// Checks teams with weapon skills the player hasn't chosen, in a private review build with the real engine:
+//   node scripts/check-weapon-skills.mjs "standalone/review/SIERO Review.exe" [folder for pictures] [raids...]
+// It starts and stops that build itself, on data of its own. See review-app.mjs.
+import assert from "node:assert/strict";
+import { onEmptyData, passed, start, wait } from "./review-app.mjs";
+
+const raids = process.argv.length > 4 ? process.argv.slice(4) : ["atum-impossible", "colossus-impossible"];
+let app;
+const press = (css, text = "") => app.run(`(() => { const b = [...document.querySelectorAll(${JSON.stringify(css)})].find((x) => !x.disabled && x.offsetParent && ((x.ariaLabel ?? "") + x.innerText).includes(${JSON.stringify(text)})); b?.click(); return !!b; })()`);
+const texts = (css) => app.run(`[...document.querySelectorAll(${JSON.stringify(css)})].filter((x) => x.offsetParent).map((x) => x.innerText.replace(/\\s+/g, " ").trim())`);
+const until = async (seconds, what, good) => { for (const from = Date.now(); Date.now() - from < seconds * 1000; await wait(150)) if (await good()) return; assert.fail(what); };
+const mine = async () => (await app.run("__TAURI_INTERNALS__.invoke('account_read')")).record.weapon_skills;
+const build = async (raid) => {
+  assert(await press(".nav button", "Raids")); await wait(500);
+  await until(10, `No raid ${raid}`, () => app.run(`(() => { const b = document.querySelector('.bs[data-id="${raid}"]'); b?.click(); return !!b; })()`));
+  await wait(400); assert(await press(".dfoot .btn"), "No button to build");
+  await until(60, `No team for ${raid}`, async () => (await texts(".verdict h2")).length > 0);
+  await wait(1500);
+};
+
+await onEmptyData(async () => { try {
+  app = await start(9661);
+  // Every SSR character and summon, a few plain weapons, and every Dark Opus as an import registers it: without its skills.
+  const opus = await app.run(`(async () => {
+    const go = (c, a) => __TAURI_INTERNALS__.invoke(c, a), items = (await go("inventory_catalog")).filter((i) => i.rarity === "SSR"), { weapon_skills } = await go("team_choices");
+    const dark = items.filter((i) => i.name.endsWith("of Renunciation")), plain = items.filter((i) => i.kind === "weapon" && !weapon_skills[i.id]).slice(0, 400).filter((_, n) => n % 40 === 0);
+    for (const i of [...items.filter((i) => i.kind !== "weapon"), ...plain, ...dark]) {
+      const { row } = await go("inventory_add", { kind: i.kind, itemId: i.id, expectedCopies: 0 });
+      if (dark.includes(i)) await go("inventory_update", { kind: i.kind, uid: row.uid, revision: row.revision, changes: { uncap: 5, transcendence: "started", level: 220, skill_level: 20 } });
+    }
+    return dark.length;
+  })()`);
+  assert(opus > 0);
+  await app.stop();
+  app = await start(9662, 9661);
+
+  await build(raids[0]);
+  await press("button", "Grid"); await wait(700);
+  assert((await texts(".tl")).some((t) => t.includes("Check skills") || t.includes("check skills")), "No weapon is marked");
+  assert(await press(".wlist button", "Renunciation"), "No Dark Opus in the team"); await wait(400);
+  const [about] = await texts(".epop");
+  assert.match(about, /Skill 2 .+ · SIERO's pick/); assert.match(about, /Skill 3 .+ · SIERO's pick/);
+  await app.picture("skills-weapon");
+  passed("a Dark Opus without chosen skills is in the team, marked, with each skill named as SIERO's pick");
+
+  assert(await press(".epop .check")); await wait(400);
+  const before = await texts("dialog[open] .set"), team = await texts(".tl .nm");
+  assert(before.some((t) => t.includes("Renunciation")));
+  await app.run("document.querySelector('dialog[open] .set').scrollIntoView({ block: 'center' })"); await app.picture("skills-check");
+  assert.deepEqual(await mine(), [], "Skills were saved before the player confirmed them");
+  await app.run("[...document.querySelectorAll('dialog[open] li')].find((x) => x.innerText.includes('Renunciation') && x.innerText.includes('It has these')).querySelector('button').click()");
+  await until(5, "Not saved", async () => (await mine()).length === 1);
+  await wait(300);
+  assert.equal((await texts("dialog[open] .set")).length, before.length - 1);
+  assert.deepEqual(await texts("dialog[open] .old"), [], "The team counts as out of date");
+  assert.deepEqual(await texts(".tl .nm"), team);
+  await app.run("document.querySelector('dialog[open]').close()");
+  passed("confirming saves the skills, keeps the team and asks no more");
+
+  await build(raids[0]);
+  await press("button", "Grid"); await wait(700);
+  // The search can take another path now, so this may be another team. In this Inventory the weapon stays.
+  assert(await press(".wlist button", "Renunciation"), "The confirmed weapon isn't in the next team"); await wait(400);
+  assert.match((await texts(".epop"))[0], /Skill 2 .+ · yours Skill 3 .+ · yours/);
+  passed("the next build uses them as the player's own skills");
+
+  for (const raid of raids.slice(1)) { await build(raid); await app.picture(`skills-${raid}`); passed(`${raid} gets a team`); }
+  assert.deepEqual(app.errors, []);
+  await app.stop();
+  app = null;
+} finally { await app?.stop(true).catch(() => {}); } });

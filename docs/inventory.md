@@ -194,6 +194,7 @@ An import uses the same add and update rules, as one all-or-nothing edit (`inven
 - `cargo test -p siero-core inventory` covers storage: upgrades of empty, populated and odd files, large numbers, unverified values, stops at every step, full disk, locked and damaged files, copies, undo and refusals. With `SIERO_PACK` set to a game pack, `cargo test -p siero-core real_catalog -- --ignored` registers every item in it.
 - `node scripts/check-inventory.mjs "standalone/review/SIERO Review.exe"` runs a private review build with a populated file: restarts, a kill, a second window, unusable files, and teams built, refused and corrected through the real buttons. It needs Node.js 24. All desktop checks run on a new data folder in the system's folder for temporary files: they pass it in `SIERO_CHECK_DATA`, which only a review build reads, and refuse a build that doesn't know it. So they never open a real Inventory.
 - `node scripts/check-account.mjs "standalone/review/SIERO Review.exe"` does the same for the account answers: taking old ones over, two windows, a failed save, a backup put back, and damaged and newer answers.
+- `node scripts/check-weapon-skills.mjs "standalone/review/SIERO Review.exe" [folder for pictures] [raids...]` registers Dark Opus weapons without their skills, builds a team with the real engine, confirms the skills SIERO picked and builds again.
 
 ## Account
 
