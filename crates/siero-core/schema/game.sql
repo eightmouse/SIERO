@@ -72,6 +72,17 @@ CREATE TABLE IF NOT EXISTS equipment_stats (
     CHECK ((atk IS NULL) = (hp IS NULL))
 );
 
+-- Since version 9. Aura texts of SSR summons at each uncap, with the same uncaps as above. No row: not
+-- known there, which doesn't mean that there is none. The numbers read from a text are effects of
+-- source_kind 'summon_aura_uncap' and source_id 'id:role:uncap'.
+CREATE TABLE IF NOT EXISTS summon_auras (
+    id    TEXT NOT NULL,
+    uncap INTEGER NOT NULL CHECK (uncap IN (0, 3, 4, 5, 6)),
+    role  TEXT NOT NULL CHECK (role IN ('main', 'sub')),
+    text  TEXT NOT NULL,
+    PRIMARY KEY (id, uncap, role)
+);
+
 CREATE TABLE IF NOT EXISTS characters (
     id           TEXT PRIMARY KEY,
     name         TEXT NOT NULL,
