@@ -1277,7 +1277,7 @@ Report assumptions, necessary upgrades, beneficial improvements and unresolved r
 - P5.6 — Integrated desktop and personal Inventory qualification.
 - P5.7 — Progression Advisor: [unowned characters](#unowned-character-suggestions-p57) and [equipment](#equipment-suggestions-p57). Required for the first public alpha. Implementation needs its own authorization.
 
-Also required before the first public alpha: [Dark Opus and artwork](#pre-alpha-opus-artwork). [Archangels, off-element summons and Ultima](#pre-alpha-contributions) are in the same backlog. It doesn't hold up P5.4.
+Also required before the first public alpha: [Dark Opus and artwork](#pre-alpha-opus-artwork). [Archangels, off-element summons and Ultima](#pre-alpha-contributions) are in the same backlog, and so are [community recognition feedback](#pre-alpha-feedback) and the [fresh start](#alpha-reset). It doesn't hold up P5.4.
 
 <a id="pre-alpha-opus-artwork"></a>
 ## Dark Opus and artwork before the public alpha
@@ -1307,7 +1307,7 @@ From my review of the P5.4 build on 2026-12-25. A backlog, like the one above. N
 
 **Archangel characters: missing coverage (Data Engineering, then the engine with P5.5)**
 
-- Michael, Gabriel, Uriel, Raphael, Sariel and the light Sandalphon (3040515000) have a passive of 20% to four kinds of weapon skill, also as a sub ally. SIERO ignores it. `composition.py` reads such a passive only if it names a single kind. Chichiri's names one, 10% to Ironflame's, so hers counts. Sandalphon's text also says "skill effects" instead of "weapon skills".
+- Michael, Gabriel, Uriel, Raphael, Sariel and the light Sandalphon (3040515000) have a passive of 20% to four kinds of weapon skill, also as a sub ally. SIERO ignores it. `composition.py` reads such a passive only if it names a single kind. The 10% ones of Chichiri, Uruki, Shushuku, Ami, Pijiu and Koku name one, so they count. The pack has them in its composition facts, not as `effects` rows, and the approved catalog has them too. Chichiri's was worth 3.0 to 6.4% ATK in three Fire Inventories, and she was picked in all three. Sandalphon's text also says "skill effects" instead of "weapon skills".
 - In a trial with only the Omega part of these passives added, on Inventories with many Omega weapons, the Archangel was a sub ally in 16 of 18 teams, up from none. ATK changed by -0.2% to +11.6%, and rose in 15.
 - The other three kinds are Normal weapon skills. The engine has no path from a character to those yet.
 - The passive counts only for sub allies. "Takes effect even when" the character is a sub ally means that it also works in the front row, where SIERO gives nothing for it.
@@ -1322,6 +1322,7 @@ From my review of the P5.4 build on 2026-12-25. A backlog, like the one above. N
 **Agni in an Earth team: correct**
 
 - An ordinary sub slot gives the ATK of the summon, whatever its element, and Agni has one of the highest. At 5 stars it was in the first of these slots in 19 of 20 teams of other elements, never as the main summon. Leaving the slot empty cost 7.2 to 10.1% ATK, the best other summon mostly 1 to 2%.
+- What was wrong is the picture: every summon had the team's element icon, so Agni looked like an Earth summon. Fixed in the interface (3a787a7).
 - The interface should say that such a summon gives only its ATK and that its aura does nothing there.
 
 **Sword of Valorblaze or an Ultima: justified by what SIERO counts, but incomplete**
@@ -1339,6 +1340,28 @@ I compared a skill level 15 Sword of Valorblaze with each of the ten Fire Ultima
 - Putting the Ultima in place of the sword cost 6.4 to 12.9% ATK if nobody in the team uses its weapon type, and 0.1 to 9.0% if someone does. The party's weapon types decide.
 - The cap of the second skill has no part in this, for the reason above. In a team that reaches its cap the Ultima can be the better one, and SIERO can't tell.
 - P5.4 shows this comparison if the Ultima is among the three best alternatives. It doesn't yet name the cap as something left out.
+
+<a id="pre-alpha-feedback"></a>
+## Optional community recognition feedback before the public alpha
+
+A requirement, not a current assignment. The way it works is proposed for approval when the alpha is prepared, and nothing is built before that. It builds on the local feedback of the screenshot import.
+
+- Nothing leaves the computer without explicit consent. The player can have the choice remembered and take it back in Settings.
+- Only the cut-out picture of the item, its corrected identity and the metadata recognition needs are shared. Never whole screenshots, Inventories, account identifiers or unrelated personal data.
+- Recognition and import work offline, and also if the player declines.
+- Submissions are deduplicated and validated before any update of the recognizer. Unverified ones never change its library on their own.
+- It should be light, secure and preferably free, with little effort for players and for upkeep. A GitHub-based way, an export file and a free endpoint are options. Automated pull requests may not fit.
+- Open question for the proposal: the cut-outs are game artwork whose rights aren't cleared, so they can't simply go to a public place.
+
+<a id="alpha-reset"></a>
+## Fresh start at the public alpha
+
+At the alpha I start with an empty Inventory and new account settings and import everything again, to judge recognition and registration as a new player would. The reset needs its own authorization at that point. Nothing is reset or deleted before.
+
+- First back up the Inventory and the account settings, and verify the backup.
+- Save the local recognition feedback separately. `recognition-feedback` is in the same data folder as `user.sqlite`, so it is copied elsewhere and compared by checksum. The whole data folder is never deleted.
+- The reset keeps recognition improvements, catalog data and application assets.
+- Until then the review Inventory is kept across review builds. Moving it to the standard build isn't needed for me. Migration and compatible backups stay on the roadmap for other players.
 
 ## Alternatives and progression advice
 
