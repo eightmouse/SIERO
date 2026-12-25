@@ -408,6 +408,20 @@ fn review_of(dir: &Path, pinned: bool) -> Option<serde_json::Value> {
     Some(info)
 }
 
+/// Where the Inventory and the pack are. The checks give a private review build a folder of their own, so they
+/// never touch the player's. Every other build ignores it, and a folder that isn't there stops the start.
+fn data_dir(usual: PathBuf, review: bool, own: Option<std::ffi::OsString>) -> std::io::Result<PathBuf> {
+    match own {
+        Some(own) if review => {
+            let own = PathBuf::from(own);
+            if own.is_absolute() && own.is_dir() { Ok(own) } else {
+                Err(std::io::Error::new(std::io::ErrorKind::NotFound, "SIERO_CHECK_DATA is not a folder"))
+            }
+        }
+        _ => Ok(usual),
+    }
+}
+
 fn installed(data_dir: &Path) -> Result<Database, Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     install_pack_from(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../pipeline/out")
@@ -421,6 +435,17 @@ fn installed(data_dir: &Path) -> Result<Database, Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_review_build_takes_another_data_folder() {
+        let (usual, own) = (PathBuf::from("usual"), std::env::temp_dir());
+        assert_eq!(data_dir(usual.clone(), true, None).unwrap(), usual);
+        assert_eq!(data_dir(usual.clone(), true, Some(own.clone().into())).unwrap(), own);
+        assert_eq!(data_dir(usual.clone(), false, Some(own.clone().into())).unwrap(), usual);
+        // Falling back to the usual folder would let a check write into it.
+        assert!(data_dir(usual.clone(), true, Some(own.join("siero-not-there").into())).is_err());
+        assert!(data_dir(usual, true, Some("relative".into())).is_err());
+    }
 
     #[test]
     fn review_note_names_the_pack_in_use() {
@@ -496,7 +521,8 @@ pub fn run() {
                     (db, Some(profiles), inventory)
                 }
                 None => {
-                    let dir = app.path().app_data_dir()?;
+                    let review = exe_dir().is_some_and(|dir| review_of(&dir, false).is_some());
+                    let dir = data_dir(app.path().app_data_dir()?, review, std::env::var_os("SIERO_CHECK_DATA"))?;
                     let db = installed(&dir)?;
                     let inventory = Store::open(&dir, Items::load(db.game())?);
                     (db, None, inventory)

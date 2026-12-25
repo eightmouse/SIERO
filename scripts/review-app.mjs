@@ -1,19 +1,21 @@
-// Starts a private review build for the checks, and looks after its data. The review build has its own
-// data folder, never the player's; what is in there is set aside first and put back at the end.
+// Starts a private review build for the checks, on a new data folder in the system's folder for temporary files.
+// The review build's own data folder, where I test by hand, is never opened or moved.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 export const exe = resolve(process.argv[2]);
 assert(existsSync(join(dirname(exe), "review.json")), "Not a review build");
-export const data = join(process.env.APPDATA, "app.siero.desktop.review"), file = join(data, "user.sqlite");
+// An older build doesn't know the setting and would use its usual folder, so it is never started.
+assert(readFileSync(exe).includes("SIERO_CHECK_DATA"), "This build can't use a data folder of its own. Build it again");
 export const temp = mkdtempSync(join(tmpdir(), "siero-check-"));
-const aside = join(temp, "aside");
-// Whoever reads the output may stop early. The check still has to put the data back.
+export const data = join(temp, "data"), file = join(data, "user.sqlite");
+mkdirSync(data);
+// Whoever reads the output may stop early. The check still has to end its apps.
 for (const out of [process.stdout, process.stderr]) out.on("error", () => {});
 const MINE = ["user.sqlite", "user.sqlite-wal", "user.sqlite-shm", "backups"];
 export const hash = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -23,7 +25,7 @@ export const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const started = [];
 /** One running copy of the app, driven through its own page. */
 export async function start(port, web = port) {
-  const app = spawn(exe, [], { stdio: "ignore", env: { ...process.env, SIERO_QUALIFICATION_DIR: undefined,
+  const app = spawn(exe, [], { stdio: "ignore", env: { ...process.env, SIERO_QUALIFICATION_DIR: undefined, SIERO_CHECK_DATA: data,
     WEBVIEW2_USER_DATA_FOLDER: join(temp, `web${web}`), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } });
   const exited = once(app, "exit");
   started.push({ app, exited });
@@ -70,42 +72,14 @@ export async function start(port, web = port) {
 
 export const clear = () => { for (const n of MINE) rmSync(join(data, n), { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); };
 export const passed = (text) => console.log("ok  " + text);
-/** Runs a check on an empty data folder, and puts back what was in it. */
+/** Runs a check on the empty data folder, ends every app it started and removes the folder. */
 export async function onEmptyData(check) {
-  const left = readdirSync(tmpdir()).filter((n) => n.startsWith("siero-check-") && existsSync(join(tmpdir(), n, "aside", "user.sqlite")));
-  assert(!left.length, `An earlier check may not have put its data back: ${left.join(", ")} in ${tmpdir()}`);
-  mkdirSync(data, { recursive: true });
-  mkdirSync(aside);
-  let saved = false, restored = false;
-  try {
-    for (const n of MINE) if (existsSync(join(data, n))) copyTree(join(data, n), join(aside, n));
-    saved = true;
-    clear();
-    // Said at once: a problem while putting the data back must not hide it.
-    await check().catch((e) => { console.error(e); process.exitCode = 1; });
-  } finally {
+  // Said at once: a problem while cleaning up must not hide it.
+  try { await check().catch((e) => { console.error(e); process.exitCode = 1; }); } finally {
     // An app that is still open holds the files.
     for (const { app } of started) if (app.exitCode === null && app.signalCode === null) app.kill();
     await Promise.all(started.map((s) => s.exited));
-    if (saved) {
-      try {
-        clear();
-        for (const n of readdirSync(aside)) copyTree(join(aside, n), join(data, n));
-        restored = readdirSync(aside).every((n) => n === "backups" || hash(join(aside, n)) === hash(join(data, n)));
-      } catch (e) { console.error(e); }
-      if (!restored) {
-        // The next check would set aside what this one left behind.
-        console.error(`NOT PUT BACK. What was in ${data} before is in ${aside}. Copy it back before anything else.`);
-        process.exit(2);
-      }
-    }
     await wait(500);
     try { rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { console.log("left behind: " + temp); }
   }
-}
-
-function copyTree(from, to) {
-  if (!from.endsWith("backups")) return copyFileSync(from, to);
-  mkdirSync(to, { recursive: true });
-  for (const n of readdirSync(from)) copyFileSync(join(from, n), join(to, n));
 }

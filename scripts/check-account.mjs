@@ -216,7 +216,7 @@ await onEmptyData(async () => { try {
   await app.stop();
   app = null;
 } finally {
-  // An open file couldn't be put back.
+  // An open file couldn't be removed.
   if (held?.isOpen) held.close();
   await other?.stop(true).catch(() => {});
   await app?.stop(true).catch(() => {});
