@@ -143,6 +143,16 @@ In the last two states the app still starts, the file is left as it is and is ne
 
 Upgrade backups (`user-before-v4-…sqlite`) are never deleted by SIERO. Before the first edit of each session it also keeps a routine backup (`user-edit-…sqlite`), the newest five. If that backup fails, the edit is refused with `not_saved` and the next edit tries again.
 
+### Going back to an older SIERO
+
+A player file only goes forward. A SIERO that knows version 3 can't open version 4: it reports `newer_database`, leaves the file as it is, and shows no Inventory. The desktop check tests this refusal with a made-up later version, not yet with a real version 4 file. Nothing converts a file back.
+
+- **Before an upgrade:** keep the last executable for the old version. My own player file is upgraded only after I approve it, and not by a build I just want to look at.
+- **Going back:** close SIERO, keep the current `user.sqlite` with its `-wal` and `-shm` files somewhere else, and put a copy of `user-before-v4-…sqlite` in its place as `user.sqlite`. Everything changed in the Inventory since the upgrade is missing then.
+- **Account answers:** the window's second copy in local storage keeps the shape older versions read. It holds the latest answers, not those from the time of the backup. I haven't tested an older SIERO with it.
+- **Builds that share a data folder** have to know the same file version. All review builds share one folder, so after a build with version 4 the earlier ones can't open that Inventory.
+- **Future versions** need the same: a checked backup before the upgrade, a refusal by older versions that leaves the file alone, and these steps in the release notes.
+
 **Going back:** close SIERO, move `user.sqlite`, `user.sqlite-wal` and `user.sqlite-shm` aside, and copy the backup in as `user.sqlite`. Edits made since the backup are not in it.
 
 The build accepted for 0.4.0 can still open an upgraded file. Its counts include removed copies.
