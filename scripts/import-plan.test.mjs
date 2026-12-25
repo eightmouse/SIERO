@@ -73,6 +73,18 @@ test("a stage is always sent with its stars, and an unverified value is confirme
   assert.deepEqual([old.entry.update[0].changes, old.replaces], [{ uncap: 4 }, []]);
 });
 
+test("a transcendence of unknown stage never replaces a registered stage", () => {
+  const seenStarted = seen("a", { uncap: 5, transcendence: "started", level: 230 });
+  for (const stage of [1, 2, 3, 4]) {
+    const { entry, replaces } = plan([seenStarted], [copy("7", { uncap: 5, transcendence: stage, level: 220 })]).done;
+    assert.deepEqual([entry.update[0].changes, replaces], [{ level: 230 }, [{ field: "level", from: 220, to: 230 }]]);
+    assert.equal(plan([seenStarted], [copy("7", { uncap: 5, transcendence: stage, level: 230 }, ["transcendence"])]).done.entry, null);
+  }
+  // Finished and still under way can't both be true, so the difference is shown.
+  assert.deepEqual(plan([seenStarted], [copy("7", { uncap: 5, transcendence: 5, level: 230 })]).done.replaces, [{ field: "transcendence", from: 5, to: "started" }]);
+  assert.deepEqual(plan([seenStarted], [copy("7", { uncap: 5, transcendence: "none", level: 230 })]).done.entry.update[0].changes, { transcendence: "started", uncap: 5 });
+});
+
 test("nothing new about a registered copy saves nothing", () => {
   assert.equal(plan([seen("a", { uncap: 4 })], [copy("7", { uncap: 4, level: 150 })]).done.entry, null);
 });

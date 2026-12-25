@@ -116,7 +116,9 @@ export function outcome(group: Group): Outcome | null {
   if (registered.length === 1 && total === 1 && registered[0].in_catalog) {
     const [copy] = registered;
     const now = copy.progression;
-    const changed = FIELDS.filter((f) => common[f] !== undefined && (common[f] !== now[f] || copy.unverified.includes(f)));
+    // The game's list shows that a transcendence is under way, not its stage. A stage from 1 to 4 agrees with that and says more.
+    const known = (f: Field) => f === "transcendence" && common[f] === "started" && typeof now[f] === "number" && now[f] < 5;
+    const changed = FIELDS.filter((f) => common[f] !== undefined && !known(f) && (common[f] !== now[f] || copy.unverified.includes(f)));
     if (changed.length) {
       const changes: Record<string, unknown> = Object.fromEntries(changed.map((f) => [f, common[f]]));
       // The Inventory takes a stage only together with its 5 stars.

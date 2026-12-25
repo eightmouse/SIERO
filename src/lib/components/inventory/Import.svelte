@@ -139,7 +139,7 @@
   <div class="bar">
     <input bind:this={input} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onchange={picked} />
     <button class="btn" class:dark={!plan.length} onclick={() => input?.click()}>{imports.pictures.length ? "Add more screenshots" : "Choose screenshots"}</button>
-    <span role="status">{#if at >= 0}Reading screenshot {at + 1} of {imports.pictures.length}…{:else if imports.repeated}{imports.repeated} is already here.{:else if open}{open === 1 ? "1 item needs" : `${open} items need`} your attention{:else if sure}Nothing left to answer. You can save.{:else if imports.pictures.length}Nothing left to answer.{:else}Or drop them anywhere in this window.{/if}</span>
+    <span role="status">{#if at >= 0}Reading screenshot {at + 1} of {imports.pictures.length}…{:else if imports.repeated}{imports.repeated} is already here.{:else if open + asked}{open + asked === 1 ? "1 item needs" : `${open + asked} items need`} your attention{:else if sure}Nothing left to answer. You can save.{:else if imports.pictures.length}Nothing left to answer.{:else}Or drop them anywhere in this window.{/if}</span>
     {#if leaving}<span class="sure">Nothing here is saved yet.</span><button class="btn" onclick={leave}>Discard</button><button class="btn" onclick={() => (leaving = false)}>Stay</button>
     {:else}<button class="x" aria-label="Close the import" title="Close" onclick={leave}>×</button>{/if}
   </div>

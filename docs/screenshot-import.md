@@ -74,7 +74,7 @@ Values go to a copy only when it is clear which copy they belong to:
 - None registered, anything else: `least` copies get what all sightings share.
 - Some registered: new copies get what all sightings share, and only when a picture shows every copy.
 - All other new copies stay "Not specified".
-- One registered copy that must be the one seen: its values are completed. A value that differs from the registered one is shown as old and new before the player saves. It is never replaced without an answer, because it could be misread. Keeping the registered values leaves the whole update out. Filling in unknown values needs no question.
+- One registered copy that must be the one seen: its values are completed. A value that differs from the registered one is shown as old and new before the player saves. It is never replaced without an answer, because it could be misread. Keeping the registered values leaves the whole update out. Filling in unknown values needs no question. A transcendence whose stage the list doesn't show agrees with a registered stage from 1 to 4, so that stage stays.
 - Several registered copies: they are left as they are.
 
 ## The screen

@@ -174,7 +174,7 @@ export interface Line {
   /** One of them would go down. Progress is never lost in the game, so one of the two is wrong. */
   lower: boolean;
 }
-const ORDER = ["none", "started", "1", "2", "3", "4", "5"];
+const ORDER = ["none", "started"];
 const height = (v: unknown) => (v === "sp" ? Infinity : typeof v === "string" ? ORDER.indexOf(v) : Number(v));
 /** What a line saves. Keeping the registered values leaves the whole update out: a level read may not fit the other stars. */
 export const entryOf = (l: Line) => (l.swap && imports.swaps[l.swap] !== "take" ? null : l.result?.entry ?? null);
