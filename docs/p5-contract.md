@@ -1263,7 +1263,7 @@ Black Dragon's Maw has two skills with 18% ATK. Inferno's Might counts. Inferno'
 - Two uses of the summon evidence go beyond what its approval names, and need mine: ATK of an owned copy at an exact confirmed level, and keeping the values with the engine instead of the pack.
 - The Inventory can't record a sword's skills, so only a request can state them. The interface has no input for it.
 
-Yngwie's charge attack depends on Tough Guy mode. The condition comes from a marker in the ability data, never from a rule for one character in the engine. The corrected ability data (`609c8c8` on `engineering/ability-normalization`) is integrated with the character mechanics in P5.5. P5.5 also has to make `party.rs` read conditions on charge attack values, which it ignores today, and assess whether other characters have charge attacks of a mode stored without it. Only Yngwie was checked.
+Yngwie's charge attack depends on Tough Guy mode. The condition comes from a marker in the ability data, never from a rule for one character in the engine. The corrected ability data (`609c8c8` on `engineering/ability-normalization`) is integrated with the character mechanics in P5.5. `party.rs` [reads such conditions](#p55-scope) since P5.5. P5.5 also has to assess whether other characters have charge attacks of a mode stored without it. Only Yngwie was checked.
 
 Not part of P5.3: what one piece of equipment is worth (P5.4), character and encounter mechanics (P5.5), the missing ability rows, catalog promotion and interface work.
 
@@ -1459,8 +1459,8 @@ Required before the first public alpha. None of it is part of P5.3.
 
 1. **Owned character alternatives.** Engine and interface, no catalog change. Each front character is replaced by every other owned one, and the finished team is ranked again as in P5.4: class, equipment, summons and the other characters stay. The proposed fields are below.
 2. **Passives of the Archangel characters.** Implemented, with the results below. The candidate with the values is built aside, and promotion stays a separate decision.
-3. **Yngwie's mode** and conditions on charge attack values in `party.rs`, with the corrected ability data.
-4. **Encounter needs with timing**, as far as the ability data supports them.
+3. **Yngwie's mode** and conditions on charge attack values in `party.rs`. The engine part is done, see below. The corrected ability data isn't integrated yet.
+4. **Encounter needs with timing**, as far as the ability data supports them. Assessed below, not started.
 
 **What the engine reports (step 1).** Agreed with UI/UX on 2026-12-26. The contract stays at version 4.
 
@@ -1481,7 +1481,7 @@ In 36 generated teams on e3352b76, 97 of 108 places got three alternatives and 3
 - A passive has one value and a list of the weapon skill families it raises (`families`). The engine also reads the older form with a single `family`, so the approved catalog still works. An engine before this step refuses a catalog in the new form. So the engine has to be integrated first and the catalog promoted afterwards.
 - It counts for Omega skills, for Normal skills or for both, if the team has a weapon of such a family for its element. It adds to the summon auras.
 - It counts for sub allies and, new, for the three front characters.
-- Two passives add up only if the catalog names the other character in `stacks_with`. That is documented for Michael with Chichiri and for Uriel with Shushuku. Otherwise only the stronger counts, and the weaker is reported as `unevaluated` with `stacking_not_established`.
+- Two passives add up only if the catalog names the other character in `stacks_with`. That is documented for all six pairs of one element: gbf.wiki's Advanced Grids (revision 1038451) lists both kinds of passive and the sub auras, and says that they stack within the same element. Without such a source only the stronger counts, and the weaker is reported as `unevaluated` with `stacking_not_established`.
 - Details has "Normal boost from characters" and "Omega boost from characters" in place of "Reserve boost". The reviewed P4 teams keep the old row and their results.
 - The search compares equipment before it knows the front row. So it counts only the passives of sub allies then, adds those of the front row to the team it found, and uses them in the last swaps. A team that would only win through a front passive can be missed.
 
@@ -1489,12 +1489,35 @@ Results with invented Inventories, compared by the ATK forecast, which is before
 
 | Catalog | Teams | Result |
 | --- | --- | --- |
-| Candidate 5eee9205, with the passives, next to e3352b76 and the engine before | 36 | All higher, by 7.4 to 30.9%. An Archangel is a sub ally in 33 and in front in 3 |
+| Candidate a498b765, with the passives and all six pairs, next to e3352b76 and the engine before | 36 | All higher, by 8.1 to 35.8%. An Archangel is a sub ally in 33 and in front in 3 |
+| The same with 5eee9205, which had two of the pairs | 36 | All higher, by 7.4 to 30.9%. The other four pairs then raised 16 teams by 2.9 to 12.8% and lowered none |
 | e3352b76 and the approved 771870c8, next to the engine before | 72 | 14 higher by 0.8 to 13.1%, 57 equal, one 1.1% lower |
 
-Most of the first row is a passive that was ignored before and now counts. It isn't that much more damage in a team that reaches its damage cap. In 14 of the 36 teams a second passive didn't count, because nothing says whether it adds up.
+Most of the first two rows is a passive that was ignored before and now counts. It isn't that much more damage in a team that reaches its damage cap.
 
 The last round of the automatic selection is part of this step. Without it, the new values turned the choice of class around in a few teams, and one lost 9%. An answer takes about 0.4 s longer with it (median 4.4 to 4.9 s in the test program, of which 3.6 s is loading the catalog).
+
+**Conditions on charge attacks (step 3).** Only the Proven teams calculation uses the multiplier and cap of a charge attack. Recommendations from the Inventory don't.
+
+- A multiplier or cap with any condition besides its target isn't taken as the character's usual charge attack. Nothing there follows modes, so without an unconditional value the character keeps the common SSR values and counts as incomplete. The rule reads the condition in the data and names no character.
+- No charge attack in the approved catalog or the candidates has such a condition, so nothing changes with them. With the corrected ability data (`609c8c8`) it applies to Yngwie, whose stored 900% needs Tough Guy mode.
+- Data Engineering checked the saved pages on 2026-12-26. Besides Yngwie, 11 characters have numbers of a mode or condition stored as their usual charge attack, such as 1250% instead of 450% for Dorothy and Claudia. The ten Eternals have the numbers of transcendence stage 5. No catalog or candidate marks any of these yet, a498b765 included.
+- 56 of the 183 documented caps are under 600,000. Some of them belong to a secondary hit and not to the charge attack, as for Yuisis. They aren't checked one by one.
+- Both are corrected in a later candidate. Until then the Proven teams calculation uses the wrong numbers for these characters. Recommendations from the Inventory aren't affected.
+
+**Encounter needs with timing (step 4): assessment.** Checked on 2026-12-26 with 5eee9205 and the saved raid pages. Nothing is implemented.
+
+| Question | What there is |
+| --- | --- |
+| How long is a need open? | 26 of the 79 saved pages have a goal for hits or debuffs, and 24 of these say that such a condition has to be met before the foe's next action. The windows SIERO knows say "within 1 turn". So a need is about what the team can do in one turn |
+| When does it come? | Atum's page gives triggers, such as 70% HP for "Land 5 debuffs". The others aren't read for that yet. The pack has none: its facts hold one number per raid for hits and one for debuffs, without when or how often |
+| Can the team do it then? | Cooldowns are in `effects` for 826 of the 841 abilities the search reads, and for all 276 with hits that it could match. The median is 6 turns. The composition facts don't have them |
+| Can it do it again? | Not known. It depends on how many turns pass between two triggers, and no source SIERO has gives the pace of a fight |
+
+- The ranking today adds up everything the front row and the class can do once. That fits a single need with all abilities ready. It doesn't see that two needs may come shortly after each other, or that an ability was used just before.
+- **Possible without assumptions:** store each need with its trigger and goal, and say for each ability that answers it how many turns it takes to come back. Then the interface can explain it, and the ranking stays as it is.
+- **Not possible without an assumption:** ranking teams by whether they can answer every need in time. That needs a pace of the fight, which would be SIERO's own rule. It is a product decision.
+- First steps, if I want it: Data Engineering reads the triggers from the saved pages into a candidate, and the fields are agreed with the interface.
 
 ### Unowned character suggestions (P5.7)
 
