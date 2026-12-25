@@ -522,3 +522,58 @@ fn a_summon_below_its_highest_uncap_has_the_aura_of_that_uncap() {
     assert_eq!(at("s", 0).unwrap_err(), [Gap::NoValuesAtUncap(0)]);
     assert_eq!(at("p", 3).unwrap_err(), [Gap::NoValuesAtUncap(3)]);
 }
+
+/// One Opus that opens its second skill at level 120 and its third at 200, and transcends after that.
+#[test]
+fn an_opus_counts_with_the_stated_skills_of_its_stars() {
+    let db = game();
+    db.execute_batch("
+        INSERT INTO weapons(id,name,rarity,element,weapon_type,max_uncap,atk_max,series) VALUES ('d','D','SSR','fire','axe',6,4000,'dark opus');
+        INSERT INTO weapon_skills(weapon_id,slot,unlock_level,name,icon,description) VALUES ('d',1,0,'Inferno''s Majesty','i',''),
+            ('d',2,120,'Second','i','Empowered by a chosen pendulum.'),('d',3,200,'Third','i','Empowered by a chosen pendulum.');
+        INSERT INTO weapon_skill_options(weapon_id,ix,key,upgrade,unlock_level,name) VALUES ('d',2,'a1',0,0,'Alpha'),('d',2,'a1',1,210,'Alpha II'),
+            ('d',2,'a3',0,0,'Gamma'),('d',3,'a3',0,0,'Hellfire''s Trium'),('d',3,'a11',0,0,'Fallacy');
+        INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,condition,certainty) VALUES
+            ('weapon_skill','d:1:0','atk','normal','{\"unit\":\"%\",\"levels\":[10,15,20],\"values\":[15,18,20]}','element:fire','documented'),
+            ('weapon_option','d:2:a1:0','damage_cap','other','{\"value\":10}',NULL,'documented'),
+            ('weapon_option','d:3:a3:0','double_attack_rate','normal','{\"unit\":\"%\",\"levels\":[10,15,20],\"values\":[3,5,6]}','element:fire','documented'),
+            ('weapon_option','d:3:a11:0','echo','other','{\"value\":20}',NULL,'documented');
+    ").unwrap();
+    // Without values below the transcendence nothing about it can be used, whatever is stated.
+    assert!(!Rules::load(&db).unwrap().selectable("d"));
+    db.execute_batch("INSERT INTO equipment_stats VALUES ('weapon','d',0,400,40),('weapon','d',3,1500,150),('weapon','d',4,2000,200),
+        ('weapon','d',5,3000,300),('weapon','d',6,4000,400);").unwrap();
+    let rules = Rules::load(&db).unwrap();
+    let at = |changes, skills: Option<&[(u32, &str)]>| {
+        let mut store = Store::temporary(Items::load(&db).unwrap()).unwrap();
+        let row = store.add(Kind::Weapon, "d", 0).unwrap().row;
+        if changes != json!({}) { store.update(Kind::Weapon, row.uid, row.revision, Change::from_json(&changes).unwrap()).unwrap(); }
+        let stated = skills.map(|list| (row.uid as u32, list.iter().map(|(n, key)| (*n, key.to_string())).collect())).into_iter().collect();
+        let assets = rules.resolve_with(rules.catalog.resolve(&store.snapshot().unwrap()), &stated).unwrap();
+        assets.assets.into_iter().next().unwrap().state
+    };
+    let got = |state| {
+        let State::Resolved { current: Ok(now), .. } = state else { panic!("{state:?}") };
+        let Mechanics::Weapon(w) = &now.mechanics else { panic!() };
+        let mut list: Vec<_> = w.bonuses.iter().map(|b| (b.stat.clone(), b.value)).collect();
+        list.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        (now.uncap.value, w.atk, w.skill_level, list, rules.hp(Kind::Weapon, "d", &now), now.limits.contains(&Limit::TranscendenceLeftOut))
+    };
+    let list = |of: &[(&str, f64)]| of.iter().map(|(s, v)| (s.to_string(), *v)).collect::<Vec<_>>();
+    assert_eq!(got(at(json!({"uncap":3}), None)), (3, 1500., 10, list(&[("atk", 15.)]), Some(150.), false));
+    assert_eq!(got(at(json!({"uncap":4}), Some(&[(2, "a3")]))), (4, 2000., 15, list(&[("atk", 18.), ("ougi_damage_cap", 50.)]), Some(200.), false));
+    let full = list(&[("atk", 20.), ("damage_cap", 10.), ("double_attack_rate", 6.)]);
+    let both: &[(u32, &str)] = &[(2, "a1"), (3, "a3")];
+    assert_eq!(got(at(json!({}), Some(both))), (5, 3000., 20, full.clone(), Some(300.), false));
+    // Transcended: as it was before, and marked as less than the player has.
+    let changes = json!({"uncap":5,"transcendence":5,"level":250,"skill_level":25});
+    assert_eq!(got(at(changes.clone(), Some(both))), (5, 3000., 20, full, Some(300.), true));
+    assert!(matches!(at(changes, None), State::Withheld));
+
+    let gaps = |state| match state { State::Unsupported(why) => why, other => panic!("{other:?}") };
+    assert_eq!(gaps(at(json!({}), Some(&[(2, "a1")]))), [Unsupported::StatedSkills(vec![SkillGap::NotStated(3)])]);
+    // It has a cost that nothing evaluates, and the pack didn't read that.
+    assert_eq!(gaps(at(json!({}), Some(&[(2, "a1"), (3, "a11")]))), [Unsupported::StatedSkills(vec![SkillGap::NoValues(3)])]);
+    let offered: Vec<_> = rules.stated_skills().find(|(id, _)| *id == "d").unwrap().1.iter().map(|c| (c.slot, c.key.as_str(), c.upgrade)).collect();
+    assert_eq!(offered, [(2, "a1", 0), (2, "a3", 0), (3, "a3", 0)]);
+}

@@ -404,6 +404,12 @@ fn load(game: &Connection, element: Element, same_element_only: bool, at: Option
         });
     }
 
+    // The first level of each skill slot. A selectable one has no choice before that.
+    let mut opens: HashMap<(String, u32), i64> = HashMap::new();
+    if at.is_some() {
+        let mut s = game.prepare("SELECT weapon_id, slot, MIN(unlock_level) FROM weapon_skills GROUP BY weapon_id, slot")?;
+        for r in s.query_map([], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))? { let (slot, level) = r?; opens.insert(slot, level); }
+    }
     let mut skills: HashMap<String, (u32, u32)> = HashMap::new(); // weapon -> (skills, read)
     {
         let mut s = game.prepare(
@@ -561,6 +567,7 @@ fn load(game: &Connection, element: Element, same_element_only: bool, at: Option
             let mut ixs: Vec<&u32> = slots.keys().collect();
             ixs.sort();
             for ix in ixs {
+                if opens.get(&(id.clone(), *ix)).is_some_and(|level| *level > reached) { continue; }
                 by_slot.remove(&ix.to_string());
                 let mut opts: Vec<KeyOption> = Vec::new();
                 let mut keys: Vec<&String> = slots[ix].keys().collect();

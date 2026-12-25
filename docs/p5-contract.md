@@ -66,7 +66,7 @@ Each copy has one state:
 - **Nothing recorded:** assume the highest supported state. That is the catalog maximum up to 5 stars, the level cap where a reviewed rule states it (weapons 100, 150 and 200 at 3, 4 and 5 stars, characters 80 and 100 at 4 and 5), and the matching weapon skill level.
 - **Confirmed lower:** it stays. If no reviewed value exists for that state, `current` lists the gap and only `potential` has numbers.
 - **Unconfirmed:** a value that differs from the assumption is a gap, neither used nor replaced. One that equals it is still `Assumed`. An unconfirmed level or skill level that is too high for a confirmed uncap is ignored.
-- **Transcendence:** a transcended character or summon counts at 5 stars, marked as [less than the player has](#b-transcended-copies). A transcended weapon is unusable. Unknown is reported as `TranscendenceUnknown`. If an unconfirmed stage or a level above the 5-star cap suggests it, there is no current profile and no potential, because 5 stars could be a step down.
+- **Transcendence:** a transcended character or summon counts at 5 stars, marked as [less than the player has](#b-transcended-copies). A transcended weapon is unusable, except a [Dark Opus](#b-dark-opus). Unknown is reported as `TranscendenceUnknown`. If an unconfirmed stage or a level above the 5-star cap suggests it, there is no current profile and no potential, because 5 stars could be a step down.
 - **Characters:** abilities follow the level and are base effects only. An ability counts when its text states an unlock level below 100 and no other condition. No source says whether level 100 abilities also need a Fate Episode, so they are `UnlockNotProven`. The confirmed P4 path accepts those once the player confirms level 100.
 - **Weapons:** a lower skill level works only for a single documented ATK skill with an exact point at that level. No interpolation.
 - **Weapons below their highest uncap:** with a pack of version 9, a weapon at 3 or 4 stars counts with its ATK, HP and skills there, at level 100 or 150 and skill level 10 or 15. A skill that unlocks later is left out. This needs every skill the weapon has by then to be read, and published ATK. Another level or skill level is a gap, and so are 0 to 2 stars. The ten Grand weapons with their own reviewed values, and weapons with stated skills, still count at the highest uncap only.
@@ -128,7 +128,7 @@ The Inventory doesn't record everything, so the request states the rest. Nothing
 | Support | One summon the player can borrow, at an uncap with reviewed values: 0, 3, 4 or 5 stars for the [twelve by stage](#b-summons), the highest one for the rest. It is never matched against owned copies |
 | Progression | `Current` uses what the player has. `Obtainable` uses the highest supported state of each owned copy |
 | Required weapons | Optional physical copies the grid must contain |
-| Weapon skills | `weapon_skills`: the chosen skills of [Atma and Ultima Swords](#c-weapon-progression) by copy, as slot and catalog key. A sword that isn't listed can't be used |
+| Weapon skills | `weapon_skills`: the chosen skills of [Atma and Ultima Swords](#c-weapon-progression) and [Dark Opus](#b-dark-opus) weapons by copy, as slot and catalog key. One that isn't listed can't be used, except an Opus at 3 stars |
 
 ### Characters
 
@@ -245,7 +245,7 @@ The ordinary request is a raid, a strategy and `available: {}`. Nothing has to b
 - `sub_aura_slots` can be left out. The slots then count as closed, and `sub_aura_slots_stated` is false.
 - A class, its skills and the support can be fixed for one request. A chosen skill that is locked is refused.
 
-Skills of Atma and Ultima Swords are stated per copy, together with the item ID. A restored backup can give a UID to another item. A statement that no longer matches is left out and listed in `ignored_weapon_skills`.
+Skills of Atma and Ultima Swords and of Dark Opus weapons are stated per copy, together with the item ID. A restored backup can give a UID to another item. A statement that no longer matches is left out and listed in `ignored_weapon_skills`.
 
 <a id="b-open-places"></a>
 ### Open places
@@ -303,7 +303,28 @@ Transcended states aren't reviewed. A character or summon confirmed as transcend
 
 This understates the copy and never overstates it. In the approved catalog, transcendence changes only two of the 13 abilities that SIERO reads on the 15 characters, and only adds to both. All twelve staged summons keep their main aura and have more ATK and HP. An unrecorded summon level stays `level_cap_unknown`.
 
-A transcended weapon stays unusable, because no values from before are known. Signs of a transcendence that nobody confirmed still give no profile.
+A transcended weapon stays unusable, because no values from before are known. The exception is a [Dark Opus](#b-dark-opus) with a pack of version 9. Signs of a transcendence that nobody confirmed still give no profile.
+
+<a id="b-dark-opus"></a>
+### Dark Opus below transcendence
+
+With a pack of version 9, the twelve Dark Opus weapons count at 3, 4 and 5 stars, with their ATK, HP and first skill there. The approved catalog has no such values, so they stay unusable with it.
+
+The player states the other skills per copy in `weapon_skills`, like those of a sword. `team_choices` lists the options. No field or label is new.
+
+| Stars | Skills to state |
+| ---: | --- |
+| 3 | None |
+| 4 | The second (α, β, γ or Δ Revelation) |
+| 5 | The second and the third |
+
+- A missing skill gives `skills_not_stated`, or `stated_skills` with `not_stated` if the other one is stated. A 5-star copy never counts as a 4-star one.
+- **Third skills that work:** Stamina, Enmity, Trium, Celere, Majesty and Glory.
+- **Third skills that don't, `no_values`:** Progression has no published value at the start of a battle. Cunning Temptation, Forbidden Fruit, Wicked Conduct and Deceitful Fallacy have costs that nothing evaluates yet. A copy with one of them can't be used.
+- The caps for charge attacks, chain bursts and skills, and chain burst damage, are listed as `unsupported` with `no_rule`. They don't change the ranking, so SIERO can't tell β, γ and Δ apart by worth.
+- The pack leaves out the caps of γ and Δ and the chain burst part of Glory. They come from the values Data Engineering prepared from saved pages. The digest is that of the `opus` section of `opus_celestial.json`, as JSON with sorted keys and no spaces: `1c3401e4082682b576739b55289a7268c2a549b308dc78856f59b5a47f67b731`.
+- A transcended copy counts as it was at 5 stars, level 200 and skill level 20. Its standing is `lowered`, with `transcendence_left_out`. A higher skill level gets the basis `lowered` too. Its skills still have to be stated.
+- Two copies with different skills are two candidates. Only one fits in a grid.
 
 ### Automatic selection
 

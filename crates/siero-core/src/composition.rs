@@ -1198,6 +1198,9 @@ impl Catalog {
         (*stage == w.uncap && item.skill_level == w.skill_level).then_some((w, item))
     }
 
+    /// Whether the player chose skills of this copy. Another copy of the weapon can then be worth something else.
+    fn stated(&self, (copy, item): Piece) -> bool { self.configured.contains_key(&copy.uid) || !item.key_slots.is_empty() }
+
     /// The skill of the sword in this grid that needs sabre users. No party takes two of them.
     fn dominion(&self, grid: &[Piece]) -> Option<(f64, f64)> {
         grid.iter().filter_map(|(c, _)| self.configured.get(&c.uid)).find_map(|c| c.dominion())
@@ -1233,7 +1236,7 @@ impl Catalog {
         let mut free: BTreeMap<_, Vec<Piece>> = BTreeMap::new();
         for piece in inv.weapons.iter().filter(|w| !inv.locked_subs.contains(&w.uid)).filter_map(|w| self.piece(w)) {
             let (w, item) = piece;
-            let stated = self.configured.contains_key(&w.uid).then_some(w.uid);
+            let stated = self.stated(piece).then_some(w.uid);
             free.entry((&w.id, w.uncap, w.skill_level, item.atk.to_bits(), stated)).or_default().push(piece);
         }
         let mut best = found;
@@ -1398,7 +1401,7 @@ impl Catalog {
                 // Equivalent hand copies leave the same multiset of spare weapons.
                 let mut seen = BTreeSet::new();
                 hands.retain(|(copy, item)| seen.insert((&copy.id, copy.uncap, copy.skill_level, item.atk.to_bits(),
-                    self.configured.contains_key(&copy.uid).then_some(copy.uid))));
+                    self.stated((copy, item)).then_some(copy.uid))));
                 // Nine locked weapons leave one grid per hand, so nothing is gained by leaving any out.
                 let most = if self.personal && fixed.len() == 9 {
                     remaining / (2 * setups.iter().map(|s| s.subs.len()).max().unwrap_or(1) * reserve_pairs.len()).max(1)
@@ -1447,7 +1450,7 @@ impl Catalog {
                         // Retain channel-specific and defensive options as well as raw ATK.
                         let mut keep = BTreeSet::new();
                         // Reserve two alternatives for configured copies before raw ATK pruning.
-                        keep.extend(free.iter().filter(|(c, _)| self.configured.contains_key(&c.uid))
+                        keep.extend(free.iter().filter(|x| self.stated(**x))
                             .take(2).map(|(c, _)| c.uid));
                         for stat in [
                             "ougi_damage",

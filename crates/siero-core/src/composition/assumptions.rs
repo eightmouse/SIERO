@@ -9,14 +9,14 @@ use super::aura::{Aura, AuraText};
 use super::runtime::{Blocker, Candidate, Disposition, Observation, Resolution, RuntimeCatalog};
 use super::*;
 use crate::inventory::{Field, Kind, SkillLevel, Transcendence};
-use super::weapon_stages::{Grand, SkillGap, Skills, Sword};
+use super::weapon_stages::{Grand, Opus, SkillGap, Skills, Sword};
 use std::collections::HashMap;
 
 #[cfg(test)]
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-14";
+pub const POLICY: &str = "p5.3-15";
 
 /// Series that personal teams can use on top of the ordinary ones. They have no equip limit, and the
 /// general rules read their skills: conditions, limits, and costs that nothing rates. A weapon with
@@ -243,6 +243,8 @@ pub struct Rules {
     staged: HashMap<String, stages::Stages>,
     /// Swords whose skills a request can state, with the pack's ATK.
     swords: BTreeMap<String, (Sword, GridWeapon)>,
+    /// Empty for packs without values below a transcendence.
+    opus: BTreeMap<String, Opus>,
     /// HP of weapons and summons at the state of the pack's ATK.
     hp: HashMap<(Kind, String), f64>,
     /// HP of weapons and summons by uncap.
@@ -405,6 +407,17 @@ impl Rules {
                 }
             }
         }
+        let mut opus: BTreeMap<String, Opus> = BTreeMap::new();
+        for uncap in 3..=HIGHEST_STAGE as u32 {
+            for element in Element::PLAYABLE {
+                for mut item in engine::load_weapons_at(game, element, uncap)? {
+                    if item.series.as_deref() != Some("dark opus") || item.base_unread > 0 { continue; }
+                    in_order(&mut item);
+                    opus.entry(item.id.clone()).or_insert_with(|| Opus::new(element)).add(uncap, item);
+                }
+            }
+        }
+        opus.retain(|_, o| o.has(HIGHEST_STAGE as u32));
         // Anything the engine didn't load has no element it can play.
         for entry in arms.values_mut() {
             if let Err(why) = entry {
@@ -451,7 +464,7 @@ impl Rules {
             stones.insert(id, stone);
         }
         let mut index = evaluation::Index::load(game, None)?;
-        if !lower_hp.is_empty() { for uncap in LOWER_STAGES { index.add_stage(game, uncap)?; } }
+        if !lower_hp.is_empty() { for uncap in 3..=HIGHEST_STAGE as u32 { index.add_stage(game, uncap)?; } }
         for (id, arm) in &arms {
             let Ok(Arm { grand: Some(g), item, .. }) = arm else { continue };
             index.replace(id, g.bonuses(item.skill_level).expect("the values were just read"));
@@ -473,7 +486,7 @@ impl Rules {
         Ok(Self {
             hp, lower_hp, elements,
             catalog: RuntimeCatalog::load(game)?, sabre: progression::sabre_characters(game)?, races: races(game)?,
-            facts, kits, arms, stones, summons, staged: stages::load(), swords, choices, index,
+            facts, kits, arms, stones, summons, staged: stages::load(), swords, opus, choices, index,
         })
     }
 
@@ -491,7 +504,7 @@ impl Rules {
     pub(super) fn element(&self, kind: Kind, id: &str) -> Option<Element> {
         match kind {
             Kind::Character => self.kits.get(id).map(|k| k.element),
-            Kind::Weapon => self.swords.get(id).map(|(s, _)| s.element).or_else(|| self.arms.get(id)?.as_ref().ok().map(|a| a.element)),
+            Kind::Weapon => self.swords.get(id).map(|(s, _)| s.element).or_else(|| self.opus.get(id).map(|o| o.element)).or_else(|| self.arms.get(id)?.as_ref().ok().map(|a| a.element)),
             Kind::Summon => self.summons.get(id).map(|s| s.1),
         }
     }
@@ -541,7 +554,10 @@ impl Rules {
                 sword.gaps(&[(slot, c.key.clone())].into()).iter().all(|g| matches!(g, SkillGap::NotStated(_)))
             });
             (id.as_str(), self.choices(id).iter().filter(known).collect())
-        })
+        }).chain(self.opus.iter().map(|(id, opus)| {
+            let known = |c: &&Choice| c.upgrade == 0 && u32::try_from(c.slot).is_ok_and(|slot| opus.knows(slot, &c.key));
+            (id.as_str(), self.choices(id).iter().filter(known).collect())
+        }))
     }
 
     /// The main aura of a summon a friend lends at this uncap, or the uncaps that have one.
@@ -601,6 +617,7 @@ impl Rules {
     /// Whether this item counts with the values of a lower uncap.
     pub(super) fn below_top(&self, kind: Kind, id: &str, uncap: u32) -> bool {
         match kind {
+            Kind::Weapon if self.opus.contains_key(id) => self.opus[id].has(uncap),
             Kind::Weapon => self.arms.get(id).and_then(|a| a.as_ref().ok()).is_some_and(|a| a.lower.contains_key(&uncap)),
             Kind::Summon => !self.staged.contains_key(id) && self.stones.get(id).and_then(|s| s.as_ref().ok()).is_some_and(|s| s.lower.contains_key(&uncap)),
             Kind::Character => false,
@@ -613,12 +630,13 @@ impl Rules {
     }
 
     /// Whether the skills of this weapon can be stated.
-    pub fn selectable(&self, weapon: &str) -> bool { self.swords.contains_key(weapon) }
+    pub fn selectable(&self, weapon: &str) -> bool { self.swords.contains_key(weapon) || self.opus.contains_key(weapon) }
 
     /// What keeps a sword from being used even once its skills are stated. `None` if stating them
     /// is all that is missing. Which skill levels have values depends on the skills, so it's left out.
     pub(super) fn beyond_skills(&self, c: &Candidate, obtainable: bool) -> Option<State> {
-        match self.state(c, Some(&self.swords.get(&c.item_id)?.0.any_skills())) {
+        let any = match self.opus.get(&c.item_id) { Some(o) => o.any_skills(), None => self.swords.get(&c.item_id)?.0.any_skills() };
+        match self.state(c, Some(&any)) {
             State::Resolved { potential: Some(_), .. } if obtainable => None,
             State::Resolved { uid, current: Err(mut gaps), potential } => {
                 gaps.retain(|g| !matches!(g, Gap::NoValuesAtSkillLevel(_)));
@@ -656,11 +674,14 @@ impl Rules {
     }
 
     fn state(&self, c: &Candidate, skills: Option<&Skills>) -> State {
-        let Some((below, had)) = before_transcendence(c) else { return self.state_of(c, skills) };
+        let Some((below, had)) = before_transcendence(c, self.opus.contains_key(&c.item_id)) else { return self.state_of(c, skills) };
         let mut state = self.state_of(&below, skills);
         if let State::Resolved { current, potential, .. } = &mut state {
             for p in current.iter_mut().chain(potential) {
                 if let (Some(level), Some(from)) = (&mut p.level, had) { level.basis = Basis::Lowered { from }; }
+                if let (Some(skill), Some(Observation::Confirmed(from))) = (&mut p.skill_level, skill(c.observations.skill_level)) {
+                    if from > skill.value { skill.basis = Basis::Lowered { from }; }
+                }
                 for limit in p.limits.iter_mut().filter(|l| **l == Limit::TranscendenceNotSupported) { *limit = Limit::TranscendenceLeftOut; }
             }
         }
@@ -668,7 +689,11 @@ impl Rules {
     }
 
     fn state_of(&self, c: &Candidate, skills: Option<&Skills>) -> State {
-        let skills = skills.filter(|_| self.swords.contains_key(&c.item_id));
+        let opus = self.opus.get(&c.item_id);
+        let stars = match number(c.observations.uncap) { Observation::Confirmed(n) => n, _ => HIGHEST_STAGE as u32 };
+        // Below 4 stars there is nothing to choose yet.
+        let none = Skills::new();
+        let skills = skills.filter(|_| self.selectable(&c.item_id)).or(opus.filter(|_| stars == 3).map(|_| &none));
         let uid = match &c.disposition {
             Disposition::PendingRules { uid } => Some(*uid),
             // The stated skills are the evidence that was missing.
@@ -685,7 +710,7 @@ impl Rules {
                 Some(kit) if kit.element == Element::Any => Some(vec![Unsupported::Element]),
                 Some(_) => None,
             },
-            Kind::Weapon if skills.is_some() => skills.map(|s| self.swords[&c.item_id].0.gaps(s))
+            Kind::Weapon if skills.is_some() => skills.map(|s| opus.map_or_else(|| self.swords[&c.item_id].0.gaps(s), |o| o.gaps(stars, s)))
                 .filter(|gaps| !gaps.is_empty()).map(|gaps| vec![Unsupported::StatedSkills(gaps)]),
             Kind::Weapon => self.arms.get(&c.item_id).map_or(Some(missing), |a| a.as_ref().err().cloned()),
             Kind::Summon if staged.is_some() => None,
@@ -719,7 +744,9 @@ impl Rules {
             current = Err(gaps);
         }
         // The supported maximum could be a step down from a transcended copy.
-        let potential = (!maybe_beyond || catalog_max <= HIGHEST_STAGE).then(|| self.potential(c, top, skills))
+        // The skill that comes with the last star may not be stated yet.
+        let reachable = opus.zip(skills).is_none_or(|(o, s)| o.gaps(top, s).is_empty());
+        let potential = (reachable && (!maybe_beyond || catalog_max <= HIGHEST_STAGE)).then(|| self.potential(c, top, skills))
             .filter(|best| !current.as_ref().is_ok_and(|now| now.same_state(best)));
         State::Resolved { uid, current: current.map(Box::new), potential: potential.map(Box::new) }
     }
@@ -753,6 +780,11 @@ impl Rules {
         }
     }
 
+    /// Whether there are values at an uncap below the highest. A sword's stated skills have none there.
+    fn has_lower(&self, c: &Candidate, stars: u32, skills: Option<&Skills>) -> bool {
+        (skills.is_none() || self.opus.contains_key(&c.item_id)) && self.below_top(c.kind, &c.item_id, stars)
+    }
+
     /// What the player confirmed, with assumptions only where nothing was said.
     fn current(&self, c: &Candidate, top: u32, skills: Option<&Skills>) -> std::result::Result<Profile, Vec<Gap>> {
         let mut gaps = Vec::new();
@@ -763,12 +795,12 @@ impl Rules {
         };
         let stars_confirmed = matches!(seen.uncap, Observation::Confirmed(_));
         if let Some(uncap) = uncap {
-            if c.kind != Kind::Character && uncap.value != top && (skills.is_some() || !self.below_top(c.kind, &c.item_id, uncap.value)) {
+            if c.kind != Kind::Character && uncap.value != top && !self.has_lower(c, uncap.value, skills) {
                 gaps.push(Gap::NoValuesAtUncap(uncap.value));
             }
         }
         let stars = uncap.map_or(top, |u| u.value);
-        let known = stars == top || (skills.is_none() && self.below_top(c.kind, &c.item_id, stars));
+        let known = stars == top || self.has_lower(c, stars, skills);
         let level = match (number(seen.level), level_cap(c.kind, stars)) {
             (Observation::Confirmed(n), _) if level_beyond(c, top) => { gaps.push(Gap::NoValuesAtLevel(n)); None }
             (Observation::Unverified(_), _) if level_beyond(c, top) => { gaps.push(Gap::Unconfirmed(Field::Level)); None }
@@ -876,6 +908,7 @@ impl Rules {
 
     /// The reviewed weapon at the highest level of this uncap, with this skill level.
     fn weapon(&self, id: &str, uncap: u32, skill_level: u32, skills: Option<&Skills>) -> Option<GridWeapon> {
+        if let (Some(opus), Some(skills)) = (self.opus.get(id), skills) { return opus.at(uncap, skills, skill_level); }
         if let (Some((sword, item)), Some(skills)) = (self.swords.get(id), skills) {
             sword.at(skills, skill_level)?;
             return Some(GridWeapon { skill_level, ..item.clone() });
@@ -902,20 +935,35 @@ impl Rules {
     }
 }
 
-/// A transcended character or summon as it was before, and the level it has now if that is higher.
+/// A transcended character, summon or Dark Opus as it was before, and the level it has now if that is
+/// higher.
 ///
 /// The transcended state isn't reviewed. The one before it understates the copy and never overstates
-/// it: transcendence only adds to the abilities SIERO reads, and to a summon's ATK, HP and main aura.
-fn before_transcendence(c: &Candidate) -> Option<(Candidate, Option<u32>)> {
+/// it: transcendence only adds to the abilities SIERO reads, to a summon's ATK, HP and main aura, and
+/// to the ATK, HP and skills of an Opus.
+fn before_transcendence(c: &Candidate, opus: bool) -> Option<(Candidate, Option<u32>)> {
+    let options = |b: &Blocker| opus && matches!(b, Blocker::UnresolvedWeaponOptions(_));
     let known = match &c.disposition {
         Disposition::PendingRules { .. } => true,
-        Disposition::Withheld(why) => why[..] == [Blocker::IncompleteTranscendence],
+        Disposition::Withheld(why) => why.iter().all(|b| *b == Blocker::IncompleteTranscendence || options(b)),
     };
-    let cap = match c.kind { Kind::Character => 100, Kind::Summon => 200, Kind::Weapon => return None };
+    let cap = match c.kind { Kind::Character => 100, Kind::Summon => 200, Kind::Weapon if opus => 200, Kind::Weapon => return None };
     if !known || !matches!(c.observations.transcendence, Observation::Confirmed(t) if t != Transcendence::None) { return None; }
     let mut below = c.clone();
     below.observations.transcendence = Observation::Confirmed(Transcendence::None);
-    below.disposition = Disposition::PendingRules { uid: u32::try_from(c.uid).ok()? };
+    below.disposition = match &c.disposition {
+        // Its skills still have to be stated.
+        Disposition::Withheld(why) if why.iter().any(options) => Disposition::Withheld(why.iter().filter(|b| options(b)).cloned().collect()),
+        _ => Disposition::PendingRules { uid: u32::try_from(c.uid).ok()? },
+    };
+    if c.kind == Kind::Weapon {
+        let most = engine::skill_level_for_uncap(HIGHEST_STAGE as u32);
+        match skill(c.observations.skill_level) {
+            Some(Observation::Confirmed(n)) if n > most => below.observations.skill_level = Observation::Confirmed(SkillLevel::Level(most.into())),
+            Some(Observation::Unverified(n)) if n > most => below.observations.skill_level = Observation::Absent,
+            _ => {}
+        }
+    }
     let mut had = None;
     match number(c.observations.level) {
         Observation::Confirmed(n) if n > cap => {

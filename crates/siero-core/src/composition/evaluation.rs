@@ -1389,7 +1389,7 @@ impl Index {
             WHERE {} AND lower(COALESCE(s.icon,'')) NOT LIKE '%blank%'
             AND NOT EXISTS(SELECT 1 FROM weapon_skill_options o WHERE o.weapon_id=s.weapon_id AND o.ix=s.slot)
             AND s.unlock_level=(SELECT max(o.unlock_level) FROM weapon_skills o WHERE o.weapon_id=s.weapon_id AND o.slot=s.slot AND o.unlock_level<=?2)
-            AND (?3 IS NULL OR w.max_uncap>?3)
+            AND (?3 IS NULL OR w.max_uncap>?3 AND NOT EXISTS(SELECT 1 FROM weapon_skill_options c WHERE c.weapon_id=s.weapon_id AND c.ix=s.slot))
             ORDER BY s.weapon_id,s.slot,e.id", if only.is_some() { "s.weapon_id=?1" } else { "?1 IS NULL" }))?;
         {
             let mut rows = query.query(rusqlite::params![only, uncap.map_or(i64::MAX, engine::max_level), uncap])?;
