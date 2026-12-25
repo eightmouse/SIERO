@@ -138,4 +138,5 @@ When the player says which item something is, because SIERO didn't recognize it 
 - `scripts/import-examples.json` has made-up answers of `import_read` for every case, for building and checking the screen without the helper.
 - `node scripts/check-import.mjs <review executable> <folder for pictures> <screenshots...>` goes through a whole import in the desktop app, with the real helper and data of its own. It shows that the parts work together, not how well the recognizer reads.
 - `cargo test -p siero-app feedback` covers keeping corrections. `python recognizer/feedback.py` lists them by likely reason, without the ones from qualification pages.
+- A build puts the packaged recognizer beside the executable and checks the copy. A standard build does so only once that freeze is approved for it. Without the folder the app works and shows no import.
 - `python recognizer/package.py check <folder>` compares a packaged recognizer with the frozen one, file by file.

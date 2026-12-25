@@ -1,4 +1,4 @@
-// Checks teams with weapon skills the player hasn't chosen, in a private review build with the real engine:
+// Checks teams with weapon skills the player hasn't chosen, and the reasons for each piece, in a private review build with the real engine:
 //   node scripts/check-weapon-skills.mjs "standalone/review/SIERO Review.exe" [folder for pictures] [raids...]
 // It starts and stops that build itself, on data of its own. See review-app.mjs.
 import assert from "node:assert/strict";
@@ -43,6 +43,13 @@ await onEmptyData(async () => { try {
   await app.picture("skills-weapon");
   passed("a Dark Opus without chosen skills is in the team, marked, with each skill named as SIERO's pick");
 
+  assert.match(about, /WHY IT'S HERE Without it, \S.*OTHER WEAPONS OF YOURS .*(Compared with \d+ other weapon|You have no other weapon|None of your other weapons)/i);
+  assert.match(about, /one piece at a time/);
+  await app.run("document.querySelectorAll('.epop details').forEach((d) => (d.open = true))"); await wait(200);
+  assert(await app.run("(() => { const r = document.querySelector('.epop').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()"), "The explanation leaves the window");
+  await app.picture("reasons-weapon");
+  passed("it says what happens without the weapon and what else could take its place");
+
   assert(await press(".epop .check")); await wait(400);
   const before = await texts("dialog[open] .set"), team = await texts(".tl .nm");
   assert(before.some((t) => t.includes("Renunciation")));
@@ -63,6 +70,13 @@ await onEmptyData(async () => { try {
   assert(await press(".wlist button", "Renunciation"), "The confirmed weapon isn't in the next team"); await wait(400);
   assert.match((await texts(".epop"))[0], /Skill 2 .+ · yours Skill 3 .+ · yours/);
   passed("the next build uses them as the player's own skills");
+
+  assert(await press(".slist button", "Main,")); await wait(400);
+  assert.match((await texts(".epop"))[0], /Every team needs a main summon/);
+  await app.picture("reasons-summon");
+  assert(await press(".slist button", "Friend support")); await wait(400);
+  assert.doesNotMatch((await texts(".epop"))[0], /Why it's here/i);
+  passed("the main summon is only compared with others, and nothing is claimed about the friend's");
 
   for (const raid of raids.slice(1)) { await build(raid); await app.picture(`skills-${raid}`); passed(`${raid} gets a team`); }
   assert.deepEqual(app.errors, []);
