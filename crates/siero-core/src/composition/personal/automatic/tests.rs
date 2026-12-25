@@ -232,7 +232,7 @@ fn open_places_say_what_the_player_can_do_about_the_rest() {
     let mut w = Wish { progression: Progression::Current, ..wish(0) };
     let reply = |w: &Wish| serde_json::to_value(Reply::new(&rules, answer(&rules, &store, w))).unwrap();
     let place = |kind: &str, count: u32, to_settle: u32, not_supported: u32, spare: u32|
-        json!({"kind": kind, "count": count, "why": "nothing_left", "to_settle": to_settle, "not_supported": not_supported, "spare": spare});
+        json!({"kind": kind, "count": count, "why": "nothing_left", "to_settle": to_settle, "not_supported": not_supported, "spare": spare, "equip_limit": 0});
     assert_eq!(reply(&w)["personal"]["open_places"], json!([place("character", 2, 0, 0, 0), place("weapon", 8, 1, 2, 0), place("summon", 4, 0, 0, 2)]));
     // A refusal repeats exactly, also the part nobody chose.
     w.available = Available { classes: locked(&["j", "bow"]), ..Available::default() };
@@ -309,4 +309,42 @@ fn only_summons_that_friends_can_lend_are_borrowed() {
         let wish = Wish { support: Some(Support { id: unknown.id.clone(), uncap: unknown.uncaps[0] }), ..wish };
         if let Ok(r) = recommend(&rules, &store.snapshot().unwrap(), &wish).unwrap().result { assert_eq!(r.support.lending, Lending::NotChecked); }
     }
+}
+
+#[test]
+fn a_weapon_kept_out_by_an_equip_limit_names_the_one_in_the_team() {
+    // What is left out names the weapon in its place. Nothing else is left, so no weapon could help.
+    let reply = |rules: &Rules, store: &Store| {
+        let wish = Wish { progression: Progression::Current, ..wish(0) };
+        serde_json::to_value(Reply::new(rules, answer(rules, store, &wish))).unwrap()
+    };
+    let (mut store, mut rules) = setup(0);
+    for i in 1..=6 { own(&mut store, Kind::Character, &format!("c{i}"), json!({})); }
+    for i in 1..=7 { own(&mut store, Kind::Summon, &format!("s{i}"), json!({})); }
+    for (id, series) in [("w1", "draconic"), ("w2", "dark opus"), ("w3", "draconicprovenance")] { rules.set_series(id, series); }
+    for id in ["w1", "w1", "w2", "w3"] { own(&mut store, Kind::Weapon, id, json!({})); }
+    let r = reply(&rules, &store);
+    let copies: Vec<_> = r["personal"]["copies"].as_array().unwrap().iter().filter(|c| c["kind"] == "weapon").collect();
+    let team: Vec<_> = copies.iter().filter(|c| c["outcome"] == "selected").collect();
+    assert!(team.iter().all(|c| c.get("equip_limit").is_none()));
+    // The most weapons fit with an Opus and a Provenance. They keep each Draconic out together.
+    assert_eq!(team.iter().map(|c| c["item_id"].as_str().unwrap()).collect::<Vec<_>>(), ["w2", "w3"]);
+    let by = |id: &str| team.iter().find(|c| c["item_id"] == id).unwrap()["uid"].clone();
+    let mut both = vec![json!({"rule": "opus_draconic", "uid": by("w2")}), json!({"rule": "provenance_draconic", "uid": by("w3")})];
+    for c in copies.iter().filter(|c| c["item_id"] == "w1") {
+        let mut got = c["equip_limit"].as_array().unwrap().clone();
+        for list in [&mut got, &mut both] { list.sort_by_key(|v| v["rule"].to_string()); }
+        assert_eq!((&c["outcome"], &got), (&json!("not_chosen"), &both));
+    }
+    let places = |r: &serde_json::Value| r["personal"]["open_places"].as_array().unwrap().iter().find(|p| p["kind"] == "weapon").unwrap().clone();
+    assert_eq!((&places(&r)["why"], &places(&r)["equip_limit"]), (&json!("nothing_left"), &json!(2)));
+    // Two Draconic weapons share both limits. It is still one weapon that is in the way.
+    let (mut store, _) = setup(0);
+    for i in 1..=6 { own(&mut store, Kind::Character, &format!("c{i}"), json!({})); }
+    for i in 1..=7 { own(&mut store, Kind::Summon, &format!("s{i}"), json!({})); }
+    for _ in 0..2 { own(&mut store, Kind::Weapon, "w1", json!({})); }
+    let r = reply(&rules, &store);
+    let out: Vec<_> = r["personal"]["copies"].as_array().unwrap().iter().filter_map(|c| c.get("equip_limit")).collect();
+    assert_eq!(out.len(), 1);
+    assert_eq!((out[0].as_array().unwrap().len(), &out[0][0]["rule"]), (1, &json!("opus_draconic")));
 }

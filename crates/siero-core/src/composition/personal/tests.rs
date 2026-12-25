@@ -1645,7 +1645,7 @@ fn stated_skills_are_refused_when_they_do_not_fit() {
     // Two swords and eight others: one place stays open, because the second sword can't join.
     let r = run(&rules, &store, &Request { weapon_skills: both, ..fire() }).unwrap();
     assert_eq!(r.build.selections.weapons.iter().filter(|w| w.id.starts_with("104001")).count(), 1);
-    assert_eq!(r.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NoneHelps }]);
+    assert_eq!(r.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NothingLeft }]);
 }
 
 #[test]
@@ -2176,4 +2176,32 @@ fn a_small_inventory_gets_a_team_with_open_places() {
     let r = run(&rules, &store, &ask(0)).unwrap();
     let e = r.build.evaluation.as_ref().unwrap();
     assert_eq!(e.notices.iter().find(|n| n.code == N::SubAuraSlotsEmpty).unwrap().value, Some(2.));
+}
+
+/// Every usable weapon below its highest uncap: never more ATK, never more skills than unlocked by
+/// then, and every effect of it carries the skill it comes from.
+#[test]
+#[ignore = "needs a game pack of version 9 in SIERO_PACK9"]
+fn weapons_below_their_highest_uncap_have_what_the_pack_lists_there() {
+    let db = Connection::open_with_flags(std::env::var("SIERO_PACK9").unwrap(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let rules = Rules::load(&db).unwrap();
+    let mut seen = [0; 2];
+    for (n, stars) in [3u32, 4].into_iter().enumerate() {
+        let level = [100, 150][n];
+        for element in Element::PLAYABLE {
+            for w in crate::engine::load_weapons_at(&db, element, stars).unwrap() {
+                if !rules.below_top(Kind::Weapon, &w.id, stars) { continue; }
+                seen[n] += 1;
+                let (atk, top): (f64, f64) = db.query_row("SELECT e.atk,w.atk_max FROM equipment_stats e JOIN weapons w ON w.id=e.id
+                    WHERE e.kind='weapon' AND e.id=?1 AND e.uncap=?2", rusqlite::params![w.id, stars], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+                let slots: u32 = db.query_row("SELECT count(DISTINCT slot) FROM weapon_skills WHERE weapon_id=?1 AND unlock_level<=?2
+                    AND lower(coalesce(icon,'')) NOT LIKE '%blank%'", rusqlite::params![w.id, level], |r| r.get(0)).unwrap();
+                assert!(w.atk == atk && atk <= top && w.unread_skills == 0, "{}", w.name);
+                assert!(slots > 0 || w.bonuses.is_empty(), "{}", w.name);
+            }
+        }
+    }
+    println!("{seen:?} weapons at 3 and 4 stars");
+    // Few weapons with 5 stars are usable at all, so few are at 4.
+    assert!(seen[0] > 200 && seen[1] > 30, "{seen:?}");
 }

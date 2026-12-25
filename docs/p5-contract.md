@@ -66,9 +66,11 @@ Each copy has one state:
 - **Nothing recorded:** assume the highest supported state. That is the catalog maximum up to 5 stars, the level cap where a reviewed rule states it (weapons 100, 150 and 200 at 3, 4 and 5 stars, characters 80 and 100 at 4 and 5), and the matching weapon skill level.
 - **Confirmed lower:** it stays. If no reviewed value exists for that state, `current` lists the gap and only `potential` has numbers.
 - **Unconfirmed:** a value that differs from the assumption is a gap, neither used nor replaced. One that equals it is still `Assumed`. An unconfirmed level or skill level that is too high for a confirmed uncap is ignored.
-- **Transcendence:** a transcended character or summon counts at 5 stars, marked as [less than the player has](#b-transcended-copies). A transcended weapon is unusable. Unknown is reported as `TranscendenceUnknown`. If an unconfirmed stage or a level above the 5-star cap suggests it, there is no current profile and no potential, because 5 stars could be a step down.
+- **Transcendence:** a transcended character or summon counts at 5 stars, marked as [less than the player has](#b-transcended-copies). A transcended weapon is unusable, except a [Dark Opus](#b-dark-opus). Unknown is reported as `TranscendenceUnknown`. If an unconfirmed stage or a level above the 5-star cap suggests it, there is no current profile and no potential, because 5 stars could be a step down.
 - **Characters:** abilities follow the level and are base effects only. An ability counts when its text states an unlock level below 100 and no other condition. No source says whether level 100 abilities also need a Fate Episode, so they are `UnlockNotProven`. The confirmed P4 path accepts those once the player confirms level 100.
 - **Weapons:** a lower skill level works only for a single documented ATK skill with an exact point at that level. No interpolation.
+- **Weapons below their highest uncap:** with a pack of version 9, a weapon at 3 or 4 stars counts with its ATK, HP and skills there, at level 100 or 150 and skill level 10 or 15. A skill that unlocks later is left out. This needs every skill the weapon has by then to be read, and published ATK. Another level or skill level is a gap, and so are 0 to 2 stars. The ten Grand weapons with their own reviewed values, and weapons with stated skills, still count at the highest uncap only.
+- **Summons below their highest uncap:** with a pack that has `summon_auras`, a summon at 3 or 4 stars counts with its ATK, HP and auras there. Without a main aura on record at that uncap it is a gap. A missing sub aura is reported as not listed. The auras of the highest uncap never stand in for either. 0 to 2 stars are a gap, because the values of level 1 don't say what such a copy has. The twelve summons with [reviewed stages](#b-summons) keep those.
 - **Summons:** no source states the level of the pack's ATK, so profiles carry `LevelNotStated` and a recorded level is a gap. `AuraText` separates no text, unread text and read text. "Read" doesn't mean every clause was read, and only [plainly stated effects](#summon-effects) are credited.
 - **Classes:** the Inventory records neither classes nor their unlocks. `Rules::job` accepts a package only from unlocks the caller confirms.
 - **Selectable weapon skills:** such weapons stay withheld. `Rules::choices` lists what the catalog offers, with unlock levels and names, and says nothing about what a copy has.
@@ -89,7 +91,7 @@ The other 1,302 are R and SR, which the engine doesn't evaluate. "Resolved" mean
 
 - Of the 684 characters, 144 have no tool the engine reads. The rest have 854 abilities, of which 844 count at the assumed level, 9 have an unproven unlock and 1 has an unresolved form.
 - Of the 307 summons, 45 have a main aura without a readable number. Of the 342 effects the pack reads from main and sub auras, 222 are credited and 120 withheld.
-- Below the highest uncap there are no weapon or summon values at all. The pack stores one state per item.
+- A pack of version 8, like the approved one, has no weapon or summon values below the highest uncap. With version 9, 255 weapons count at 3 stars and 33 at 4. That is every weapon usable at a higher uncap except 14 at 3 stars.
 
 ### Evidence needed for more
 
@@ -126,7 +128,7 @@ The Inventory doesn't record everything, so the request states the rest. Nothing
 | Support | One summon the player can borrow, at an uncap with reviewed values: 0, 3, 4 or 5 stars for the [twelve by stage](#b-summons), the highest one for the rest. It is never matched against owned copies |
 | Progression | `Current` uses what the player has. `Obtainable` uses the highest supported state of each owned copy |
 | Required weapons | Optional physical copies the grid must contain |
-| Weapon skills | `weapon_skills`: the chosen skills of [Atma and Ultima Swords](#c-weapon-progression) by copy, as slot and catalog key. A sword that isn't listed can't be used |
+| Weapon skills | `weapon_skills`: the chosen skills of [Atma and Ultima Swords](#c-weapon-progression) and [Dark Opus](#b-dark-opus) weapons by copy, as slot and catalog key. One that isn't listed can't be used, except an Opus at 3 stars |
 
 ### Characters
 
@@ -243,7 +245,7 @@ The ordinary request is a raid, a strategy and `available: {}`. Nothing has to b
 - `sub_aura_slots` can be left out. The slots then count as closed, and `sub_aura_slots_stated` is false.
 - A class, its skills and the support can be fixed for one request. A chosen skill that is locked is refused.
 
-Skills of Atma and Ultima Swords are stated per copy, together with the item ID. A restored backup can give a UID to another item. A statement that no longer matches is left out and listed in `ignored_weapon_skills`.
+Skills of Atma and Ultima Swords and of Dark Opus weapons are stated per copy, together with the item ID. A restored backup can give a UID to another item. A statement that no longer matches is left out and listed in `ignored_weapon_skills`.
 
 <a id="b-open-places"></a>
 ### Open places
@@ -252,8 +254,8 @@ A player without ten usable weapons or five usable summons still gets a team. No
 
 - The main weapon, the main summon and the front line are always filled. Other weapons, the four stat summons and the two reserves can stay open. Lists in the result are then shorter, with the filled places first.
 - In the search an open weapon place is a weapon without ATK, HP or skills. The ranking is unchanged. A place therefore also stays open when every weapon that is left would take away more than it gives, and a weapon's downside is never hidden to fill the grid. Required weapons always count in full.
-- `personal.open_places` lists them by kind, with `count` and `why`. `nothing_left` means that every usable copy is in the team. `none_helps` means that usable ones are left, but none that was compared can join and improves it.
-- Copies of the element that SIERO can't use as they are count in three groups: `to_settle` (the player can state or correct what is missing), `not_supported` (SIERO can't evaluate the item or its state yet) and `spare` (further copies of a summon, because the search takes one of each). The player can still equip all of them. `copies` has the reason for each.
+- `personal.open_places` lists them by kind, with `count` and `why`. `nothing_left` means that every usable copy is in the team, or an [equip limit](#b-equip-limits) keeps it out. `none_helps` means that other usable ones are left, but none that was compared can join and improves it.
+- Copies of the element that SIERO can't use as they are count in three groups: `to_settle` (the player can state or correct what is missing), `not_supported` (SIERO can't evaluate the item or its state yet) and `spare` (further copies of a summon, because the search takes one of each). The player can still equip all of them. `copies` has the reason for each. `equip_limit` counts usable weapons that a weapon of the team keeps out. No copy is in two groups.
 - In `selections.summons`, 2 to 5 are always ordinary sub places and 6 to 7 sub aura slots. A sub aura slot is only filled when no ordinary sub place is open.
 - What the player adds to an open place doesn't reduce anything the result counts for the other pieces. A weapon that SIERO can't evaluate can still take something away itself, and nothing says so.
 - Closed or empty sub aura slots aren't open places. The notice `sub_aura_slots_empty` counts them.
@@ -271,10 +273,12 @@ A party takes one weapon of each of these, in any slot. Source: gbf.wiki, Weapon
 | Together | Draconic Provenance and Draconic |
 
 - A Dark Opus and a Draconic Provenance go together. Seraphic weapons have no limit.
-- The rule is about legal teams, not ownership or worth. Further copies stay in the Inventory as `not_chosen`, and the search compares which one to take.
+- The rule is about legal teams, not ownership or worth. Further copies stay in the Inventory as `not_chosen` or `not_shortlisted`, and the search compares which one to take.
+- Each of these copies has `equip_limit`: a list of the weapons in the team that keep it out, with the `rule` as a code and their `uid`. Every weapon is listed once. Where two rules apply, it is `opus_draconic`. The field is missing if no limit applies, and it doesn't say that the copy would have helped.
+- The codes are `EquipRule` in the contract file: `ultima`, `celestial`, `destroyer`, `bahamut`, `hollowsky`, `opus_draconic` and `provenance_draconic`.
 - Two required weapons that exclude each other are refused with `required_weapon`, naming the second.
 - Beelzebub and The Supreme Conqueror exclude each other as summons. The catalog gives them the same ATK and auras, so the search takes only Beelzebub if the player has both. It takes every other summon once, which covers those limited to one copy.
-- Of these series, SIERO can use only the Atma and Ultima Swords so far. The rule comes before the others are admitted.
+- Of these series, SIERO can use the Atma and Ultima Swords, and [Dark Opus](#b-dark-opus) with a pack of version 9. The rule comes before the others are admitted.
 
 <a id="b-reviewed-families"></a>
 ### Grand, Revans and Odious weapons
@@ -301,7 +305,28 @@ Transcended states aren't reviewed. A character or summon confirmed as transcend
 
 This understates the copy and never overstates it. In the approved catalog, transcendence changes only two of the 13 abilities that SIERO reads on the 15 characters, and only adds to both. All twelve staged summons keep their main aura and have more ATK and HP. An unrecorded summon level stays `level_cap_unknown`.
 
-A transcended weapon stays unusable, because no values from before are known. Signs of a transcendence that nobody confirmed still give no profile.
+A transcended weapon stays unusable, because no values from before are known. The exception is a [Dark Opus](#b-dark-opus) with a pack of version 9. Signs of a transcendence that nobody confirmed still give no profile.
+
+<a id="b-dark-opus"></a>
+### Dark Opus below transcendence
+
+With a pack of version 9, the twelve Dark Opus weapons count at 3, 4 and 5 stars, with their ATK, HP and first skill there. The approved catalog has no such values, so they stay unusable with it.
+
+The player states the other skills per copy in `weapon_skills`, like those of a sword. `team_choices` lists the options. No field or label is new.
+
+| Stars | Skills to state |
+| ---: | --- |
+| 3 | None |
+| 4 | The second (α, β, γ or Δ Revelation) |
+| 5 | The second and the third |
+
+- A missing skill gives `skills_not_stated`, or `stated_skills` with `not_stated` if the other one is stated. A 5-star copy never counts as a 4-star one.
+- **Third skills that work:** Stamina, Enmity, Trium, Celere, Majesty and Glory.
+- **Third skills that don't, `no_values`:** Progression has no published value at the start of a battle. Cunning Temptation, Forbidden Fruit, Wicked Conduct and Deceitful Fallacy have costs that nothing evaluates yet. A copy with one of them can't be used.
+- The caps for charge attacks, chain bursts and skills, and chain burst damage, are listed as `unsupported` with `no_rule`. They don't change the ranking, so SIERO can't tell β, γ and Δ apart by worth.
+- The pack leaves out the caps of γ and Δ and the chain burst part of Glory. They come from the values Data Engineering prepared from saved pages. The digest is that of the `opus` section of `opus_celestial.json`, as JSON with sorted keys and no spaces: `1c3401e4082682b576739b55289a7268c2a549b308dc78856f59b5a47f67b731`.
+- A transcended copy counts as it was at 5 stars, level 200 and skill level 20. Its standing is `lowered`, with `transcendence_left_out`. A higher skill level gets the basis `lowered` too. Its skills still have to be stated.
+- Two copies with different skills are two candidates. Only one fits in a grid.
 
 ### Automatic selection
 

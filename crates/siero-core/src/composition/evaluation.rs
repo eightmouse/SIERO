@@ -1372,26 +1372,38 @@ impl Index {
                 });
             }
         }
+        for id in &ids { index.read_weapons(game, id.map(String::as_str), None)?; }
+        Ok(index)
+    }
+
+    /// The weapons as they are at a lower uncap, next to those at the highest.
+    pub(super) fn add_stage(&mut self, game: &Connection, uncap: u32) -> crate::Result<()> { self.read_weapons(game, None, Some(uncap)) }
+
+    fn weapon_key(id: &str, uncap: Option<u32>) -> String { uncap.map_or(id.into(), |n| format!("{id}@{n}")) }
+
+    fn read_weapons(&mut self, game: &Connection, only: Option<&str>, uncap: Option<u32>) -> crate::Result<()> {
         // The latest skill of each slot, as the evaluator takes them. Selectable slots replace theirs.
         let mut query = game.prepare(&format!("SELECT s.weapon_id,s.slot,s.name,e.stat,e.modifier_group,e.value_json,e.condition,w.max_uncap,s.description
             FROM weapon_skills s JOIN weapons w ON w.id=s.weapon_id LEFT JOIN effects e ON e.source_kind='weapon_skill'
             AND e.source_id=s.weapon_id||':'||s.slot||':'||s.unlock_level
             WHERE {} AND lower(COALESCE(s.icon,'')) NOT LIKE '%blank%'
             AND NOT EXISTS(SELECT 1 FROM weapon_skill_options o WHERE o.weapon_id=s.weapon_id AND o.ix=s.slot)
-            AND s.unlock_level=(SELECT max(o.unlock_level) FROM weapon_skills o WHERE o.weapon_id=s.weapon_id AND o.slot=s.slot)
-            ORDER BY s.weapon_id,s.slot,e.id", of("s.weapon_id")))?;
-        for id in &ids {
-            let mut rows = query.query([id])?;
+            AND s.unlock_level=(SELECT max(o.unlock_level) FROM weapon_skills o WHERE o.weapon_id=s.weapon_id AND o.slot=s.slot AND o.unlock_level<=?2)
+            AND (?3 IS NULL OR w.max_uncap>?3 AND NOT EXISTS(SELECT 1 FROM weapon_skill_options c WHERE c.weapon_id=s.weapon_id AND c.ix=s.slot))
+            ORDER BY s.weapon_id,s.slot,e.id", if only.is_some() { "s.weapon_id=?1" } else { "?1 IS NULL" }))?;
+        {
+            let mut rows = query.query(rusqlite::params![only, uncap.map_or(i64::MAX, engine::max_level), uncap])?;
             while let Some(r) = rows.next()? {
-                let level = engine::skill_level_for_uncap(r.get(7)?);
+                let key = Self::weapon_key(&r.get::<_, String>(0)?, uncap);
+                let level = engine::skill_level_for_uncap(match uncap { Some(n) => n, None => r.get(7)? });
                 let b = match r.get::<_, Option<String>>(3)? {
                     Some(stat) => engine::bonus_from_json(&stat, &r.get::<_, String>(4)?, &r.get::<_, String>(5)?, level, r.get(6)?),
                     None => None,
                 };
-                let list: &mut Vec<(String, Option<Bonus>)> = index.weapons.entry(r.get(0)?).or_default();
+                let list: &mut Vec<(String, Option<Bonus>)> = self.weapons.entry(key.clone()).or_default();
                 let name: String = r.get(2)?;
                 if let Some(text) = r.get::<_, Option<String>>(8)? {
-                    index.texts.entry(r.get(0)?).or_default().insert(name.clone(), text);
+                    self.texts.entry(key).or_default().insert(name.clone(), text);
                 }
                 // What its text states comes with the first effect, unless the pack has it.
                 if b.is_some() && !list.iter().any(|(n, _)| *n == name) {
@@ -1408,7 +1420,7 @@ impl Index {
                 list.push((name, b));
             }
         }
-        Ok(index)
+        Ok(())
     }
 }
 
@@ -1423,17 +1435,19 @@ impl Evaluation {
     }
 
     /// Names weapon skills, and lists what the pack has for these pieces that never reached the
-    /// evaluator. `withheld` are abilities a copy's state doesn't grant.
-    pub(super) fn complete(&mut self, index: &Index, element: Element, withheld: &BTreeMap<String, Vec<(String, AbilityGap)>>) {
+    /// evaluator. `withheld` are abilities a copy's state doesn't grant. `lower` has the uncap of
+    /// weapons below their highest, by position.
+    pub(super) fn complete(&mut self, index: &Index, element: Element, withheld: &BTreeMap<String, Vec<(String, AbilityGap)>>, lower: &BTreeMap<usize, u32>) {
         for piece in &self.assets {
             let source = |ability: &str| Source {
                 kind: piece.kind, position: piece.position, id: piece.id.clone(), name: piece.name.clone(), ability: Some(ability.into()),
             };
             match piece.kind {
                 SourceKind::Weapon => {
-                    let Some(listed) = index.weapons.get(&piece.id) else { continue };
+                    let key = Index::weapon_key(&piece.id, piece.position.and_then(|n| lower.get(&n)).copied());
+                    let Some(listed) = index.weapons.get(&key) else { continue };
                     if self.effects.iter().any(|e| (e.source.kind, e.source.position) == (piece.kind, piece.position) && e.key.starts_with("configured:")) { continue; }
-                    let texts = index.texts.get(&piece.id);
+                    let texts = index.texts.get(&key);
                     let mut named = vec![false; listed.len()];
                     for e in self.effects.iter_mut().filter(|e| (e.source.kind, e.source.position) == (piece.kind, piece.position) && e.source.ability.is_none()) {
                         let same: Vec<_> = listed.iter().enumerate().filter(|(n, (_, b))| !named[*n] && b.as_ref().is_some_and(|b|

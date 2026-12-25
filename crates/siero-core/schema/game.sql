@@ -59,6 +59,30 @@ CREATE TABLE IF NOT EXISTS summons (
     image     TEXT
 );
 
+-- Since version 9. ATK and HP of SSR weapons and summons at each uncap. 0 is level 1, and 3 to 6 are
+-- the maximum at that many stars (6: transcended). NULL: not published there. An uncap without a row
+-- has no known values. The row at max_uncap equals atk_max and hp_max of the item.
+CREATE TABLE IF NOT EXISTS equipment_stats (
+    kind  TEXT NOT NULL CHECK (kind IN ('weapon', 'summon')),
+    id    TEXT NOT NULL,
+    uncap INTEGER NOT NULL CHECK (uncap IN (0, 3, 4, 5, 6)),
+    atk   INTEGER,
+    hp    INTEGER,
+    PRIMARY KEY (kind, id, uncap),
+    CHECK ((atk IS NULL) = (hp IS NULL))
+);
+
+-- Since version 9. Aura texts of SSR summons at each uncap, with the same uncaps as above. No row: not
+-- known there, which doesn't mean that there is none. The numbers read from a text are effects of
+-- source_kind 'summon_aura_uncap' and source_id 'id:role:uncap'.
+CREATE TABLE IF NOT EXISTS summon_auras (
+    id    TEXT NOT NULL,
+    uncap INTEGER NOT NULL CHECK (uncap IN (0, 3, 4, 5, 6)),
+    role  TEXT NOT NULL CHECK (role IN ('main', 'sub')),
+    text  TEXT NOT NULL,
+    PRIMARY KEY (id, uncap, role)
+);
+
 CREATE TABLE IF NOT EXISTS characters (
     id           TEXT PRIMARY KEY,
     name         TEXT NOT NULL,

@@ -115,7 +115,7 @@ impl RuntimeCatalog {
     pub fn load(game: &Connection) -> crate::Result<Self> {
         let version: String = game.query_row("SELECT value FROM meta WHERE key='schema_version'", [], |r| r.get(0))?;
         let found = version.parse().unwrap_or(0);
-        if found != crate::GAME_SCHEMA_VERSION {
+        if !crate::db::readable_schema(found) {
             return Err(crate::Error::PackSchemaMismatch { found, expected: crate::GAME_SCHEMA_VERSION });
         }
         let built_at = game.query_row("SELECT value FROM meta WHERE key='built_at'", [], |r| r.get(0))?;

@@ -137,6 +137,85 @@ impl Sword {
     }
 }
 
+/// Dark Opus weapons, below their transcendence. The player chooses the second skill from 4 stars on
+/// and the third from 5 on. Only one of these fits in a grid.
+#[derive(Debug, Clone)]
+pub(super) struct Opus {
+    pub element: Element,
+    /// By stars, from the pack. The options are still open.
+    stages: BTreeMap<u32, GridWeapon>,
+}
+
+/// The options whose text the engine covers completely, by slot. The others wait for rules: Progression
+/// (a4) has no published value at the start of a battle, and a8 to a11 have costs that nothing evaluates yet.
+const OPUS_OPTIONS: [(u32, &[&str]); 2] = [(2, &["a1", "a2", "a3", "a4"]), (3, &["a1", "a2", "a3", "a5", "a6", "a7"])];
+
+/// What the pack leaves out of these options, by skill level. From the `opus` section of the values with the digest
+/// 1c3401e4082682b576739b55289a7268c2a549b308dc78856f59b5a47f67b731.
+fn opus_extra(slot: u32, key: &str, skill_level: u32) -> Vec<(&'static str, f64)> {
+    match (slot, key, skill_level) {
+        (2, "a3", _) => vec![("ougi_damage_cap", 50.)],
+        (2, "a4", _) => vec![("chain_cap", 50.)],
+        (3, "a7", 20) => vec![("chain_damage", 16.5), ("chain_cap", 7.8)],
+        _ => vec![],
+    }
+}
+
+impl Opus {
+    pub fn new(element: Element) -> Self { Self { element, stages: BTreeMap::new() } }
+
+    /// Adds the weapon at one uncap, completing the options the engine knows and dropping the others.
+    pub fn add(&mut self, stars: u32, mut item: GridWeapon) {
+        for (slot, options) in &mut item.key_slots {
+            let known = OPUS_OPTIONS.iter().find(|(s, _)| s == slot).map_or(&[][..], |(_, keys)| keys);
+            options.retain(|o| known.contains(&o.key.as_str()));
+            for o in options.iter_mut() {
+                let group = o.bonuses.first().map_or("other", |b| b.group.as_str()).to_string();
+                let condition = o.bonuses.first().and_then(|b| b.condition.clone());
+                for (stat, value) in opus_extra(*slot, &o.key, item.skill_level) {
+                    if o.bonuses.iter().any(|b| b.stat == stat) { continue; }
+                    o.bonuses.push(Bonus { condition: condition.clone(), ..bonus(stat, &group, value) });
+                }
+            }
+            options.retain(|o| !o.bonuses.is_empty());
+        }
+        self.stages.insert(stars, item);
+    }
+
+    pub fn has(&self, stars: u32) -> bool { self.stages.contains_key(&stars) }
+
+    /// Whether the engine can use this option once its slot is open.
+    pub fn knows(&self, slot: u32, key: &str) -> bool {
+        self.stages.values().flat_map(|w| &w.key_slots).any(|(s, options)| *s == slot && options.iter().any(|o| o.key == key))
+    }
+
+    /// Options with known values for every slot. They only stand for "the skills are stated".
+    pub fn any_skills(&self) -> Skills {
+        self.stages.values().flat_map(|w| &w.key_slots).filter_map(|(slot, options)| Some((*slot, options.first()?.key.clone()))).collect()
+    }
+
+    /// Skills of slots that aren't open yet at these stars don't matter.
+    pub fn gaps(&self, stars: u32, skills: &Skills) -> Vec<SkillGap> {
+        self.stages.get(&stars).into_iter().flat_map(|w| &w.key_slots).filter_map(|(slot, options)| match skills.get(slot) {
+            None => Some(SkillGap::NotStated(*slot)),
+            Some(key) => (!options.iter().any(|o| o.key == *key)).then_some(SkillGap::NoValues(*slot)),
+        }).collect()
+    }
+
+    /// The weapon with the stated skills. It keeps only those options, so that each effect has its name.
+    pub fn at(&self, stars: u32, skills: &Skills, skill_level: u32) -> Option<GridWeapon> {
+        let mut item = self.stages.get(&stars).filter(|w| w.skill_level == skill_level && self.gaps(stars, skills).is_empty())?.clone();
+        item.bonuses = item.fixed.clone();
+        for (slot, options) in &mut item.key_slots {
+            options.retain(|o| skills.get(slot) == Some(&o.key));
+            item.bonuses.extend(options.iter().flat_map(|o| o.bonuses.iter().cloned()));
+        }
+        item.chosen = vec![0; item.key_slots.len()];
+        item.unread_skills = 0;
+        Some(item)
+    }
+}
+
 pub(super) fn load() -> (BTreeMap<String, Grand>, BTreeMap<String, Sword>) {
     let file: File = serde_json::from_str(include_str!("../../data/weapon_stages.json")).expect("a valid data file");
     assert!(file.format == 1 && file.evidence_sha256 == EVIDENCE, "another version of the weapon data");

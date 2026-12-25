@@ -348,25 +348,45 @@ fn bonus(stat: &str, group: &str, value: f64) -> Bonus {
 /// Ordinary series with reviewed slot rules. Weapons without a series count as ordinary too.
 const ORDINARY_SERIES: [&str; 6] = ["omega", "omega rebirth", "xeno", "proven", "olden primal", "regalia"];
 
+/// One weapon per party of each. The interface has its own words for every code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EquipRule {
+    /// With Atma.
+    Ultima,
+    Celestial,
+    /// Doombringer.
+    Destroyer,
+    Bahamut,
+    Hollowsky,
+    OpusDraconic,
+    ProvenanceDraconic,
+}
+
 /// The equip limits that a weapon falls under. A party takes one weapon of each, in any slot. Dark
 /// Opus and Draconic Provenance each exclude an ordinary Draconic weapon, but not one another.
 /// Source: gbf.wiki, Weapons, "Series-Based Restriction", read on 2026-12-24. Seraphic has none.
-fn equip_limits(w: &GridWeapon) -> &'static [&'static str] {
+fn equip_limits(w: &GridWeapon) -> &'static [EquipRule] {
+    use EquipRule::*;
     match w.series.as_deref() {
-        Some("ultima") => &["ultima"],
-        Some("celestial") => &["celestial"],
-        Some("destroyer") => &["destroyer"],
-        Some("bahamut") => &["bahamut"],
-        Some("hollowsky") => &["hollowsky"],
-        Some("dark opus") => &["dark opus"],
-        Some("draconicprovenance") => &["provenance"],
-        Some("draconic") => &["dark opus", "provenance"],
+        Some("ultima") => &[Ultima],
+        Some("celestial") => &[Celestial],
+        Some("destroyer") => &[Destroyer],
+        Some("bahamut") => &[Bahamut],
+        Some("hollowsky") => &[Hollowsky],
+        Some("dark opus") => &[OpusDraconic],
+        Some("draconicprovenance") => &[ProvenanceDraconic],
+        Some("draconic") => &[OpusDraconic, ProvenanceDraconic],
         _ => &[],
     }
 }
+/// The rule that keeps these two out of one party. The first, if both apply.
+fn exclusion(a: &GridWeapon, b: &GridWeapon) -> Option<EquipRule> {
+    equip_limits(a).iter().find(|l| equip_limits(b).contains(l)).copied()
+}
 /// Whether an equip limit keeps these two out of one party.
 fn exclude_each_other(a: &GridWeapon, b: &GridWeapon) -> bool {
-    equip_limits(a).iter().any(|l| equip_limits(b).contains(l))
+    exclusion(a, b).is_some()
 }
 /// The most of these weapons that one party can take.
 fn most_together<'a>(weapons: impl Iterator<Item = &'a GridWeapon>) -> usize {
@@ -1198,6 +1218,9 @@ impl Catalog {
         (*stage == w.uncap && item.skill_level == w.skill_level).then_some((w, item))
     }
 
+    /// Whether the player chose skills of this copy. Another copy of the weapon can then be worth something else.
+    fn stated(&self, (copy, item): Piece) -> bool { self.configured.contains_key(&copy.uid) || !item.key_slots.is_empty() }
+
     /// The skill of the sword in this grid that needs sabre users. No party takes two of them.
     fn dominion(&self, grid: &[Piece]) -> Option<(f64, f64)> {
         grid.iter().filter_map(|(c, _)| self.configured.get(&c.uid)).find_map(|c| c.dominion())
@@ -1233,7 +1256,7 @@ impl Catalog {
         let mut free: BTreeMap<_, Vec<Piece>> = BTreeMap::new();
         for piece in inv.weapons.iter().filter(|w| !inv.locked_subs.contains(&w.uid)).filter_map(|w| self.piece(w)) {
             let (w, item) = piece;
-            let stated = self.configured.contains_key(&w.uid).then_some(w.uid);
+            let stated = self.stated(piece).then_some(w.uid);
             free.entry((&w.id, w.uncap, w.skill_level, item.atk.to_bits(), stated)).or_default().push(piece);
         }
         let mut best = found;
@@ -1398,7 +1421,7 @@ impl Catalog {
                 // Equivalent hand copies leave the same multiset of spare weapons.
                 let mut seen = BTreeSet::new();
                 hands.retain(|(copy, item)| seen.insert((&copy.id, copy.uncap, copy.skill_level, item.atk.to_bits(),
-                    self.configured.contains_key(&copy.uid).then_some(copy.uid))));
+                    self.stated((copy, item)).then_some(copy.uid))));
                 // Nine locked weapons leave one grid per hand, so nothing is gained by leaving any out.
                 let most = if self.personal && fixed.len() == 9 {
                     remaining / (2 * setups.iter().map(|s| s.subs.len()).max().unwrap_or(1) * reserve_pairs.len()).max(1)
@@ -1447,7 +1470,7 @@ impl Catalog {
                         // Retain channel-specific and defensive options as well as raw ATK.
                         let mut keep = BTreeSet::new();
                         // Reserve two alternatives for configured copies before raw ATK pruning.
-                        keep.extend(free.iter().filter(|(c, _)| self.configured.contains_key(&c.uid))
+                        keep.extend(free.iter().filter(|x| self.stated(**x))
                             .take(2).map(|(c, _)| c.uid));
                         for stat in [
                             "ougi_damage",
