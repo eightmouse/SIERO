@@ -6,7 +6,7 @@
   import { onMount } from "svelte";
   import { loadChoices } from "../../account.svelte";
   import type { CatalogItem, Field, Progression } from "../../inventory";
-  import { addPictures, choose, confirmAll, dropPicture, forget, imports, keyOfItem, lines, readAgain, reading, ready, save, unanswered, type Found, type Line, type Picture as Shot } from "../../import.svelte";
+  import { addPictures, choose, choosing, confirmAll, dropPicture, forget, imports, keyOfItem, lines, readAgain, reading, ready, save, unanswered, type Found, type Line, type Picture as Shot } from "../../import.svelte";
   import { allItems } from "../../owned.svelte";
   import ElementMark from "../ElementMark.svelte";
   import ScrollRail from "../ScrollRail.svelte";
@@ -25,7 +25,7 @@
   const entries = $derived(plan.flatMap((l) => l.result?.entry ?? []));
   const open = $derived(unanswered());
   const asked = $derived(plan.filter((l) => l.wrong || !l.result).length);
-  const busy = $derived(reading());
+  const busy = $derived(reading()), waiting = $derived(choosing());
   const fresh = $derived(entries.reduce((n, e) => n + e.add.length, 0)), filled = $derived(entries.reduce((n, e) => n + e.update.length, 0));
   /** Where the player has to give a number comes first, and stays there while they type it. */
   const last = (l: Line) => Number(!!l.result && (imports.typed[l.group.key] === undefined || !!imports.more[l.group.key]));
@@ -125,7 +125,7 @@
                   <div class="read" class:bare={f.bare}>
                     {#if f.fields?.changes.uncap != null}<Stars kind={f.item.kind} uncap={f.fields.changes.uncap} max={f.item.max_uncap} transcendence={f.fields.changes.transcendence ?? null} size={11} />{/if}
                     <span>{values(f) || (f.fields?.changes.uncap != null ? "" : f.failed || "No values read")}</span>
-                    {#if f.fields && Object.keys(f.fields.changes).length && f.answer !== "skipped"}<button class="link" onclick={() => (f.bare = !f.bare)}>{f.bare ? "Use values" : "Leave out values"}</button>{/if}
+                    {#if f.fields && !f.busy && Object.keys(f.fields.changes).length && f.answer !== "skipped"}<button class="link" onclick={() => (f.bare = !f.bare)}>{f.bare ? "Use values" : "Leave out values"}</button>{/if}
                   </div>
                 {:else}
                   <div class="nm"><b>Which item is this?</b></div>
@@ -139,7 +139,8 @@
                   </div>
                 {/if}
                 <div class="acts">
-                  {#if f.answer === "yes"}<span class="tick">✓ Confirmed</span><button class="link" onclick={() => (f.answer = "open")}>Undo</button>
+                  {#if f.busy}<span role="status">Checking its values…</span>
+                  {:else if f.answer === "yes"}<span class="tick">✓ Confirmed</span><button class="link" onclick={() => (f.answer = "open")}>Undo</button>
                   {:else if f.answer === "skipped"}<span>Skipped</span><button class="link" onclick={() => (f.answer = "open")}>Undo</button>
                   {:else}
                     {#if f.item}<button class="ok" onclick={() => { f.answer = "yes"; finding = null; }}>Confirm</button>{/if}
@@ -186,8 +187,8 @@
   </div>
   <footer>
     {#if imports.failed}<p class="bad" role="alert">{imports.failed}</p>{/if}
-    {#if plan.length}<p>{busy ? "You can save when all screenshots are read." : asked ? `${asked === 1 ? "One item needs" : `${asked} items need`} a number first.` : !entries.length ? "All of this is already in your Inventory." : open ? `${open === 1 ? "One item isn't" : `${open} items aren't`} checked yet and won't be saved.` : ""}</p>{/if}
-    <button class="btn dark" disabled={busy || !!asked || !entries.length || imports.saving} onclick={() => save(entries)}>{imports.saving ? "Saving…" : !entries.length ? "Save" : `Save ${[fresh && `${fresh} new`, filled && `${filled} updated`].filter(Boolean).join(", ")}`}</button>
+    {#if plan.length}<p>{busy ? "You can save when all screenshots are read." : waiting ? "Checking the values of the item you picked." : asked ? `${asked === 1 ? "One item needs" : `${asked} items need`} a number first.` : !entries.length ? "All of this is already in your Inventory." : open ? `${open === 1 ? "One item isn't" : `${open} items aren't`} checked yet and won't be saved.` : ""}</p>{/if}
+    <button class="btn dark" disabled={busy || waiting || !!asked || !entries.length || imports.saving} onclick={() => save(entries)}>{imports.saving ? "Saving…" : !entries.length ? "Save" : `Save ${[fresh && `${fresh} new`, filled && `${filled} updated`].filter(Boolean).join(", ")}`}</button>
   </footer>
 </aside>
 
@@ -209,9 +210,9 @@
   article { min-width: 0; padding: 10px; border-radius: 14px; background: var(--card-2); border: 1.5px solid var(--edge-2); }
   article.yes { border-color: var(--gold); box-shadow: 0 0 0 1px #e0ad4a66; } article.off > :not(.acts) { opacity: .45; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .cut, .pic { position: relative; height: 74px; border-radius: 10px; overflow: hidden; display: grid; place-items: center; background: var(--card); color: var(--ink-3); }
+  .cut, .pic { position: relative; height: 104px; border-radius: 10px; overflow: hidden; display: grid; place-items: center; background: var(--card); color: var(--ink-3); }
   .pic { background: radial-gradient(75% 90% at 50% 60%, color-mix(in srgb, var(--c) 26%, transparent), transparent), var(--card); } .pic i { font-style: normal; font-size: 26px; font-weight: 850; }
-  canvas { width: 100%; height: 74px; object-fit: contain; }
+  canvas { width: 100%; height: 104px; object-fit: contain; }
   .nm { display: flex; align-items: center; gap: 5px; margin-top: 8px; } .nm b { min-width: 0; font-size: 12px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sub { display: block; font-size: 10.5px; font-weight: 600; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .read { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; margin-top: 5px; min-height: 16px; font-size: 11px; font-weight: 700; } .read .link { margin-left: auto; font-size: 10.5px; }

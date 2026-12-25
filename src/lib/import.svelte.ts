@@ -11,7 +11,7 @@ import { allItems, keyOf, owned, saveImport } from "./owned.svelte";
 export type Answer = "open" | "yes" | "skipped";
 export interface Found {
   id: number;
-  /** That part of the picture. null when the window couldn't show it. */
+  /** That part of the picture, with the stars, level and skill level below the item. null when the window couldn't show it. */
   cut: ImageBitmap | null;
   /** One item SIERO recognized. It still has to be confirmed. */
   matched: boolean;
@@ -34,6 +34,14 @@ export interface Picture {
   failed: string;
   /** Reading the same picture again can work. */
   retry: boolean;
+}
+
+/** The cell given is the item's picture only. In the game's lists its values end at 250 of 280 parts of its width. */
+const WITH_VALUES = 250 / 280;
+function cutOut(whole: ImageBitmap, c: { x: number; y: number; width: number; height: number }) {
+  const x = Math.max(0, Math.round(c.x)), y = Math.max(0, Math.round(c.y));
+  const width = Math.min(whole.width - x, Math.round(c.width)), height = Math.min(whole.height - y, Math.round(Math.max(c.height, c.width * WITH_VALUES)));
+  return width > 0 && height > 0 ? createImageBitmap(whole, x, y, width, height).catch(() => null) : null;
 }
 
 export const LARGEST = 32 * 1024 * 1024;
@@ -104,7 +112,7 @@ async function read(p: Picture, mine: number) {
       const offers = c.candidates.map((o) => itemOf(o.kind, o.item_id)).filter((i) => i !== null);
       // An item this catalog doesn't have can't be proposed as the one that was found.
       const first = c.match === "matched" && c.candidates.length ? itemOf(c.candidates[0].kind, c.candidates[0].item_id) : null;
-      const cut = whole && (await createImageBitmap(whole, Math.round(c.x), Math.round(c.y), Math.max(1, Math.round(c.width)), Math.max(1, Math.round(c.height))).catch(() => null));
+      const cut = whole && (await cutOut(whole, c));
       found.push({ id: next++, cut, matched: !!first, offers, raw: c.raw, item: first, fields: first ? c.fields : null, bare: false, answer: "open", busy: false, failed: "" });
     }
     whole?.close();
@@ -127,6 +135,7 @@ export function dropPicture(p: Picture) {
 
 /** The player says which item it is. What was read is checked again for that item. */
 export async function choose(f: Found, item: CatalogItem) {
+  if (f.busy) return;
   const mine = session;
   f.busy = true;
   f.failed = "";
@@ -146,9 +155,11 @@ export async function choose(f: Found, item: CatalogItem) {
 }
 
 /** Items SIERO recognized, seen as a cut-out, and not answered yet. Never one left for review. */
-export const ready = (p: Picture) => p.found.filter((f) => f.matched && f.item && f.cut && f.answer === "open");
+export const ready = (p: Picture) => p.found.filter((f) => f.matched && f.item && f.cut && !f.busy && f.answer === "open");
 export const confirmAll = (p: Picture) => { for (const f of ready(p)) f.answer = "yes"; };
 export const reading = () => imports.pictures.some((p) => p.state === "waiting" || p.state === "reading");
+/** Another item was picked for one of them, and its values are still being checked. */
+export const choosing = () => imports.pictures.some((p) => p.found.some((f) => f.busy));
 export const unanswered = () => imports.pictures.reduce((n, p) => n + p.found.filter((f) => f.answer === "open").length, 0);
 
 export interface Line { group: Group; item: CatalogItem; result: Outcome | null; wrong: boolean }
@@ -165,7 +176,7 @@ export function lines(): Line[] {
 }
 
 export async function save(entries: Entry[]) {
-  if (imports.saving || !entries.length) return;
+  if (imports.saving || choosing() || !entries.length) return;
   imports.saving = true;
   imports.failed = "";
   const left = unanswered();

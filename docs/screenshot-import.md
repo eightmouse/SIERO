@@ -81,7 +81,7 @@ Values go to a copy only when it is clear which copy they belong to:
 
 "Import screenshots" is beside the Inventory's categories, and only there when the recognizer is present and the Inventory can be edited. [Import.svelte](../src/lib/components/inventory/Import.svelte) shows it, [import.svelte.ts](../src/lib/import.svelte.ts) holds what is known until it is saved.
 
-- The left side has each screenshot with its items: the cut-out, the catalog picture, the name and every value that was read. An item is confirmed, replaced by another one, or skipped. "Leave out values" registers the item without what was read.
+- The left side has each screenshot with its items: the cut-out with the values below the item, the catalog picture, the name and every value that was read. An item is confirmed, replaced by another one, or skipped. "Leave out values" registers the item without what was read.
 - "Confirm the recognized items above" is below a screenshot's items and takes only `matched` ones that have a cut-out. Items left for review are always answered one by one.
 - The right side has what will be saved, asks for the number of copies where the rules above need it, and shows a replaced value as old and new. Its button is the only thing that saves.
 - Leaving for another part of SIERO keeps everything. Closing the import asks first, then forgets it and ends the helper.
@@ -117,4 +117,5 @@ In the browser preview, `?import=list,too_small` answers the pictures in that or
 - `cargo test -p siero-core inventory` covers saving.
 - `node --test scripts/import-plan.test.mjs` covers the number of copies and which values they get.
 - `scripts/import-examples.json` has made-up answers of `import_read` for every case, for building and checking the screen without the helper.
+- `node scripts/check-import.mjs <review executable> <folder for pictures> <screenshots...>` goes through a whole import in the desktop app, with the real helper and data of its own. It shows that the parts work together, not how well the recognizer reads.
 - `python recognizer/package.py check <folder>` compares a packaged recognizer with the frozen one, file by file.

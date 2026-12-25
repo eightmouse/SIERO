@@ -58,7 +58,7 @@ export async function start(port, web = port) {
     const { result } = await send("Page.captureScreenshot", { format: "png" });
     writeFileSync(join(process.argv[3], `${name}.png`), Buffer.from(result.data, "base64"));
   };
-  return { call, run, stop, errors, picture, status: () => run("__TAURI_INTERNALS__.invoke('status')") };
+  return { call, run, send, stop, errors, picture, status: () => run("__TAURI_INTERNALS__.invoke('status')") };
 }
 
 export const clear = () => { for (const n of MINE) rmSync(join(data, n), { recursive: true, force: true }); };

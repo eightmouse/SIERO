@@ -1,0 +1,90 @@
+// Checks importing screenshots in a private review build, with the real recognizer and player file:
+//   node scripts/check-import.mjs "standalone/review/SIERO Review.exe" [folder for pictures] <screenshots...>
+// It starts and stops that build itself, on data of its own. See review-app.mjs. It shows that the parts work
+// together, not how well the recognizer reads: the screenshots stay private and only counts are printed.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { onEmptyData, passed, start, temp, wait } from "./review-app.mjs";
+
+const shots = process.argv.slice(4).map((p) => resolve(p));
+assert(shots.length, "Name at least one screenshot");
+let app;
+const press = (css, text = "", n = 0) => app.run(`(() => { const b = [...document.querySelectorAll(${JSON.stringify(css)})].filter((x) => !x.disabled && x.innerText.trim().startsWith(${JSON.stringify(text)}))[${n}]; b?.click(); return !!b; })()`);
+const text = (css) => app.run(`document.querySelector(${JSON.stringify(css)})?.innerText.replace(/\\s+/g, " ").trim() ?? null`);
+const helpers = () => Number(execFileSync("powershell", ["-NoProfile", "-Command", "@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*recognizer*serve.py*' }).Count"], { encoding: "utf8" }).trim());
+const give = async (files) => {
+  const { result } = await app.send("Runtime.evaluate", { expression: "document.querySelector('.shelf input[type=file]')" });
+  await app.send("DOM.setFileInputFiles", { objectId: result.result.objectId, files });
+};
+const until = async (seconds, what, good) => { for (const from = Date.now(); Date.now() - from < seconds * 1000; await wait(200)) if (await good()) return Date.now() - from; assert.fail(what); };
+const reading = () => app.run(`[...document.querySelectorAll("section[aria-label] > header small")].some((x) => /Reading|Waiting/.test(x.innerText))`);
+const sections = () => app.run(`[...document.querySelectorAll(".shelf section[aria-label]")].map((s) => ({ found: s.querySelectorAll("article").length, known: s.querySelectorAll("article .ok").length, cuts: s.querySelectorAll("canvas").length, note: s.querySelector(".remark")?.innerText ?? "" }))`);
+const toImport = async () => { await press(".nav button", "Inventory"); await until(15, "No import button", () => press(".kinds .chip", "Import")); await wait(300); };
+
+await onEmptyData(async () => { try {
+  const before = helpers();
+  app = await start(9651);
+  await toImport();
+  assert.equal(helpers(), before);
+  await give(shots);
+  await wait(500);
+  const ms = await until(15 + shots.length * 15, "Still reading", async () => !(await reading()));
+  const seen = await sections(), known = seen.reduce((n, s) => n + s.known, 0);
+  assert.equal(seen.length, shots.length);
+  assert(known, "Nothing was recognized");
+  for (const s of seen) assert.equal(s.cuts, s.found);
+  assert.deepEqual((await app.call("list")).copies, []);
+  await app.picture("import-read");
+  console.log(`    ${shots.length} screenshots in ${(ms / 1000).toFixed(1)} s: ${seen.map((s) => `${s.known} of ${s.found}`).join(", ")} recognized`);
+  passed("the recognizer reads the screenshots, and nothing is registered yet");
+
+  while (await press("button.all")) await wait(150);
+  while (await press("article:not(.yes) .ok")) await wait(50);
+  // Where the screenshots can't tell the number, the smallest one they allow.
+  for (let i = 0; await app.run("!!document.querySelector('.line.ask')"); i++) { assert(i < 500); await press(".line.ask .many button"); await wait(30); }
+  await app.picture("import-confirmed");
+  const label = await text("aside footer .btn");
+  assert(await press("aside footer .btn", "Save"), label);
+  await until(20, "Not saved", async () => /Saved to your Inventory/.test(await text(".shelf")));
+  const { copies } = await app.call("list");
+  assert.equal(copies.length, Number(/(\d+) new/.exec(label)[1]));
+  assert(copies.every((c) => c.source === "import" && !c.unverified.length));
+  assert(copies.some((c) => c.progression.level !== null));
+  await until(5, "The helper is still running", () => helpers() === before);
+  passed(`${copies.length} confirmed copies are saved together, and the helper ends`);
+
+  await app.stop();
+  app = await start(9652, 9651);
+  assert.deepEqual((await app.call("list")).copies, copies);
+  passed("they are still there after a restart");
+
+  await toImport();
+  const bad = join(temp, "no-picture.png");
+  writeFileSync(bad, "not a picture");
+  await give([bad, shots[0]]);
+  await wait(500);
+  await until(40, "Still reading", async () => !(await reading()));
+  const again = await sections();
+  assert.match(again[0].note, /isn't a picture/);
+  assert.equal(again[1].found, seen[0].found);
+  while (await press("button.all")) await wait(150);
+  while (await press("article:not(.yes) .ok")) await wait(50);
+  assert.equal(await app.run("[...document.querySelectorAll('.line small')].filter((x) => x.innerText.startsWith('New')).length"), 0);
+  passed("a file that isn't a picture is named, and a screenshot imported again registers nothing twice");
+
+  // Closing in the middle of a picture
+  await press(".shelf .bar .x"); await wait(200); await press(".shelf .bar .btn", "Discard"); await wait(300);
+  await toImport();
+  await give([shots.at(-1)]);
+  await wait(900);
+  await press(".shelf .bar .x");
+  await until(5, "The helper is still running", () => helpers() === before);
+  assert(await app.run("!!document.querySelector('.tools')"));
+  assert.deepEqual((await app.call("list")).copies, copies);
+  passed("closing while a screenshot is read ends the helper and changes nothing");
+  assert.deepEqual(app.errors, []);
+  await app.stop();
+  app = null;
+} finally { await app?.stop(true).catch(() => {}); } });
