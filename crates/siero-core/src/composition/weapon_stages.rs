@@ -127,13 +127,22 @@ impl Sword {
         }).collect()
     }
 
+    /// The stated skill that amplifies damage joins the grid, where only the strongest of its kind counts.
+    pub fn amplifies(&self, skills: &Skills) -> Option<(u32, engine::KeyOption)> {
+        skills.iter().find_map(|(slot, key)| {
+            let skill = self.slots.get(slot)?.get(key)?;
+            let Value::Fixed(v) = skill.effects.as_ref()?.get("damage_amp")? else { return None };
+            Some((*slot, engine::KeyOption { key: key.clone(), name: skill.name.clone(), bonuses: vec![amplify(*v)] }))
+        })
+    }
+
     /// The stated skills at a skill level, if every value is published there.
     pub fn at(&self, skills: &Skills, skill_level: u32) -> Option<progression::Configured> {
         if !self.gaps(skills).is_empty() { return None; }
         let (mut names, mut effects) = (Vec::new(), Vec::new());
         for (slot, key) in skills {
             let skill = &self.slots[slot][key];
-            for (stat, value) in skill.effects.as_ref()? {
+            for (stat, value) in skill.effects.as_ref()?.iter().filter(|(stat, _)| *stat != "damage_amp") {
                 effects.push((skill.name.clone(), stat.clone(), match value {
                     Value::ByLevel(points) => at(points, skill_level)?,
                     Value::Fixed(v) => *v,
@@ -228,6 +237,23 @@ impl Opus {
         item.unread_skills = 0;
         Some(item)
     }
+}
+
+/// What amplifies elemental damage against the weaker element, from the first skill of a Seraphic weapon or
+/// Fulgor Impetus of an Ultima. "Only the highest counts" among all of them, and none has to be the main weapon.
+///
+/// From the `amplify_stacking` section of the values with the digest
+/// baf1884f5ac956df855af1f96e5920ead4a6080a1f78dbc174ebec74ad5ff2fb.
+pub(super) fn amplify(percent: f64) -> Bonus {
+    Bonus { condition: Some("advantage;unique:Seraphic amplification".into()), ..bonus("damage_amp", "other", percent) }
+}
+
+/// The percentage of a Seraphic weapon's first skill, if its text is exactly the known one for this element.
+pub(super) fn seraphic(element: Element, text: &str) -> Option<f64> {
+    let foe = Element::PLAYABLE.into_iter().find(|foe| element.advantage() == Some(*foe))?;
+    let name = |e: Element| serde_json::to_value(e).ok()?.as_str().map(str::to_string);
+    let text = text.to_lowercase();
+    text.strip_prefix(&format!("amplify {} allies' damage against {} foes by ", name(element)?, name(foe)?))?.strip_suffix("%.")?.parse().ok()
 }
 
 /// The second skill of a Celestial weapon at level 200, which the pack doesn't read. All ten have the same

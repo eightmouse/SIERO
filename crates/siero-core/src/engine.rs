@@ -282,6 +282,8 @@ pub struct Breakdown {
     pub supplemental: f64,
     /// Final normal-attack damage amplified by, %.
     pub amplify: f64,
+    /// The part of it that amplifies normal attacks only.
+    pub normal_amplify: f64,
     /// Share of the boss's DEF ignored, %.
     pub def_ignore: f64,
     /// Critical hits: expected extra damage, %.
@@ -1038,7 +1040,10 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
                 ("echo", _) => echoes.push((v, (i, j))),
                 ("damage_cap", _) => add(Total::DamageCap, &mut b.damage_cap, v),
                 ("supplemental", _) => add(Total::Supplemental, &mut b.supplemental, v),
-                ("normal_amp" | "damage_amp", _) => add(Total::Amplify, &mut amp, v),
+                (stat @ ("normal_amp" | "damage_amp"), _) => {
+                    add(Total::Amplify, &mut amp, v);
+                    if stat == "normal_amp" { b.normal_amplify += v; }
+                }
                 ("def_ignore", _) => add(Total::DefIgnore, &mut b.def_ignore, v),
                 ("atk_per_type" | "cap_per_type" | "hp_per_type" | "da_per_type" | "ta_per_type", _) => {
                     // key: what is counted ("weapon_type:sabre" or "family:ironflame's") and the stat

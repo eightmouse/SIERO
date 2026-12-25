@@ -16,14 +16,15 @@ use std::collections::HashMap;
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-17";
+pub const POLICY: &str = "p5.3-18";
 
 /// Series that personal teams can use on top of the ordinary ones. The
 /// general rules read their skills: conditions, limits, and costs that nothing rates. A weapon with
 /// an unread skill stays out like any other, except that a Celestial's second skill has reviewed values at 5
 /// stars. docs/p5-contract.md has the review.
-const REVIEWED_SERIES: [&str; 4] = ["grand", "revans", "odious", CELESTIAL];
+const REVIEWED_SERIES: [&str; 5] = ["grand", "revans", "odious", CELESTIAL, SERAPHIC];
 const CELESTIAL: &str = "celestial";
+const SERAPHIC: &str = "seraphic";
 
 /// The highest stage any reviewed rule covers. A finished transcendence counts as 6 in the pack.
 const HIGHEST_STAGE: i64 = 5;
@@ -350,7 +351,10 @@ impl Rules {
         let (mut grands, mut reviewed) = weapon_stages::load();
         let mut swords = BTreeMap::new();
         let mut arms = HashMap::new();
-        let mut celestial = Vec::new();
+        // Skills the pack doesn't read, by weapon.
+        let mut added = Vec::new();
+        let mut blessings: HashMap<String, String> = game.prepare("SELECT s.weapon_id,s.description FROM weapon_skills s JOIN weapons w ON w.id=s.weapon_id
+            WHERE w.series=?1 AND s.slot=1 AND s.description IS NOT NULL")?.query_map([SERAPHIC], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
         let mut query = game.prepare("SELECT id,rarity,max_uncap,series,element FROM weapons")?;
         let mut rows = query.query([])?;
         while let Some(r) = rows.next()? {
@@ -389,12 +393,18 @@ impl Rules {
                         (item.unread_skills, item.base_unread) = (0, 0);
                     }
                     // Both stages of the second skill are missing, and nothing else. Otherwise it isn't the reviewed weapon.
-                    if item.series.as_deref() == Some(CELESTIAL) && item.unread_skills == 2 {
-                        let new = weapon_stages::celestial(&item.weapon_type);
+                    let new = match item.series.as_deref() {
+                        Some(CELESTIAL) if item.unread_skills == 2 => Some(weapon_stages::celestial(&item.weapon_type)),
+                        // Only the first skill. The other one is an ordinary boost.
+                        Some(SERAPHIC) if item.unread_skills == 1 => blessings.remove(&item.id)
+                            .and_then(|text| weapon_stages::seraphic(element, &text)).map(|v| vec![weapon_stages::amplify(v)]),
+                        _ => None,
+                    };
+                    if let Some(new) = new {
                         item.bonuses.extend(new.iter().cloned());
                         item.fixed = item.bonuses.clone();
                         (item.unread_skills, item.base_unread) = (0, 0);
-                        celestial.push((item.id.clone(), new));
+                        added.push((item.id.clone(), new));
                     }
                     why.extend(unsupported_skills(&item));
                     if why.is_empty() {
@@ -482,7 +492,7 @@ impl Rules {
         }
         let mut index = evaluation::Index::load(game, None)?;
         if !lower_hp.is_empty() { for uncap in 3..=HIGHEST_STAGE as u32 { index.add_stage(game, uncap)?; } }
-        for (id, new) in &celestial { index.fill(id, new); }
+        for (id, new) in &added { index.fill(id, new); }
         for (id, arm) in &arms {
             let Ok(Arm { grand: Some(g), item, .. }) = arm else { continue };
             index.replace(id, g.bonuses(item.skill_level).expect("the values were just read"));
@@ -929,7 +939,12 @@ impl Rules {
         if let (Some(opus), Some(skills)) = (self.opus.get(id), skills) { return opus.at(uncap, skills, skill_level); }
         if let (Some((sword, item)), Some(skills)) = (self.swords.get(id), skills) {
             sword.at(skills, skill_level)?;
-            return Some(GridWeapon { skill_level, ..item.clone() });
+            let mut item = GridWeapon { skill_level, ..item.clone() };
+            if let Some((slot, option)) = sword.amplifies(skills) {
+                item.bonuses = option.bonuses.clone();
+                (item.key_slots, item.chosen) = (vec![(slot, vec![option])], vec![0]);
+            }
+            return Some(item);
         }
         let Ok(arm) = self.arms.get(id)? else { return None };
         // The reviewed values and the points by skill level belong to the highest uncap.
