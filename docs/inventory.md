@@ -169,7 +169,9 @@ A class or skill the player hasn't mentioned may be used, and the team then says
 
 The friend's summon is a recommendation for what to pick in the game. It is never shown as owned, or as certain to be in the support list. SIERO only picks summons the game lets friends set as support.
 
-A small Inventory still gives a team. Places SIERO can't fill stay **open**, for the player's own choice. The team says how many copies wait for something from the player, how many SIERO can't evaluate yet, and that its numbers only count the filled places. It never says that no better piece exists.
+A small Inventory still gives a team. Places SIERO can't fill stay **open**, for the player's own choice. The team says how many copies wait for something from the player, how many SIERO can't evaluate yet, how many an equip limit keeps out, and that its numbers only count the filled places. It never says that no better piece exists.
+
+The game lets some weapon families into a party only once. **Your Inventory** on a team lists every usable copy such a limit keeps out, with the rule and the weapon that is already in the team. That is a rule of the game. It doesn't say that the copy would have made the team better.
 
 Transcended characters and summons count at 5★. They are listed apart from assumed progression, because the player has nothing to correct.
 

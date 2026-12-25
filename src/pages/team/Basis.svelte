@@ -4,7 +4,7 @@
   import { allItems, keyOf, type Item } from "../../lib/owned.svelte";
   import { borrow, builder, hasBorrowed, haveUnlocks, isOutdated, lackUnlock, openUnlocks } from "../../lib/current.svelte";
   import { className, type Unconfirmed } from "../../lib/account.svelte";
-  import { assumption, openCount, openWords, uncounted, unusable, type Personal, type Registered } from "../../lib/personal";
+  import { assumption, keptOut, openCount, openWords, uncounted, unusable, type Personal, type Registered } from "../../lib/personal";
   import { openAccount } from "../../lib/state.svelte";
   import { summary } from "./basis";
 
@@ -31,6 +31,20 @@
     }
     // What the player can settle comes first.
     return [...by].sort((a, b) => +b[1].fix - +a[1].fix || b[1].total - a[1].total);
+  });
+  /** Usable copies the game doesn't let into this team, by rule. */
+  const limited = $derived.by(() => {
+    const by = new Map<string, { names: Map<string, number>; total: number }>();
+    const inTeam = (uid: string) => { const c = personal?.copies.find((x) => x.kind === "weapon" && x.uid === uid); return c ? named(c) : "another one"; };
+    for (const c of personal?.copies ?? []) {
+      const why = keptOut(c, inTeam);
+      if (!why) continue;
+      const row = by.get(why) ?? { names: new Map(), total: 0 };
+      row.names.set(named(c), (row.names.get(named(c)) ?? 0) + 1);
+      row.total++;
+      by.set(why, row);
+    }
+    return [...by].sort((a, b) => b[1].total - a[1].total);
   });
   /** Weapons that got the UID of one whose skills the player had stated. A removed copy isn't worth a word. */
   const restate = $derived((personal?.copies ?? []).filter((c) => c.kind === "weapon" && personal!.ignored_weapon_skills.includes(c.uid)));
@@ -86,6 +100,13 @@
         <h4>Open places<em>{personal.open_places.reduce((n, o) => n + o.count, 0)}</em></h4>
         {#each personal.open_places as o (o.kind)}<p><b>{openCount(o)}.</b> {openWords(o, builder.result?.element ?? "").join(" ")}</p>{/each}
         <p>The team's numbers only count the places SIERO filled.</p>
+      {/if}
+
+      {#if limited.length}
+        <h4>Kept out by an equip limit<em>{limited.reduce((n, [, row]) => n + row.total, 0).toLocaleString("en-US")}</em></h4>
+        {#each limited as [text, row] (text)}
+          <details open><summary><span>{text}</span><em>{row.total.toLocaleString("en-US")}</em></summary><p>{names(row.names)}</p></details>
+        {/each}
       {/if}
 
       <h4>How much was compared</h4>

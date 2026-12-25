@@ -19,8 +19,8 @@ export type Standing = "confirmed" | "not_confirmed";
 /** Whether friends can set the summon as support. SIERO only picks checked ones by itself. */
 export type Lending = "checked" | "not_checked";
 export interface Lent extends Support { name: string; origin: "borrowed" }
-/** Places of one kind that stay empty. The three numbers are copies of the raid's element that aren't in the team. */
-export interface OpenPlaces { kind: Kind; count: number; why: "nothing_left" | "none_helps"; to_settle: number; not_supported: number; spare: number }
+/** Places of one kind that stay empty. The four numbers are copies of the raid's element that aren't in the team. */
+export interface OpenPlaces { kind: Kind; count: number; why: "nothing_left" | "none_helps"; to_settle: number; not_supported: number; spare: number; /** Usable, but a weapon of the team keeps them out. */ equip_limit: number }
 export interface Wish {
   raid: string;
   plan: Plan;
@@ -44,6 +44,8 @@ type Unsupported = "rarity" | "element" | "transcended" | "only_transcended_valu
   | "no_readable_skill" | "skill_condition" | "no_attack" | "missing_from_facts" | { stated_skills: SkillGap[] };
 type Gap = { unconfirmed: Field } | { no_values_at_uncap: number } | { no_values_at_level: number } | { level_cap_unknown: number }
   | { uncap_unknown_at_level: number } | { no_values_at_skill_level: number };
+export type EquipRule = "ultima" | "celestial" | "destroyer" | "bahamut" | "hollowsky" | "opus_draconic" | "provenance_draconic";
+interface Kept { rule: EquipRule; uid: string }
 type Shortfall = "characters" | "equipment" | "protection" | "plan" | "route" | "search_limit" | "request";
 export type Limit = "transcendence_not_supported" | "transcendence_unknown" | "transcendence_left_out" | "level_not_stated" | "plus_marks_not_modelled" | "awakening_not_modelled" | "extras_not_modelled";
 /** `text` is for diagnostics. No screen shows it. */
@@ -58,7 +60,7 @@ export interface Setting { value: number; basis: "confirmed" | { assumed: { unve
 export type Fate =
   | { outcome: "selected"; /** Within the team's characters, weapons or summons. */ position: number; standing: "confirmed" | "lowered" | "assumed" | "unresolved" | "upgrade";
       uncap: Setting; level: Setting | null; skill_level: Setting | null; limits: Limit[] }
-  | { outcome: "not_chosen" | "not_shortlisted" | "spare_summon" | "other_element" }
+  | { outcome: "not_chosen" | "not_shortlisted" | "spare_summon" | "other_element"; /** The weapons of the team that keep it out, each once. Missing if none does. */ equip_limit?: Kept[] }
   | { outcome: "no_current_profile"; gaps: Gap[] }
   | { outcome: "unusable"; why: "skills_not_stated" | { unsupported: Unsupported[] } | { contradictory: Field[] } | { withheld: Blocker[] } };
 export type Registered = { kind: Kind; uid: string; item_id: string } & Fate;
@@ -173,6 +175,25 @@ export function assumption(copy: Extract<Fate, { outcome: "selected" }>): string
     copy.limits.includes("transcendence_unknown") && LIMITS.transcendence_unknown].filter(Boolean).join(" · ");
 }
 
+// ---- equip limits ----
+
+/** What the game lets into a party once. */
+const ONCE: Record<EquipRule, string> = {
+  ultima: "Atma or Ultima",
+  celestial: "Celestial",
+  destroyer: "Destroyer",
+  bahamut: "Bahamut",
+  hollowsky: "Hollowsky",
+  opus_draconic: "Dark Opus or Draconic",
+  provenance_draconic: "Draconic or Draconic Provenance",
+};
+/** Why a usable copy can't join the team, or "" if no limit applies. It is a rule of the game and doesn't say that the copy would have helped.
+ *  `named` gives the name of a weapon in the team. */
+export function keptOut(copy: Fate, named: (uid: string) => string): string {
+  if (!("equip_limit" in copy) || !copy.equip_limit) return "";
+  return copy.equip_limit.map((k) => `Only one ${ONCE[k.rule]} weapon fits in a party, and ${named(k.uid)} is already in it.`).join(" ");
+}
+
 // ---- open places ----
 
 const ONE: Record<Kind, string> = { character: "sub ally", weapon: "weapon", summon: "sub summon" };
@@ -180,9 +201,10 @@ const ONE: Record<Kind, string> = { character: "sub ally", weapon: "weapon", sum
 export const openCount = (o: OpenPlaces) => `${o.count} ${ONE[o.kind]} ${o.count === 1 ? "place is" : "places are"} open`;
 /** Why the places stay open and what the player can do. Nothing here says that no better piece exists. */
 export function openWords(o: OpenPlaces, element: string): string[] {
-  const kind = o.kind, of = `your ${element ? element[0].toUpperCase() + element.slice(1) + " " : ""}${MANY[kind]}`, left = o.to_settle + o.not_supported + o.spare;
+  const kind = o.kind, of = `your ${element ? element[0].toUpperCase() + element.slice(1) + " " : ""}${MANY[kind]}`, left = o.to_settle + o.not_supported + o.spare + o.equip_limit;
   return [
-    o.why === "none_helps" ? `SIERO found no other ${kind} of yours that improves this team.` : left ? `Every ${kind} SIERO can use is already in the team.` : `You haven't registered any other${element ? ` ${element[0].toUpperCase() + element.slice(1)}` : ""} ${kind}.`,
+    o.why === "none_helps" ? `SIERO found no other ${kind} of yours that improves this team.` : o.equip_limit ? `Every ${kind} SIERO can use is in the team or kept out by an equip limit.` : left ? `Every ${kind} SIERO can use is already in the team.` : `You haven't registered any other${element ? ` ${element[0].toUpperCase() + element.slice(1)}` : ""} ${kind}.`,
+    o.equip_limit ? `${o.equip_limit} of ${of} can't join because of an equip limit.` : "",
     o.to_settle ? `${o.to_settle} of ${of} ${o.to_settle === 1 ? "needs" : "need"} something from you first. See the list below.` : "",
     o.not_supported ? `SIERO can't evaluate ${o.not_supported} of ${of} yet.` : "",
     o.spare ? `${o.spare} ${o.spare === 1 ? "is a further copy" : "are further copies"} of a summon SIERO already looked at.` : "",
@@ -235,4 +257,4 @@ export function refusalWords(code: Refusal, raid: string, empty = false): Answer
 }
 
 /** Every code with words here, for scripts/check-presentation.mjs. */
-export const WORDED = { Unsupported: UNSUPPORTED, Gap: GAPS, Limit: LIMITS, Shortfall: SHORT, Blocker: BLOCKED };
+export const WORDED = { Unsupported: UNSUPPORTED, Gap: GAPS, Limit: LIMITS, Shortfall: SHORT, Blocker: BLOCKED, EquipRule: ONCE };
