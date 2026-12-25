@@ -1,3 +1,4 @@
+mod feedback;
 mod import;
 mod inventory;
 
@@ -18,6 +19,7 @@ struct AppState {
     inventory: Mutex<Store>,
     /// Reads screenshots. Not in every build.
     recognizer: import::Recognizer,
+    feedback: feedback::Feedback,
     mechanics: Option<String>,
     /// Rules for teams from the player's own Inventory, read from the pack once.
     rules: OnceLock<Rules>,
@@ -526,18 +528,18 @@ pub fn run() {
         .register_uri_scheme_protocol("art", serve_art)
         .setup(|app| {
             // The pack comes first: if it cannot be opened, the player file is not touched.
-            let (db, preview, inventory) = match std::env::var_os("SIERO_QUALIFICATION_DIR") {
+            let (db, preview, inventory, data) = match std::env::var_os("SIERO_QUALIFICATION_DIR") {
                 Some(dir) => {
                     let (db, profiles) = qualification(Path::new(&dir))?;
                     let inventory = Store::temporary(Items::load(db.game())?)?;
-                    (db, Some(profiles), inventory)
+                    (db, Some(profiles), inventory, None)
                 }
                 None => {
                     let review = exe_dir().is_some_and(|dir| review_of(&dir, false).is_some());
                     let dir = data_dir(app.path().app_data_dir()?, review, std::env::var_os("SIERO_CHECK_DATA"))?;
                     let db = installed(&dir)?;
                     let inventory = Store::open(&dir, Items::load(db.game())?);
-                    (db, None, inventory)
+                    (db, None, inventory, Some(dir))
                 }
             };
 
@@ -556,7 +558,9 @@ pub fn run() {
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("../pipeline/out/composition.json")).ok());
             let pictures = siero_core::raid_states::weapon_pictures(db.game());
             let review = exe_dir().and_then(|dir| review_of(&dir, preview.is_some()));
+            let recognizer = import::Recognizer::new(recognizer_dirs());
             app.manage(AppState {
+                feedback: feedback::Feedback::new(data.as_deref(), recognizer.folder()),
                 preview,
                 pictures,
                 review,
@@ -564,7 +568,7 @@ pub fn run() {
                 rules: OnceLock::new(),
                 db: Mutex::new(db),
                 inventory: Mutex::new(inventory),
-                recognizer: import::Recognizer::new(recognizer_dirs()),
+                recognizer,
                 material,
             });
 
@@ -577,7 +581,8 @@ pub fn run() {
             inventory::inventory_update, inventory::inventory_remove, inventory::inventory_restore,
             inventory::account_read, inventory::account_take_over, inventory::account_set_unlocks,
             inventory::account_set_sub_aura_slots, inventory::account_set_weapon_skill,
-            import::import_available, import::import_read, import::import_fields, import::import_close, import::inventory_import])
+            import::import_available, import::import_read, import::import_fields, import::import_close, import::inventory_import,
+            feedback::import_feedback])
         .run(tauri::generate_context!())
         .expect("error while running SIERO");
 }

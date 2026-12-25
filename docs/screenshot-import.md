@@ -26,7 +26,7 @@ Level and skill level are never asked for. What was read is shown and saved with
 
 The helper is the frozen recognizer as it is, with its own Python runtime and its own copy of the catalog it was built with. Only a small program that passes pictures in and results out is added. It has no network code, starts with the first picture and ends when the import is closed or SIERO ends. If it is missing, `import_available` says so and the Inventory works as usual.
 
-Pictures go to the helper through memory. SIERO writes no copy of them.
+Pictures go to the helper through memory. SIERO writes no copy of them, except the cut-outs in [Corrections](#corrections).
 
 ## Commands
 
@@ -35,6 +35,7 @@ Pictures go to the helper through memory. SIERO writes no copy of them.
 | `import_available()` | Whether this build has the recognizer |
 | `import_read(picture)` | Reads one picture, sent as raw bytes: PNG, JPEG or WebP, up to 32 MB. Pictures are read one after the other |
 | `import_fields(raw, item_id)` | Checks what was read on a cell again, for the item the player picked |
+| `import_feedback(item)` | Keeps one item the player identified, see [Corrections](#corrections) |
 | `import_close()` | Ends the helper at once and frees its memory. A picture being read fails with `failed` |
 | `inventory_import(entries)` | Saves everything selected |
 
@@ -47,6 +48,7 @@ Pictures go to the helper through memory. SIERO writes no copy of them.
 | `candidates` | Items to offer, best first: `kind`, `item_id`. Can be empty |
 | `fields` | What was read, for a matched cell. Otherwise `null` until the player picks an item |
 | `raw` | Opaque. Goes back unchanged in `import_fields` |
+| `context` | Opaque. Goes back unchanged in `import_feedback` |
 
 `fields` has `changes`, ready to be saved, and `states` for `uncap`, `level` and `skill`: `read`, `unread`, `conflict`, `partial` (transcended, stage unknown), `none_shown`, `not_applicable`. A field that isn't `read` or `partial` is not in `changes`.
 
@@ -111,6 +113,17 @@ In the browser preview, `?import=list,too_small` answers the pictures in that or
 - The whole import raises the Inventory revision once. It uses the session's routine backup like any edit.
 - It returns the added and updated copies.
 
+## Corrections
+
+When the player says which item something is, because SIERO didn't recognize it or was wrong, the answer is kept to improve the recognizer. It is sent after a successful save, so an answer that was undone isn't kept, and only for items the player picked. An import never waits for it or fails because of it.
+
+`import_feedback` takes raw bytes: the length of the note in four bytes, lowest first, the note as JSON, then the cut-out as PNG. The note has `picture` (SHA-256 of the file), `x`, `y`, `item` (`kind`, `item_id`), `was` (the item SIERO had matched, or `null`), `raw` and `context`. SIERO adds the frozen recognizer's checksum and the time.
+
+- They are in `recognition-feedback/` beside `user.sqlite`, one picture and one note for each item. The same place on the same screenshot is kept once, with the last answer. At most 500 are kept.
+- They stay on this computer. Nothing in SIERO reads them, and deleting the folder changes nothing else.
+- A cut-out shows one item with its values, not the rest of the screenshot.
+- A correction is a hint, not proof. It is checked before anything goes into a later recognizer, and it is never used to change a frozen one. Corrections on pages kept for qualification are left out, by the checksum of the file.
+
 ## Limits
 
 - SSR items only. R and SR items are added by hand.
@@ -124,4 +137,5 @@ In the browser preview, `?import=list,too_small` answers the pictures in that or
 - `node --test scripts/import-plan.test.mjs` covers the number of copies, which values they get and which pictures continue each other.
 - `scripts/import-examples.json` has made-up answers of `import_read` for every case, for building and checking the screen without the helper.
 - `node scripts/check-import.mjs <review executable> <folder for pictures> <screenshots...>` goes through a whole import in the desktop app, with the real helper and data of its own. It shows that the parts work together, not how well the recognizer reads.
+- `cargo test -p siero-app feedback` covers keeping corrections. `python recognizer/feedback.py` lists them by likely reason, without the ones from qualification pages.
 - `python recognizer/package.py check <folder>` compares a packaged recognizer with the frozen one, file by file.

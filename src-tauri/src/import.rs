@@ -45,6 +45,8 @@ pub struct Cell {
     candidates: Vec<Candidate>,
     fields: Option<Reading>,
     raw: Value,
+    /// Why it was matched or not, for `import_feedback`. Nothing else uses it.
+    context: Value,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -142,6 +144,10 @@ impl Recognizer {
         Recognizer { folder, helper: Mutex::new(None), running: Mutex::new(None) }
     }
 
+    pub fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
+    }
+
     fn ask(&self, request: &Value, data: &[u8]) -> Result<Value, Error> {
         let folder = self.folder.as_ref().ok_or(Error::NotAvailable)?;
         let mut slot = held(&self.helper);
@@ -198,6 +204,8 @@ fn page(answer: &Value, item: &impl Fn(&str, &Value) -> Option<(Kind, Reading)>)
             candidates: c["candidates"].as_array()?.iter().filter_map(|x| offered(x[0].as_str()?)).collect(),
             fields: if matched { first.and_then(|id| item(id, &c["progression"])).map(|(_, r)| r) } else { None },
             raw: c["raw"].clone(),
+            context: json!({ "outcome": answer["outcome"], "item_width": answer["item_width"], "status": c["status"], "reasons": c["reasons"],
+                "candidates": c["candidates"], "element": c["element"], "progression_reasons": c["progression_reasons"] }),
         })
     }).collect::<Option<Vec<_>>>()?;
     Some(Page { outcome: answer["outcome"].as_str()?.into(), item_width: answer["item_width"].as_f64(), cells })
@@ -263,6 +271,8 @@ mod tests {
         assert_eq!((page.cells[0].width, page.cells[0].height), (140.0, 80.0));
         assert_eq!((page.cells[0].found, ids(0)), (Match::Matched, vec!["a", "b"]));
         assert_eq!(page.cells[0].fields.as_ref().unwrap().changes["uncap"], 4);
+        // The feedback says what was really suggested, items this catalog lacks included.
+        assert_eq!((&page.cells[2].context["candidates"][0][0], &page.cells[2].context["status"]), (&json!("gone"), &json!("preselect")));
         assert_eq!((page.cells[1].found, ids(1)), (Match::Review, vec!["a", "b"]));
         // The next suggestion never takes the place of a match.
         assert_eq!((page.cells[2].found, ids(2)), (Match::Review, vec!["b"]));
