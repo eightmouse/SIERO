@@ -409,14 +409,18 @@ fn review_of(dir: &Path, pinned: bool) -> Option<serde_json::Value> {
 }
 
 /// Where the Inventory and the pack are. The checks give a private review build a folder of their own, so they
-/// never touch the player's. Every other build ignores it, and a folder that isn't there stops the start.
+/// never touch the player's. Every other build ignores it. A folder that isn't there, or that is anywhere near
+/// the usual ones, stops the start: a mistyped value must not reach an Inventory.
 fn data_dir(usual: PathBuf, review: bool, own: Option<std::ffi::OsString>) -> std::io::Result<PathBuf> {
     match own {
         Some(own) if review => {
             let own = PathBuf::from(own);
-            if own.is_absolute() && own.is_dir() { Ok(own) } else {
-                Err(std::io::Error::new(std::io::ErrorKind::NotFound, "SIERO_CHECK_DATA is not a folder"))
-            }
+            let refuse = |why: &str| Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("SIERO_CHECK_DATA {why}")));
+            if !own.is_absolute() || !own.is_dir() { return refuse("is not a folder"); }
+            // The usual folder may not exist yet. The one with every app's data does.
+            let (real, apps) = (own.canonicalize()?, usual.parent().unwrap_or(&usual).canonicalize()?);
+            if real.starts_with(&apps) || apps.starts_with(&real) { return refuse("is where apps keep their data"); }
+            Ok(own)
         }
         _ => Ok(usual),
     }
@@ -438,13 +442,21 @@ mod tests {
 
     #[test]
     fn only_a_review_build_takes_another_data_folder() {
-        let (usual, own) = (PathBuf::from("usual"), std::env::temp_dir());
+        let base = std::env::temp_dir().join(format!("siero-folders-{}", std::process::id()));
+        let (apps, own) = (base.join("apps"), base.join("own"));
+        let usual = apps.join("app.siero.desktop.review");
+        for dir in [&own, &usual, &apps.join("app.siero.desktop")] { std::fs::create_dir_all(dir).unwrap(); }
         assert_eq!(data_dir(usual.clone(), true, None).unwrap(), usual);
         assert_eq!(data_dir(usual.clone(), true, Some(own.clone().into())).unwrap(), own);
         assert_eq!(data_dir(usual.clone(), false, Some(own.clone().into())).unwrap(), usual);
         // Falling back to the usual folder would let a check write into it.
         assert!(data_dir(usual.clone(), true, Some(own.join("siero-not-there").into())).is_err());
-        assert!(data_dir(usual, true, Some("relative".into())).is_err());
+        assert!(data_dir(usual.clone(), true, Some("relative".into())).is_err());
+        // The player's folder, the review build's own, the ones around them, and the same by another way.
+        for near in [apps.join("app.siero.desktop"), usual.clone(), apps.clone(), base.clone(), own.join("..").join("apps")] {
+            assert!(data_dir(usual.clone(), true, Some(near.into())).is_err());
+        }
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

@@ -172,6 +172,7 @@
           {#if p.state === "failed"}<p class="remark">{p.failed}{#if p.retry} <button class="link" onclick={() => readAgain(p)}>Try again</button>{/if}</p>
           {:else if p.outcome === "too_small" && !p.found.length}<p class="remark">The items in this screenshot are too small to recognize. Use a larger one.</p>
           {:else if p.outcome && SAYS[p.outcome]}<p class="remark">{SAYS[p.outcome]}</p>{/if}
+          {#if p.found.some((f) => f.item && f.fields?.changes.transcendence && f.fields.changes.transcendence !== "none")}<p class="why">Transcended items can look different here, because I show their earlier art. Go by the name.</p>{/if}
           <div class="tiles">
             {#each p.found.filter((f) => !f.asks) as f (f.id)}
               {#if looking === f.id}<div class="wide" use:show>{@render card(f)}</div>
