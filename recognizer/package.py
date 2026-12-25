@@ -16,8 +16,8 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-# Checksum of the freeze record of recognition candidate 6.
-FREEZE = "1e6b75079d970d869a769ae42648f3b0cafcd296dc24072906e33932aa09f458"
+# Checksum of the freeze record of recognition candidate 7.
+FREEZE = "13a80574e248e267a8dbe78d1aa5dfb24a24a1624d69590cd2dd6046a823ce5a"
 OWN = Path("pipeline/out/recognizer")
 # Parts of Python that the recognizer never needs.
 UNUSED = {"site-packages", "__pycache__", "test", "idlelib", "tkinter", "turtledemo", "ensurepip", "venv", "lib2to3", "pydoc_data"}
