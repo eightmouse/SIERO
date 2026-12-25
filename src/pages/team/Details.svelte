@@ -30,7 +30,7 @@
   const foe = $derived(WEAK[element] ?? "");
   const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 
-  type Cell = { key: string; order: number; short: string; icon: string; family: StatFamily; text: string; missing: boolean; condition: string; full: string; wide: boolean };
+  type Cell = { key: string; order: number; short: string; icon: string; family: StatFamily; text: string; missing: boolean; condition: string; full: string; wide: boolean; incomplete: string };
   const cells = $derived.by(() => {
     const out: Cell[] = [];
     for (const row of rows) {
@@ -40,7 +40,7 @@
       const unit = row.unit === "%" ? "%" : row.unit ? ` ${row.unit}` : "";
       const text = row.value === null ? "—" : typeof row.value === "string" ? row.value : (kind?.qualifier ?? "") + number.format(row.value) + unit;
       out.push({ key: row.label, order: ORDER.indexOf(kind?.id ?? ""), short: kind?.short ?? row.label, icon: kind?.id ?? "other", family: kind?.family ?? "other",
-        text, missing: row.value === null, condition: row.condition ? condition(row.condition) : "", full: row.label, wide: !!kind?.wide });
+        text, missing: row.value === null, condition: row.condition ? condition(row.condition) : "", full: row.label, wide: !!kind?.wide || (!!kind?.incomplete && row.value !== null), incomplete: row.value === null ? "" : kind?.incomplete ?? "" });
     }
     const rank = (c: Cell) => { return c.order < 0 ? ORDER.length : c.order; };
     return out.sort((a, b) => rank(a) - rank(b));
@@ -102,7 +102,7 @@
         {#each cells as c (c.key)}
           <div class="cell {c.family}" class:wide={c.wide} title={c.full + (c.condition ? ` · Conditional: ${c.condition}` : "") + (c.missing ? " · not calculated yet" : "")}>
             <StatIcon id={c.icon} family={c.family} size={16} />
-            <span class="lb">{c.short}{#if c.condition}<i class="cond" aria-label="conditional">◆</i>{/if}</span>
+            <span class="lb">{c.short}{#if c.condition}<i class="cond" aria-label="conditional">◆</i>{/if}{#if c.incomplete}{" "}<small>incomplete</small>{/if}</span>
             <b class:na={c.missing}>{c.text}</b>
           </div>
         {/each}
@@ -115,6 +115,7 @@
         {/if}
       </div>
     {/if}
+    {#each cells.filter((c) => c.incomplete) as c (c.key)}<p class="partly"><b>{c.short} is incomplete.</b> {c.incomplete}</p>{/each}
     {#if !cells.length}
       <p class="empty">{generated ? "No weapon skill boosts counted at full HP." : gap}</p>
     {/if}
@@ -168,5 +169,6 @@
   .empty { color: var(--ink-2); padding: 6px 0; }
 
   .open { padding: 8px 16px 0; font-size: 11.5px; font-weight: 650; color: var(--ink-2); }
+  .partly { padding: 6px 4px 0; font-size: 11px; line-height: 1.4; color: var(--ink-2); }
   .foot { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 7px 16px 2px; font-size: 10px; font-weight: 650; color: var(--ink-3); }
 </style>

@@ -103,6 +103,8 @@ export function upgradeWords(u: Upgrade): string {
 /** The totals that change, by the names of Details. */
 export const totalsOf = (c: Change | null) => (c?.totals ?? []).map((t) => {
   const words = CODES.Domain[t.domain], name = typeof words === "object" && "words" in words && words.words ? words.words.replace("{specialty}", "Specialty").replace("{race}", "Race") : "Another effect";
+  // The total of the damage cap leaves out rules of the game. Details explains it.
+  const partly = t.domain === "damage_cap" ? " (incomplete)" : "";
   const u = CODES.Unit[t.unit], unit = t.unit === "percent" ? "%" : typeof u === "object" && "words" in u && u.words ? ` ${u.words}` : "";
-  return { name, from: `${number.format(t.from)}${unit}`, to: `${number.format(t.to)}${unit}` };
+  return { name: name + partly, from: `${number.format(t.from)}${unit}`, to: `${number.format(t.to)}${unit}` };
 });

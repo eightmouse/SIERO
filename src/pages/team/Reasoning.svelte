@@ -112,7 +112,7 @@
         alts: available("slots", i).filter(o => o.id !== id).map((o) => [o.id, because(o.why)] as [string, string]),
       }];
     }),
-    ["grid", { why: real.grid_stats.length ? `The grid around ${nmOf(real.weapons[0])}. Known effects at pack levels, keys excluded.` : gridGap(real), name: "the grid", brings: real.grid_stats.slice(0, 3).map((g) => [g[2], kindOf(g[1])?.short ?? g[1]] as [string, string]), alts: [] }],
+    ["grid", { why: real.grid_stats.length ? `The grid around ${nmOf(real.weapons[0])}. Known effects at pack levels, keys excluded.` : gridGap(real), name: "the grid", brings: real.grid_stats.slice(0, 3).map((g) => [g[2], (kindOf(g[1])?.short ?? g[1]) + (kindOf(g[1])?.incomplete ? " (incomplete)" : "")] as [string, string]), alts: [] }],
     ["sum", { why: `${nmOf(real.summons[0])} as the main summon.`, name: "the summons", brings: [], alts: [] }],
   ]) : WHY);
   const N = $derived(real ? [...real.covered.map((a) => ({ t: needName(a), s: "in this team", warn: false })), ...real.missing.map((a) => ({ t: needName(a), s: "not in this team", warn: true }))] : NEEDS);

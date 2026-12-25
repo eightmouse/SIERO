@@ -23,6 +23,8 @@ export interface StatKind {
   wide?: boolean;
   /** Rates that include a base every character has: at the base, the build adds nothing. */
   base?: number;
+  /** The engine's total leaves out rules of the game, so it isn't shown as an established value. */
+  incomplete?: string;
 }
 
 export const STAT_KINDS: StatKind[] = [
@@ -38,7 +40,8 @@ export const STAT_KINDS: StatKind[] = [
   { id: "ta", short: "TA rate", family: "hits", labels: ["Triple attack rate incl. base", "Triple attack"], base: 3 },
   { id: "hp", short: "HP", family: "hp", labels: ["Max HP modifier", "HP"] },
   { id: "defign", short: "DEF ignored", family: "def", labels: ["DEF ignored"] },
-  { id: "cap", short: "DMG cap", family: "cap", labels: ["Damage cap (estimate)", "DMG cap"], qualifier: "≈" },
+  { id: "cap", short: "DMG cap", family: "cap", labels: ["Damage cap (estimate)", "DMG cap"], qualifier: "≈",
+    incomplete: "SIERO adds up what it finds on every source. It doesn't apply the game's limit on DMG cap from weapon skills and leaves out overskills and penetration, so the real value can be lower or higher." },
   { id: "amplify", short: "DMG amplified", family: "cap", labels: ["Amplification", "Amplify"] },
   { id: "echo", short: "Bonus DMG", family: "cap", labels: ["Bonus damage (upper bound)", "Echo"], qualifier: "≤" },
   { id: "supp", short: "Supplemental DMG", family: "cap", labels: ["Supplemental damage", "Supplemental"] },
