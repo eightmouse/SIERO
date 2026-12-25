@@ -424,6 +424,11 @@ impl Rules {
                 if let Some(sword) = reviewed.remove(&item.id).filter(|s| s.element == element) {
                     // Nothing of the pack's defaults may stay.
                     let blank = item.without_skills();
+                    let listed = choices.entry(item.id.clone()).or_default();
+                    listed.extend(sword.without_key().map(|(slot, name)| Choice {
+                        slot: slot.into(), key: weapon_stages::NO_KEY.into(), upgrade: 0, unlock_level: 0, from_uncap: 0, optional: false, name: name.into(),
+                    }));
+                    listed.sort_by_key(|c| (c.slot, c.key != weapon_stages::NO_KEY));
                     swords.insert(item.id.clone(), (sword, blank));
                 }
                 if let Err(why) = entry {

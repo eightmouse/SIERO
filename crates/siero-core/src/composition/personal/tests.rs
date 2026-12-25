@@ -1617,6 +1617,19 @@ fn a_sword_counts_only_with_the_skills_the_player_states() {
     assert_eq!(rate(&plain), rate(&parity));
     assert!(parity.build.evaluation.as_ref().unwrap().effects.iter().any(|e| e.source.ability.as_deref() == Some("Gladius Parity")
         && e.key == "double_attack_rate:other" && e.status == Unsupported && e.stated.unwrap().value == 20. && e.counted.is_none()));
+
+    // Without a Gauph Key the first skill still has its own ATK and HP, and the other two do nothing.
+    let own = |weapon: &str, slot: i64| rules.choices(weapon).iter().filter(|c| c.slot == slot && c.key == "none").map(|c| c.name.clone()).collect::<Vec<_>>();
+    assert_eq!([own("1040011300", 1), own("1040011300", 2), own("1040011900", 2), own("1040011900", 3)],
+        [vec!["Gladius Rubell".to_string()], vec![], vec!["Soulless Passage".into()], vec!["Gate of Omnipotence".into()]]);
+    let effects = |r: &Recommendation, name: &str| r.build.evaluation.as_ref().unwrap().effects.iter().filter(|e| e.source.ability.as_deref() == Some(name))
+        .map(|e| (e.key.clone(), e.status, e.stated.unwrap().value)).collect::<Vec<_>>();
+    let bare = run(&rules, &store, &with(ultima, &[(1, "none"), (2, "none"), (3, "none")])).unwrap();
+    assert_eq!(effects(&bare, "Gladius Rubell"), [("sabre_atk:other".to_string(), Active, 25.), ("sabre_hp:other".to_string(), Active, 20.)]);
+    // Ars adds a critical rate that only works against the weaker element, and nothing ranks it.
+    let ars = run(&rules, &store, &with(ultima, &[(1, "a6"), (2, "none"), (3, "none")])).unwrap();
+    assert_eq!(effects(&ars, "Gladius Ars")[0], ("critical_rate:other".to_string(), Unsupported, 20.));
+    assert_eq!(ars.build.priority, bare.build.priority);
 }
 
 /// The skills of the other nine types have their own names and users, with the values of the swords.

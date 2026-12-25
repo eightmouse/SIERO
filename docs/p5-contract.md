@@ -354,7 +354,7 @@ The twelve SSR Seraphic weapons count at their highest uncap, with either catalo
 <a id="b-doombringer"></a>
 ### Doombringer weapons
 
-The six Doombringer weapons (series `destroyer`) count at 5 stars, with either catalog. Only [one fits in a party](#b-equip-limits).
+The six Doombringer weapons (series `destroyer`) count at 5 stars with either catalog, and at 4 stars where the pack has ATK for that uncap. Their first two skills reach all allies from level 150 on. Only [one fits in a party](#b-equip-limits).
 
 - **The first two skills count as the catalog has them:** 25% EX ATK, 15% bonus damage and 20% HP. The 5% bonus charge attack damage of the second skill isn't in the catalog and isn't listed.
 - **The third skill, Cycle of Strife, needs an anklet.** The anklet gives it one of three powers: Strife's Godstrike, Godflair or Godheart. Nothing recorded says whether a copy has one. Without a statement that is **not stated**, which doesn't mean that it has none. All powers only add, so the copy counts without it and has the limit and the gap `anklet_skill_left_out`. Its standing stays what it is. `lowered` is for transcendence only.
@@ -437,8 +437,8 @@ These twelve weapons count at 5 stars with both catalogs, and at 4 stars where t
 
 | Skill | How it counts |
 | --- | --- |
-| First | EX ATK of 0.1% per skill level, 2% at skill level 20. In battle it grows each turn up to 25%. SIERO counts the first turn only, so it understates the weapon in a long fight. That the first turn counts is inferred from the text |
-| Second | Listed as `unsupported` with `no_rule`, and without effect on the ranking: DEF, 30% less damage from one element, 10,000 HP, or 10% more damage to foes without an element |
+| First | EX ATK of 0.1% per skill level, 2% at skill level 20. In battle it grows each turn up to 25%. SIERO counts the first turn only, so it understates the weapon in a long fight. The first turn counts, because the wiki's skill table reaches 25% on turn 13 at 2% a turn. The effect has the condition `first_turn` |
+| Second | Listed as `unsupported` with `no_rule`, and without effect on the ranking: DEF, less damage from one element (25% at skill level 15, 30% at 20), 10,000 HP, or 10% more damage to foes without an element |
 | Third | Normal or Omega ATK and HP, from the pack |
 
 - The second skills use the details `fire_damage_reduction` to `dark_damage_reduction`, `added_hp` with the unit `hp`, and `non_elemental_foe_amp`. The team doesn't show which second skill suits the encounter best, and SIERO doesn't claim that it does.
@@ -451,7 +451,7 @@ It only decides what to ask. The team always comes from `personal::recommend` wi
 1. Every considered class is combined with up to three skills that the evaluation reads. A package is dropped if another one covers its tools and main weapon types and needs no more unconfirmed unlocks. Those with the same of both count as one. `same_classes` names the other classes, because the evaluation can't tell them apart.
 2. Packages are ranked by the best encounter priorities they could reach with up to 20 of the player's characters and the attack routes that the owned weapons can open.
 3. Searches decide, four at a time and twelve at most. They leave out the extra passes of a full search, such as those for equip limits. Only the final request gets these. Each new best team shows which other packages would suit it better, and those come next.
-4. The best package is then compared with every support summon of the element, 27 at most today. A different package could suit another support better, which isn't searched.
+4. The best package is then compared with every support summon of the element, 27 at most today. A different package could suit another support better, which isn't searched. The best support for each kind of main aura, four at most, then gets a full search with that package, because the short one can miss more with one kind than with another.
 
 `compared` counts what was searched. `left_out` means that a package or a support summon which could do as well or better had no full search. It doesn't cover the pairings from step 4. `NoTeam` is only given if no available package and support summon could work with anything the player owns. Otherwise the answer is `SearchLimited`.
 
@@ -692,11 +692,13 @@ The values come from [D2.2](d22-weapon-normalization.md), digest `cd8f9224361ef5
 
 | Slot | Counted | Listed, not counted | Refused |
 | --- | --- | --- | --- |
-| 1. For users of the weapon's type | EX ATK and HP of Dominion, Parity, Utopia, Plenum and Ultio | The multiattack rates of Parity, Stamina of Plenum, Enmity of Ultio | Ars, which has no published values |
+| 1. For users of the weapon's type | EX ATK and HP of Dominion, Parity, Utopia, Plenum, Ultio and Ars, and of the skill without a Gauph Key (Gladius Rubell on swords) | The multiattack rates of Parity, Stamina of Plenum, Enmity of Ultio, and the critical rate of Ars, which only works against the weaker element | |
 | 2. Ultima only | | Normal attack cap (Aggressio), skill cap (Facultas), chain burst cap (Catena) | Arcanum, whose sources disagree |
 | 3. Ultima only | [Amplified damage](#b-seraphic) (Impetus), for the whole party | Healing cap (Sanatio), charge bar gain (Elatio) | Fortis, whose cap isn't clear |
 
 - Values exist for the highest stage: 3 stars and skill level 10 for Atma, 5 stars and skill level 10, 15 or 20 for Ultima. An Ultima needs all three slots stated.
+- A slot nobody used a Gauph Key on has the key `none`, which SIERO adds to the catalog's options. Its name is the catalog's own: Gladius Rubell, Soulless Passage or Gate of Omnipotence. In slots 2 and 3 it has no effect.
+- The values of Ars and of the skill without a key come from the wiki page "Ultima Weapons", revision 1049806, digest `be96805991b72be7be62fa08a9642312d3dd1a922789d72ce6d17b59b5818a0d`. D2.2 didn't have them.
 - "Counted" in the first slot affects the ranking by the share of the four active members who use the weapon's type. It never changes the party's totals.
 - "Listed" effects are `unsupported` in the evidence with their stated value.
 - Only one of these weapons fits in a grid. That is an [equip limit](#b-equip-limits) of the whole series.

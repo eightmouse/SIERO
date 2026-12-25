@@ -57,6 +57,7 @@ export default {
       "level",
       "triple_attack",
       "critical_rate",
+      "first_turn",
       "text"
     ],
     "ConditionState": [
