@@ -151,7 +151,7 @@
         <div class="none" role="status">
           <b>{d.added || d.completed ? "Saved to your Inventory." : "Nothing had to be saved."}</b>
           <p>{[d.added && `${copies(d.added)} added`, d.completed && `${copies(d.completed)} updated`].filter(Boolean).join(", ")}{d.added || d.completed ? "." : ""}{#if d.left}{" "}{d.left} {d.left === 1 ? "item wasn't" : "items weren't"} answered and {d.left === 1 ? "wasn't" : "weren't"} saved.{/if}</p>
-          {#if d.skills}<p>{d.skills === 1 ? "One new weapon" : `${d.skills} of the new weapons`} {d.skills === 1 ? "has" : "have"} skills you choose in the game. SIERO can't use {d.skills === 1 ? "it" : "them"} in teams until you say which.</p>
+          {#if d.skills}<p>{d.skills === 1 ? "One new weapon" : `${d.skills} of the new weapons`} {d.skills === 1 ? "has" : "have"} skills you choose in the game. Until you say which, SIERO picks them for its teams, and you'd have to check them there.</p>
             <button class="btn dark" onclick={() => { forget(); onclose(); openLacking(); }}>Choose skills</button>{/if}
           <button class="btn" class:dark={!d.skills} onclick={() => { forget(); onclose(); }}>Show my Inventory</button>
         </div>

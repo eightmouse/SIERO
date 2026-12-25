@@ -27,7 +27,7 @@
       </select></label>
     {/each}
     {#if lockedText() || answers.failed}<p role="alert"><b>{lockedText() || answers.failed}</b></p>{/if}
-    {#if missing}<p>{needed.length === 1 ? "Choose the skill this copy has. SIERO needs it" : "Choose the skills this copy has. SIERO needs them"} to use it in teams. If one isn't in the list, SIERO can't use it yet.</p>{/if}
+    {#if missing}<p>{needed.length === 1 ? "Choose the skill this copy has." : "Choose the skills this copy has."} Until then, SIERO picks from the ones it supports and tells you which in the team.</p>{/if}
     {#if optional.length}<p>Skill {optional.join(" and ")} needs an anklet. Leave it at “Not specified” if this weapon has none.</p>{/if}
   </div>
 {/if}

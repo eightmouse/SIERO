@@ -9,10 +9,9 @@
   import Proven from "./team/Proven.svelte";
   import Details from "./team/Details.svelte";
   import { raidById, raidThumb, encounters, PLAN_LABEL } from "../lib/raids.svelte";
-  import { builder, generate, generated, gridGap, isCurrent, isOutdated, referenceTeam, current, sourceNow } from "../lib/current.svelte";
-  import { allItems, copiesOf, loadInventory } from "../lib/owned.svelte";
-  import { lacksSkills } from "../lib/account.svelte";
-  import { openAccount, openLacking } from "../lib/state.svelte";
+  import { builder, generate, generated, gridGap, isCurrent, isOutdated, openSkills, referenceTeam, current, sourceNow } from "../lib/current.svelte";
+  import { loadInventory } from "../lib/owned.svelte";
+  import { openAccount } from "../lib/state.svelte";
   import { refusalWords, type Answer, type Remedy } from "../lib/personal";
   import Basis from "./team/Basis.svelte";
   import { summary } from "./team/basis";
@@ -48,8 +47,8 @@
   const outdated = $derived(builder.show && ui.teamTab !== 3 && !builder.pending && !ui.reveal && isOutdated());
   let basisDialog = $state<Basis>();
   const fromMine = $derived(build && builder.personal ? summary(builder.personal) : null);
-  /** Copies of the team's element that stay out only because their skills aren't chosen. */
-  const lacking = $derived(!fromMine || !build ? 0 : allItems().filter((i) => i.kind === "weapon" && i.element === build.element).reduce((n, i) => n + copiesOf(i).filter(lacksSkills).length, 0));
+  /** Weapons of the team whose skills SIERO picked. */
+  const toCheck = $derived(fromMine && build ? openSkills().length : 0);
   /** Why there is no team: the engine's answer. */
   const answer = $derived.by((): Answer | null => {
     const name = picked?.name ?? "this raid";
@@ -80,7 +79,7 @@
         <button class="btn" onclick={() => { builder.show = true; ui.teamTab = 0; }}>{builder.result && isCurrent() ? "Back to build" : "Back to builder"}</button>
       {:else if builder.show}
         {#if fromMine}<button class="inventory mine" aria-haspopup="dialog" onclick={() => basisDialog?.open()}>Your Inventory{#if fromMine.assumed.length && !outdated}<em>{fromMine.assumed.length} assumed</em>{/if}</button>
-          {#if lacking && !outdated}<button class="inventory mine" title="SIERO can't use them until you choose their skills." onclick={openLacking}><em>{lacking} {lacking === 1 ? "weapon needs" : "weapons need"} skills</em></button>{/if}
+          {#if toCheck && !outdated}<button class="inventory mine" aria-haspopup="dialog" title="SIERO picked skills you haven't confirmed." onclick={() => basisDialog?.open()}><em>Check the skills of {toCheck} {toCheck === 1 ? "weapon" : "weapons"}</em></button>{/if}
           <span role="status">{#if outdated}<button class="stale" title="Your Inventory or account changed after this team was built." onclick={buildHere}><b>Out of date</b> Build again</button>{/if}</span>
         {:else}<span class="inventory">{mine ? "Your Inventory" : build?.inventory_label ?? "Test inventory"}</span>{/if}
       {/if}

@@ -8,17 +8,20 @@
   import { ui, toast } from "../../lib/state.svelte";
   import { MAIN_WEAPON, GRID, GRID_ADDS, SUMMON_GROUPS, weaponArt, summonArt, type Weapon } from "../../lib/sample";
   import { weaponOrder } from "./weaponOrder";
-  import { because, builder, team, current, generated } from "../../lib/current.svelte";
+  import { because, builder, team, current, generated, openSkills } from "../../lib/current.svelte";
   const build = $derived(generated());
   import { tick, untrack } from "svelte";
   import { itemInfo, type DisplaySlot } from "../../lib/api";
-  import { assumption } from "../../lib/personal";
+  import { assumption, below, restsOnProgress } from "../../lib/personal";
 
   const real = $derived(team());
   import { isAssumed, openOf } from "./basis";
   let { more }: { /** Opens what the team rests on. */ more: () => void } = $props();
   /** An Inventory piece only gets a tag when its progression was assumed. */
   const assumed = (kind: "weapon" | "summon", at: number) => !!build && isAssumed(builder.personal, kind, at);
+  /** Weapons whose skills SIERO picked and the player hasn't confirmed. */
+  const picks = $derived(build ? openSkills() : []);
+  const toCheck = (at: number) => picks.some((w) => w.position === at);
   const tagOf = (s: DisplaySlot) => (build ? (builder.personal ? "" : "Test") : s.how === "Kept" ? "Kept" : s.how === "Swapped" ? "Swap" : "Open");
   const idOf = (s: DisplaySlot) => (s.how === "Open" ? "" : s.id);
   const nameOf = (s: DisplaySlot) => (s.how === "Open" ? s.wiki : s.name);
@@ -33,7 +36,7 @@
   const vacant = $derived({ weapon: build ? openOf(builder.personal, "weapon") : 0, summon: build ? openOf(builder.personal, "summon") : 0, sub_aura: build ? openOf(builder.personal, "sub_aura") : 0 });
   const grid: W[] = $derived(real ? [...order.slice(1).map(slot => {
     const s = real!.weapons[slot];
-    return { id: idOf(s), name: nameOf(s), tag: assumed("weapon", slot) ? "Assumed" : tagOf(s), assumed: assumed("weapon", slot), img: `weapon_b_${idOf(s)}.png`,
+    return { id: idOf(s), name: nameOf(s), tag: toCheck(slot) ? "Check skills" : assumed("weapon", slot) ? "Assumed" : tagOf(s), assumed: assumed("weapon", slot) || toCheck(slot), img: `weapon_b_${idOf(s)}.png`,
       open: s.how === "Open", swap: s.how === "Swapped" };
   }), ...Array.from({ length: vacant.weapon }, (): W => ({ name: "Open", open: true, vacant: true }) as W)] : GRID);
   /** Where the summons start among the pieces. */
@@ -139,8 +142,17 @@
   });
   /** Which of the player's copies fill the chosen entry, and what was assumed about them. */
   const used = $derived((builder.personal?.copies ?? []).flatMap((c) =>
-    c.outcome === "selected" && c.kind === chosen?.kind && chosenGroup.some((m) => m.slot === c.position) && c.standing !== "confirmed" ? [c.standing === "lowered" ? "Counts at 5★. What transcendence adds isn't included." : `Assumed: ${assumption(c) || "progression not confirmed"}. You haven't confirmed this copy.`] : [])
+    c.outcome === "selected" && c.kind === chosen?.kind && chosenGroup.some((m) => m.slot === c.position)
+      ? [below(c) && `Counts at ${below(c)}.${c.limits.includes("transcendence_left_out") ? " What transcendence adds isn't included." : ""}`,
+        restsOnProgress(c) && `Assumed: ${assumption(c) || "progression not confirmed"}. You haven't confirmed this copy.`].filter((line) => !!line) : [])
     .filter((line, i, all) => all.indexOf(line) === i));
+  /** The skills the player chooses in the game, for each copy of the chosen entry: theirs, or picked by SIERO. */
+  const chosenSkills = $derived((builder.personal?.copies ?? []).flatMap((c) => {
+    if (!build || c.outcome !== "selected" || c.kind !== "weapon" || chosen?.kind !== "weapon" || !c.weapon_skills?.length || !chosenGroup.some((m) => m.slot === c.position)) return [];
+    const open = picks.find((w) => w.position === c.position)?.skills ?? [];
+    return [{ uid: c.uid, open: open.length > 0, skills: c.weapon_skills.map((s) => ({ slot: s.slot, name: s.name ?? "a skill you haven't named",
+      is: s.basis === "left_out" ? "not counted" : open.some((o) => o.slot === s.slot) ? "SIERO's pick" : "yours" })) }];
+  }));
   const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 </script>
 
@@ -160,7 +172,7 @@
       <div class="tl wt main" class:chosen={isChosen(0)} class:marked={!!(real ? elementOf(main.id) : main.element)} data-tip={main.id ? `weapon:${main.id}` : undefined}><div class="fc"><div class="in">
         {@render inspect(0)}
         {#if main.id && main.img}<img class="wflat main" src={art(main.img)} alt="" />{:else if main.id}<img class="wf" src={art(weaponArt(main.id))} alt="" use:blade={{ angle: 64, inset: 22 }} />{/if}
-        <span class="tg">MAIN</span><b class="nm">{main.name}<small>{main.note}{build && assumed("weapon", 0) ? " · assumed" : ""}</small></b>
+        <span class="tg">MAIN</span><b class="nm">{main.name}<small>{main.note}{build && toCheck(order[0]) ? " · check skills" : build && assumed("weapon", 0) ? " · assumed" : ""}</small></b>
         {#if main.maxUncap}<span class="stars">{#each Array(main.maxUncap) as _, k}<i class:on={k < main.uncap}>★</i>{/each}</span>{/if}
         <span class="el"><ElementMark el={real ? elementOf(main.id) : main.element} size={18} /></span>
         {#if main.sl}<span class="sl">SL {main.sl}</span>{/if}
@@ -262,6 +274,11 @@
       style:left="{popAt.x}px" style:top="{popAt.y}px" onclick={(e) => e.stopPropagation()}>
       <strong>{chosen.name}{chosenGroup.length > 1 ? ` ×${chosenGroup.length}` : ""}<span>{chosen.kind === "weapon" ? positions(chosenGroup) : chosen.role === "Support" ? "Friend support" : chosen.role}</span></strong>
       {#each used as line}<p class="quiet">{line}</p>{/each}
+      {#each chosenSkills as c (c.uid)}
+        <b class="lbl">Its skills</b>
+        {#each c.skills as s (s.slot)}<p class="copy"><b>Skill {s.slot}</b> {s.name}<span>{" · " + s.is}</span></p>{/each}
+        {#if c.open}<p class="quiet">Your weapon may have other skills. <button class="check" onclick={more}>Check them</button></p>{/if}
+      {/each}
       <b class="lbl">Counted in this build</b>
       {#each explanation.shared as message}<p>{message}</p>{/each}
       {#each explanation.copies as copy}
@@ -321,6 +338,7 @@
   .epop p + p { margin-top: 3px; }
   .epop .copy b { color: var(--accent-text); font-weight: 850; }
   .epop .copy span { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .epop .check { font: inherit; font-weight: 750; color: var(--ink); text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; }
   .epop .quiet { color: var(--ink-2); }
   .epop .why { margin-top: 7px; padding-top: 6px; border-top: 1px dashed color-mix(in srgb, var(--gold) 40%, transparent); font-size: 10.5px; color: var(--ink-3); }
   .inspect { position: absolute; inset: 0; z-index: 4; width: 100%; }

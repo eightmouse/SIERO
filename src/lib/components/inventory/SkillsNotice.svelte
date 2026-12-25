@@ -1,5 +1,5 @@
 <script lang="ts">
-  /** Weapons SIERO leaves out of every team until the player says which skills they have. */
+  /** Weapons whose skills the player hasn't chosen yet. SIERO picks some for its teams, and says so there. */
   import { choices, lacksSkills } from "../../account.svelte";
   import { owned } from "../../owned.svelte";
   let { on, toggle }: { on: boolean; toggle: () => void } = $props();
@@ -8,7 +8,7 @@
 
 {#if n || on}
   <div class="lacking" role="status">
-    <p>{n === 0 ? "All your weapons have their skills now." : n === 1 ? "SIERO can't use one of your weapons until you choose its skills." : `SIERO can't use ${n} of your weapons until you choose their skills.`}</p>
+    <p>{n === 0 ? "All your weapons have their skills now." : n === 1 ? "You haven't said which skills one of your weapons has. SIERO picks them for its teams until you do." : `You haven't said which skills ${n} of your weapons have. SIERO picks them for its teams until you do.`}</p>
     <button aria-pressed={on} onclick={toggle}>{on ? "Show everything" : n === 1 ? "Show it" : "Show them"}</button>
   </div>
 {/if}

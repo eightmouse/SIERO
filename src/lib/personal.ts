@@ -51,7 +51,7 @@ type Gap = { unconfirmed: Field } | { no_values_at_uncap: number } | { no_values
 export type EquipRule = "ultima" | "celestial" | "destroyer" | "bahamut" | "hollowsky" | "opus_draconic" | "provenance_draconic";
 interface Kept { rule: EquipRule; uid: string }
 type Shortfall = "characters" | "equipment" | "protection" | "plan" | "route" | "search_limit" | "request";
-export type Limit = "transcendence_not_supported" | "transcendence_unknown" | "transcendence_left_out" | "anklet_skill_left_out" | "skill_left_out" | "level_not_stated" | "plus_marks_not_modelled" | "awakening_not_modelled" | "extras_not_modelled";
+export type Limit = "transcendence_not_supported" | "transcendence_unknown" | "transcendence_left_out" | "anklet_skill_left_out" | "skill_left_out" | "skills_assumed" | "level_not_stated" | "plus_marks_not_modelled" | "awakening_not_modelled" | "extras_not_modelled";
 /** `text` is for diagnostics. No screen shows it. */
 interface Attempt { class: string; why: Shortfall; text: string }
 type Blocker = "uid_out_of_range" | "duplicate_copy" | "missing_from_inventory_catalog" | "missing_from_engine_catalog" | "not_registerable" | "unsupported_catalog_maximum"
@@ -61,9 +61,12 @@ export type Refusal = "unsupported_encounter" | "no_class_given" | "too_many_cla
   | { too_few: { kind: Kind; usable: number; needed: number } } | "no_main_summon" | { no_team: Attempt[] } | { search_limited: Attempt[] };
 
 export interface Setting { value: number; basis: "confirmed" | { assumed: { unverified: number | null } } | { upgrade: { from: number } } | { lowered: { from: number } } }
+/** One selectable skill of a weapon in the team. `assumed`: not stated, picked by SIERO from the skills it supports.
+ *  `left_out`: on the weapon, but not counted. Its key and name are null when nobody knows which one it is. */
+export interface UsedSkill { slot: number; key: string | null; name: string | null; basis: "confirmed" | "assumed" | "left_out" }
 export type Fate =
   | { outcome: "selected"; /** Within the team's characters, weapons or summons. */ position: number; standing: "confirmed" | "lowered" | "assumed" | "unresolved" | "upgrade";
-      uncap: Setting; level: Setting | null; skill_level: Setting | null; limits: Limit[] }
+      uncap: Setting; level: Setting | null; skill_level: Setting | null; limits: Limit[]; /** Only for weapons with skills to choose. */ weapon_skills?: UsedSkill[] }
   | { outcome: "not_chosen" | "not_shortlisted" | "spare_summon" | "other_element"; /** The weapons of the team that keep it out, each once. Missing if none does. */ equip_limit?: Kept[] }
   | { outcome: "no_current_profile"; gaps: Gap[] }
   | { outcome: "unusable"; why: "skills_not_stated" | { unsupported: Unsupported[] } | { contradictory: Field[] } | { withheld: Blocker[] } };
@@ -168,6 +171,7 @@ export const LIMITS: Record<Limit, string> = {
   transcendence_left_out: "what transcendence adds",
   anklet_skill_left_out: "what an anklet adds",
   skill_left_out: "one of its skills",
+  skills_assumed: "",
   transcendence_not_supported: "",
   level_not_stated: "",
   plus_marks_not_modelled: "plus marks",
@@ -182,6 +186,17 @@ const assumed = (s: Setting | null) => !!s && s.basis !== "confirmed" && !(typeo
 export function assumption(copy: Extract<Fate, { outcome: "selected" }>): string {
   return [assumed(copy.uncap) && `${copy.uncap.value}★`, assumed(copy.level) && `Lv ${copy.level!.value}`, assumed(copy.skill_level) && `SL ${copy.skill_level!.value}`,
     copy.limits.includes("transcendence_unknown") && LIMITS.transcendence_unknown].filter(Boolean).join(" · ");
+}
+
+type Used = Extract<Fate, { outcome: "selected" }>;
+/** Whether the piece rests on progression the player hasn't confirmed. Assumed weapon skills are said on their own. */
+export const restsOnProgress = (c: Used) => c.standing !== "confirmed" && c.standing !== "lowered" && (!c.limits.includes("skills_assumed") || assumption(c) !== "");
+/** What a copy counts at when that is less than it has, or "". SIERO only has values for some states. */
+export function below(c: Used): string {
+  const from = (s: Setting | null) => (s && typeof s.basis === "object" && "lowered" in s.basis ? s.basis.lowered.from : null);
+  const over = c.limits.includes("transcendence_left_out"), level = from(c.level), skill = from(c.skill_level);
+  return [over ? `${c.uncap.value}★` : from(c.uncap) !== null && `${c.uncap.value}★ instead of ${from(c.uncap)}★`, !over && level !== null && `Lv ${c.level!.value} instead of ${level}`,
+    skill !== null && `SL ${c.skill_level!.value} instead of ${skill}`].filter(Boolean).join(" · ");
 }
 
 // ---- equip limits ----

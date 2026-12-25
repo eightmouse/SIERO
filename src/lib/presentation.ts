@@ -460,7 +460,7 @@ export const CODES: { [K in keyof Codes]: Record<Codes[K][number], Wording> } = 
   },
   Standing: {
     confirmed: { place: "context", words: "Confirmed" },
-    lowered: { place: "context", words: "Counts at 5★. What transcendence adds isn't included." },
+    lowered: { place: "context", words: "Counts at {value}, the closest state below this copy's that SIERO has values for." },
     assumed: { place: "context", words: "Not specified. Counts at the highest progression SIERO supports." },
     unresolved: { place: "context", words: "What this copy can do now isn't known." },
     upgrade: { place: "context", words: "Counts with progression this copy doesn't have yet." },
