@@ -232,7 +232,7 @@ impl Catalog {
             let starting_bar = reserve.iter().filter_map(|id| self.facts.actors.get(*id)).flat_map(|a| &a.skills).map(|s| s.starting_bar).max().unwrap_or(0);
             let gear = Gear {
                 hand_and_subs: vec![], summons: summons.clone(), reserve, reserve_names: [""; 2], grid: Default::default(), ca_weapon: false,
-                no_bar: false, family_count: 0, starting_bar, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2],
+                no_bar: false, family_count: 0, starting_bar, passives: [0; 2], front: if self.personal { front.map(|p| p.id) } else { [""; 3] }, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2],
                 amplified: true, dominion: None,
             };
             let gear = self.with_summons(inv, raid, class, &gear, summons.clone(), grid.clone())?;
@@ -260,12 +260,20 @@ impl Catalog {
         (found, kept_out)
     }
 
+    /// The equipment as it is worth with this front row, whose passives can differ.
+    fn with_their_passives<'a>(&'a self, inv: &'a Inventory, seated: &Seated<'a>, f: &Fixed<'a>) -> Option<Gear<'a>> {
+        let gear = &seated.gear;
+        let passive = |id: &str| self.facts.actors.get(id).is_some_and(|a| a.skills.iter().any(|s| s.family_passive > 0));
+        if !self.personal || !gear.front.iter().copied().chain(f.front.map(|p| p.id)).any(passive) { return Some(gear.clone()); }
+        self.with_weapons(inv, f.raid, f.class, &Gear { front: f.front.map(|p| p.id), ..gear.clone() }, seated.grid.clone())
+    }
+
     /// The front row after the best single change of a character, if one ranks higher with the same plan.
     pub(super) fn better_front(&self, inv: &Inventory, team: &Finished) -> Option<[String; 3]> {
         let seated = self.seated(inv, team)?;
         let now = (true, seated.fixed.rank);
         (0..3).flat_map(|slot| self.others(inv, &seated, slot).0)
-            .filter_map(|f| Some((self.order(&f, &seated.gear).filter(|o| *o > now)?, Reverse(f.front.map(|p| p.id.to_string())))))
+            .filter_map(|f| Some((self.order(&f, &self.with_their_passives(inv, &seated, &f)?).filter(|o| *o > now)?, Reverse(f.front.map(|p| p.id.to_string())))))
             .max().map(|(_, front)| front.0)
     }
 
@@ -340,8 +348,11 @@ impl Catalog {
 
         let front = (0..3).map(|slot| {
             let (found, kept_out) = self.others(inv, &seated, slot);
-            let best = found.into_iter().map(|now| (now.front[slot].id, (self.order(&now, &gear), now.front[slot].id.to_string(), Some(now)))).collect();
-            let (compared, list) = top(best, |now: Option<&Fixed>| self.compare(&fixed, now.unwrap_or(&fixed), now.map(|_| gear)));
+            let best = found.into_iter().map(|now| {
+                let with = self.with_their_passives(inv, &seated, &now);
+                (now.front[slot].id, (with.as_ref().and_then(|g| self.order(&now, g)), now.front[slot].id.to_string(), with.map(|g| (now, g))))
+            }).collect();
+            let (compared, list) = top(best, |now: Option<&(Fixed, Gear)>| self.compare(&fixed, now.map_or(&fixed, |n| &n.0), now.map(|n| &n.1)));
             let best = list.into_iter().filter_map(|(id, judged)| {
                 let actor = self.actor(inv.front.get_key_value(&id)?.0, inv.front[&id])?;
                 let tools = tool_change(&fixed.front[slot].tools, &Tools::read(actor.skills.iter(), raid.foe));
