@@ -8,6 +8,7 @@ export default {
       "transcendence_not_recorded",
       "transcendence_left_out",
       "anklet_skill_left_out",
+      "skill_left_out",
       "plus_marks_not_evaluated",
       "awakening_not_evaluated",
       "extras_not_evaluated"
@@ -271,6 +272,7 @@ export default {
       "percent_per_weapon",
       "coefficient",
       "damage",
+      "hp",
       "hits",
       "skills",
       "statuses",
@@ -528,6 +530,7 @@ export default {
       "transcendence_unknown",
       "transcendence_left_out",
       "anklet_skill_left_out",
+      "skill_left_out",
       "level_not_stated",
       "plus_marks_not_modelled",
       "awakening_not_modelled",
@@ -548,6 +551,12 @@ export default {
       "other_element",
       "no_current_profile",
       "unusable"
+    ],
+    "Place": [
+      "character",
+      "weapon",
+      "summon",
+      "sub_aura"
     ],
     "Refusal": [
       "unsupported_encounter",
@@ -625,7 +634,16 @@ export default {
     ],
     "stat": [
       "stamina",
-      "enmity"
+      "enmity",
+      "chain_damage",
+      "fire_damage_reduction",
+      "water_damage_reduction",
+      "earth_damage_reduction",
+      "wind_damage_reduction",
+      "light_damage_reduction",
+      "dark_damage_reduction",
+      "added_hp",
+      "non_elemental_foe_amp"
     ]
   },
   "version": 4

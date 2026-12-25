@@ -116,19 +116,19 @@ At this checkpoint 19,160 copies gave 10,846 profiles on each of the development
 
 ## P5.1c personal recommendations
 
-[`personal::recommend`](../crates/siero-core/src/composition/personal.rs) takes the loaded `Rules`, a snapshot and a `Request`. It resolves the snapshot, keeps the usable copies of the encounter's element and runs the shared search on them. Nothing else can enter: the search gets no catalog weapons or summons, no sample collection and no recorded teams. The confirmed P4 path is separate and unchanged.
+[`personal::recommend`](../crates/siero-core/src/composition/personal.rs) takes the loaded `Rules`, a snapshot and a `Request`. It resolves the snapshot, keeps the usable copies that [can help the encounter's element](#b-any-element) and runs the shared search on them. Nothing else can enter: the search gets no catalog weapons or summons, no sample collection and no recorded teams. The confirmed P4 path is separate and unchanged.
 
 The Inventory doesn't record everything, so the request states the rest. Nothing missing is assumed:
 
 | Input | Rule |
 | --- | --- |
-| Encounter and strategy | One of the seven supported encounters. Auto, Charge or Normal |
+| Encounter and strategy | One of the 19 [supported encounters](#b-encounters). Auto, Charge or Normal |
 | Class packages and unlocks | Up to four. Each skill has to be in `unlocked`. Refused packages are listed with the reason |
 | Sub aura slots | Used only if stated as open. Closed or unfilled slots stay empty |
 | Support | One summon the player can borrow, at an uncap with reviewed values: 0, 3, 4 or 5 stars for the [twelve by stage](#b-summons), the highest one for the rest. It is never matched against owned copies |
 | Progression | `Current` uses what the player has. `Obtainable` uses the highest supported state of each owned copy |
 | Required weapons | Optional physical copies the grid must contain |
-| Weapon skills | `weapon_skills`: the chosen skills of [Atma and Ultima weapons](#c-weapon-progression) and [Dark Opus](#b-dark-opus) weapons by copy, as slot and catalog key. One that isn't listed can't be used, except an Opus at 3 stars |
+| Weapon skills | `weapon_skills`: the chosen skills of [Atma and Ultima weapons](#c-weapon-progression), [Dark Opus](#b-dark-opus) and [Draconic](#b-draconic) weapons by copy, as slot and catalog key. One that isn't listed can't be used, except an Opus at 3 stars |
 
 ### Characters
 
@@ -139,6 +139,8 @@ The search compares a character's stage with the one in the facts. The personal 
 Reserves are chosen after the front line, so they never keep anyone out of it. The search compares up to three characters with a reserve passive, plus open places. Open places go to whoever the front leaves over, fewest abilities first. Any front line therefore has legal reserves when the player owns five characters with different names. The pack has at most two reserve passives per element, so none is left out today.
 
 ### Main summons
+
+A main summon needs an ATK aura or a boost to weapon skills that reaches the team's element. Its own element doesn't matter: Beelzebub and Versusia boost all Elemental ATK. In the 778 recorded teams, 202 have a main summon of another element.
 
 ATK percentages of different kinds aren't comparable. Baal's 70% Elemental ATK says nothing about Marduk's 50% Normal ATK, and a grid without ATK skills works only with the second. So no main summon is shortlisted by percentage. One is dropped only if another has the same boosts to weapon skills and at least as much of everything else. That leaves 9 to 14 per element in the pack.
 
@@ -245,7 +247,7 @@ The ordinary request is a raid, a strategy and `available: {}`. Nothing has to b
 - `sub_aura_slots` can be left out. The slots then count as closed, and `sub_aura_slots_stated` is false.
 - A class, its skills and the support can be fixed for one request. A chosen skill that is locked is refused.
 
-Skills of Atma, Ultima and Dark Opus weapons are stated per copy, together with the item ID. A restored backup can give a UID to another item. A statement that no longer matches is left out and listed in `ignored_weapon_skills`.
+Skills of Atma, Ultima, Dark Opus and Draconic weapons are stated per copy, together with the item ID. A restored backup can give a UID to another item. A statement that no longer matches is left out and listed in `ignored_weapon_skills`.
 
 <a id="b-open-places"></a>
 ### Open places
@@ -255,10 +257,11 @@ A player without ten usable weapons or five usable summons still gets a team. No
 - The main weapon, the main summon and the front line are always filled. Other weapons, the four stat summons and the two reserves can stay open. Lists in the result are then shorter, with the filled places first.
 - In the search an open weapon place is a weapon without ATK, HP or skills. The ranking is unchanged. A place therefore also stays open when every weapon that is left would take away more than it gives, and a weapon's downside is never hidden to fill the grid. Required weapons always count in full.
 - `personal.open_places` lists them by kind, with `count` and `why`. `nothing_left` means that every usable copy is in the team, or an [equip limit](#b-equip-limits) keeps it out. `none_helps` means that other usable ones are left, but none that was compared can join and improves it.
-- Copies of the element that SIERO can't use as they are count in three groups: `to_settle` (the player can state or correct what is missing), `not_supported` (SIERO can't evaluate the item or its state yet) and `spare` (further copies of a summon, because the search takes one of each). The player can still equip all of them. `copies` has the reason for each. `equip_limit` counts usable weapons that a weapon of the team keeps out. No copy is in two groups.
+- Copies that could go there and that SIERO can't use as they are count in three groups. For characters and weapons those are the ones of the team's element, and Atma, Ultima and Celestial weapons of any. For summons it is every one: `to_settle` (the player can state or correct what is missing), `not_supported` (SIERO can't evaluate the item or its state yet) and `spare` (further copies of a summon, because the search takes one of each). The player can still equip all of them. `copies` has the reason for each. `equip_limit` counts usable weapons that a weapon of the team keeps out. No copy is in two groups.
 - In `selections.summons`, 2 to 5 are always ordinary sub places and 6 to 7 sub aura slots. A sub aura slot is only filled when no ordinary sub place is open.
 - What the player adds to an open place doesn't reduce anything the result counts for the other pieces. A weapon that SIERO can't evaluate can still take something away itself, and nothing says so.
-- Closed or empty sub aura slots aren't open places. The notice `sub_aura_slots_empty` counts them.
+- Empty sub aura slots are an entry of their own, with the kind `sub_aura`, if the player stated them as open. `not_supported` then also counts usable summons that are left over with a sub aura that SIERO can't evaluate, such as Belial's supplemental damage. Closed slots and slots nobody stated aren't open places. The notice `sub_aura_slots_empty` counts all of them.
+- A sub aura slot is only filled by a summon with a sub aura that SIERO can count, because the slot gives nothing else. ATK and HP of a summon there don't count.
 - `too_few` is left for no usable weapon, no usable summon, or fewer than three characters with different names.
 
 <a id="b-equip-limits"></a>
@@ -278,7 +281,39 @@ A party takes one weapon of each of these, in any slot. Source: gbf.wiki, Weapon
 - The codes are `EquipRule` in the contract file: `ultima`, `celestial`, `destroyer`, `bahamut`, `hollowsky`, `opus_draconic` and `provenance_draconic`.
 - Two required weapons that exclude each other are refused with `required_weapon`, naming the second.
 - Beelzebub and The Supreme Conqueror exclude each other as summons. The catalog gives them the same ATK and auras, so the search takes only Beelzebub if the player has both. It takes every other summon once, which covers those limited to one copy.
-- Of these series, SIERO can use the Atma and Ultima weapons, [Celestial weapons](#b-celestial) and [Doombringer weapons](#b-doombringer) at 5 stars and [Dark Opus](#b-dark-opus) with a pack of version 9. The rule comes before the others are admitted.
+- Of these series, SIERO can use the Atma and Ultima weapons, [Celestial weapons](#b-celestial) and [Doombringer weapons](#b-doombringer) at 5 stars, [Draconic weapons](#b-draconic) and [Dark Opus](#b-dark-opus) with a pack of version 9. The rule comes before the others are admitted.
+
+<a id="b-encounters"></a>
+### Supported encounters
+
+| Encounters | What the search aims for |
+| --- | --- |
+| Atum and the six Omega III raids at Impossible | The raid's own check, such as a number of hits in one turn, then the general ranking |
+| Omega at Impossible: Tiamat, Colossus, Leviathan, Yggdrasil, Luminiera, Celeste | The general ranking |
+| Omega II at Impossible: Shiva, Europa, Godsworn Alexiel, Grimnir, Metatron, Avatar | The general ranking. Where normal attacks can hit all allies (Godsworn Alexiel, Grimnir, Avatar), the front line needs protection or healing |
+
+- The owner approved the twelve Omega and Omega II raids on 2026-12-25. The saved page of each was read. None asks for a certain action in one turn, so there is no check to meet, and two raids against the same element can get the same team.
+- Each of them lists what matters in the fight and isn't evaluated, as `other_raid_effect` in the checks: Avatar's 99,999,999 damage to all allies at 10% HP, Tiamat's debuffs at 75% HP, or the second target of Colossus. A team is no promise to survive these.
+- The list is `REVIEWED` in [desktop.rs](../crates/siero-core/src/composition/desktop.rs). If a later catalog names a check for one of these raids, it is no longer supported until someone reviews it again. A raid that only has an element stays unsupported.
+- The pinned P4 test inventories were made for the first seven, so the app offers only those seven with them.
+
+<a id="b-any-element"></a>
+### Equipment of another element
+
+Whether a piece can join and what it does there are two questions.
+
+| Piece | Can join | What counts |
+| --- | --- | --- |
+| Character | Only of the team's element | |
+| Main weapon | Only of the team's element, because it gives the main character theirs | |
+| Other weapons | Of the team's element. Atma, Ultima and Celestial weapons of any | ATK and HP, and every skill by its own conditions: specialty, chosen skills, main weapon, equipped types |
+| Main summon | Any with an aura that reaches the team | The parts of the aura that name the team's element or all |
+| Sub summons and sub auras | Any | ATK and HP in ordinary sub places, and the parts of the sub aura that name the team's element or all |
+| Friend's summon | Only of the team's element, as before | |
+
+- **Why these three weapon series:** no text of their skills, selectable ones included, names an element. A test checks that against the catalog. In the recorded teams 731 of 8,911 weapons have another element: 390 are Celestial and 31 Atma or Ultima.
+- **Why no others yet:** the pack leaves the element out of many effects whose text names one, such as "Boost to Dark allies' skill DMG cap". Without a review they would count for the wrong team. World (219 uses) and Bahamut weapons (49) can't be evaluated at all yet. About 30 old weapons have a skill for another element, and they stay out too.
+- A weapon of another element that stays out has the outcome `other_element`. Summons never have it.
 
 <a id="b-celestial"></a>
 ### Celestial weapons
@@ -300,6 +335,8 @@ The ten Celestial weapons count at 5 stars, with either catalog. The pack doesn'
 - Two packages with the same forecast and weapon types can now have different ATK, because the package decides who has to be in front. The same holds for boosts to a race and for sabre skills. Such packages are searched last, and `left_out` says when some remain.
 - A weapon that fits once per party can be a sub weapon in any grid, so its ATK no longer decides which classes are searched first.
 - A bounded search improves one setup only, and a weapon that fits once per party can win the start and still lead to less. If the Inventory has any with an [equip limit](#b-equip-limits) and grids were left out, the search runs again without the weapons of each limit in turn, without any, and without those that the best team doesn't use. That last search repeats whenever a better team leaves out others, because two limits together can be in the way. The best team counts. Without this, 4 of 945 requests got worse by up to 12% when Celestial weapons were added.
+- For the same reason every other kind of main aura gets a search of its own, such as Elemental ATK or a boost to Normal skills. Beelzebub can win with the first grid, and a boost to Normal skills with a grid built for it. Without this, 4 of 945 requests got worse by up to 18% when main summons of any element were let in.
+- If there is equipment of another element or a weapon that [counts without one of its skills](#b-left-out-skills), further searches leave it out: first the other elements, then the partly read weapons too. More to choose from could otherwise lead a bounded search to a weaker team.
 
 <a id="b-seraphic"></a>
 ### Seraphic weapons and amplified damage
@@ -329,7 +366,7 @@ The six Doombringer weapons (series `destroyer`) count at 5 stars, with either c
 <a id="b-reviewed-families"></a>
 ### Grand, Revans and Odious weapons
 
-They have no equip limit and pass the same rules as ordinary weapons: at their highest state without transcendence, with an effect in the catalog for every skill and no selectable skill. 40 Grand, 16 Revans and 17 Odious weapons can be used. The ten Grand weapons from D2.2 keep their reviewed values. The rest stays `unsupported`, mostly with `unread_skills`.
+They have no equip limit and pass the same rules as ordinary weapons: at their highest state without transcendence, without a selectable skill, and with an effect in the catalog for every skill except those that [only add something](#b-left-out-skills). The ten Grand weapons from D2.2 keep their reviewed values. The rest stays `unsupported`.
 
 | Skill | What SIERO does |
 | --- | --- |
@@ -344,6 +381,24 @@ They have no equip limit and pass the same rules as ordinary weapons: at their h
 | Supplemental and bonus damage, ignored DEF | Shown as totals. The ranking doesn't use them |
 
 The catalog has no effect for the supplemental skill damage of Tempering or the chain burst part of Glory, on any weapon. Both only understate a weapon.
+
+<a id="b-left-out-skills"></a>
+### Skills without values that only add something
+
+Many weapons were kept out by one skill that the catalog has no values for, such as "Supplement dark allies' DMG". The rest of the weapon now counts if every such skill passes this check on its text:
+
+- Each sentence says that something is supplemented, boosted or amplified, with or without a condition before it.
+- No word hints at a downside: a cut, a hit, a cost, consumed HP, damage taken, "can't", a negative number and similar. A text that merely sounds unclear fails too, and so does a skill without a text.
+- At least one other skill of the weapon was read.
+
+Otherwise the weapon stays `unsupported` with `unread_skills`. The series rules come first, so World or Bahamut weapons stay out.
+
+The weapon has the limit and the gap `skill_left_out`, and the skill is in `effects` with its name as `nothing_read`. This understates the weapon, so another one can win only because its skills could be read.
+
+| Weapon uses in the 778 recorded teams that SIERO can use at 5 stars | Before this and Draconic weapons | Now |
+| --- | ---: | ---: |
+| Approved catalog | 51.7% | 73.7% |
+| Catalog of version 9 | 60.2% | 82.2% |
 
 <a id="b-transcended-copies"></a>
 ### Transcended copies
@@ -375,13 +430,27 @@ The player states the other skills per copy in `weapon_skills`, like those of a 
 - A transcended copy counts as it was at 5 stars, level 200 and skill level 20. Its standing is `lowered`, with `transcendence_left_out`. A higher skill level gets the basis `lowered` too. Its skills still have to be stated.
 - Two copies with different skills are two candidates. Only one fits in a grid.
 
+<a id="b-draconic"></a>
+### Draconic and Draconic Provenance
+
+These twelve weapons count at 5 stars with both catalogs, and at 4 stars where the pack has values for that uncap. The player states the second and third skill, as for a [Dark Opus](#b-dark-opus). `from_uncap` is 4 for the second skill of a Draconic weapon and 5 for the others.
+
+| Skill | How it counts |
+| --- | --- |
+| First | EX ATK of 0.1% per skill level, 2% at skill level 20. In battle it grows each turn up to 25%. SIERO counts the first turn only, so it understates the weapon in a long fight. That the first turn counts is inferred from the text |
+| Second | Listed as `unsupported` with `no_rule`, and without effect on the ranking: DEF, 30% less damage from one element, 10,000 HP, or 10% more damage to foes without an element |
+| Third | Normal or Omega ATK and HP, from the pack |
+
+- The second skills use the details `fire_damage_reduction` to `dark_damage_reduction`, `added_hp` with the unit `hp`, and `non_elemental_foe_amp`. The team doesn't show which second skill suits the encounter best, and SIERO doesn't claim that it does.
+- The values come from the `draconic` section of `step4_part2.json`. Its digest, made like that of the Opus values, is `287f3cf19dea053e184ecaa090724248155a212282981dc5f948ead0740dc566`.
+
 ### Automatic selection
 
 It only decides what to ask. The team always comes from `personal::recommend` with one explicit request, which is part of the answer, so every automatic team can be repeated as a chosen one.
 
 1. Every considered class is combined with up to three skills that the evaluation reads. A package is dropped if another one covers its tools and main weapon types and needs no more unconfirmed unlocks. Those with the same of both count as one. `same_classes` names the other classes, because the evaluation can't tell them apart.
 2. Packages are ranked by the best encounter priorities they could reach with up to 20 of the player's characters and the attack routes that the owned weapons can open.
-3. Full searches decide, four at a time and twelve at most. Each new best team shows which other packages would suit it better, and those come next.
+3. Searches decide, four at a time and twelve at most. They leave out the extra passes of a full search, such as those for equip limits. Only the final request gets these. Each new best team shows which other packages would suit it better, and those come next.
 4. The best package is then compared with every support summon of the element, 27 at most today. A different package could suit another support better, which isn't searched.
 
 `compared` counts what was searched. `left_out` means that a package or a support summon which could do as well or better had no full search. It doesn't cover the pairings from step 4. `NoTeam` is only given if no available package and support summon could work with anything the player owns. Otherwise the answer is `SearchLimited`.

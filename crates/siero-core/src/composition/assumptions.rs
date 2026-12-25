@@ -10,13 +10,13 @@ use super::runtime::{Blocker, Candidate, Disposition, Observation, Resolution, R
 use super::*;
 use crate::inventory::{Field, Kind, SkillLevel, Transcendence};
 use super::weapon_stages::{Grand, Opus, SkillGap, Skills, Sword};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[cfg(test)]
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-19";
+pub const POLICY: &str = "p5.3-22";
 
 /// Series that personal teams can use on top of the ordinary ones. The
 /// general rules read their skills: conditions, limits, and costs that nothing rates. A weapon with
@@ -80,6 +80,8 @@ pub enum Limit {
     TranscendenceLeftOut,
     /// The skill an anklet gives isn't stated, or has no values below 5 stars. It is left out.
     AnkletSkillLeftOut,
+    /// A skill that only adds something and has no values. It is left out.
+    SkillLeftOut,
     /// The pack gives the values of the highest stage without naming their level.
     LevelNotStated,
     PlusMarksNotModelled,
@@ -264,6 +266,8 @@ pub struct Rules {
     elements: HashMap<(Kind, String), Element>,
     /// Name and element.
     summons: HashMap<String, (String, Element)>,
+    /// Usable summons with a sub aura that SIERO can't evaluate, and the elements its text names.
+    unread_subs: HashMap<String, Vec<Element>>,
     /// Summons whose lower stages come from reviewed evidence instead of the pack.
     staged: HashMap<String, stages::Stages>,
     /// Swords whose skills a request can state, with the pack's ATK.
@@ -280,6 +284,8 @@ pub struct Rules {
     pub(super) specialties: BTreeMap<String, Vec<String>>,
     choices: HashMap<String, Vec<Choice>>,
     pub(super) index: evaluation::Index,
+    /// Weapons that count without a skill that only adds something, as keys of the index.
+    pub(super) left_out: HashSet<String>,
 }
 
 /// The unlock level, only when the text names nothing else. "⇧" and "⇮" introduce later
@@ -378,6 +384,21 @@ impl Rules {
         let mut added = Vec::new();
         let mut blessings: HashMap<String, String> = game.prepare("SELECT s.weapon_id,s.description FROM weapon_skills s JOIN weapons w ON w.id=s.weapon_id
             WHERE w.series=?1 AND s.slot=1 AND s.description IS NOT NULL")?.query_map([SERAPHIC], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        // The skills without any value, with the level they unlock at.
+        let mut unread: HashMap<String, Vec<(i64, String)>> = HashMap::new();
+        let mut query = game.prepare("SELECT s.weapon_id,s.unlock_level,COALESCE(s.description,'') FROM weapon_skills s WHERE lower(COALESCE(s.icon,'')) NOT LIKE '%blank%'
+            AND NOT EXISTS(SELECT 1 FROM effects e WHERE e.source_kind='weapon_skill' AND e.source_id=s.weapon_id||':'||s.slot||':'||s.unlock_level)")?;
+        let mut rows = query.query([])?;
+        while let Some(r) = rows.next()? { unread.entry(r.get(0)?).or_default().push((r.get(1)?, r.get(2)?)); }
+        let mut left_out = HashSet::new();
+        // Goes on without them if they only add something. The count has to agree, so that every one of them was checked.
+        let mut go_without = |item: &mut GridWeapon, uncap: Option<u32>| {
+            let reached = uncap.map_or(i64::MAX, engine::max_level);
+            let texts: Vec<_> = unread.get(&item.id).into_iter().flatten().filter(|s| s.0 <= reached).collect();
+            if item.unread_skills == 0 || !item.key_slots.is_empty() || texts.len() != item.unread_skills as usize || !texts.iter().all(|s| crate::skill_text::only_adds(&s.1)) { return; }
+            (item.unread_skills, item.base_unread) = (0, 0);
+            left_out.insert(evaluation::Index::weapon_key(&item.id, uncap));
+        };
         let mut query = game.prepare("SELECT id,rarity,max_uncap,series,element FROM weapons")?;
         let mut rows = query.query([])?;
         while let Some(r) = rows.next()? {
@@ -430,6 +451,7 @@ impl Rules {
                         (item.unread_skills, item.base_unread) = (0, 0);
                         added.push((item.id.clone(), new));
                     }
+                    go_without(&mut item, None);
                     why.extend(unsupported_skills(&item));
                     if why.is_empty() {
                         if !powers.is_empty() { anklets.insert(item.id.clone(), powers); }
@@ -449,20 +471,38 @@ impl Rules {
                     let Some(Ok(arm)) = arms.get_mut(&item.id) else { continue };
                     // Reviewed values replace the pack's, and they belong to the highest uncap.
                     without_anklet(&mut item);
+                    go_without(&mut item, Some(uncap));
                     if arm.element != element || arm.grand.is_some() || !unsupported_skills(&item).is_empty() { continue; }
                     in_order(&mut item);
                     arm.lower.insert(uncap, item);
                 }
             }
         }
+        // The pack doesn't read the first skill of Draconic weapons. `false` for any other weapon.
+        let mut first_skill = |item: &mut GridWeapon, uncap: Option<u32>| {
+            if !item.series.as_deref().is_some_and(|s| weapon_stages::DRACONIC.contains(&s)) || !item.fixed.is_empty() { return false; }
+            item.fixed = vec![weapon_stages::draconic(item.skill_level)];
+            (item.unread_skills, item.base_unread) = (0, 0);
+            added.push((evaluation::Index::weapon_key(&item.id, uncap), item.fixed.clone()));
+            true
+        };
         let mut opus: BTreeMap<String, Opus> = BTreeMap::new();
         for uncap in 3..=HIGHEST_STAGE as u32 {
             for element in Element::PLAYABLE {
                 for mut item in engine::load_weapons_at(game, element, uncap)? {
-                    if item.series.as_deref() != Some("dark opus") || item.base_unread > 0 { continue; }
+                    if item.series.as_deref() == Some("dark opus") {
+                        if item.base_unread > 0 { continue; }
+                    } else if !first_skill(&mut item, Some(uncap)) { continue; }
                     in_order(&mut item);
                     opus.entry(item.id.clone()).or_insert_with(|| Opus::new(element)).add(uncap, item);
                 }
+            }
+        }
+        for element in Element::PLAYABLE {
+            for mut item in engine::load_weapons(game, element)? {
+                if engine::skill_level_for_uncap(HIGHEST_STAGE as u32) != item.skill_level || !first_skill(&mut item, None) { continue; }
+                in_order(&mut item);
+                opus.entry(item.id.clone()).or_insert_with(|| Opus::new(element)).add_top(HIGHEST_STAGE as u32, item);
             }
         }
         opus.retain(|_, o| o.has(HIGHEST_STAGE as u32));
@@ -497,7 +537,7 @@ impl Rules {
                 lower_hp.insert(key, r.get::<_, i64>(2)? as f64);
             }
         }
-        let (mut stones, mut summons) = (HashMap::new(), HashMap::new());
+        let (mut stones, mut summons, mut unread_subs) = (HashMap::new(), HashMap::new(), HashMap::new());
         let mut query = game.prepare("SELECT id,rarity,element,max_uncap,COALESCE(atk_max,0),aura,sub_aura,name FROM summons")?;
         let mut rows = query.query([])?;
         while let Some(r) = rows.next()? {
@@ -517,6 +557,12 @@ impl Rules {
             } else { Err(why) };
             if let Ok(element) = serde_json::from_value(r.get::<_, String>(2)?.into()) {
                 summons.insert(id.clone(), (r.get(7)?, element));
+            }
+            if stone.as_ref().is_ok_and(|s: &Stone| s.sub.effects.is_empty()) {
+                let text = r.get::<_, Option<String>>(6)?.unwrap_or_default().to_lowercase();
+                let words: BTreeSet<&str> = text.split(|c: char| !c.is_alphanumeric()).collect();
+                let named = Element::PLAYABLE.into_iter().filter(|e| serde_json::to_value(e).is_ok_and(|v| v.as_str().is_some_and(|v| words.contains(v))));
+                if !text.trim().is_empty() { unread_subs.insert(id.clone(), named.collect()); }
             }
             stones.insert(id, stone);
         }
@@ -544,7 +590,7 @@ impl Rules {
         Ok(Self {
             hp, lower_hp, elements,
             catalog: RuntimeCatalog::load(game)?, races: races(game)?, specialties: specialties(game)?,
-            facts, kits, arms, stones, summons, staged: stages::load(), swords, opus, anklets, choices, index,
+            facts, kits, arms, stones, summons, unread_subs, staged: stages::load(), swords, opus, anklets, choices, index, left_out,
         })
     }
 
@@ -565,6 +611,17 @@ impl Rules {
             Kind::Weapon => self.swords.get(id).map(|(s, _)| s.element).or_else(|| self.opus.get(id).map(|o| o.element)).or_else(|| self.arms.get(id)?.as_ref().ok().map(|a| a.element)),
             Kind::Summon => self.summons.get(id).map(|s| s.1),
         }
+    }
+
+    /// Whether a weapon does the same in a grid of another element. The rest of the catalog isn't reviewed for
+    /// this: the pack leaves the element out of many effects whose text names one.
+    pub(super) fn any_element(&self, weapon: &str) -> bool {
+        self.swords.contains_key(weapon) || self.arms.get(weapon).and_then(|a| a.as_ref().ok()).is_some_and(|a| a.item.series.as_deref() == Some(CELESTIAL))
+    }
+
+    /// Whether a usable summon has a sub aura that could reach this element and that SIERO can't evaluate.
+    pub(super) fn unread_sub(&self, summon: &str, element: Element) -> bool {
+        self.unread_subs.get(summon).is_some_and(|named| named.is_empty() || named.contains(&element))
     }
 
     /// Whether a usable weapon also takes something away.
@@ -679,7 +736,7 @@ impl Rules {
     /// Whether this item counts with the values of a lower uncap.
     pub(super) fn below_top(&self, kind: Kind, id: &str, uncap: u32) -> bool {
         match kind {
-            Kind::Weapon if self.opus.contains_key(id) => self.opus[id].has(uncap),
+            Kind::Weapon if self.opus.contains_key(id) => self.opus[id].has_below_top(uncap),
             Kind::Weapon => self.arms.get(id).and_then(|a| a.as_ref().ok()).is_some_and(|a| a.lower.contains_key(&uncap)),
             Kind::Summon => !self.staged.contains_key(id) && self.stones.get(id).and_then(|s| s.as_ref().ok()).is_some_and(|s| s.lower.contains_key(&uncap)),
             Kind::Character => false,
@@ -970,6 +1027,7 @@ impl Rules {
                 && !matches!(uncap.basis, Basis::Upgrade { .. }), Limit::TranscendenceUnknown),
             (c.kind == Kind::Summon && level.is_none(), Limit::LevelNotStated),
             (self.anklets.contains_key(&c.item_id) && (uncap.value != HIGHEST_STAGE as u32 || skills.is_none_or(|s| s.is_empty())), Limit::AnkletSkillLeftOut),
+            (c.kind == Kind::Weapon && self.left_out.contains(&evaluation::Index::weapon_key(&c.item_id, Some(uncap.value).filter(|n| self.below_top(c.kind, &c.item_id, *n)))), Limit::SkillLeftOut),
             (!matches!(seen.plus, Observation::Absent | Observation::Confirmed(0)), Limit::PlusMarksNotModelled),
             (seen.has_unverified_awakening, Limit::AwakeningNotModelled),
             (seen.has_unverified_extras, Limit::ExtrasNotModelled),

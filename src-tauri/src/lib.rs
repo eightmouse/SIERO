@@ -37,7 +37,9 @@ fn mechanics(state: &AppState) -> Result<&str, String> {
 async fn encounter_profiles(state: State<'_, AppState>) -> Result<std::collections::BTreeMap<String, desktop::Profile>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let mut profiles = desktop::profiles(db.game(), mechanics(&state)?)?;
-    if state.preview.is_some() {
+    if let Some(bundle) = &state.preview {
+        // The test inventories were made for some raids only.
+        profiles.retain(|id, _| bundle.iter().any(|v| v["request"]["raid"] == id.as_str()));
         for profile in profiles.values_mut() {
             profile.inventory_label = Some(desktop::TEST_LABEL);
         }
@@ -453,7 +455,8 @@ mod tests {
         assert!(db.game().is_readonly("main").unwrap());
         let facts: String = db.game().query_row("SELECT value FROM meta WHERE key='composition'", [],
             |row| row.get(0)).unwrap();
-        let profiles = desktop::profiles(db.game(), &facts).unwrap();
+        let mut profiles = desktop::profiles(db.game(), &facts).unwrap();
+        profiles.retain(|id, _| bundle.iter().any(|v| v["request"]["raid"] == id.as_str()));
         assert_eq!(profiles.len(), 7);
         assert_eq!(bundle.len(), 14);
         for raid in profiles.keys() {

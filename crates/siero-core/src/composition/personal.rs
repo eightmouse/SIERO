@@ -101,6 +101,8 @@ pub enum Outcome {
     NotShortlisted,
     /// The search takes one copy of each summon.
     SpareSummon,
+    /// A character of another element, or a weapon of another element that isn't known to do the same for
+    /// this one. Summons never have it.
     OtherElement,
     /// Only a higher state is supported, and the request asked for current ones.
     NoCurrentProfile,
@@ -142,12 +144,24 @@ pub struct Recommendation {
 }
 
 /// Places the team leaves empty. The main weapon, the main summon and the front line are always
-/// filled. Sub aura slots are a setting of the account and don't count here.
+/// filled. Sub aura slots are a setting of the account, and only count if the player said that they
+/// are open.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OpenPlaces {
-    pub kind: Kind,
+    pub kind: Place,
     pub count: usize,
     pub why: Open,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place { Character, Weapon, Summon, SubAura }
+
+impl Place {
+    /// What goes there.
+    pub fn takes(self) -> Kind {
+        match self { Self::Character => Kind::Character, Self::Weapon => Kind::Weapon, Self::Summon | Self::SubAura => Kind::Summon }
+    }
 }
 
 /// A weapon of the team that keeps another copy out. It says nothing about which of them is worth more.
@@ -264,6 +278,12 @@ struct Pool {
     actors: BTreeMap<String, (u32, BTreeSet<String>)>,
     weapons: BTreeMap<u32, (CopyState, GridWeapon)>,
     configured: BTreeMap<u32, progression::Configured>,
+    /// Weapons of another element. The main weapon gives the main character its element.
+    sub_only: BTreeSet<u32>,
+    /// Weapons that count without one of their skills.
+    partly: BTreeSet<u32>,
+    /// Summons of another element.
+    other_summons: BTreeSet<String>,
     summons: BTreeMap<String, Summon>,
     outcomes: Vec<Outcome>,
 }
@@ -285,8 +305,10 @@ fn collect(rules: &Rules, assets: &Assets, element: Element, request: &Request) 
         .filter_map(|(id, by_worth)| by_worth.last_key_value().and_then(|(_, list)| Some((*id, list[readiest(list)?].2)))).collect();
     for a in &assets.assets {
         let c = &a.candidate;
+        let own = rules.element(c.kind, &c.item_id) == Some(element);
         let outcome = match (&a.state, usable(&a.state, progression)) {
-            (State::Resolved { .. }, _) if rules.element(c.kind, &c.item_id) != Some(element) => Outcome::OtherElement,
+            // Any summon can join, and a weapon whose effects are known to reach every element.
+            (State::Resolved { .. }, _) if !own && (c.kind == Kind::Character || (c.kind == Kind::Weapon && !rules.any_element(&c.item_id))) => Outcome::OtherElement,
             (State::Resolved { .. }, None) => Outcome::NoCurrentProfile,
             (State::Resolved { uid, .. }, Some((p, _))) => match &p.mechanics {
                 Mechanics::Character { abilities, .. } => {
@@ -294,15 +316,18 @@ fn collect(rules: &Rules, assets: &Assets, element: Element, request: &Request) 
                     Outcome::NotChosen
                 }
                 Mechanics::Weapon(w) => {
+                    if !own { pool.sub_only.insert(*uid); }
+                    if p.limits.contains(&Limit::SkillLeftOut) { pool.partly.insert(*uid); }
                     let copy = CopyState { uid: *uid, id: c.item_id.clone(), uncap: p.uncap.value, skill_level: w.skill_level };
-                    pool.weapons.insert(*uid, (copy, w.clone()));
                     if let Some(skills) = request.weapon_skills.get(uid) {
                         pool.configured.extend(rules.configured(&c.item_id, skills, w.skill_level).map(|c| (*uid, c)));
                     }
+                    pool.weapons.insert(*uid, (copy, w.clone()));
                     Outcome::NotChosen
                 }
                 Mechanics::Summon { .. } if ready[c.item_id.as_str()] != c.uid => Outcome::SpareSummon,
                 Mechanics::Summon { atk, main, sub } => {
+                    if !own { pool.other_summons.insert(c.item_id.clone()); }
                     let name = rules.summon_name(&c.item_id).unwrap_or_default().to_string();
                     pool.summons.insert(c.item_id.clone(), Summon {
                         name, stage: p.uncap.value, atk: *atk, main: main.effects.clone(), sub: sub.effects.clone(),
@@ -350,8 +375,7 @@ fn distinct_mains(summons: &BTreeMap<String, Summon>, element: Element) -> Vec<&
 /// Every distinct main summon, with the stat subs and aura candidates that go with it. The subs
 /// are bounded, so another choice could be better. The strongest boost to weapon skills can switch
 /// skills on. It is always among the aura candidates while those slots are open.
-fn shortlist(pool: &Pool, element: Element, aura_slots: bool) -> std::result::Result<BTreeMap<String, [Vec<String>; 2]>, Reason> {
-    let summons = &pool.summons;
+fn shortlist(summons: &BTreeMap<String, Summon>, element: Element, aura_slots: bool) -> std::result::Result<BTreeMap<String, [Vec<String>; 2]>, Reason> {
     if summons.is_empty() { return Err(Reason::TooFew { kind: Kind::Summon, usable: 0, needed: 1 }); }
     let mains = distinct_mains(summons, element);
     if mains.is_empty() { return Err(Reason::NoMainSummon); }
@@ -413,7 +437,8 @@ fn subs_beside(summons: &BTreeMap<String, Summon>, main: &String, element: Eleme
             take(kind, stat_subs.iter().map(|id| worth(id, kind)).max().unwrap_or(0));
         }
         // One more HP aura than caps, because the strongest of a kind may already sit in a stat slot.
-        for kind in [("hp", ""), ("damage_cap", ""), ("hp", "")] { take(kind, -1); }
+        // A summon that adds nothing readable isn't a reason to fill the slot.
+        for kind in [("hp", ""), ("damage_cap", ""), ("hp", "")] { take(kind, 0); }
     }
     [stat_subs, auras]
 }
@@ -486,16 +511,26 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request, 
             return Err(Reason::RequiredWeapon(*uid));
         }
     }
-    let weapons = most_together(pool.weapons.values().map(|w| &w.1));
+    let mut weapons = most_together(pool.weapons.values().map(|w| &w.1));
+    // Only a weapon of the team's element can be the main weapon.
+    if pool.sub_only.len() == pool.weapons.len() { weapons = 0; }
     let names = rules.scoped_facts(&request.raid, std::iter::empty(), &pool.actors).actors
         .into_values().map(|a| a.name).collect::<BTreeSet<_>>().len();
     for (kind, usable, needed) in [(Kind::Character, names, 3), (Kind::Weapon, weapons, 1)] {
         if usable < needed { return Err(Reason::TooFew { kind, usable, needed }); }
     }
-    let subs = shortlist(pool, element, request.sub_aura_slots)?;
+    let subs = shortlist(&pool.summons, element, request.sub_aura_slots)?;
     let weaker_subs = if pool.weapons.values().any(|(_, w)| boosts_can_decide(w)) {
         weaker_subs(&pool.summons, &subs, element, request.sub_aura_slots)
     } else { BTreeMap::new() };
+
+    let own_summons: BTreeMap<_, _> = pool.summons.iter().filter(|(id, _)| !pool.other_summons.contains(*id)).map(|(id, s)| (id.clone(), s.clone())).collect();
+    let own_subs = if own_summons.len() == pool.summons.len() { None } else {
+        shortlist(&own_summons, element, request.sub_aura_slots).ok().map(|own| {
+            let weaker = if weaker_subs.is_empty() { BTreeMap::new() } else { self::weaker_subs(&own_summons, &own, element, request.sub_aura_slots) };
+            (own, weaker)
+        })
+    };
 
     // Scope the facts to what the profiles grant. The stage check then compares the player's
     // stage with itself, and no ability beyond the profile is left to find.
@@ -536,21 +571,32 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request, 
         specialties: inventory.front.keys().filter_map(|id| Some((id.clone(), rules.specialties.get(id)?.clone()))).collect(),
         races: inventory.front.keys().filter_map(|id| Some((id.clone(), rules.races.get(id)?.clone()))).collect(),
         configured: std::mem::take(&mut pool.configured),
+        sub_only: std::mem::take(&mut pool.sub_only),
+        partly: std::mem::take(&mut pool.partly),
         personal: true,
         swaps: true,
         subs,
         weaker_subs,
+        own_subs,
         most_boosts: ([0.; 2], true),
         least_boosts: [0.; 2],
+        quick: false,
         explain: true,
     };
-    let most = catalog.sub_boosts(catalog.summons.keys().map(String::as_str));
-    let reached = catalog.subs.values().all(|lists| catalog.sub_boosts(lists.iter().flatten().map(String::as_str)) == most);
-    catalog.most_boosts = (most, reached);
-    let left = |[stat, _]: &[Vec<String>; 2]| catalog.sub_boosts(stat.iter().map(String::as_str));
-    catalog.least_boosts = catalog.subs.values().chain(catalog.weaker_subs.values().flatten()).map(left)
-        .min_by(|a, b| a.iter().sum::<f64>().total_cmp(&b.iter().sum())).unwrap_or(most);
+    catalog.measure_subs();
     Ok(Prepared { catalog, inventory, support, jobs, refused, reserves_pruned })
+}
+
+impl Catalog {
+    /// The strongest and the weakest boosts to weapon skills that the listed subs leave.
+    pub(super) fn measure_subs(&mut self) {
+        let most = self.sub_boosts(self.summons.keys().map(String::as_str));
+        let reached = self.subs.values().all(|lists| self.sub_boosts(lists.iter().flatten().map(String::as_str)) == most);
+        self.most_boosts = (most, reached);
+        let left = |[stat, _]: &[Vec<String>; 2]| self.sub_boosts(stat.iter().map(String::as_str));
+        self.least_boosts = self.subs.values().chain(self.weaker_subs.values().flatten()).map(left)
+            .min_by(|a, b| a.iter().sum::<f64>().total_cmp(&b.iter().sum())).unwrap_or(most);
+    }
 }
 
 /// What a copy still needs in one respect: at least and at most this many levels or stars.
@@ -586,13 +632,12 @@ fn readiest<Id: Copy + Ord>(copies: &[Ready<Id>]) -> Option<usize> {
 }
 
 /// Copies of a weapon in the same state are worth the same to the search. Use the readiest ones.
-fn prefer_ready(build: &mut Build, assets: &Assets, element: Element, rules: &Rules, request: &Request) {
+fn prefer_ready(build: &mut Build, assets: &Assets, request: &Request) {
     let mut groups: BTreeMap<(&str, u32, u32), Vec<Ready<u32>>> = BTreeMap::new();
     let mut group_of = BTreeMap::new();
     for a in &assets.assets {
         let (State::Resolved { uid, .. }, c) = (&a.state, &a.candidate) else { continue };
-        if c.kind != Kind::Weapon || rules.element(c.kind, &c.item_id) != Some(element) 
-            || request.required_weapons.contains(uid) || request.weapon_skills.contains_key(uid) { continue; }
+        if c.kind != Kind::Weapon || request.required_weapons.contains(uid) || request.weapon_skills.contains_key(uid) { continue; }
         let Some((p, standing)) = usable(&a.state, request.progression) else { continue };
         let Some(skill) = p.skill_level else { continue };
         let key = (c.item_id.as_str(), p.uncap.value, skill.value);
@@ -659,7 +704,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     };
 
     let pruned = Pruned { reserves: reserves_pruned, ..pruned };
-    prefer_ready(&mut build, &assets, element, rules, request);
+    prefer_ready(&mut build, &assets, request);
     let picks = &build.selections;
     let (mut unclear, mut doubts): (_, [Vec<(&str, SourceKind, usize)>; 2]) = (BTreeSet::new(), Default::default());
     let mut hp = Vec::new();
@@ -720,11 +765,14 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
         }).collect();
         (!taken.is_empty()).then_some((uid, taken))
     }).collect();
-    let open_places = [(Kind::Character, 5, picks.characters.len()), (Kind::Weapon, 10, picks.weapons.len()), (Kind::Summon, 6, picks.summons.len())]
-        .into_iter().filter(|(_, places, filled)| filled < places).map(|(kind, places, filled)| {
+    let sub_auras_empty = 8 - picks.summons.len().max(6);
+    let open_places = [(Place::Character, 5usize.saturating_sub(picks.characters.len())), (Place::Weapon, 10usize.saturating_sub(picks.weapons.len())),
+            (Place::Summon, 6usize.saturating_sub(picks.summons.len())), (Place::SubAura, if request.sub_aura_slots { sub_auras_empty } else { 0 })]
+        .into_iter().filter(|(_, count)| *count > 0).map(|(place, count)| {
+            let kind = place.takes();
             let left = kind != Kind::Character && assets.assets.iter().zip(&pool.outcomes)
                 .any(|(a, o)| left_over(a, o, kind) && !(kind == Kind::Weapon && u32::try_from(a.candidate.uid).is_ok_and(|uid| equip_limits.contains_key(&uid))));
-            OpenPlaces { kind, count: places - filled, why: if left { Open::NoneHelps } else { Open::NothingLeft } }
+            OpenPlaces { kind: place, count, why: if left { Open::NoneHelps } else { Open::NothingLeft } }
         }).collect();
     let mut limits = Caveats::default();
     limits.about(N::FriendSummonNeeded, &[(SourceKind::SupportSummon, 1)], Some(support.support.uncap.into()),
@@ -753,7 +801,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
         limits.about(N::AuraTextUnclear, &subjects, None,
             format!("Some aura effects are left out because their conditions are unclear: {}.", names.into_iter().collect::<Vec<_>>().join(", ")));
     }
-    let empty = 8 - picks.summons.len().max(6);
+    let empty = sub_auras_empty;
     if empty > 0 {
         limits.about(N::SubAuraSlotsEmpty, &[], Some(empty as f64),
             format!("{empty} sub aura {} empty.", if empty == 1 { "slot is" } else { "slots are" }));

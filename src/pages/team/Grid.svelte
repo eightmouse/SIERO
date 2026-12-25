@@ -30,7 +30,7 @@
   } : { ...MAIN_WEAPON, img: undefined as string | undefined });
   const order = $derived(weaponOrder(real?.weapons.map(idOf) ?? []));
   /** Places nobody fills. They come after the filled ones and aren't pieces, so nothing can be selected there. */
-  const vacant = $derived({ weapon: build ? openOf(builder.personal, "weapon") : 0, summon: build ? openOf(builder.personal, "summon") : 0 });
+  const vacant = $derived({ weapon: build ? openOf(builder.personal, "weapon") : 0, summon: build ? openOf(builder.personal, "summon") : 0, sub_aura: build ? openOf(builder.personal, "sub_aura") : 0 });
   const grid: W[] = $derived(real ? [...order.slice(1).map(slot => {
     const s = real!.weapons[slot];
     return { id: idOf(s), name: nameOf(s), tag: assumed("weapon", slot) ? "Assumed" : tagOf(s), assumed: assumed("weapon", slot), img: `weapon_b_${idOf(s)}.png`,
@@ -41,7 +41,7 @@
   const summons = $derived(real ? [
     { label: "Main & support", size: "big" as const, items: real.summons.slice(0, 2).map((s, i) => ({ id: idOf(s), role: i ? "SUPPORT" : "MAIN", name: nameOf(s).replace(" (friend summon)", ""), note: i ? "a friend's summon" : assumed("summon", 0) ? "assumed" : tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })) },
     { label: "Sub summons", size: "" as const, items: [...real.summons.slice(2, 6).map((s, i) => ({ id: idOf(s), role: "SUB", name: nameOf(s), note: assumed("summon", i + 2) ? "assumed" : tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })), ...Array.from({ length: vacant.summon }, () => ({ id: "", role: "SUB", name: "Open", note: "your choice" }))] },
-    { label: "Extra subs", size: "ex" as const, items: real.summons.slice(6).map((s, i) => ({ id: idOf(s), role: "EXTRA", name: nameOf(s), note: assumed("summon", i + 6) ? "assumed" : "" })) },
+    { label: "Extra subs", size: "ex" as const, items: [...real.summons.slice(6).map((s, i) => ({ id: idOf(s), role: "EXTRA", name: nameOf(s), note: assumed("summon", i + 6) ? "assumed" : "" })), ...Array.from({ length: vacant.sub_aura }, () => ({ id: "", role: "EXTRA", name: "Open", note: "your choice" }))] },
   ].filter((g) => g.items.length) : SUMMON_GROUPS);
   // for a real team: every piece that differs from the recorded one, and why
   const changes = $derived(real?.reference ? [...real.weapons, ...real.summons].filter((s) => s.how !== "Kept") : []);
@@ -155,7 +155,7 @@
     <p class="nosample">{#if current.error}<b>Couldn't build this raid's team:</b> {current.error}. Showing the sample.{:else}<b>No recorded clears for this raid yet.</b> Showing the sample team; building from damage maths comes next.{/if}</p>
   {/if}
   <div class="panel gp" class:extra={ADDITIONAL} class:wide={grid.length > 9}>
-    <div class="pnh"><b>Weapon grid</b><span>{#if vacant.weapon + vacant.summon}<button class="whyopen" aria-haspopup="dialog" onclick={more}>Why are places open?</button>{/if}{build ? build.strategy : real ? "based on a recorded team" : "Omega · katana"}</span></div>
+    <div class="pnh"><b>Weapon grid</b><span>{#if vacant.weapon + vacant.summon + vacant.sub_aura}<button class="whyopen" aria-haspopup="dialog" onclick={more}>Why are places open?</button>{/if}{build ? build.strategy : real ? "based on a recorded team" : "Omega · katana"}</span></div>
     <div class="gbody">
       <div class="tl wt main" class:chosen={isChosen(0)} class:marked={!!(real ? elementOf(main.id) : main.element)} data-tip={main.id ? `weapon:${main.id}` : undefined}><div class="fc"><div class="in">
         {@render inspect(0)}

@@ -20,8 +20,11 @@ export type Standing = "confirmed" | "not_confirmed";
 /** Whether friends can set the summon as support. SIERO only picks checked ones by itself. */
 export type Lending = "checked" | "not_checked";
 export interface Lent extends Support { name: string; origin: "borrowed" }
-/** Places of one kind that stay empty. The four numbers are copies of the raid's element that aren't in the team. */
-export interface OpenPlaces { kind: Kind; count: number; why: "nothing_left" | "none_helps"; to_settle: number; not_supported: number; spare: number; /** Usable, but a weapon of the team keeps them out. */ equip_limit: number }
+/** Where a team can have an empty place. The sub aura slots are apart from the four sub summons. */
+export type Place = Kind | "sub_aura";
+/** Places of one kind that stay empty. The four numbers are copies that aren't in the team. For `sub_aura`, `not_supported` also
+ *  counts usable summons with a sub aura SIERO can't evaluate. */
+export interface OpenPlaces { kind: Place; count: number; why: "nothing_left" | "none_helps"; to_settle: number; not_supported: number; spare: number; /** Usable, but a weapon of the team keeps them out. */ equip_limit: number }
 export interface Wish {
   raid: string;
   plan: Plan;
@@ -48,7 +51,7 @@ type Gap = { unconfirmed: Field } | { no_values_at_uncap: number } | { no_values
 export type EquipRule = "ultima" | "celestial" | "destroyer" | "bahamut" | "hollowsky" | "opus_draconic" | "provenance_draconic";
 interface Kept { rule: EquipRule; uid: string }
 type Shortfall = "characters" | "equipment" | "protection" | "plan" | "route" | "search_limit" | "request";
-export type Limit = "transcendence_not_supported" | "transcendence_unknown" | "transcendence_left_out" | "anklet_skill_left_out" | "level_not_stated" | "plus_marks_not_modelled" | "awakening_not_modelled" | "extras_not_modelled";
+export type Limit = "transcendence_not_supported" | "transcendence_unknown" | "transcendence_left_out" | "anklet_skill_left_out" | "skill_left_out" | "level_not_stated" | "plus_marks_not_modelled" | "awakening_not_modelled" | "extras_not_modelled";
 /** `text` is for diagnostics. No screen shows it. */
 interface Attempt { class: string; why: Shortfall; text: string }
 type Blocker = "uid_out_of_range" | "duplicate_copy" | "missing_from_inventory_catalog" | "missing_from_engine_catalog" | "not_registerable" | "unsupported_catalog_maximum"
@@ -157,19 +160,20 @@ export function unusable(copy: Fate): { text: string; fix: boolean } | null {
 // ---- assumed progression ----
 
 /** Two of them describe the game data, and leave nothing of a copy out. */
-const LIMITS: Record<Limit, string> = {
+export const LIMITS: Record<Limit, string> = {
   transcendence_unknown: "transcendence not specified",
   transcendence_left_out: "what transcendence adds",
   anklet_skill_left_out: "what an anklet adds",
+  skill_left_out: "one of its skills",
   transcendence_not_supported: "",
   level_not_stated: "",
   plus_marks_not_modelled: "plus marks",
   awakening_not_modelled: "awakening",
   extras_not_modelled: "other recorded bonuses",
 };
-/** What a copy has recorded that its team doesn't count. */
+/** What a copy has that its team doesn't count. */
 export const uncounted = (copy: Extract<Fate, { outcome: "selected" }>): string =>
-  (["plus_marks_not_modelled", "awakening_not_modelled", "extras_not_modelled"] as const).filter((l) => copy.limits.includes(l)).map((l) => LIMITS[l]).join(", ");
+  (["skill_left_out", "anklet_skill_left_out", "plus_marks_not_modelled", "awakening_not_modelled", "extras_not_modelled"] as const).filter((l) => copy.limits.includes(l)).map((l) => LIMITS[l]).join(", ");
 const assumed = (s: Setting | null) => !!s && s.basis !== "confirmed" && !(typeof s.basis === "object" && "lowered" in s.basis);
 /** The state a copy was evaluated in, as the player would write it. Only the assumed values. */
 export function assumption(copy: Extract<Fate, { outcome: "selected" }>): string {
@@ -198,19 +202,21 @@ export function keptOut(copy: Fate, named: (uid: string) => string): string {
 
 // ---- open places ----
 
-const ONE: Record<Kind, string> = { character: "sub ally", weapon: "weapon", summon: "sub summon" };
+const ONE: Record<Place, string> = { character: "sub ally", weapon: "weapon", summon: "sub summon", sub_aura: "sub aura" };
 /** "2 weapon places are open." */
-export const openCount = (o: OpenPlaces) => `${o.count} ${ONE[o.kind]} ${o.count === 1 ? "place is" : "places are"} open`;
+export const openCount = (o: OpenPlaces) => `${o.count} ${ONE[o.kind]} ${o.kind === "sub_aura" ? "slot" : "place"}${o.count === 1 ? " is" : "s are"} open`;
 /** Why the places stay open and what the player can do. Nothing here says that no better piece exists. */
 export function openWords(o: OpenPlaces, element: string): string[] {
-  const kind = o.kind, of = `your ${element ? element[0].toUpperCase() + element.slice(1) + " " : ""}${MANY[kind]}`, left = o.to_settle + o.not_supported + o.spare + o.equip_limit;
+  const slot = o.kind === "sub_aura", kind: Kind = o.kind === "sub_aura" ? "summon" : o.kind, el = element && element[0].toUpperCase() + element.slice(1);
+  // Summons of any element fit, and some weapons. Only characters are all of the raid's element.
+  const of = `your ${el && kind === "character" ? `${el} ` : ""}${MANY[kind]}`, left = o.to_settle + o.not_supported + o.spare + o.equip_limit;
   return [
-    o.why === "none_helps" ? `SIERO found no other ${kind} of yours that improves this team.` : o.equip_limit ? `Every ${kind} SIERO can use is in the team or kept out by an equip limit.` : left ? `Every ${kind} SIERO can use is already in the team.` : `You haven't registered any other${element ? ` ${element[0].toUpperCase() + element.slice(1)}` : ""} ${kind}.`,
+    slot && o.why === "none_helps" ? "SIERO found no other summon of yours with a sub aura it can count for this team." : o.why === "none_helps" ? `SIERO found no other ${kind} of yours that improves this team.` : o.equip_limit ? `Every ${kind} SIERO can use is in the team or kept out by an equip limit.` : left ? `Every ${kind} SIERO can use is already in the team.` : `You haven't registered any other ${el && kind === "character" ? `${el} ` : ""}${kind}${el && kind === "weapon" ? ` SIERO can count for ${el}` : ""}.`,
     o.equip_limit ? `${o.equip_limit} of ${of} can't join because of an equip limit.` : "",
     o.to_settle ? `${o.to_settle} of ${of} ${o.to_settle === 1 ? "needs" : "need"} something from you first. See the list below.` : "",
-    o.not_supported ? `SIERO can't evaluate ${o.not_supported} of ${of} yet.` : "",
+    o.not_supported ? `SIERO can't evaluate ${slot ? "the sub aura of " : ""}${o.not_supported} of ${of} yet.` : "",
     o.spare ? `${o.spare} ${o.spare === 1 ? "is a further copy" : "are further copies"} of a summon SIERO already looked at.` : "",
-    `Fill ${o.count === 1 ? "the place" : "the places"} with your own choice in the game.${kind === "weapon" ? " A weapon SIERO can't evaluate may also take something away, such as HP." : ""}`,
+    `Fill ${slot ? (o.count === 1 ? "the slot" : "the slots") : o.count === 1 ? "the place" : "the places"} with your own choice in the game.${kind === "weapon" ? " A weapon SIERO can't evaluate may also take something away, such as HP." : ""}`,
   ].filter(Boolean);
 }
 

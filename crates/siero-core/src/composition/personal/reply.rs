@@ -47,7 +47,8 @@ pub struct Personal {
     pub copies: Vec<Registered>,
 }
 
-/// Places the team leaves empty, with the copies of its element that SIERO can't use as they are.
+/// Places the team leaves empty, with the copies that could go there and that SIERO can't use as they are:
+/// characters of the team's element, weapons that can do something for it, and any summon.
 /// The player could still equip each of them.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Unfilled {
@@ -55,7 +56,8 @@ pub struct Unfilled {
     pub open: OpenPlaces,
     /// The player can settle what is missing: a value, a contradiction or the weapon's skills.
     pub to_settle: usize,
-    /// SIERO can't evaluate the item or its state yet.
+    /// SIERO can't evaluate the item or its state yet. For sub aura slots also the usable summons that are
+    /// left over with a sub aura it can't evaluate.
     pub not_supported: usize,
     /// Further copies of a summon. The search takes one of each.
     pub spare: usize,
@@ -66,11 +68,13 @@ pub struct Unfilled {
 impl Unfilled {
     fn new(open: OpenPlaces, rules: &Rules, element: Element, copies: &[Registered]) -> Self {
         let mut it = Self { open, to_settle: 0, not_supported: 0, spare: 0, equip_limit: 0 };
-        for c in copies.iter().filter(|c| c.kind == it.open.kind && rules.catalog_element(c.kind, &c.item_id) == Some(element)) {
+        for c in copies.iter().filter(|c| c.kind == it.open.kind.takes()
+            && (c.kind == Kind::Summon || rules.catalog_element(c.kind, &c.item_id) == Some(element) || rules.any_element(&c.item_id))) {
             it.equip_limit += usize::from(!c.equip_limit.is_empty());
             match c.fate {
                 Fate::SpareSummon => it.spare += 1,
                 Fate::NoCurrentProfile { .. } | Fate::Unusable { .. } => if c.fate.to_settle() { it.to_settle += 1 } else { it.not_supported += 1 },
+                Fate::NotChosen | Fate::NotShortlisted if it.open.kind == Place::SubAura => it.not_supported += usize::from(rules.unread_sub(&c.item_id, element)),
                 _ => {}
             }
         }
@@ -313,6 +317,7 @@ pub fn codes() -> BTreeMap<&'static str, Vec<String>> {
             Standing::Unresolved => Standing::Unresolved, Standing::Upgrade => Standing::Upgrade,
         })),
         ("Unlock", every!(Unlock { Unlock::Confirmed => Unlock::Confirmed, Unlock::NotConfirmed => Unlock::NotConfirmed })),
+        ("Place", every!(Place { Place::Character => Place::Character, Place::Weapon => Place::Weapon, Place::Summon => Place::Summon, Place::SubAura => Place::SubAura })),
         ("Open", every!(Open { Open::NothingLeft => Open::NothingLeft, Open::NoneHelps => Open::NoneHelps })),
         ("EquipRule", every!(EquipRule {
             EquipRule::Ultima => EquipRule::Ultima, EquipRule::Celestial => EquipRule::Celestial, EquipRule::Destroyer => EquipRule::Destroyer,
@@ -326,7 +331,7 @@ pub fn codes() -> BTreeMap<&'static str, Vec<String>> {
         })),
         ("Limit", every!(Limit {
             Limit::TranscendenceNotSupported => Limit::TranscendenceNotSupported, Limit::TranscendenceUnknown => Limit::TranscendenceUnknown,
-            Limit::TranscendenceLeftOut => Limit::TranscendenceLeftOut, Limit::AnkletSkillLeftOut => Limit::AnkletSkillLeftOut,
+            Limit::TranscendenceLeftOut => Limit::TranscendenceLeftOut, Limit::AnkletSkillLeftOut => Limit::AnkletSkillLeftOut, Limit::SkillLeftOut => Limit::SkillLeftOut,
             Limit::LevelNotStated => Limit::LevelNotStated, Limit::PlusMarksNotModelled => Limit::PlusMarksNotModelled,
             Limit::AwakeningNotModelled => Limit::AwakeningNotModelled, Limit::ExtrasNotModelled => Limit::ExtrasNotModelled,
         })),

@@ -123,7 +123,7 @@ codes! {
         /// The pack uses a name the evaluation doesn't know.
         Other,
     }
-    Unit { Percent, PercentPerWeapon, Coefficient, Damage, Hits, Skills, Statuses, Activations, Uses, Buffs, Weapons, Allies }
+    Unit { Percent, PercentPerWeapon, Coefficient, Damage, Hp, Hits, Skills, Statuses, Activations, Uses, Buffs, Weapons, Allies }
     /// How the evaluation used an effect.
     Credit {
         Amount,
@@ -222,7 +222,9 @@ codes! {
         SubAuraNotListed,
         TranscendenceNotRecorded, TranscendenceLeftOut,
         /// The skill an anklet gives, unless the player states it.
-        AnkletSkillLeftOut, PlusMarksNotEvaluated, AwakeningNotEvaluated, ExtrasNotEvaluated,
+        AnkletSkillLeftOut,
+        /// A weapon skill without values that only adds something. Its effect is `nothing_read`.
+        SkillLeftOut, PlusMarksNotEvaluated, AwakeningNotEvaluated, ExtrasNotEvaluated,
     }
     CheckKind {
         Guard, SkillHits, Debuffs, ChargeAttackDamage, SkillDamageReduced, WeaponSkillBoost,
@@ -598,6 +600,7 @@ fn unit(domain: Domain) -> Unit {
 fn stated(b: &Bonus) -> Amount {
     let unit = if b.formula.is_some() { Unit::Coefficient }
         else if b.stat.ends_with("_per_type") { Unit::PercentPerWeapon }
+        else if b.stat == "added_hp" { Unit::Hp }
         else { unit(named(&b.stat, &b.group)) };
     Amount { value: b.value, unit }
 }
@@ -646,7 +649,8 @@ fn element_detail(element: Element) -> Option<Detail> {
     detail(DetailKind::Element, &element_code(element)?)
 }
 /// The stats a `detail` can name. A new one has to be added here, or a test fails.
-const DETAIL_STATS: [&str; 2] = ["stamina", "enmity"];
+const DETAIL_STATS: [&str; 11] = ["stamina", "enmity", "chain_damage", "fire_damage_reduction", "water_damage_reduction", "earth_damage_reduction",
+    "wind_damage_reduction", "light_damage_reduction", "dark_damage_reduction", "added_hp", "non_elemental_foe_amp"];
 
 fn threshold(kind: ConditionKind, operator: Operator, threshold: f64, state: ConditionState) -> Condition {
     Condition { kind, subject: None, operator: Some(operator), threshold: Some(threshold), unit: Some(Unit::Percent), state }
@@ -1404,7 +1408,7 @@ impl Index {
     /// The weapons as they are at a lower uncap, next to those at the highest.
     pub(super) fn add_stage(&mut self, game: &Connection, uncap: u32) -> crate::Result<()> { self.read_weapons(game, None, Some(uncap)) }
 
-    fn weapon_key(id: &str, uncap: Option<u32>) -> String { uncap.map_or(id.into(), |n| format!("{id}@{n}")) }
+    pub(super) fn weapon_key(id: &str, uncap: Option<u32>) -> String { uncap.map_or(id.into(), |n| format!("{id}@{n}")) }
 
     fn read_weapons(&mut self, game: &Connection, only: Option<&str>, uncap: Option<u32>) -> crate::Result<()> {
         // The latest skill of each slot, as the evaluator takes them. Selectable slots replace theirs.
@@ -1567,6 +1571,7 @@ impl Evaluation {
             Limit::TranscendenceUnknown => Some(AssetGap::TranscendenceNotRecorded),
             Limit::TranscendenceLeftOut => Some(AssetGap::TranscendenceLeftOut),
             Limit::AnkletSkillLeftOut => Some(AssetGap::AnkletSkillLeftOut),
+            Limit::SkillLeftOut => Some(AssetGap::SkillLeftOut),
             Limit::PlusMarksNotModelled => Some(AssetGap::PlusMarksNotEvaluated),
             Limit::AwakeningNotModelled => Some(AssetGap::AwakeningNotEvaluated),
             Limit::ExtrasNotModelled => Some(AssetGap::ExtrasNotEvaluated),

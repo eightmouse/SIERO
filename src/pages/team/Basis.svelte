@@ -2,9 +2,9 @@
   /** What a team from the player's Inventory rests on: who picked what, what was compared,
    *  which progression was assumed, and which copies SIERO can't use. */
   import { allItems, keyOf, type Item } from "../../lib/owned.svelte";
-  import { borrow, builder, hasBorrowed, haveUnlocks, isOutdated, lackUnlock, openUnlocks } from "../../lib/current.svelte";
+  import { borrow, builder, generated, hasBorrowed, haveUnlocks, isOutdated, lackUnlock, openUnlocks } from "../../lib/current.svelte";
   import { answers, canAnswer, className, lockedText, type Unconfirmed } from "../../lib/account.svelte";
-  import { assumption, keptOut, openCount, openWords, uncounted, unusable, type Personal, type Registered } from "../../lib/personal";
+  import { assumption, keptOut, LIMITS, openCount, openWords, uncounted, unusable, type Personal, type Registered } from "../../lib/personal";
   import { openAccount } from "../../lib/state.svelte";
   import { summary } from "./basis";
 
@@ -18,6 +18,12 @@
   const personal = $derived(builder.personal);
   const job = $derived(personal?.request.jobs[0]);
   const sum = $derived(personal && summary(personal));
+  /** The skills of a weapon in the team that SIERO leaves out, by name, with whatever else isn't counted. */
+  const unread = (c: Registered) => {
+    if (c.outcome !== "selected" || c.kind !== "weapon" || !c.limits.includes("skill_left_out")) return "";
+    const names = (generated()?.evaluation?.effects ?? []).filter((e) => e.reason === "nothing_read" && e.source.kind === "weapon" && e.source.position === c.position).map((e) => e.source.ability);
+    return names.length ? uncounted(c).replace(LIMITS.skill_left_out, [...new Set(names)].join(" and ")) : "";
+  };
   /** Copies SIERO can't use, by reason, the most common one first. */
   const left = $derived.by(() => {
     const by = new Map<string, { fix: boolean; names: Map<string, number>; total: number }>();
@@ -127,9 +133,9 @@
           <ul class="pieces">{#each sum.lowered as c (c.kind + c.uid)}<li><span>{named(c)}</span><small>5★</small></li>{/each}</ul>
         {/if}
         {#if sum.partly.length}
-          <h4>Recorded, but not counted<em>{sum.partly.length}</em></h4>
-          <p>These pieces have something SIERO doesn't include in the team's numbers yet.</p>
-          <ul class="pieces">{#each sum.partly as c (c.kind + c.uid)}<li><span>{named(c)}</span><small>{uncounted(c)}</small></li>{/each}</ul>
+          <h4>Only partly counted<em>{sum.partly.length}</em></h4>
+          <p>SIERO doesn't include the following in the team's numbers yet, so these pieces may add more than shown.</p>
+          <ul class="pieces">{#each sum.partly as c (c.kind + c.uid)}<li><span>{named(c)}</span><small>{unread(c) || uncounted(c)}</small></li>{/each}</ul>
         {/if}
       {/if}
 
