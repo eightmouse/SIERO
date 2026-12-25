@@ -501,6 +501,18 @@ Each of them is judged the same way:
 
 How the reasons should read is on the [roadmap](#equipment-explanations), with a reference example.
 
+<a id="p54-status"></a>
+**Status on 2026-12-26: implemented.** No separate list of acceptance criteria was written for P5.4, so I hold it against its scope in the delivery order.
+
+| Scope | State | Evidence |
+| --- | --- | --- |
+| Reasoning for each piece | `without` and the evaluation of each selected piece | 185 engine tests pass, 31 tests on the real catalog pass on 771870c8, db56807e and e3352b76 |
+| Alternatives | Up to three owned ones, with what changes and what decides | Same tests. The added swaps made 40 of 945 fixed requests and 35 of 108 automatic ones better, and none worse |
+| Upgrade requirements | `upgrade` for weapons and own summons | Same tests |
+| Interface | On `engineering/equipment-reasons` with engine `a9f10b3` | 52 of 52 desktop checks on `e4281c7`, reported by UI/UX. Later label changes were checked in a browser only |
+
+The engine has not changed since then, apart from one ignored regression test. Still open: the independent review, my practical test, and the next review build with the later labels. Damage caps, the skills of alternatives and conditions for them are later work and not part of P5.4.
+
 **Checks.** A test puts each changed setup into an Inventory of its own and compares the normal search with the judgement. A team that can't be ranked again exactly as it was found gets no `worth`. That didn't happen in 290 teams from 945 requests. It takes about 3 ms per team, and up to 61 ms with thousands of copies.
 
 ### Automatic selection
@@ -1274,8 +1286,8 @@ Report assumptions, necessary upgrades, beneficial improvements and unresolved r
 - P5.1c — Headless personal recommendations. Accepted.
 - P5.2 — Evaluation transparency, completeness and presentation safeguards before substantial mechanical expansion. Accepted.
 - P5.3 — [Equipment correctness, progression and summon expansion](#p53-equipment-and-progression). Implemented, waiting for independent review.
-- P5.4 — Individual equipment reasoning, alternatives and upgrade requirements. [In progress](#p54-worth).
-- P5.5 — Character, class and encounter intelligence, including [owned character alternatives](#owned-character-alternatives-p55).
+- P5.4 — Individual equipment reasoning, alternatives and upgrade requirements. [Implemented](#p54-status), waiting for independent review.
+- P5.5 — Character, class and encounter intelligence, including [owned character alternatives](#owned-character-alternatives-p55). [Scope and order](#p55-scope).
 - P5.6 — Integrated desktop and personal Inventory qualification.
 - P5.7 — Progression Advisor: [unowned characters](#unowned-character-suggestions-p57) and [equipment](#equipment-suggestions-p57). Required for the first public alpha. Implementation needs its own authorization.
 
@@ -1439,6 +1451,16 @@ Required before the first public alpha. None of it is part of P5.3.
 ### Owned character alternatives (P5.5)
 
 "Others you could use" in Reasoning becomes functional. For each selected character it lists up to three characters the player owns, judged inside the same composition. Each comes with a short explanation of what changes: encounter requirements, its responsibilities in the team, interactions, offense and defense, utility, consistency and fit with the strategy. An alternative doesn't have to be stronger. A workable one with another advantage or trade-off counts. Places stay empty when nothing supported fits.
+
+<a id="p55-scope"></a>
+### P5.5: scope and order
+
+1. **Owned character alternatives.** Engine and interface, no catalog change. Each front character is replaced by every other owned one, and the finished team is ranked again as in P5.4: class, equipment, summons and the other characters stay. The proposed fields are below.
+2. **Passives of the Archangel characters.** Data Engineering first establishes stacking and the front row, then the format is agreed. A new candidate is built aside, and promotion stays a separate decision.
+3. **Yngwie's mode** and conditions on charge attack values in `party.rs`, with the corrected ability data.
+4. **Encounter needs with timing**, as far as the ability data supports them.
+
+Proposed to UI/UX, not agreed yet: `worth` on each front character, with `compared` and `alternatives` (at most three, each with ID, progression, `result`, `strategy` and `change`, as for equipment). `decided_by` gets names for what is about characters in place of `party`: `raid_routes`, `raid_hits`, `raid_checks`, `plan_assist`, `contributors`, `protection_and_healing`, `plan_depth` and `plan_resource`. `change.differs` lists every one of them that is better or worse, so that a weaker alternative can still show its advantage. Reserve characters come after the front row.
 
 ### Unowned character suggestions (P5.7)
 
