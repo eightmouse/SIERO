@@ -318,6 +318,10 @@ pub struct Catalog {
     configured: BTreeMap<u32, progression::Configured>,
     /// Copies that can't be the main weapon, because they have another element.
     sub_only: BTreeSet<u32>,
+    /// The other ways to fill the skills nobody stated, as copies of their own. Equip limits keep them apart.
+    variants: Vec<CopyState>,
+    /// The copy each of them stands for.
+    variant_of: BTreeMap<u32, u32>,
     /// Copies that count without one of their skills.
     partly: BTreeSet<u32>,
     /// Races by character. One without an entry has none that is known.
@@ -524,6 +528,8 @@ impl Catalog {
             own_subs: None,
             most_boosts: ([0.; 2], true),
             sub_only: BTreeSet::new(),
+            variants: vec![],
+            variant_of: BTreeMap::new(),
             partly: BTreeSet::new(),
             least_boosts: [0.; 2],
             quick: false,
@@ -1182,12 +1188,12 @@ impl Catalog {
         let weapons = |locked: bool| inv.weapons.iter().filter(move |c| inv.locked_subs.contains(&c.uid) == locked)
             .filter_map(|c| Some((self.sub_only.contains(&c.uid), self.resolved.get(&c.uid)?)));
         let fixed: Vec<_> = weapons(true).map(|(_, w)| w).collect();
-        let spare: Vec<_> = weapons(false).map(|(_, w)| w).collect();
+        let spare: Vec<_> = weapons(false).map(|(_, w)| w).chain(self.variants.iter().filter_map(|v| self.resolved.get(&v.uid))).collect();
         let leads: Vec<_> = weapons(false).filter(|(sub_only, _)| !sub_only).map(|(_, w)| w).collect();
         inv.jobs.iter().filter_map(|job| self.package(job, raid)).any(|(class, mc)| {
             let mut offers = BTreeSet::new();
             let hands = leads.iter().filter(|w| class.weapons.contains(&w.weapon_type));
-            if fixed.len() == 9 {
+            if fixed.len() == 9 && self.variants.is_empty() {
                 for hand in hands {
                     offers.extend(self.routes(inv, raid, class, &[&[*hand], &fixed[..]].concat())
                         .into_iter().filter(|r| r.attack).map(|r| (r.charge, r.double)));
@@ -1267,6 +1273,9 @@ impl Catalog {
         (*stage == w.uncap && item.skill_level == w.skill_level).then_some((w, item))
     }
 
+    /// The registered copy behind a piece.
+    fn real(&self, uid: u32) -> u32 { self.variant_of.get(&uid).copied().unwrap_or(uid) }
+
     /// Whether the player chose skills of this copy. Another copy of the weapon can then be worth something else.
     fn stated(&self, (copy, item): Piece) -> bool { self.configured.contains_key(&copy.uid) || !item.key_slots.is_empty() }
 
@@ -1304,7 +1313,8 @@ impl Catalog {
         let paired = self.paired(front, job.mc, ca);
         // Copies in the same state are worth the same.
         let mut free: BTreeMap<_, Vec<Piece>> = BTreeMap::new();
-        for piece in inv.weapons.iter().filter(|w| !inv.locked_subs.contains(&w.uid)).filter_map(|w| self.piece(w)) {
+        let variants = self.variants.iter().filter(|v| inv.weapons.iter().any(|w| w.uid == self.real(v.uid)));
+        for piece in inv.weapons.iter().filter(|w| !inv.locked_subs.contains(&w.uid)).chain(variants).filter_map(|w| self.piece(w)) {
             let (w, item) = piece;
             let stated = self.stated(piece).then_some(w.uid);
             free.entry((&w.id, w.uncap, w.skill_level, item.atk.to_bits(), stated)).or_default().push(piece);
@@ -1315,9 +1325,13 @@ impl Catalog {
             let used: BTreeSet<_> = from.hand_and_subs.iter().map(|(w, _)| w.uid).collect();
             let spare: Vec<Piece> = free.values().filter_map(|copies| copies.iter().find(|(w, _)| !used.contains(&w.uid)).copied()).collect();
             let mut better = false;
-            for slot in 1..from.hand_and_subs.len() {
-                if inv.locked_subs.contains(&from.hand_and_subs[slot].0.uid) { continue; }
+            for slot in 0..from.hand_and_subs.len() {
+                // The main weapon and required ones stay, but other skills can be assumed for them.
+                let here = self.real(from.hand_and_subs[slot].0.uid);
+                let stays = slot == 0 || inv.locked_subs.contains(&here);
                 for &piece in &spare {
+                    let copy = self.real(piece.0.uid);
+                    if (stays && copy != here) || (copy != here && inv.locked_subs.contains(&copy)) { continue; }
                     let mut grid = from.hand_and_subs.clone();
                     grid[slot] = piece;
                     let Some(gear) = self.with_weapons(inv, raid, job.class, &from, grid) else { continue };
@@ -1948,7 +1962,8 @@ impl Catalog {
         }
         match again {
             Err(again) => {
-                let open = first.open || again.open;
+                // Only the first way to fill the open skills had a full search.
+                let open = first.open || again.open || !self.variants.is_empty();
                 let mut reason = again.reason;
                 if open { reason.push_str(" The search was limited. Other configurations may work."); }
                 Err(Miss { reason, why: again.why, open })
@@ -2011,7 +2026,7 @@ impl Catalog {
         let mut tried = BTreeSet::new();
         // Without those the best team doesn't use, and again whenever that is a new set.
         loop {
-            let used: BTreeSet<u32> = best.0.selections.weapons.iter().filter_map(|w| w.copy_uid).collect();
+            let used: BTreeSet<u32> = best.0.selections.weapons.iter().filter_map(|w| Some(self.real(w.copy_uid?))).collect();
             let unused = of(&|uid, _| !used.contains(&uid));
             let Some(out) = [unused].into_iter().chain(leave.iter().cloned()).find(|out| !out.is_empty() && !tried.contains(out)) else { break };
             // With the main summon that is best so far. All of them were compared above.
@@ -2164,7 +2179,7 @@ impl Catalog {
             return Err(Miss { reason, why, open });
         };
         let mut found = (rank, strategy, gear.clone());
-        if self.swaps && search == Search::Bounded && grid_limited {
+        if self.swaps && search == Search::Bounded && (grid_limited || !self.variants.is_empty()) {
             found = self.swap_weapons(inv, raid, job, &front, &t, found, ca, plan);
         }
         // Open places only took part in the search.

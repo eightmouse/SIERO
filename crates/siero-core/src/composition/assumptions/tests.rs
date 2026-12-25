@@ -582,9 +582,8 @@ fn an_opus_counts_with_the_stated_skills_of_its_stars() {
     assert!(matches!(third(json!({"uncap":5,"transcendence":"none"}), "a12"), State::Unsupported(why) if why == [Unsupported::StatedSkills(vec![SkillGap::Unknown(3)])]));
 
     let (_, listed) = rules.stated_skills().find(|(id, _)| *id == "d").unwrap();
-    assert_eq!(listed.iter().map(|c| (c.slot, c.key.as_str(), c.from_uncap)).collect::<Vec<_>>(), [(2, "none", 4), (2, "a1", 4), (2, "a3", 4), (3, "none", 5), (3, "a3", 5), (3, "a8", 5), (3, "a11", 5), (3, "a12", 5)]);
+    assert_eq!(listed.iter().map(|c| (c.slot, c.key.as_str(), c.from_uncap)).collect::<Vec<_>>(), [(2, "none", 4), (2, "a1", 4), (2, "a3", 4), (3, "none", 5), (3, "a3", 5), (3, "a8", 5), (3, "a10", 5), (3, "a11", 5), (3, "a12", 5)]);
     let gaps = |state| match state { State::Unsupported(why) => why, other => panic!("{other:?}") };
     assert_eq!(gaps(at(json!({}), Some(&[(2, "a1")]))), [Unsupported::StatedSkills(vec![SkillGap::NotStated(3)])]);
-    // Nothing says what its damage every turn does to a team.
-    assert_eq!(gaps(at(json!({}), Some(&[(2, "a1"), (3, "a10")]))), [Unsupported::StatedSkills(vec![SkillGap::NoValues(3)])]);
+    assert_eq!(gaps(at(json!({}), Some(&[(2, "a1"), (3, "a99")]))), [Unsupported::StatedSkills(vec![SkillGap::NoValues(3)])]);
 }

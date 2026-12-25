@@ -3,7 +3,7 @@
 
 use super::automatic::{Answer, Compared, Unlock, Used, UsedClass};
 use super::*;
-use crate::composition::assumptions::Gap;
+use crate::composition::assumptions::{Gap, SkillBasis};
 use crate::composition::runtime::{Blocker, Disposition};
 use crate::composition::lending::Lending;
 use crate::composition::weapon_stages::SkillGap;
@@ -111,6 +111,9 @@ pub enum Fate {
         level: Option<Setting<u32>>,
         skill_level: Option<Setting<u32>>,
         limits: Vec<Limit>,
+        /// Only for a weapon with selectable skills.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        weapon_skills: Vec<WeaponSkill>,
     },
     NotChosen,
     NotShortlisted,
@@ -169,7 +172,7 @@ fn registered(rules: &Rules, copy: Reviewed, progression: Progression) -> Regist
     let fate = match outcome {
         Outcome::Selected { position, standing } => {
             let (profile, _) = usable(&state, progression).expect("a selected copy has a profile");
-            Fate::Selected { position, standing, uncap: profile.uncap, level: profile.level, skill_level: profile.skill_level, limits: profile.limits.clone() }
+            Fate::Selected { position, standing, uncap: profile.uncap, level: profile.level, skill_level: profile.skill_level, limits: profile.limits.clone(), weapon_skills: vec![] }
         }
         Outcome::NotChosen => Fate::NotChosen,
         Outcome::NotShortlisted => Fate::NotShortlisted,
@@ -226,10 +229,13 @@ impl Reply {
         let copies = |list: Vec<Reviewed>| list.into_iter().map(|c| registered(rules, c, progression)).collect::<Vec<_>>();
         match result {
             Ok(found) => {
-                let Recommendation { identity, element, build, support, open_places, mut equip_limits, pruned, assets, refused_jobs } = *found;
+                let Recommendation { identity, element, build, support, open_places, mut equip_limits, mut weapon_skills, pruned, assets, refused_jobs } = *found;
                 let mut copies = copies(assets);
                 for c in copies.iter_mut().filter(|c| c.kind == Kind::Weapon) {
                     c.equip_limit = c.uid.parse().ok().and_then(|uid| equip_limits.remove(&uid)).unwrap_or_default();
+                    if let Fate::Selected { weapon_skills: list, .. } = &mut c.fate {
+                        *list = c.uid.parse().ok().and_then(|uid| weapon_skills.remove(&uid)).unwrap_or_default();
+                    }
                 }
                 let open_places = open_places.into_iter().map(|o| Unfilled::new(o, rules, element, &copies)).collect();
                 Reply {
@@ -307,7 +313,7 @@ pub fn codes() -> BTreeMap<&'static str, Vec<String>> {
         ("Outcome", {
             let setting = Setting { value: 0, basis: Basis::Confirmed };
             every!(Fate {
-                Fate::Selected { .. } => Fate::Selected { position: 0, standing: Standing::Confirmed, uncap: setting, level: None, skill_level: None, limits: vec![] },
+                Fate::Selected { .. } => Fate::Selected { position: 0, standing: Standing::Confirmed, uncap: setting, level: None, skill_level: None, limits: vec![], weapon_skills: vec![] },
                 Fate::NotChosen => Fate::NotChosen, Fate::NotShortlisted => Fate::NotShortlisted, Fate::SpareSummon => Fate::SpareSummon,
                 Fate::OtherElement => Fate::OtherElement, Fate::NoCurrentProfile { .. } => Fate::NoCurrentProfile { gaps: vec![] },
                 Fate::Unusable { .. } => Fate::Unusable { why: Unusable::SkillsNotStated },
@@ -330,9 +336,12 @@ pub fn codes() -> BTreeMap<&'static str, Vec<String>> {
             Basis::Confirmed => Basis::Confirmed, Basis::Assumed { .. } => Basis::Assumed { unverified: None }, Basis::Upgrade { .. } => Basis::Upgrade { from: 0 },
             Basis::Lowered { .. } => Basis::Lowered { from: 0 },
         })),
+        ("SkillBasis", every!(SkillBasis {
+            SkillBasis::Confirmed => SkillBasis::Confirmed, SkillBasis::Assumed => SkillBasis::Assumed, SkillBasis::LeftOut => SkillBasis::LeftOut,
+        })),
         ("Limit", every!(Limit {
             Limit::TranscendenceNotSupported => Limit::TranscendenceNotSupported, Limit::TranscendenceUnknown => Limit::TranscendenceUnknown,
-            Limit::TranscendenceLeftOut => Limit::TranscendenceLeftOut, Limit::AnkletSkillLeftOut => Limit::AnkletSkillLeftOut, Limit::SkillLeftOut => Limit::SkillLeftOut,
+            Limit::TranscendenceLeftOut => Limit::TranscendenceLeftOut, Limit::AnkletSkillLeftOut => Limit::AnkletSkillLeftOut, Limit::SkillLeftOut => Limit::SkillLeftOut, Limit::SkillsAssumed => Limit::SkillsAssumed,
             Limit::LevelNotStated => Limit::LevelNotStated, Limit::PlusMarksNotModelled => Limit::PlusMarksNotModelled,
             Limit::AwakeningNotModelled => Limit::AwakeningNotModelled, Limit::ExtrasNotModelled => Limit::ExtrasNotModelled,
         })),

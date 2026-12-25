@@ -1581,8 +1581,8 @@ impl Evaluation {
             Limit::PlusMarksNotModelled => Some(AssetGap::PlusMarksNotEvaluated),
             Limit::AwakeningNotModelled => Some(AssetGap::AwakeningNotEvaluated),
             Limit::ExtrasNotModelled => Some(AssetGap::ExtrasNotEvaluated),
-            // These describe the source. They leave nothing of this copy out.
-            Limit::TranscendenceNotSupported | Limit::LevelNotStated => None,
+            // These say how something is known. They leave nothing of this copy out.
+            Limit::TranscendenceNotSupported | Limit::LevelNotStated | Limit::SkillsAssumed => None,
         }));
         self.summarize();
     }

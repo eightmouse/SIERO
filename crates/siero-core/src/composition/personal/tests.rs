@@ -1,4 +1,5 @@
 use super::*;
+use super::super::assumptions::SkillBasis;
 use crate::composition::assumptions::{Gap, POLICY};
 use crate::inventory::{Change, Copy as Owned, Items, Store};
 use serde_json::{json, Value};
@@ -1592,7 +1593,26 @@ fn a_sword_counts_only_with_the_skills_the_player_states() {
     let atma = own(&mut store, Kind::Weapon, "1040011300", json!({})).uid as u32;
     let ultima = own(&mut store, Kind::Weapon, "1040011900", json!({})).uid as u32;
     let r = run(&rules, &store, &fire()).unwrap();
-    for uid in [atma, ultima] { assert_eq!(outcome(&r.assets, Kind::Weapon, uid.into()), Outcome::Unusable); }
+    // Without a statement supported skills stand in for them, and the answer says so. Only one of the two fits.
+    let of = |r: &Recommendation, uid: u32| outcome(&r.assets, Kind::Weapon, uid.into());
+    assert_eq!((of(&r, atma), matches!(of(&r, ultima), Outcome::Selected { standing: Standing::Assumed, .. })), (Outcome::NotChosen, true));
+    let assumed = &r.weapon_skills[&ultima];
+    let seen: Vec<_> = assumed.iter().map(|s| (s.slot, s.name.as_deref(), s.basis)).collect();
+    assert_eq!(seen, [(1, Some("Gladius Dominion"), SkillBasis::Assumed), (2, None, SkillBasis::LeftOut), (3, Some("Fulgor Impetus"), SkillBasis::Assumed)]);
+    // The player has exactly these: the same team, now confirmed.
+    let same: Vec<_> = assumed.iter().map(|s| (s.slot, s.key.as_deref().unwrap_or("none"))).collect();
+    let confirmed = run(&rules, &store, &Request { weapon_skills: stated(&[(ultima, &same)]), ..fire() }).unwrap();
+    assert_eq!((&confirmed.build.priority, &confirmed.build.selections), (&r.build.priority, &r.build.selections));
+    assert!(confirmed.weapon_skills[&ultima].iter().all(|s| s.basis == SkillBasis::Confirmed));
+    // A part of the statement stays, and a disputed skill is left out by name.
+    let part = run(&rules, &store, &Request { required_weapons: vec![ultima], weapon_skills: stated(&[(ultima, &[(1, "a3"), (2, "a3")])]), ..fire() }).unwrap();
+    let seen: Vec<_> = part.weapon_skills[&ultima].iter().map(|s| (s.slot, s.key.as_deref(), s.basis)).collect();
+    assert_eq!(seen, [(1, Some("a3"), SkillBasis::Confirmed), (2, Some("a3"), SkillBasis::LeftOut), (3, Some("a3"), SkillBasis::Assumed)]);
+    // A copy that is known to have the skills comes before one that may have them.
+    let mut two = store.snapshot().unwrap();
+    two.copies.push({ let mut c = two.copies.iter().find(|c| c.uid == i64::from(ultima)).unwrap().clone(); c.uid = 900; c });
+    let r2 = recommend(&rules, &two, &Request { weapon_skills: stated(&[(900, &same)]), ..fire() }).unwrap().unwrap();
+    assert!(matches!(of(&r2, 900), Outcome::Selected { .. }) && of(&r2, ultima) == Outcome::NotChosen);
     assert!(!r.identity.request.contains("weapon_skills"), "requests without stated skills keep their identity");
 
     let with = |uid, skills: &[(u32, &str)]| Request { required_weapons: vec![uid], weapon_skills: stated(&[(uid, skills)]), ..fire() };
@@ -1760,7 +1780,10 @@ fn a_draconic_weapon_counts_with_its_stated_skills() {
     enough(&mut store);
     let without = run(&rules, &store, &fire()).unwrap();
     let uid = own(&mut store, Kind::Weapon, "d", json!({})).uid as u32;
-    assert_eq!(outcome(&run(&rules, &store, &fire()).unwrap().assets, Kind::Weapon, uid.into()), Outcome::Unusable);
+    // A barrier changes no rank, so nothing is assumed for it.
+    let unstated = run(&rules, &store, &fire()).unwrap();
+    let seen: Vec<_> = unstated.weapon_skills[&uid].iter().map(|s| (s.slot, s.key.as_deref(), s.basis)).collect();
+    assert_eq!(seen, [(2, None, SkillBasis::LeftOut), (3, Some("a1"), SkillBasis::Assumed)]);
     let with = |barrier: &str| run(&rules, &store, &Request { weapon_skills: stated(&[(uid, &[(2, barrier), (3, "a1")])]), ..fire() }).unwrap();
     let (wind, def) = (with("a5"), with("a1"));
     assert!(matches!(outcome(&wind.assets, Kind::Weapon, uid.into()), Outcome::Selected { .. }) && wind.build.priority > without.build.priority);
@@ -1771,6 +1794,7 @@ fn a_draconic_weapon_counts_with_its_stated_skills() {
     assert_eq!(of(&wind, "Emerald Barrier"), [(Some(Domain::Other), Status::Unsupported, Some(Why::NoRule), 30., Some("wind_damage_reduction".into()))]);
     assert_eq!(of(&def, "True Dragon Barrier"), [(Some(Domain::Defense), Status::Unsupported, Some(Why::NoRule), 20., None)]);
     assert_eq!(wind.build.priority, def.build.priority);
+    assert_eq!(wind.build.priority, unstated.build.priority);
 }
 
 /// Any summon can go into the sub places. Its aura counts for the allies that the text names.
@@ -1907,8 +1931,7 @@ fn stated_skills_are_refused_when_they_do_not_fit() {
             else { panic!() };
         why
     };
-    assert_eq!(why(ultima, &[(1, "a1"), (2, "a4")]), [Unsupported::StatedSkills(vec![NotStated(3)])]);
-    assert_eq!(why(ultima, &[(1, "a1"), (2, "a3"), (3, "a1")]), [Unsupported::StatedSkills(vec![NoValues(2), NoValues(3)])]);
+    assert_eq!(why(ultima, &[(1, "a9"), (2, "a4")]), [Unsupported::StatedSkills(vec![Unknown(1), NotStated(3)])]);
     assert_eq!(why(atma, &[(1, "a1"), (2, "a4")]), [Unsupported::StatedSkills(vec![Unknown(2)])]);
     // Skills for a copy that has none to choose, or that isn't owned.
     for uid in [1, 99] {

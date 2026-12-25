@@ -4,10 +4,10 @@
 //! resolved copies reach the search: there is no sample collection and no catalog maximum to
 //! fall back on. What the Inventory doesn't record comes with the request. See docs/p5-contract.md.
 
-use super::assumptions::{AbilityGap, Asset, Assets, Basis, JobGap, Limit, Mechanics, Profile, Rules, Setting, State, Unsupported};
+use super::assumptions::{AbilityGap, Asset, Assets, Basis, JobGap, Limit, Mechanics, Profile, Rules, Setting, State, Unsupported, WeaponSkill};
 use super::aura::Aura;
 use super::lending::{lending, Lending, RIVALS};
-use super::weapon_stages::Skills;
+use super::weapon_stages::{Skills, NO_KEY};
 use super::evaluation::SourceKind;
 use super::*;
 use crate::inventory::{Kind, Snapshot};
@@ -135,6 +135,8 @@ pub struct Recommendation {
     pub open_places: Vec<OpenPlaces>,
     /// Usable weapons that can't join this team, by copy.
     pub equip_limits: BTreeMap<u32, Vec<Taken>>,
+    /// The selectable skills of the team's weapons, by copy, and how SIERO knows them.
+    pub weapon_skills: BTreeMap<u32, Vec<WeaponSkill>>,
     /// What the search for this class package left out. Another team could be better.
     pub pruned: Pruned,
     /// Every registered copy, in kind and UID order.
@@ -265,6 +267,7 @@ fn usable(state: &State, progression: Progression) -> Option<(&Profile, Standing
         return Some((p, if raised { Standing::Upgrade } else if lowered { Standing::Lowered } else { Standing::Unresolved }));
     }
     let p = current.as_ref().ok()?;
+    if p.limits.contains(&Limit::SkillsAssumed) { return Some((p, Standing::Assumed)); }
     let lowered = p.skill_level.is_some_and(|s| matches!(s.basis, Basis::Lowered { .. }));
     if lowered || p.limits.contains(&Limit::TranscendenceLeftOut) { return Some((p, Standing::Lowered)); }
     let confirmed = [Some(p.uncap), p.level, p.skill_level].into_iter().flatten()
@@ -281,6 +284,10 @@ struct Pool {
     configured: BTreeMap<u32, progression::Configured>,
     /// Weapons of another element. The main weapon gives the main character its element.
     sub_only: BTreeSet<u32>,
+    /// Further ways to fill skills nobody stated, under a UID of their own, with the copy they stand for.
+    variants: Vec<(u32, CopyState, GridWeapon, Skills)>,
+    /// The skills each weapon counts with, and those of the variants.
+    skills: BTreeMap<u32, Skills>,
     /// Weapons that count without one of their skills.
     partly: BTreeSet<u32>,
     /// Summons of another element.
@@ -292,6 +299,7 @@ struct Pool {
 fn collect(rules: &Rules, assets: &Assets, element: Element, request: &Request) -> Pool {
     let progression = request.progression;
     let mut pool = Pool::default();
+    let mut seen: BTreeSet<((&str, u32, u32), &Skills)> = BTreeSet::new();
     // One copy of each summon: the strongest main aura, then the most ATK. Copies with the same
     // values are worth the same, so take the readiest of those.
     let mut copies: BTreeMap<&str, BTreeMap<[i64; 2], Vec<Ready<i64>>>> = BTreeMap::new();
@@ -319,11 +327,41 @@ fn collect(rules: &Rules, assets: &Assets, element: Element, request: &Request) 
                 Mechanics::Weapon(w) => {
                     if !own { pool.sub_only.insert(*uid); }
                     if p.limits.contains(&Limit::SkillLeftOut) { pool.partly.insert(*uid); }
-                    let copy = CopyState { uid: *uid, id: c.item_id.clone(), uncap: p.uncap.value, skill_level: w.skill_level };
-                    if let Some(skills) = request.weapon_skills.get(uid) {
-                        pool.configured.extend(rules.configured(&c.item_id, skills, w.skill_level).map(|c| (*uid, c)));
+                    let copy = |uid| CopyState { uid, id: c.item_id.clone(), uncap: p.uncap.value, skill_level: w.skill_level };
+                    let mut add = |uid: u32, skills: Option<&Skills>| if let Some(skills) = skills {
+                        pool.configured.extend(rules.configured(&c.item_id, skills, w.skill_level).map(|c| (uid, c)));
+                        pool.skills.insert(uid, skills.clone());
+                    };
+                    match assets.assumed.get(uid) {
+                        None => {
+                            add(*uid, request.weapon_skills.get(uid));
+                            pool.weapons.insert(*uid, (copy(*uid), w.clone()));
+                        }
+                        Some(options) => {
+                            // What a copy of the same state is known to have needs no assumption. A second unstated copy
+                            // like this one adds nothing either, because a team takes only one.
+                            let required = request.required_weapons.contains(uid);
+                            let same = (c.item_id.as_str(), p.uncap.value, w.skill_level);
+                            let known: Vec<&Skills> = assets.assets.iter().filter(|a| a.candidate.item_id == c.item_id).filter_map(|a| {
+                                let (State::Resolved { uid, .. }, Some((p, _))) = (&a.state, usable(&a.state, progression)) else { return None };
+                                let Mechanics::Weapon(w) = &p.mechanics else { return None };
+                                (same == (a.candidate.item_id.as_str(), p.uncap.value, w.skill_level)).then(|| request.weapon_skills.get(uid).filter(|_| !assets.assumed.contains_key(uid)))?
+                            }).collect();
+                            let covered = |option: &Skills| known.iter().any(|k| option.iter().all(|(slot, key)| key == NO_KEY || k.get(slot) == Some(key)));
+                            let left: Vec<&Skills> = options.iter().filter(|o| required || (!covered(o) && !seen.contains(&(same, *o)))).collect();
+                            if !required { seen.extend(left.iter().map(|o| (same, *o))); }
+                            for (n, option) in left.iter().enumerate() {
+                                let state = rules.assumed_state(c, option);
+                                let Some((Profile { mechanics: Mechanics::Weapon(w), .. }, _)) = usable(&state, progression) else { continue };
+                                if n == 0 {
+                                    add(*uid, Some(option));
+                                    pool.weapons.insert(*uid, (copy(*uid), w.clone()));
+                                } else {
+                                    pool.variants.push((*uid, copy(*uid), w.clone(), (*option).clone()));
+                                }
+                            }
+                        }
                     }
-                    pool.weapons.insert(*uid, (copy, w.clone()));
                     Outcome::NotChosen
                 }
                 Mechanics::Summon { .. } if ready[c.item_id.as_str()] != c.uid => Outcome::SpareSummon,
@@ -549,6 +587,18 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request, 
         };
         pool.weapons.insert(uid, (CopyState { uid, id: String::new(), uncap: 0, skill_level: 0 }, nothing));
     }
+    let mut variants = Vec::new();
+    let mut variant_of = BTreeMap::new();
+    let mut resolved = BTreeMap::new();
+    let free: Vec<u32> = (0..=u32::MAX).rev().filter(|uid| !pool.weapons.contains_key(uid)).take(pool.variants.len()).collect();
+    for (uid, (of, copy, w, skills)) in free.into_iter().zip(std::mem::take(&mut pool.variants)) {
+        pool.configured.extend(rules.configured(&copy.id, &skills, copy.skill_level).map(|c| (uid, c)));
+        pool.skills.insert(uid, skills);
+        if pool.sub_only.contains(&of) { pool.sub_only.insert(uid); }
+        variants.push(CopyState { uid, ..copy });
+        variant_of.insert(uid, of);
+        resolved.insert(uid, w);
+    }
     let inventory = Inventory {
         front: facts.actors.iter().map(|(id, a)| (id.clone(), a.uncap)).collect(),
         reserves,
@@ -567,7 +617,9 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request, 
         // Both stay empty of anything the player doesn't own.
         weapons: BTreeMap::new(),
         summons: std::mem::take(&mut pool.summons),
-        resolved: std::mem::take(&mut pool.weapons).into_iter().map(|(uid, (_, w))| (uid, w)).collect(),
+        resolved: std::mem::take(&mut pool.weapons).into_iter().map(|(uid, (_, w))| (uid, w)).chain(resolved).collect(),
+        variants,
+        variant_of,
         borrowed: Some(borrowed),
         specialties: inventory.front.keys().filter_map(|id| Some((id.clone(), rules.specialties.get(id)?.clone()))).collect(),
         races: inventory.front.keys().filter_map(|id| Some((id.clone(), rules.races.get(id)?.clone()))).collect(),
@@ -638,7 +690,7 @@ fn prefer_ready(build: &mut Build, assets: &Assets, request: &Request) {
     let mut group_of = BTreeMap::new();
     for a in &assets.assets {
         let (State::Resolved { uid, .. }, c) = (&a.state, &a.candidate) else { continue };
-        if c.kind != Kind::Weapon || request.required_weapons.contains(uid) || request.weapon_skills.contains_key(uid) { continue; }
+        if c.kind != Kind::Weapon || request.required_weapons.contains(uid) || request.weapon_skills.contains_key(uid) || assets.assumed.contains_key(uid) { continue; }
         let Some((p, standing)) = usable(&a.state, request.progression) else { continue };
         let Some(skill) = p.skill_level else { continue };
         let key = (c.item_id.as_str(), p.uncap.value, skill.value);
@@ -659,7 +711,7 @@ fn prefer_ready(build: &mut Build, assets: &Assets, request: &Request) {
 pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     -> Result<std::result::Result<Box<Recommendation>, Box<Refusal>>>
 {
-    let assets = rules.resolve_with(rules.catalog.resolve(snapshot), &request.weapon_skills)?;
+    let assets = rules.resolve_open(rules.catalog.resolve(snapshot), &request.weapon_skills)?;
     let identity = identify(&assets, request);
     let reviewed = |assets: Assets, outcomes: Vec<Outcome>| -> Vec<Reviewed> {
         assets.assets.into_iter().zip(outcomes).map(|(asset, outcome)| Reviewed { asset, outcome }).collect()
@@ -705,6 +757,19 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     };
 
     let pruned = Pruned { reserves: reserves_pruned, ..pruned };
+    let mut weapon_skills = BTreeMap::new();
+    for (pick, label) in build.selections.weapons.iter_mut().zip(&mut build.weapons) {
+        let Some(used) = pick.copy_uid else { continue };
+        let uid = catalog.real(used);
+        if uid != used {
+            pick.copy_uid = Some(uid);
+            *label = format!("{} [{} #{uid}]", pick.name, pick.id);
+        }
+        let stars = inventory.weapons.iter().find(|c| c.uid == uid).map_or(0, |c| c.uncap);
+        let none = Skills::new();
+        let list = rules.skills_used(&pick.id, stars, pool.skills.get(&used).unwrap_or(&none), request.weapon_skills.get(&uid));
+        if !list.is_empty() { weapon_skills.insert(uid, list); }
+    }
     prefer_ready(&mut build, &assets, request);
     let picks = &build.selections;
     let (mut unclear, mut doubts): (_, [Vec<(&str, SourceKind, usize)>; 2]) = (BTreeSet::new(), Default::default());
@@ -812,5 +877,5 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     build.match_details();
     report::derived(&mut build.details, hp.into_iter().sum());
     build.add_limits(limits);
-    Ok(Ok(Box::new(Recommendation { identity, element, build, support, open_places, equip_limits, pruned, assets: reviewed(assets, pool.outcomes), refused_jobs: refused })))
+    Ok(Ok(Box::new(Recommendation { identity, element, build, support, open_places, equip_limits, weapon_skills, pruned, assets: reviewed(assets, pool.outcomes), refused_jobs: refused })))
 }

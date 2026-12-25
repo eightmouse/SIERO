@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-24";
+pub const POLICY: &str = "p5.3-25";
 
 /// Series that personal teams can use on top of the ordinary ones. The
 /// general rules read their skills: conditions, limits, and costs that nothing rates. A weapon with
@@ -82,6 +82,8 @@ pub enum Limit {
     AnkletSkillLeftOut,
     /// A skill that only adds something and has no values. It is left out.
     SkillLeftOut,
+    /// Skills the player didn't state. The copy counts with supported ones, and may have others.
+    SkillsAssumed,
     /// The pack gives the values of the highest stage without naming their level.
     LevelNotStated,
     PlusMarksNotModelled,
@@ -98,6 +100,27 @@ pub enum AbilityGap {
     UnlockNotProven,
     /// The pack doesn't identify one ability or one form.
     Ambiguous,
+}
+
+/// One selectable skill of a weapon in the team.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WeaponSkill {
+    pub slot: u32,
+    /// `None` if nobody knows which skill it is.
+    pub key: Option<String>,
+    pub name: Option<String>,
+    pub basis: SkillBasis,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillBasis {
+    /// The player stated it.
+    Confirmed,
+    /// Nobody stated it. The copy may have another one.
+    Assumed,
+    /// Not evaluated. The rest of the weapon counts.
+    LeftOut,
 }
 
 /// What the engine can use. Weapons and summons carry the same values as the reviewed pack
@@ -196,6 +219,9 @@ pub struct Assets {
     pub catalog_built_at: String,
     pub facts_version: u32,
     pub assets: Vec<Asset>,
+    /// The ways to fill the selectable skills nobody stated, by copy. The state of the copy has the first.
+    #[serde(skip)]
+    pub(super) assumed: BTreeMap<u32, Vec<Skills>>,
 }
 
 /// A selectable skill the catalog lists. Listing one says nothing about what a copy has.
@@ -807,6 +833,7 @@ impl Rules {
             return Err("The Inventory was resolved against another game pack.".into());
         }
         Ok(Assets {
+            assumed: BTreeMap::new(),
             policy: POLICY,
             inventory_revision: resolution.revision,
             catalog_built_at: resolution.catalog_built_at,
@@ -816,6 +843,62 @@ impl Rules {
                 candidate,
             }).collect(),
         })
+    }
+
+    /// [`Rules::resolve_with`], where missing skills don't keep a weapon out: it counts with supported ones, marked as assumed.
+    pub(super) fn resolve_open(&self, resolution: Resolution, stated: &BTreeMap<u32, Skills>) -> Result<Assets> {
+        let mut assets = self.resolve_with(resolution, stated)?;
+        for a in assets.assets.iter_mut().filter(|a| a.candidate.kind == Kind::Weapon) {
+            let c = &a.candidate;
+            let Ok(uid) = u32::try_from(c.uid) else { continue };
+            let open = match &a.state {
+                State::Withheld => self.skills_missing(c),
+                State::Unsupported(why) => matches!(&why[..], [Unsupported::StatedSkills(gaps)] if gaps.iter().all(|g| matches!(g, SkillGap::NotStated(_)))),
+                _ => false,
+            };
+            if !open { continue; }
+            let known = stated.get(&uid).cloned().unwrap_or_default();
+            let options = match (self.opus.get(&c.item_id), self.swords.get(&c.item_id)) {
+                (Some(o), _) => {
+                    let stars = match number(c.observations.uncap) { Observation::Confirmed(n) => n, _ => HIGHEST_STAGE as u32 };
+                    let transcended = matches!(c.observations.transcendence, Observation::Confirmed(t) if t != Transcendence::None);
+                    o.assumable(stars, &known, transcended)
+                }
+                (_, Some((sword, _))) => sword.assumable(&known),
+                _ => continue,
+            };
+            let Some(first) = options.first() else { continue };
+            a.state = self.assumed_state(c, first);
+            assets.assumed.insert(uid, options);
+        }
+        Ok(assets)
+    }
+
+    /// The state of a copy with skills that nobody stated.
+    pub(super) fn assumed_state(&self, c: &Candidate, skills: &Skills) -> State {
+        let mut state = self.state(c, Some(skills));
+        if let State::Resolved { current, potential, .. } = &mut state {
+            for p in current.iter_mut().chain(potential) { p.limits.push(Limit::SkillsAssumed); }
+        }
+        state
+    }
+
+    /// What a copy's selectable skills are and how SIERO knows, for the slots open at these stars.
+    pub(super) fn skills_used(&self, id: &str, stars: u32, used: &Skills, stated: Option<&Skills>) -> Vec<WeaponSkill> {
+        let slots: BTreeSet<u32> = if let Some(o) = self.opus.get(id) { (2..=3).filter(|s| o.opens(*s).is_some_and(|n| n <= stars)).collect() }
+            else if self.swords.contains_key(id) { used.keys().copied().collect() }
+            else if self.anklets.contains_key(id) { [ANKLET_SLOT].into() } else { return vec![] };
+        slots.into_iter().map(|slot| {
+            let own = stated.and_then(|s| s.get(&slot));
+            let key = own.or(used.get(&slot).filter(|k| *k != weapon_stages::NO_KEY));
+            let disputed = own.is_some_and(|k| self.swords.get(id).is_some_and(|s| s.0.disputed(slot, k)));
+            WeaponSkill {
+                slot, key: key.cloned(),
+                name: key.and_then(|k| self.swords.get(id).and_then(|s| s.0.skill_name(slot, k)).map(String::from)
+                    .or_else(|| self.choices(id).iter().find(|c| c.slot == i64::from(slot) && c.key == *k).map(|c| c.name.clone()))),
+                basis: match (own, key) { (Some(_), _) if !disputed => SkillBasis::Confirmed, (None, Some(_)) => SkillBasis::Assumed, _ => SkillBasis::LeftOut },
+            }
+        }).collect()
     }
 
     /// Whether the player only has to state this copy's skills. A transcendence doesn't stand in the way of a Dark Opus.
@@ -998,9 +1081,9 @@ impl Rules {
                     gaps.push(Gap::Unconfirmed(Field::SkillLevel));
                     None
                 }
-                // The values below a Dark Opus's skill level understate it.
-                Some(Observation::Confirmed(n)) if n < cap && opus.is_some_and(|o| o.has(stars)) => {
-                    let value = opus.and_then(|o| o.skill_level(stars, n)).unwrap_or(n);
+                // The values below the skill level of a Dark Opus, Atma or Ultima weapon understate it.
+                Some(Observation::Confirmed(n)) if n < cap && (opus.is_some_and(|o| o.has(stars)) || self.swords.contains_key(&c.item_id)) => {
+                    let value = opus.map_or_else(|| [20, 15, 10].into_iter().find(|l| *l <= n), |o| o.skill_level(stars, n)).unwrap_or(n);
                     Some(Setting { value, basis: if value == n { Basis::Confirmed } else { Basis::Lowered { from: n } } })
                 }
                 Some(other) => Some(fill(other, cap)),
@@ -1070,7 +1153,8 @@ impl Rules {
                 && !matches!(uncap.basis, Basis::Upgrade { .. }), Limit::TranscendenceUnknown),
             (c.kind == Kind::Summon && level.is_none(), Limit::LevelNotStated),
             (self.anklets.contains_key(&c.item_id) && (uncap.value != HIGHEST_STAGE as u32 || skills.is_none_or(|s| s.is_empty())), Limit::AnkletSkillLeftOut),
-            (c.kind == Kind::Weapon && self.left_out.contains(&evaluation::Index::weapon_key(&c.item_id, Some(uncap.value).filter(|n| self.below_top(c.kind, &c.item_id, *n)))), Limit::SkillLeftOut),
+            (c.kind == Kind::Weapon && skills.into_iter().flatten().any(|(slot, key)| self.swords.get(&c.item_id).is_some_and(|s| s.0.disputed(*slot, key)))
+                || c.kind == Kind::Weapon && self.left_out.contains(&evaluation::Index::weapon_key(&c.item_id, Some(uncap.value).filter(|n| self.below_top(c.kind, &c.item_id, *n)))), Limit::SkillLeftOut),
             (!matches!(seen.plus, Observation::Absent | Observation::Confirmed(0)), Limit::PlusMarksNotModelled),
             (seen.has_unverified_awakening, Limit::AwakeningNotModelled),
             (seen.has_unverified_extras, Limit::ExtrasNotModelled),

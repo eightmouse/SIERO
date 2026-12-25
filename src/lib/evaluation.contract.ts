@@ -532,6 +532,7 @@ export default {
       "transcendence_left_out",
       "anklet_skill_left_out",
       "skill_left_out",
+      "skills_assumed",
       "level_not_stated",
       "plus_marks_not_modelled",
       "awakening_not_modelled",
@@ -586,6 +587,11 @@ export default {
       "route",
       "search_limit",
       "request"
+    ],
+    "SkillBasis": [
+      "confirmed",
+      "assumed",
+      "left_out"
     ],
     "SkillGap": [
       "not_stated",
