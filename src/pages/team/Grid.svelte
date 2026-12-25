@@ -12,7 +12,9 @@
   const build = $derived(generated());
   import { tick, untrack } from "svelte";
   import { itemInfo, type DisplaySlot } from "../../lib/api";
-  import { assumption, below, restsOnProgress, SKILL_BASIS } from "../../lib/personal";
+  import { assumption, below, restsOnProgress, SKILL_BASIS, type Registered } from "../../lib/personal";
+
+  import Worth from "./Worth.svelte";
 
   const real = $derived(team());
   import { isAssumed, openOf } from "./basis";
@@ -56,6 +58,8 @@
   let popEl = $state<HTMLDivElement>();
   let pop = $state<number | null>(null);
   let popAt = $state({ x: 0, y: 0, above: false });
+  /** How far down it can reach. Opened details scroll inside it. */
+  let room = $state(0);
   let opener: HTMLElement | null = null;
   $effect(() => { if (ui.teamTab !== 1 || ui.screen !== "team") pop = null; });
   async function openFor(index: number, button: HTMLElement) {
@@ -66,9 +70,16 @@
     const s = ui.scale || 1, r = button.getBoundingClientRect(), p = root.getBoundingClientRect();
     const x = Math.min(Math.max((r.left - p.left) / s, 40), 1280 - 40 - 330);
     popAt = { x, y: (r.bottom - p.top) / s + 6, above: false };
+    // Measured at its full height first.
+    room = Infinity;
     await tick();
     const h = popEl?.offsetHeight ?? 0;
-    if (popAt.y + h > p.height / s - 8) popAt = { x, y: (r.top - p.top) / s - 6, above: true };
+    room = p.height / s - 8;
+    if (popAt.y + h <= room) return;
+    const top = (r.top - p.top) / s - 6;
+    // Without room on either side it stands beside the list, so the entry stays in sight.
+    const list = (button.closest(".ap")?.getBoundingClientRect().left ?? r.left) - p.left;
+    popAt = top - h >= 0 ? { x, y: top, above: true } : { x: Math.max(40, list / s - 330 - 8), y: Math.max(0, room - h), above: false };
   }
   function closePop(refocus = false) {
     if (pop === null) return;
@@ -154,6 +165,22 @@
       // One the player confirmed since the team was built is theirs now.
       is: SKILL_BASIS[s.basis === "assumed" && !open.some((o) => o.slot === s.slot) ? "confirmed" : s.basis] })) }];
   }));
+  /** What SIERO found about the copies of the chosen entry. Copies with the same answer share one. */
+  const worths = $derived.by(() => {
+    if (!build || !chosen) return [];
+    const by = new Map<string, { worth: NonNullable<Extract<Registered, { outcome: "selected" }>["worth"]>; members: Item[] }>();
+    for (const c of builder.personal?.copies ?? []) {
+      if (c.outcome !== "selected" || c.kind !== chosen.kind || !c.worth) continue;
+      const member = chosenGroup.find((m) => m.slot === c.position);
+      if (!member) continue;
+      const key = JSON.stringify(c.worth), row = by.get(key);
+      if (row) row.members.push(member); else by.set(key, { worth: c.worth, members: [member] });
+    }
+    return [...by.values()];
+  });
+  /** Whether another piece of the player's would do better in this entry's place. */
+  const beaten = (members: Item[]) => (builder.personal?.copies ?? []).some((c) =>
+    c.outcome === "selected" && members.some((m) => m.kind === c.kind && m.slot === c.position) && !!c.worth?.alternatives.some((a) => a.result === "stronger"));
   const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 </script>
 
@@ -217,6 +244,7 @@
               onclick={(e) => { e.stopPropagation(); openFor(g.index, e.currentTarget); }}>
               {#if elementOf(g.item.id)}<ElementMark el={elementOf(g.item.id)} size={15} />{:else}<i class="noel"></i>{/if}
               <b>{g.item.name}</b>{#if g.members.length > 1}<em>×{g.members.length}</em>{/if}
+              {#if beaten(g.members)}<i class="better" title="One of your other weapons would do better here">↑</i>{/if}
               {#if g.members.some((m) => m.role === "Main hand")}<small title="Main hand">M</small>{/if}
             </button>
           {/each}
@@ -272,7 +300,7 @@
   {#if build && pop !== null && chosen}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div id="equip-pop" class="epop" class:above={popAt.above} role="dialog" tabindex="-1" aria-label="{chosen.name}: contribution" bind:this={popEl}
-      style:left="{popAt.x}px" style:top="{popAt.y}px" onclick={(e) => e.stopPropagation()}>
+      style:left="{popAt.x}px" style:top="{popAt.y}px" style:max-height="{Math.min(430, popAt.above ? popAt.y : room - popAt.y)}px" onclick={(e) => e.stopPropagation()}>
       <strong>{chosen.name}{chosenGroup.length > 1 ? ` ×${chosenGroup.length}` : ""}<span>{chosen.kind === "weapon" ? positions(chosenGroup) : chosen.role === "Support" ? "Friend support" : chosen.role}</span></strong>
       {#each used as line}<p class="quiet">{line}</p>{/each}
       {#each chosenSkills as c (c.uid)}
@@ -280,6 +308,7 @@
         {#each c.skills as s (s.slot)}<p class="copy"><b>Skill {s.slot}</b> {s.name}<span>{" · " + s.is}</span></p>{/each}
         {#if c.open}<p class="quiet">Your weapon may have other skills. <button class="check" onclick={more}>Check them</button></p>{/if}
       {/each}
+      {#each worths as w}<Worth worth={w.worth} kind={chosen.kind === "weapon" ? "weapon" : "summon"} label={worths.length > 1 ? positions(w.members) : ""} />{/each}
       <b class="lbl">Counted in this build</b>
       {#each explanation.shared as message}<p>{message}</p>{/each}
       {#each explanation.copies as copy}
@@ -291,7 +320,7 @@
       {#if !explanation.shared.length && !explanation.copies.length}
         <p class="quiet">{chosen.kind === "weapon" ? "Nothing listed for this weapon on its own. The totals of the grid are in Details." : "Nothing listed for this summon yet."}</p>
       {/if}
-      <p class="why">SIERO compares whole teams. Why this piece was chosen isn't reported yet.</p>
+      <p class="why">{worths.length ? "SIERO changed one piece at a time and kept the rest. It didn't check changing several at once." : chosen.role === "Support" ? "SIERO compares whole teams. It doesn't say yet what this summon adds on its own." : "SIERO compares whole teams. Why this piece was chosen isn't reported yet."}</p>
     </div>
   {/if}
 </div>
@@ -312,6 +341,7 @@
   .wlist em { flex: none; font-style: normal; font-weight: 850; color: var(--accent-text); font-variant-numeric: tabular-nums; }
   .wlist small { flex: none; margin-left: auto; min-width: 17px; padding: 1px 4px; border-radius: 4px; text-align: center; font-size: 9px; font-weight: 850;
     color: #382919; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
+  .better { flex: none; margin-left: auto; font-style: normal; font-weight: 900; color: var(--accent-text); } .better + small { margin-left: 0; }
   .noel { flex: none; width: 15px; height: 15px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--edge-2); }
   .slist button { gap: 7px; padding: 0 8px 0 5px; font-size: 12px; }
   .slist small { flex: none; min-width: 19px; padding: 2px 3px; border-radius: 4px; text-align: center; font-size: 9px; font-weight: 850; letter-spacing: .02em;
@@ -329,7 +359,7 @@
   .wlist button:focus-visible, .slist button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
   /* the contribution popover: the Details window's navy header line, on the overlay surface */
   .epop { position: absolute; z-index: 45; width: 330px; padding: 10px 13px 11px; border-radius: 12px; background: var(--overlay); border: 1px solid var(--gold);
-    box-shadow: 0 18px 44px #0006, inset 0 3px 0 #2a3d68; line-height: 1.42; font-size: 12px; overflow-wrap: anywhere; animation: epop .18s var(--ease); }
+    box-shadow: 0 18px 44px #0006, inset 0 3px 0 #2a3d68; line-height: 1.42; font-size: 12px; overflow-wrap: anywhere; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--gold) transparent; animation: epop .18s var(--ease); }
   .epop.above { transform: translateY(-100%); animation-name: epopup; }
   @keyframes epop { from { opacity: 0; transform: translateY(-4px); } }
   @keyframes epopup { from { opacity: 0; transform: translateY(calc(-100% + 4px)); } }

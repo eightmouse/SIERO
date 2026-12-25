@@ -6,6 +6,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Generated, Plan } from "./api";
 import type { Field, Kind } from "./inventory";
+import type { Worth } from "./worth";
 
 export interface Support { id: string; uncap: number }
 export interface ClassChoice { id: string; name: string; weapons: string[]; own: string[]; /** Keys of the skills it can equip. */ options: string[] }
@@ -67,7 +68,7 @@ export interface UsedSkill { slot: number; key: string | null; name: string | nu
 export const SKILL_BASIS: Record<UsedSkill["basis"], string> = { confirmed: "yours", assumed: "SIERO's pick", left_out: "not counted" };
 export type Fate =
   | { outcome: "selected"; /** Within the team's characters, weapons or summons. */ position: number; standing: "confirmed" | "lowered" | "assumed" | "unresolved" | "upgrade";
-      uncap: Setting; level: Setting | null; skill_level: Setting | null; limits: Limit[]; /** Only for weapons with skills to choose. */ weapon_skills?: UsedSkill[] }
+      uncap: Setting; level: Setting | null; skill_level: Setting | null; limits: Limit[]; /** Only for weapons with skills to choose. */ weapon_skills?: UsedSkill[]; /** Only for weapons and the player's own summons. */ worth?: Worth }
   | { outcome: "not_chosen" | "not_shortlisted" | "spare_summon" | "other_element"; /** The weapons of the team that keep it out, each once. Missing if none does. */ equip_limit?: Kept[] }
   | { outcome: "no_current_profile"; gaps: Gap[] }
   | { outcome: "unusable"; why: "skills_not_stated" | { unsupported: Unsupported[] } | { contradictory: Field[] } | { withheld: Blocker[] } };
@@ -179,21 +180,23 @@ export const LIMITS: Record<Limit, string> = {
   awakening_not_modelled: "awakening",
   extras_not_modelled: "other recorded bonuses",
 };
+type Used = Extract<Fate, { outcome: "selected" }>;
+/** What a copy was counted with, in a team or in its place. */
+type Counted = Pick<Used, "standing" | "uncap" | "level" | "skill_level" | "limits">;
 /** What a copy has that its team doesn't count. */
-export const uncounted = (copy: Extract<Fate, { outcome: "selected" }>): string =>
+export const uncounted = (copy: Counted): string =>
   (["skill_left_out", "anklet_skill_left_out", "plus_marks_not_modelled", "awakening_not_modelled", "extras_not_modelled"] as const).filter((l) => copy.limits.includes(l)).map((l) => LIMITS[l]).join(", ");
 const assumed = (s: Setting | null) => !!s && s.basis !== "confirmed" && !(typeof s.basis === "object" && "lowered" in s.basis);
 /** The state a copy was evaluated in, as the player would write it. Only the assumed values. */
-export function assumption(copy: Extract<Fate, { outcome: "selected" }>): string {
+export function assumption(copy: Counted): string {
   return [assumed(copy.uncap) && `${copy.uncap.value}★`, assumed(copy.level) && `Lv ${copy.level!.value}`, assumed(copy.skill_level) && `SL ${copy.skill_level!.value}`,
     copy.limits.includes("transcendence_unknown") && LIMITS.transcendence_unknown].filter(Boolean).join(" · ");
 }
 
-type Used = Extract<Fate, { outcome: "selected" }>;
 /** Whether the piece rests on progression the player hasn't confirmed. Assumed weapon skills are said on their own. */
-export const restsOnProgress = (c: Used) => c.standing !== "confirmed" && c.standing !== "lowered" && (!c.limits.includes("skills_assumed") || assumption(c) !== "");
+export const restsOnProgress = (c: Counted) => c.standing !== "confirmed" && c.standing !== "lowered" && (!c.limits.includes("skills_assumed") || assumption(c) !== "");
 /** What a copy counts at when that is less than it has, or "". SIERO only has values for some states. */
-export function below(c: Used): string {
+export function below(c: Counted): string {
   const from = (s: Setting | null) => (s && typeof s.basis === "object" && "lowered" in s.basis ? s.basis.lowered.from : null);
   const over = c.limits.includes("transcendence_left_out"), level = from(c.level), skill = from(c.skill_level);
   return [over ? `${c.uncap.value}★` : from(c.uncap) !== null && `${c.uncap.value}★ instead of ${from(c.uncap)}★`, !over && level !== null && `Lv ${c.level!.value} instead of ${level}`,
