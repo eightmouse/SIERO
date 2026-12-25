@@ -16,7 +16,7 @@ use std::collections::HashMap;
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-20";
+pub const POLICY: &str = "p5.3-21";
 
 /// Series that personal teams can use on top of the ordinary ones. The
 /// general rules read their skills: conditions, limits, and costs that nothing rates. A weapon with
@@ -457,14 +457,31 @@ impl Rules {
                 }
             }
         }
+        // The pack doesn't read the first skill of Draconic weapons. `false` for any other weapon.
+        let mut first_skill = |item: &mut GridWeapon, uncap: Option<u32>| {
+            if !item.series.as_deref().is_some_and(|s| weapon_stages::DRACONIC.contains(&s)) || !item.fixed.is_empty() { return false; }
+            item.fixed = vec![weapon_stages::draconic(item.skill_level)];
+            (item.unread_skills, item.base_unread) = (0, 0);
+            added.push((evaluation::Index::weapon_key(&item.id, uncap), item.fixed.clone()));
+            true
+        };
         let mut opus: BTreeMap<String, Opus> = BTreeMap::new();
         for uncap in 3..=HIGHEST_STAGE as u32 {
             for element in Element::PLAYABLE {
                 for mut item in engine::load_weapons_at(game, element, uncap)? {
-                    if item.series.as_deref() != Some("dark opus") || item.base_unread > 0 { continue; }
+                    if item.series.as_deref() == Some("dark opus") {
+                        if item.base_unread > 0 { continue; }
+                    } else if !first_skill(&mut item, Some(uncap)) { continue; }
                     in_order(&mut item);
                     opus.entry(item.id.clone()).or_insert_with(|| Opus::new(element)).add(uncap, item);
                 }
+            }
+        }
+        for element in Element::PLAYABLE {
+            for mut item in engine::load_weapons(game, element)? {
+                if engine::skill_level_for_uncap(HIGHEST_STAGE as u32) != item.skill_level || !first_skill(&mut item, None) { continue; }
+                in_order(&mut item);
+                opus.entry(item.id.clone()).or_insert_with(|| Opus::new(element)).add_top(HIGHEST_STAGE as u32, item);
             }
         }
         opus.retain(|_, o| o.has(HIGHEST_STAGE as u32));
@@ -698,7 +715,7 @@ impl Rules {
     /// Whether this item counts with the values of a lower uncap.
     pub(super) fn below_top(&self, kind: Kind, id: &str, uncap: u32) -> bool {
         match kind {
-            Kind::Weapon if self.opus.contains_key(id) => self.opus[id].has(uncap),
+            Kind::Weapon if self.opus.contains_key(id) => self.opus[id].has_below_top(uncap),
             Kind::Weapon => self.arms.get(id).and_then(|a| a.as_ref().ok()).is_some_and(|a| a.lower.contains_key(&uncap)),
             Kind::Summon => !self.staged.contains_key(id) && self.stones.get(id).and_then(|s| s.as_ref().ok()).is_some_and(|s| s.lower.contains_key(&uncap)),
             Kind::Character => false,

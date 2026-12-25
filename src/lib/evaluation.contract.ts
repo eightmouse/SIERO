@@ -271,6 +271,7 @@ export default {
       "percent_per_weapon",
       "coefficient",
       "damage",
+      "hp",
       "hits",
       "skills",
       "statuses",
@@ -631,7 +632,16 @@ export default {
     ],
     "stat": [
       "stamina",
-      "enmity"
+      "enmity",
+      "chain_damage",
+      "fire_damage_reduction",
+      "water_damage_reduction",
+      "earth_damage_reduction",
+      "wind_damage_reduction",
+      "light_damage_reduction",
+      "dark_damage_reduction",
+      "added_hp",
+      "non_elemental_foe_amp"
     ]
   },
   "version": 4

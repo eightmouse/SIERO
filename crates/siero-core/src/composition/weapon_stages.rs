@@ -162,6 +162,35 @@ pub(super) struct Opus {
     pub element: Element,
     /// By stars, from the pack. The options are still open.
     stages: BTreeMap<u32, GridWeapon>,
+    /// The highest stars of the weapon, if a stage is for those.
+    top: Option<u32>,
+}
+
+/// Draconic and Draconic Provenance weapons work like a Dark Opus: the player chooses the second and third skill.
+pub(super) const DRACONIC: [&str; 2] = ["draconic", "draconicprovenance"];
+const DRACONIC_OPTIONS: [(u32, &[&str]); 2] = [(2, &["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"]), (3, &["a1", "a2"])];
+
+/// The first skill of a Draconic weapon as a battle starts. It gives 0.1% EX ATK per turn and skill level, up to 25%, and
+/// the first turn counts. That turn is all that is certain, so the rest isn't counted.
+///
+/// This and the second skills are from the `draconic` section of the values with the digest
+/// 287f3cf19dea053e184ecaa090724248155a212282981dc5f948ead0740dc566.
+pub(super) fn draconic(skill_level: u32) -> Bonus { bonus("atk", "ex", f64::from(skill_level) / 10.) }
+
+/// The second skill of a Draconic weapon. None of them changes damage dealt to a foe that has an element.
+fn draconic_extra(slot: u32, key: &str, skill_level: u32) -> Vec<(&'static str, f64)> {
+    match (slot, key, skill_level) {
+        (2, "a1", 10 | 15 | 20) => vec![("def", skill_level.into())],
+        (2, "a2", _) => vec![("fire_damage_reduction", 30.)],
+        (2, "a3", _) => vec![("water_damage_reduction", 30.)],
+        (2, "a4", _) => vec![("earth_damage_reduction", 30.)],
+        (2, "a5", _) => vec![("wind_damage_reduction", 30.)],
+        (2, "a6", _) => vec![("light_damage_reduction", 30.)],
+        (2, "a7", _) => vec![("dark_damage_reduction", 30.)],
+        (2, "a8", _) => vec![("added_hp", 10_000.)],
+        (2, "a9", _) => vec![("non_elemental_foe_amp", 10.)],
+        _ => vec![],
+    }
 }
 
 /// The options whose text the engine covers completely, by slot. The others wait for rules: Progression
@@ -180,17 +209,24 @@ fn opus_extra(slot: u32, key: &str, skill_level: u32) -> Vec<(&'static str, f64)
 }
 
 impl Opus {
-    pub fn new(element: Element) -> Self { Self { element, stages: BTreeMap::new() } }
+    pub fn new(element: Element) -> Self { Self { element, stages: BTreeMap::new(), top: None } }
+
+    /// Adds the weapon at its highest uncap.
+    pub fn add_top(&mut self, stars: u32, item: GridWeapon) {
+        self.add(stars, item);
+        self.top = Some(stars);
+    }
 
     /// Adds the weapon at one uncap, completing the options the engine knows and dropping the others.
     pub fn add(&mut self, stars: u32, mut item: GridWeapon) {
+        let draconic = item.series.as_deref().is_some_and(|s| DRACONIC.contains(&s));
         for (slot, options) in &mut item.key_slots {
-            let known = OPUS_OPTIONS.iter().find(|(s, _)| s == slot).map_or(&[][..], |(_, keys)| keys);
+            let known = if draconic { DRACONIC_OPTIONS } else { OPUS_OPTIONS }.iter().find(|(s, _)| s == slot).map_or(&[][..], |(_, keys)| keys);
             options.retain(|o| known.contains(&o.key.as_str()));
             for o in options.iter_mut() {
                 let group = o.bonuses.first().map_or("other", |b| b.group.as_str()).to_string();
                 let condition = o.bonuses.first().and_then(|b| b.condition.clone());
-                for (stat, value) in opus_extra(*slot, &o.key, item.skill_level) {
+                for (stat, value) in if draconic { draconic_extra } else { opus_extra }(*slot, &o.key, item.skill_level) {
                     if o.bonuses.iter().any(|b| b.stat == stat) { continue; }
                     o.bonuses.push(Bonus { condition: condition.clone(), ..bonus(stat, &group, value) });
                 }
@@ -202,8 +238,13 @@ impl Opus {
 
     pub fn has(&self, stars: u32) -> bool { self.stages.contains_key(&stars) }
 
+    /// Whether there are values for these stars and the weapon goes further.
+    pub fn has_below_top(&self, stars: u32) -> bool { self.has(stars) && self.top != Some(stars) }
+
     /// The lowest stars at which the player chooses a skill for this slot.
     pub fn opens(&self, slot: u32) -> Option<u32> {
+        // From level 150, also where the pack has no values for 4 stars.
+        if slot == 2 && self.stages.values().any(|w| w.series.as_deref() == Some(DRACONIC[0])) { return Some(4); }
         self.stages.iter().find(|(_, w)| w.key_slots.iter().any(|(s, _)| *s == slot)).map(|(stars, _)| *stars)
     }
 

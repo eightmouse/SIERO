@@ -1704,6 +1704,35 @@ fn no_skill_text_of_these_series_names_an_element() {
     }
 }
 
+/// A Draconic weapon counts with its stated skills. What it does for defense is shown and changes no rank.
+#[test]
+fn a_draconic_weapon_counts_with_its_stated_skills() {
+    use evaluation::{Domain, Reason as Why, Status};
+    let db = game(ELEMENTS.iter().position(|e| e.0 == "fire").unwrap());
+    db.execute_batch("INSERT INTO weapons(id,name,series,rarity,element,weapon_type,max_uncap,atk_max) VALUES ('d','Harp','draconic','SSR','fire','harp',5,3240);
+        INSERT INTO weapon_skills(weapon_id,slot,unlock_level,name,icon,description) VALUES
+            ('d',1,0,'Firestorm','i','Boost to Fire allies'' ATK'),('d',2,150,'Judgment','i','Empowered by a chosen teluma.'),('d',3,200,'Radiance','i','Empowered by a chosen teluma.');
+        INSERT INTO weapon_skill_options(weapon_id,ix,key,name) VALUES ('d',2,'a1','True Dragon Barrier'),('d',2,'a5','Emerald Barrier'),('d',3,'a1','Inferno''s Majesty');
+        INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,condition,certainty) VALUES
+            ('weapon_option','d:3:a1:0','atk','normal','{\"unit\":\"%\",\"levels\":[1,10,15,20],\"values\":[6,15,18,20]}','element:fire','documented'),
+            ('weapon_option','d:3:a1:0','hp','normal','{\"unit\":\"%\",\"levels\":[1,10,15,20],\"values\":[6,15,18,20]}','element:fire','documented');").unwrap();
+    let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+    enough(&mut store);
+    let without = run(&rules, &store, &fire()).unwrap();
+    let uid = own(&mut store, Kind::Weapon, "d", json!({})).uid as u32;
+    assert_eq!(outcome(&run(&rules, &store, &fire()).unwrap().assets, Kind::Weapon, uid.into()), Outcome::Unusable);
+    let with = |barrier: &str| run(&rules, &store, &Request { weapon_skills: stated(&[(uid, &[(2, barrier), (3, "a1")])]), ..fire() }).unwrap();
+    let (wind, def) = (with("a5"), with("a1"));
+    assert!(matches!(outcome(&wind.assets, Kind::Weapon, uid.into()), Outcome::Selected { .. }) && wind.build.priority > without.build.priority);
+    let of = |r: &Recommendation, name: &str| r.build.evaluation.as_ref().unwrap().effects.iter().filter(|e| e.source.ability.as_deref() == Some(name))
+        .map(|e| (e.domain, e.status, e.reason, e.stated.unwrap().value, e.detail.as_ref().map(|d| d.value.clone()))).collect::<Vec<_>>();
+    // 0.1% per skill level on the first turn.
+    assert_eq!(of(&wind, "Firestorm"), [(Some(Domain::ExAtk), Status::Active, None, 2., None)]);
+    assert_eq!(of(&wind, "Emerald Barrier"), [(Some(Domain::Other), Status::Unsupported, Some(Why::NoRule), 30., Some("wind_damage_reduction".into()))]);
+    assert_eq!(of(&def, "True Dragon Barrier"), [(Some(Domain::Defense), Status::Unsupported, Some(Why::NoRule), 20., None)]);
+    assert_eq!(wind.build.priority, def.build.priority);
+}
+
 /// Any summon can go into the sub places. Its aura counts for the allies that the text names.
 #[test]
 fn summons_of_another_element_fill_sub_places_and_lead_only_with_an_aura_for_all() {
@@ -1961,7 +1990,7 @@ fn few_readable_characters_still_get_the_grids_without_penalties() {
         let answer = run(&rules, &owning(&db, &party, &plain, &summons), &request);
         if locks == 0 {
             let r = answer.unwrap();
-            assert!(matches!(r.open_places[..], [OpenPlaces { kind: Place::Weapon, why: Open::NoneHelps, .. }]));
+            assert!(matches!(r.open_places[..], [OpenPlaces { kind: Place::Weapon, why: Open::NoneHelps, .. }, ..]));
             let used: Vec<_> = r.assets.iter().filter(|a| a.asset.candidate.kind == Kind::Weapon)
                 .map(|a| (matches!(a.outcome, Outcome::Selected { .. }), rules.arms_cost(&a.asset.candidate.item_id))).collect();
             assert!(used.iter().any(|(_, cost)| *cost) && used.iter().all(|(selected, cost)| selected != cost), "{used:?}");

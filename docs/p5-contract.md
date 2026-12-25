@@ -128,7 +128,7 @@ The Inventory doesn't record everything, so the request states the rest. Nothing
 | Support | One summon the player can borrow, at an uncap with reviewed values: 0, 3, 4 or 5 stars for the [twelve by stage](#b-summons), the highest one for the rest. It is never matched against owned copies |
 | Progression | `Current` uses what the player has. `Obtainable` uses the highest supported state of each owned copy |
 | Required weapons | Optional physical copies the grid must contain |
-| Weapon skills | `weapon_skills`: the chosen skills of [Atma and Ultima weapons](#c-weapon-progression) and [Dark Opus](#b-dark-opus) weapons by copy, as slot and catalog key. One that isn't listed can't be used, except an Opus at 3 stars |
+| Weapon skills | `weapon_skills`: the chosen skills of [Atma and Ultima weapons](#c-weapon-progression), [Dark Opus](#b-dark-opus) and [Draconic](#b-draconic) weapons by copy, as slot and catalog key. One that isn't listed can't be used, except an Opus at 3 stars |
 
 ### Characters
 
@@ -247,7 +247,7 @@ The ordinary request is a raid, a strategy and `available: {}`. Nothing has to b
 - `sub_aura_slots` can be left out. The slots then count as closed, and `sub_aura_slots_stated` is false.
 - A class, its skills and the support can be fixed for one request. A chosen skill that is locked is refused.
 
-Skills of Atma, Ultima and Dark Opus weapons are stated per copy, together with the item ID. A restored backup can give a UID to another item. A statement that no longer matches is left out and listed in `ignored_weapon_skills`.
+Skills of Atma, Ultima, Dark Opus and Draconic weapons are stated per copy, together with the item ID. A restored backup can give a UID to another item. A statement that no longer matches is left out and listed in `ignored_weapon_skills`.
 
 <a id="b-open-places"></a>
 ### Open places
@@ -281,7 +281,7 @@ A party takes one weapon of each of these, in any slot. Source: gbf.wiki, Weapon
 - The codes are `EquipRule` in the contract file: `ultima`, `celestial`, `destroyer`, `bahamut`, `hollowsky`, `opus_draconic` and `provenance_draconic`.
 - Two required weapons that exclude each other are refused with `required_weapon`, naming the second.
 - Beelzebub and The Supreme Conqueror exclude each other as summons. The catalog gives them the same ATK and auras, so the search takes only Beelzebub if the player has both. It takes every other summon once, which covers those limited to one copy.
-- Of these series, SIERO can use the Atma and Ultima weapons, [Celestial weapons](#b-celestial) and [Doombringer weapons](#b-doombringer) at 5 stars and [Dark Opus](#b-dark-opus) with a pack of version 9. The rule comes before the others are admitted.
+- Of these series, SIERO can use the Atma and Ultima weapons, [Celestial weapons](#b-celestial) and [Doombringer weapons](#b-doombringer) at 5 stars, [Draconic weapons](#b-draconic) and [Dark Opus](#b-dark-opus) with a pack of version 9. The rule comes before the others are admitted.
 
 <a id="b-any-element"></a>
 ### Equipment of another element
@@ -396,6 +396,20 @@ The player states the other skills per copy in `weapon_skills`, like those of a 
 - The pack leaves out the caps of γ and Δ and the chain burst part of Glory. They come from the values Data Engineering prepared from saved pages. The digest is that of the `opus` section of `opus_celestial.json`, as JSON with sorted keys and no spaces: `1c3401e4082682b576739b55289a7268c2a549b308dc78856f59b5a47f67b731`.
 - A transcended copy counts as it was at 5 stars, level 200 and skill level 20. Its standing is `lowered`, with `transcendence_left_out`. A higher skill level gets the basis `lowered` too. Its skills still have to be stated.
 - Two copies with different skills are two candidates. Only one fits in a grid.
+
+<a id="b-draconic"></a>
+### Draconic and Draconic Provenance
+
+These twelve weapons count at 5 stars with both catalogs, and at 4 stars where the pack has values for that uncap. The player states the second and third skill, as for a [Dark Opus](#b-dark-opus). `from_uncap` is 4 for the second skill of a Draconic weapon and 5 for the others.
+
+| Skill | How it counts |
+| --- | --- |
+| First | EX ATK of 0.1% per skill level, 2% at skill level 20. In battle it grows each turn up to 25%. SIERO counts the first turn only, so it understates the weapon in a long fight. That the first turn counts is inferred from the text |
+| Second | Listed as `unsupported` with `no_rule`, and without effect on the ranking: DEF, 30% less damage from one element, 10,000 HP, or 10% more damage to foes without an element |
+| Third | Normal or Omega ATK and HP, from the pack |
+
+- The second skills use the details `fire_damage_reduction` to `dark_damage_reduction`, `added_hp` with the unit `hp`, and `non_elemental_foe_amp`. The team doesn't show which second skill suits the encounter best, and SIERO doesn't claim that it does.
+- The values come from the `draconic` section of `step4_part2.json`. Its digest, made like that of the Opus values, is `287f3cf19dea053e184ecaa090724248155a212282981dc5f948ead0740dc566`.
 
 ### Automatic selection
 
