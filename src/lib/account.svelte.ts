@@ -183,6 +183,7 @@ export function wishFor(raid: string, plan: Plan): Wish {
     raid, plan, progression: "current",
     available: { classes: known("classes"), skills: known("skills") },
     sub_aura_slots: account.sub_aura_slots ?? undefined,
-    weapon_skills: Object.fromEntries(account.weapon_skills.filter((w) => !w.removed).map((w) => [w.uid, { item_id: w.item_id, skills: { ...w.skills } }])),
+    // An answer for a weapon whose skills this catalog doesn't offer stays saved. Sent along, it would refuse the whole team.
+    weapon_skills: Object.fromEntries(account.weapon_skills.filter((w) => !w.removed && (!choices.data || choices.data.weapon_skills[w.item_id]?.length)).map((w) => [w.uid, { item_id: w.item_id, skills: { ...w.skills } }])),
   };
 }
