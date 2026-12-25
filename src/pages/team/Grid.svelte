@@ -1,37 +1,47 @@
 <script lang="ts">
   // Additional weapon slots: only some raids allow them (the sample raid, Tiamat Omega, doesn't).
   const ADDITIONAL = false;
+  import { condition, effect as effectWords, say } from "../../lib/words";
   import ElementMark from "../../lib/components/ElementMark.svelte";
   import { art } from "../../lib/art";
   import { blade } from "../../lib/fit";
   import { ui, toast } from "../../lib/state.svelte";
   import { MAIN_WEAPON, GRID, GRID_ADDS, SUMMON_GROUPS, weaponArt, summonArt, type Weapon } from "../../lib/sample";
   import { weaponOrder } from "./weaponOrder";
-  import { because, team, current, generated } from "../../lib/current.svelte";
+  import { because, builder, team, current, generated } from "../../lib/current.svelte";
   const build = $derived(generated());
   import { tick, untrack } from "svelte";
   import { itemInfo, type DisplaySlot } from "../../lib/api";
+  import { assumption } from "../../lib/personal";
 
   const real = $derived(team());
-  const tagOf = (s: DisplaySlot) => (build ? "Test" : s.how === "Kept" ? "Kept" : s.how === "Swapped" ? "Swap" : "Open");
+  import { isAssumed, openOf } from "./basis";
+  let { more }: { /** Opens what the team rests on. */ more: () => void } = $props();
+  /** An Inventory piece only gets a tag when its progression was assumed. */
+  const assumed = (kind: "weapon" | "summon", at: number) => !!build && isAssumed(builder.personal, kind, at);
+  const tagOf = (s: DisplaySlot) => (build ? (builder.personal ? "" : "Test") : s.how === "Kept" ? "Kept" : s.how === "Swapped" ? "Swap" : "Open");
   const idOf = (s: DisplaySlot) => (s.how === "Open" ? "" : s.id);
   const nameOf = (s: DisplaySlot) => (s.how === "Open" ? s.wiki : s.name);
-  type W = Weapon & { img?: string; swap?: boolean };
+  type W = Weapon & { img?: string; swap?: boolean; assumed?: boolean; vacant?: boolean };
   const main = $derived(real && real.weapons[0] ? {
     id: idOf(real.weapons[0]), name: nameOf(real.weapons[0]), img: `weapon_b_${idOf(real.weapons[0])}.png`,
     note: build ? build.class : real.weapons[0].how === "Swapped" ? `for ${real.weapons[0].wiki}` : real.weapons[0].how === "Kept" ? "as recorded" : "nothing fits",
     uncap: 0, maxUncap: 0, sl: 0, element: real.element,
   } : { ...MAIN_WEAPON, img: undefined as string | undefined });
   const order = $derived(weaponOrder(real?.weapons.map(idOf) ?? []));
-  const grid: W[] = $derived(real ? order.slice(1).map(slot => {
+  /** Places nobody fills. They come after the filled ones and aren't pieces, so nothing can be selected there. */
+  const vacant = $derived({ weapon: build ? openOf(builder.personal, "weapon") : 0, summon: build ? openOf(builder.personal, "summon") : 0 });
+  const grid: W[] = $derived(real ? [...order.slice(1).map(slot => {
     const s = real!.weapons[slot];
-    return { id: idOf(s), name: nameOf(s), tag: tagOf(s), img: `weapon_b_${idOf(s)}.png`,
+    return { id: idOf(s), name: nameOf(s), tag: assumed("weapon", slot) ? "Assumed" : tagOf(s), assumed: assumed("weapon", slot), img: `weapon_b_${idOf(s)}.png`,
       open: s.how === "Open", swap: s.how === "Swapped" };
-  }) : GRID);
+  }), ...Array.from({ length: vacant.weapon }, (): W => ({ name: "Open", open: true, vacant: true }) as W)] : GRID);
+  /** Where the summons start among the pieces. */
+  const first = $derived(build ? order.length : grid.length + 1);
   const summons = $derived(real ? [
-    { label: "Main & support", size: "big" as const, items: real.summons.slice(0, 2).map((s, i) => ({ id: idOf(s), role: i ? "SUPPORT" : "MAIN", name: nameOf(s).replace(" (friend summon)", ""), note: i ? "a friend's summon" : tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })) },
-    { label: "Sub summons", size: "" as const, items: real.summons.slice(2, 6).map((s) => ({ id: idOf(s), role: "SUB", name: nameOf(s), note: tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })) },
-    { label: "Extra subs", size: "ex" as const, items: real.summons.slice(6).map((s) => ({ id: idOf(s), role: "EXTRA", name: nameOf(s), note: "" })) },
+    { label: "Main & support", size: "big" as const, items: real.summons.slice(0, 2).map((s, i) => ({ id: idOf(s), role: i ? "SUPPORT" : "MAIN", name: nameOf(s).replace(" (friend summon)", ""), note: i ? "a friend's summon" : assumed("summon", 0) ? "assumed" : tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })) },
+    { label: "Sub summons", size: "" as const, items: [...real.summons.slice(2, 6).map((s, i) => ({ id: idOf(s), role: "SUB", name: nameOf(s), note: assumed("summon", i + 2) ? "assumed" : tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })), ...Array.from({ length: vacant.summon }, () => ({ id: "", role: "SUB", name: "Open", note: "your choice" }))] },
+    { label: "Extra subs", size: "ex" as const, items: real.summons.slice(6).map((s, i) => ({ id: idOf(s), role: "EXTRA", name: nameOf(s), note: assumed("summon", i + 6) ? "assumed" : "" })) },
   ].filter((g) => g.items.length) : SUMMON_GROUPS);
   // for a real team: every piece that differs from the recorded one, and why
   const changes = $derived(real?.reference ? [...real.weapons, ...real.summons].filter((s) => s.how !== "Kept") : []);
@@ -108,11 +118,11 @@
   const explanation = $derived.by(() => {
     if (!build || !chosen) return { shared: [] as string[], copies: [] as { label: string; text: string; values: string[] }[] };
     if (chosen.kind === "summon") {
-      return { shared: build.evidence.flatMap((e) => e.kind === "summon" && e.slot === chosen.slot && e.id === chosen.id ? [e.message] : []), copies: [] };
+      return { shared: build.evidence.flatMap((e) => e.kind === "summon" && e.slot === chosen.slot && e.id === chosen.id ? [say(e.message)] : []), copies: [] };
     }
     const messages = build.evidence.flatMap((e) => (e.kind === "equipment" ? [e.message] : []));
     const shared = chosenGroup.some((m) => m.role === "Main hand")
-      ? messages.filter((m) => m.includes(` can wield ${chosen.name}.`)) : [];
+      ? messages.filter((m) => m.includes(` can wield ${chosen.name}.`)).map(say) : [];
     const configured = chosenGroup.flatMap((copy) => {
       if (copy.copy_uid == null) return [];
       const prefix = `${copy.name} #${copy.copy_uid} SL`;
@@ -120,13 +130,17 @@
       if (!message) return [];
       const label = message.slice(0, message.indexOf(": "));
       const values = build!.details.filter((row) => row.label.startsWith(label + " · ") && row.value !== null)
-        .map((row) => `${row.label.slice(label.length + 3)} ${format.format(row.value!)}${row.unit === "%" ? "%" : row.unit ? " " + row.unit : ""}`
+        .map((row) => `${effectWords(row.label.slice(label.length + 3))} ${format.format(row.value!)}${row.unit === "%" ? "%" : row.unit ? " " + row.unit : ""}`
           // Bonuses outside the grid totals say who they apply to.
-          + (row.condition && !row.condition.endsWith("Already included in the grid.") ? ` (${row.condition.replace(/\.$/, "")})` : ""));
+          + (row.condition && !row.condition.endsWith("Already included in the grid.") ? ` (${condition(row.condition).replace(/\.$/, "")})` : ""));
       return [{ label: label.slice(copy.name.length + 1).replace(/ SL(\d+)$/, " · SL $1"), text: message.slice(label.length + 2), values }];
     });
     return { shared, copies: configured };
   });
+  /** Which of the player's copies fill the chosen entry, and what was assumed about them. */
+  const used = $derived((builder.personal?.copies ?? []).flatMap((c) =>
+    c.outcome === "selected" && c.kind === chosen?.kind && chosenGroup.some((m) => m.slot === c.position) && c.standing !== "confirmed" ? [c.standing === "lowered" ? "Counts at 5★. What transcendence adds isn't included." : `Assumed: ${assumption(c) || "progression not confirmed"}. You haven't confirmed this copy.`] : [])
+    .filter((line, i, all) => all.indexOf(line) === i));
   const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 </script>
 
@@ -141,12 +155,12 @@
     <p class="nosample">{#if current.error}<b>Couldn't build this raid's team:</b> {current.error}. Showing the sample.{:else}<b>No recorded clears for this raid yet.</b> Showing the sample team; building from damage maths comes next.{/if}</p>
   {/if}
   <div class="panel gp" class:extra={ADDITIONAL} class:wide={grid.length > 9}>
-    <div class="pnh"><b>Weapon grid</b><span>{build ? build.strategy : real ? "based on a recorded team" : "Omega · katana"}</span></div>
+    <div class="pnh"><b>Weapon grid</b><span>{#if vacant.weapon + vacant.summon}<button class="whyopen" aria-haspopup="dialog" onclick={more}>Why are places open?</button>{/if}{build ? build.strategy : real ? "based on a recorded team" : "Omega · katana"}</span></div>
     <div class="gbody">
       <div class="tl wt main" class:chosen={isChosen(0)} class:marked={!!(real ? elementOf(main.id) : main.element)} data-tip={main.id ? `weapon:${main.id}` : undefined}><div class="fc"><div class="in">
         {@render inspect(0)}
         {#if main.id && main.img}<img class="wflat main" src={art(main.img)} alt="" />{:else if main.id}<img class="wf" src={art(weaponArt(main.id))} alt="" use:blade={{ angle: 64, inset: 22 }} />{/if}
-        <span class="tg">MAIN</span><b class="nm">{main.name}<small>{main.note}</small></b>
+        <span class="tg">MAIN</span><b class="nm">{main.name}<small>{main.note}{build && assumed("weapon", 0) ? " · assumed" : ""}</small></b>
         {#if main.maxUncap}<span class="stars">{#each Array(main.maxUncap) as _, k}<i class:on={k < main.uncap}>★</i>{/each}</span>{/if}
         <span class="el"><ElementMark el={real ? elementOf(main.id) : main.element} size={18} /></span>
         {#if main.sl}<span class="sl">SL {main.sl}</span>{/if}
@@ -154,14 +168,14 @@
       <div class="ggrid">
         {#each grid as w, i}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-          <div class="tl wt" class:chosen={isChosen(i + 1)} class:marked={!!elementOf(w.id)} data-tip={w.id ? `weapon:${w.id}` : undefined} class:om={w.omega} class:open={w.open} onclick={() => !real && w.open && toast("Added Heat of the Sun to slot 9")}><div class="fc"><div class="in">
-            {@render inspect(i + 1)}
+          <div class="tl wt" class:chosen={!w.vacant && isChosen(i + 1)} class:vacant={w.vacant} class:marked={!!elementOf(w.id)} data-tip={w.id ? `weapon:${w.id}` : undefined} class:om={w.omega} class:open={w.open} onclick={() => !real && w.open && toast("Added Heat of the Sun to slot 9")}><div class="fc"><div class="in">
+            {#if !w.vacant}{@render inspect(i + 1)}{/if}
             {#if w.id && w.img}<img class="wflat" src={art(w.img)} alt="" />{:else if w.id}<img class="wf" src={art(weaponArt(w.id))} alt="" use:blade={{ blob: w.blob, inset: 14 }} />{/if}
-            <span class="tg" class:add={w.open && !real} class:swap={w.swap}>{w.tag}</span>
+            {#if w.tag}<span class="tg" class:add={w.open && !real} class:swap={w.swap} class:guess={w.assumed}>{w.tag}</span>{/if}
             {#if !w.open && elementOf(w.id)}<span class="el"><ElementMark el={elementOf(w.id)} size={15} /></span>{/if}
             {#if !w.open && w.maxUncap}<span class="stars">{#each Array(w.maxUncap) as _, k}<i class:on={k < (w.uncap ?? 0)}>★</i>{/each}</span>
               <span class="sl">SL {w.sl}</span>{/if}
-            <b class="nm">{w.name}{#if w.open}<em> +6%</em>{/if}</b>
+            <b class="nm">{w.name}{#if w.open && !real}<em> +6%</em>{/if}</b>
           </div></div></div>
         {/each}
       </div>
@@ -178,11 +192,11 @@
 
   <div class="panel ap">
     {#if build}
-      <div class="pnh"><b>Selected equipment</b><span>{items.filter((x) => x.kind === "weapon").length} weapons · {summonGroups.length} summons</span></div>
+      <div class="pnh"><b>Selected equipment</b><span>{order.length} weapon{order.length === 1 ? "" : "s"} · {summonGroups.length} summons</span></div>
       <!-- Seven or more distinct weapons: denser rows, so both lists still fit. Select an entry
            for what it contributes; the cards' hover tooltips say where to get each piece. -->
       <div class="rack" class:dense={weaponGroups.length > 6}>
-        <div class="eye"><span>Weapons</span><i>{weaponGroups.length} distinct</i></div>
+        <div class="eye"><span>Weapons</span><i>{weaponGroups.length} different</i></div>
         <div class="wlist">
           {#each weaponGroups as g}
             <button aria-pressed={sameGroup(chosen, g.item)} aria-expanded={pop === g.index} aria-controls="equip-pop" aria-haspopup="dialog"
@@ -230,12 +244,12 @@
       {#each summons as g, group}
         <div class="grp"><span class="eye">{g.label}</span><div>
           {#each g.items as s, i}
-            {@const index = grid.length + 1 + [0, 2, 6][group] + i}
-            <div class="tl sm {g.size}" class:chosen={isChosen(index)} class:main={s.role === "MAIN"} data-tip="summon:{s.id}"><div class="fc"><div class="in">
-              {@render inspect(index)}
-              <img src={art(summonArt(s.id))} alt="" /><span class="shd"></span><span class="sheen"></span>
-              <span class="sel"><ElementMark el={(real && s.id && real.reference?.elements[s.id]) || real?.element || "fire"} size={g.size === "ex" ? 15 : 17} /></span>
-              <span class="lab"><small>{s.role}</small><b>{s.name}</b><span>{s.note}</span></span>
+            {@const index = first + [0, 2, 6][group] + i}
+            <div class="tl sm {g.size}" class:chosen={!!s.id && isChosen(index)} class:vacant={build && !s.id} class:main={s.role === "MAIN"} data-tip={s.id ? `summon:${s.id}` : undefined}><div class="fc"><div class="in">
+              {#if s.id || !build}{@render inspect(index)}{/if}
+              {#if s.id}<img src={art(summonArt(s.id))} alt="" />{/if}<span class="shd"></span><span class="sheen"></span>
+              <span class="sel" hidden={!s.id}><ElementMark el={(real && s.id && real.reference?.elements[s.id]) || real?.element || "fire"} size={g.size === "ex" ? 15 : 17} /></span>
+              <span class="lab"><small>{s.role}</small><b>{s.name}</b><span class:guess={s.note === "assumed"}>{s.note}</span></span>
             </div></div></div>
           {/each}
         </div></div>
@@ -247,13 +261,14 @@
     <div id="equip-pop" class="epop" class:above={popAt.above} role="dialog" tabindex="-1" aria-label="{chosen.name}: contribution" bind:this={popEl}
       style:left="{popAt.x}px" style:top="{popAt.y}px" onclick={(e) => e.stopPropagation()}>
       <strong>{chosen.name}{chosenGroup.length > 1 ? ` ×${chosenGroup.length}` : ""}<span>{chosen.kind === "weapon" ? positions(chosenGroup) : chosen.role === "Support" ? "Friend support" : chosen.role}</span></strong>
+      {#each used as line}<p class="quiet">{line}</p>{/each}
       <b class="lbl">Counted in this build</b>
       {#each explanation.shared as message}<p>{message}</p>{/each}
       {#each explanation.copies as copy}
         <p class="copy"><b>{copy.label}</b> {copy.text}{#if copy.values.length}<span>{" · " + copy.values.join(" · ")}</span>{/if}</p>
       {/each}
       {#if chosen.kind === "weapon" && explanation.copies.length && explanation.copies.length < chosenGroup.length}
-        <p class="quiet">The other {chosenGroup.length - explanation.copies.length === 1 ? "copy has" : "copies have"} no configured skills reported.</p>
+        <p class="quiet">The other {chosenGroup.length - explanation.copies.length === 1 ? "copy has" : "copies have"} no skill details yet.</p>
       {/if}
       {#if !explanation.shared.length && !explanation.copies.length}
         <p class="quiet">{chosen.kind === "weapon" ? "Nothing listed for this weapon on its own. The totals of the grid are in Details." : "Nothing listed for this summon yet."}</p>
@@ -272,6 +287,7 @@
   .rack > .eye.sep { margin-top: 6px; padding-top: 10px; border-top: 1px dashed color-mix(in srgb, var(--gold) 40%, transparent); }
   .wlist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 30px; gap: 6px 8px; }
   .slist { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 28px; gap: 6px 6px; }
+  .wt .tg.guess { color: var(--ink); background: var(--card); box-shadow: none; border: 1px dashed var(--gold); }
   .wlist button, .slist button { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 0 9px; border-radius: 8px; text-align: left; font-size: 13px;
     border: 1px solid var(--edge-2); background: var(--card-2); transition: border-color .2s, box-shadow .2s, background .2s; }
   .wlist b, .slist b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 750; }
@@ -366,6 +382,9 @@
   .wt.main .nm { font-size: 14px; bottom: 12px; right: 24px; }
   .wt.main .tg { right: 26px; top: 10px; }
   .wt.open > .fc { background: var(--warn); }
+  .whyopen { margin-right: 10px; font: inherit; font-weight: 750; color: var(--ink); border-bottom: 2px solid var(--gold); }
+  .wt.vacant > .fc, .sm.vacant > .fc { background: var(--edge); } .wt.vacant .in, .sm.vacant .in { background: repeating-linear-gradient(135deg, #e0ad4a1f 0 7px, transparent 7px 14px), var(--tile); }
+  .sm.vacant .shd, .sm.vacant .sheen { display: none; } .sm.vacant .lab { color: var(--ink); }
   .wt.open .in { background: repeating-linear-gradient(135deg, #e0922a26 0 7px, transparent 7px 14px), var(--tile); }
   .wt.open :global(img) { opacity: .35; filter: grayscale(.5); }
   .ap { left: 818px; right: 40px; top: 0; height: 344px; display: flex; flex-direction: column; }
@@ -391,7 +410,7 @@
   .lab small { font-size: 9px; font-weight: 850; letter-spacing: .14em; opacity: .8; }
   .lab b { display: block; font-size: 12.5px; font-weight: 850; line-height: 1.15; } .sm.big .lab b { font-size: 15px; }
   .lab span { font-size: 10px; font-weight: 600; opacity: .85; }
-  .sm.ex .lab span { display: none; }
+  .sm.ex .lab span:not(.guess) { display: none; }
   .sm { --k: 12px; }
   /* inside the summons: the element, a glass sheen across the top, and a crown gem on the main summon */
   .sel { position: absolute; left: calc(var(--k) + 8px); top: 7px; z-index: 1; }

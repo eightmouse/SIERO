@@ -319,7 +319,7 @@ async function walkthrough(matrix) {
   await choose("tiamat-impossible");
   check(!$(".ready select"), "Strategy offered for unsupported encounter");
   await build();
-  check($(".decline.on")?.innerText.includes("No supported recommendation"), "Expected a decline");
+  check($(".decline.on")?.innerText.includes("No team this time"), "Expected a decline");
   check(!$(".statsbtn, .details, .evidence, .report, .lineup"), "Stale build after decline");
   return { viewport: [innerWidth, innerHeight], equipmentATK: atk, rows: rows.length, evidence: count };
 }

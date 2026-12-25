@@ -3,6 +3,7 @@
 //! The contract is in `docs/inventory.md`. This module does not know the team engine
 //! and never says whether an item is supported.
 
+mod modifiers;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -14,6 +15,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehav
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
+pub use modifiers::Modifiers;
 pub use storage::USER_FILE;
 
 /// Typing checks, not documented game maximums.
@@ -66,6 +68,8 @@ pub struct CatalogItem {
     pub specialty: Vec<String>,
     pub weapon_type: Option<String>,
     pub series: Option<String>,
+    /// The modifier groups of a weapon's skills. `None` for characters and summons.
+    pub modifiers: Option<Modifiers>,
 }
 
 /// The game catalog as the Inventory needs it.
@@ -80,6 +84,7 @@ pub struct Items {
 impl Items {
     pub fn load(game: &Connection) -> rusqlite::Result<Self> {
         let mut items = Items::default();
+        let mut modifiers = modifiers::load(game)?;
         for (kind, sql) in [
             (Kind::Character, "SELECT id, name, title, rarity, element, max_uncap, race, specialty, NULL, NULL FROM characters"),
             (Kind::Weapon, "SELECT id, name, NULL, rarity, element, max_uncap, NULL, NULL, weapon_type, series FROM weapons"),
@@ -91,9 +96,11 @@ impl Items {
             ))?;
             let mut rows = stmt.query([])?;
             while let Some(r) = rows.next()? {
+                let id: String = r.get(0)?;
                 let item = CatalogItem {
                     kind,
-                    id: r.get(0)?,
+                    modifiers: (kind == Kind::Weapon).then(|| modifiers.remove(&id).unwrap_or_default()),
+                    id,
                     name: r.get(1)?,
                     title: r.get::<_, Option<String>>(2)?.filter(|t| !t.is_empty()),
                     rarity: r.get(3)?,

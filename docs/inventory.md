@@ -2,7 +2,7 @@
 
 The Inventory is the record of what the player owns: characters, weapons and summons, registered by hand. It lives in `user.sqlite`, on this computer only.
 
-It records ownership and what was observed about each copy. It says nothing about whether the team engine supports an item, and registered items do not affect generated or proven teams yet: those still use the labelled test inventory.
+It records ownership and what was observed about each copy. It says nothing about whether the team engine supports an item. Generated teams are built from it. Proven teams still use the labelled test inventory.
 
 I tested and accepted it on 22 December 2026, in the review build from `3caec01`. This page is the contract for every part of SIERO that reads or writes it.
 
@@ -72,6 +72,13 @@ Types and wrappers are in `src/lib/inventory.ts`. All commands run off the main 
 | `inventory_update(kind, uid, revision, changes)` | Saves and confirms the fields in `changes`, also when the value is the same. A field left out keeps its value and its `unverified` mark. `null` means unknown. A stage or `started` needs `uncap: 5` in the same call. Contradictions are refused, never adjusted |
 | `inventory_remove(kind, uid, revision)` | Removes that one copy |
 | `inventory_restore(kind, uid)` | Undoes a removal: same `uid`, same values, new revision. Works after a restart |
+
+Each weapon in the catalog also carries `modifiers`, for filtering only. It is worked out from the game catalog when the catalog is loaded and stored nowhere:
+
+- `has` lists the groups of the weapon's own skills: `normal`, `omega`, `ex` and `odious`. `can_have` lists groups that only a selectable skill would give.
+- `complete` is false when a skill's group is not known. The weapon may then have more groups than listed. An empty `has` means "none" only when `complete` is true.
+- The skill icon names Omega, EX and Taboo, also for a skill that could not be read. `normal` is the catalog's fallback too, so it counts only on an icon numbered by element.
+- It is not mechanic support. The engine does not use it.
 
 `reason` is a short sentence for the player, without paths or raw database messages.
 
@@ -152,4 +159,24 @@ An import will use the same add and update rules, as one batch, after the player
 ## Checks
 
 - `cargo test -p siero-core inventory` covers storage: upgrades of empty, populated and odd files, large numbers, unverified values, stops at every step, full disk, locked and damaged files, copies, undo and refusals. With `SIERO_PACK` set to a game pack, `cargo test -p siero-core real_catalog -- --ignored` registers every item in it.
-- `node scripts/check-inventory.mjs "standalone/review/SIERO Review.exe"` runs a private review build with a populated file: restarts, a kill, a second window, unusable files and an unchanged generated team. It needs Node.js 24 and uses the review build's own data folder.
+- `node scripts/check-inventory.mjs "standalone/review/SIERO Review.exe"` runs a private review build with a populated file: restarts, a kill, a second window, unusable files, and teams built, refused and corrected through the real buttons. It needs Node.js 24 and uses the review build's own data folder.
+
+## Account
+
+The ordinary way to a team is a raid, an optional strategy and **Build my team**. SIERO picks the class, its skills and the friend's summon. Nothing has to be set up first.
+
+A class or skill the player hasn't mentioned may be used, and the team then says that its unlock isn't confirmed. The player answers "I have it" or "I don't" right there. The same answers can be given in advance under **Account**, next to the Inventory. "Not said" and "don't have it" are different: only the second keeps SIERO from using something.
+
+The friend's summon is a recommendation for what to pick in the game. It is never shown as owned, or as certain to be in the support list. SIERO only picks summons the game lets friends set as support.
+
+A small Inventory still gives a team. Places SIERO can't fill stay **open**, for the player's own choice. The team says how many copies wait for something from the player, how many SIERO can't evaluate yet, and that its numbers only count the filled places. It never says that no better piece exists.
+
+Transcended characters and summons count at 5★. They are listed apart from assumed progression, because the player has nothing to correct.
+
+The answers are not in `user.sqlite`. They are one versioned JSON object, `siero.account`, in the app's local storage, written by [account.svelte.ts](../src/lib/account.svelte.ts). It holds classes and class skills the player has or doesn't have, whether the sub aura slots are open, and the skills of weapons that have a choice.
+
+- `sub_aura_slots` is `null` until the player answers. A team is then built with the slots closed, and says so.
+- Weapon skills are kept with the copy's `uid` and `item_id`. A restored Inventory can give a `uid` to another item. The engine then leaves the skills out, and the team says so.
+- A record from a newer version is never read or overwritten.
+
+**Backup.** An Inventory backup doesn't contain this record yet. The backup and restore workflow has to include it, and restoring an Inventory without it has to leave it alone.

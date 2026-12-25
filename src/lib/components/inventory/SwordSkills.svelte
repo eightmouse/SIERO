@@ -1,0 +1,33 @@
+<script lang="ts">
+  /** The skills of one weapon copy, for weapons whose skills the player chooses in the game. */
+  import { onMount } from "svelte";
+  import type { Copy } from "../../inventory";
+  import { choices, loadChoices, setWeaponSkill, skillsOf } from "../../account.svelte";
+
+  let { copy }: { copy: Copy } = $props();
+  onMount(loadChoices);
+  const list = $derived(choices.data?.weapon_skills[copy.item_id] ?? []);
+  const slots = $derived([...new Set(list.map((s) => s.slot))].sort((a, b) => a - b));
+  const mine = $derived(skillsOf(copy));
+  const missing = $derived(slots.filter((s) => !mine[s]).length);
+</script>
+
+{#if slots.length}
+  <div class="skills"><b>Its skills</b>
+    {#each slots as slot}
+      <label><span>Skill {slot}</span><select value={mine[slot] ?? ""} onchange={(e) => setWeaponSkill(copy, slot, e.currentTarget.value || null)}>
+        <option value="">Not specified</option>
+        {#each list.filter((s) => s.slot === slot) as s (s.key)}<option value={s.key}>{s.name}</option>{/each}
+      </select></label>
+    {/each}
+    {#if missing}<p>SIERO can't use this copy in teams without {slots.length === 1 ? "its skill" : "all of its skills"}.</p>{/if}
+  </div>
+{/if}
+
+<style>
+  .skills { display: grid; gap: 7px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--edge-2); }
+  .skills > b { font-size: 11px; font-weight: 850; }
+  label { display: grid; grid-template-columns: 44px 1fr; align-items: center; gap: 8px; } label span { font-size: 11px; font-weight: 650; color: var(--ink-2); }
+  select { min-width: 0; width: 100%; padding: 6px 8px; border-radius: 8px; font: inherit; font-size: 11.5px; font-weight: 700; color: var(--ink); background: var(--card); border: 1px solid var(--edge); }
+  p { font-size: 11px; font-weight: 600; line-height: 1.45; color: var(--ink-2); }
+</style>
