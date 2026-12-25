@@ -8,8 +8,10 @@ export type Changes = Partial<Progression>;
 
 /** One item the player confirmed on one picture. */
 export interface Sighting {
-  /** The picture it is on. The same file twice counts as one picture and is read once. */
+  /** The picture it is on. Pictures that continue each other count as one, see import-overlap.ts. */
   picture: string;
+  /** Its place there. Two sightings with the same one are the same copy. */
+  spot?: string;
   kind: Kind;
   item_id: string;
   /** What was read and confirmed for it. Empty when nothing was. */
@@ -32,9 +34,8 @@ export interface Group {
   sightings: Sighting[];
   /** Active copies of the item now. */
   registered: Copy[];
-  /** How many pictures show it, and the most copies on one of them. For saying why the number is asked. */
+  /** How many pictures show it that don't continue each other. For saying why the number is asked. */
   pictures: number;
-  most: number;
   /** The fewest copies the player can own: what is registered, or what one picture shows. */
   least: number;
   /** Copies owned in total. null: the pictures can't tell, so the player has to enter it. */
@@ -52,10 +53,23 @@ export const keyOf = (kind: Kind, item_id: string) => `${kind}:${item_id}`;
 
 const FIELDS: Field[] = ["uncap", "transcendence", "level", "skill_level", "plus"];
 
+/** One sighting for each copy. What one picture couldn't show of it, the other may. */
+function once(sightings: Sighting[]): Sighting[] {
+  const out: Sighting[] = [], at = new Map<string, number>();
+  for (const s of sightings) {
+    const key = s.spot && `${keyOf(s.kind, s.item_id)} ${s.spot}`;
+    const known = key ? at.get(key) : undefined;
+    if (known !== undefined) { out[known] = { ...out[known], changes: { ...s.changes, ...out[known].changes } }; continue; }
+    if (key) at.set(key, out.length);
+    out.push(s);
+  }
+  return out;
+}
+
 /** The confirmed items, one group each, in the order they were first seen. `totals` are the player's answers by key. */
 export function groups(sightings: Sighting[], copies: Copy[], totals: Record<string, number> = {}): Group[] {
   const found = new Map<string, Sighting[]>();
-  for (const s of sightings) {
+  for (const s of once(sightings)) {
     const key = keyOf(s.kind, s.item_id);
     const list = found.get(key);
     if (list) list.push(s);
@@ -71,8 +85,9 @@ export function groups(sightings: Sighting[], copies: Copy[], totals: Record<str
     let total: number | null = null;
     if (kind === "character") total = 1;
     else if (validTotal(totals[key], least)) total = totals[key];
-    else if (perPicture.size === 1 && (registered.length === 0 || most <= registered.length)) total = least;
-    return { key, kind, item_id, sightings: seen, registered, pictures: perPicture.size, most, least, total };
+    // One list shows every copy once. The registered ones can be among them, so this never counts too many.
+    else if (perPicture.size === 1) total = least;
+    return { key, kind, item_id, sightings: seen, registered, pictures: perPicture.size, least, total };
   });
 }
 

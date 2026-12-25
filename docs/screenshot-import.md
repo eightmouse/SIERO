@@ -19,6 +19,7 @@ Level and skill level are never asked for. What was read is shown and saved with
 | --- | --- | --- |
 | Recognizer | A helper program in `recognizer/` beside the executable | Reads one picture. Knows nothing about the Inventory |
 | Reading | `src-tauri/src/import.rs` | Starts and stops the helper, passes pictures and answers |
+| Overlap | `src/lib/import-overlap.ts` | Finds screenshots that continue each other. Pure, no interface |
 | Plan | `src/lib/import-plan.ts` | Turns confirmed sightings into copies to add or complete. Pure, no interface |
 | Screen | `src/lib/components/inventory/` | Everything the player sees |
 | Saving | `crates/siero-core/src/inventory/import.rs` | One all-or-nothing edit |
@@ -53,16 +54,17 @@ Errors are `not_available`, `not_a_picture`, `too_large` and `failed`. After `fa
 
 ## How many copies
 
-A list shows every physical copy once. So two equal items in **one** picture are two copies. Equal items in **different** pictures can be one copy seen twice, and no picture proves which.
+A list shows every physical copy once. So two equal items in **one** picture are two copies. Equal items in **different** pictures can be one copy seen twice.
 
-For each item, `r` copies are registered and `most` is the largest number in one picture:
+Scrolling shifts a list by whole rows, so `src/lib/import-overlap.ts` looks for the shift at which one picture continues another. In the shared rows, both have to show the same items in the same places, without contradicting values, and at least two different items. Exactly one shift may fit. The two pictures then count as one, and an item in the shared rows is one copy. Pictures can also be joined through others between them. If anything contradicts a joined list, its pictures stay apart. A mistake here can only count too few copies, never too many.
+
+For each item, `r` copies are registered and `most` is the largest number in one picture, or in one joined list:
 
 | Case | What happens |
 | --- | --- |
 | Character | Never asked. Added when not registered |
-| `r` = 0, all in one picture | That many copies. Not asked |
-| `most` is at most `r`, one picture | Counts as already registered. The player can say they own more |
-| Anything else | The player enters how many they own in total. Nothing is filled in beforehand |
+| All in one picture or joined list | The larger of `r` and `most`. Not asked, because the registered copies can be among those shown. The player can say they own more |
+| In pictures that aren't clearly joined | The player enters how many they own in total. Nothing is filled in beforehand |
 
 The number can be anything from `least`, the larger of `r` and `most`, up. Copies are only ever added here, never removed. The same file dropped twice is read once.
 
@@ -116,7 +118,7 @@ In the browser preview, `?import=list,too_small` answers the pictures in that or
 ## Checks
 
 - `cargo test -p siero-core inventory` covers saving.
-- `node --test scripts/import-plan.test.mjs` covers the number of copies and which values they get.
+- `node --test scripts/import-plan.test.mjs` covers the number of copies, which values they get and which pictures continue each other.
 - `scripts/import-examples.json` has made-up answers of `import_read` for every case, for building and checking the screen without the helper.
 - `node scripts/check-import.mjs <review executable> <folder for pictures> <screenshots...>` goes through a whole import in the desktop app, with the real helper and data of its own. It shows that the parts work together, not how well the recognizer reads.
 - `python recognizer/package.py check <folder>` compares a packaged recognizer with the frozen one, file by file.

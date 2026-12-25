@@ -1,6 +1,7 @@
 // How many copies an import adds and which values they get. Run: node --test scripts/import-plan.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { places } from "../src/lib/import-overlap.ts";
 import { groups, outcome, validTotal } from "../src/lib/import-plan.ts";
 
 const seen = (picture, changes = {}, item_id = "w", kind = "weapon") => ({ picture, kind, item_id, changes });
@@ -21,7 +22,7 @@ test("equal items in one picture are separate copies with their own values", () 
 test("equal items in different pictures have to be counted by the player", () => {
   const open = plan([seen("a"), seen("b")]);
   assert.deepEqual([open.total, open.least, open.done], [null, 1, null]);
-  assert.deepEqual([open.pictures, open.most], [2, 1]);
+  assert.equal(open.pictures, 2);
 });
 
 test("two copies seen three times", () => {
@@ -52,10 +53,10 @@ test("items already registered are not added again", () => {
   assert.equal(p.done.entry, null);
 });
 
-test("more in one picture than registered has to be answered", () => {
+test("more in one picture than registered adds only the difference", () => {
   const sightings = [seen("a", { uncap: 4, level: 100 }), seen("a", { uncap: 4, level: 150 })];
-  assert.equal(plan(sightings, [copy("1")]).total, null);
-  const { entry } = plan(sightings, [copy("1")], 2).done;
+  assert.equal(plan(sightings, [copy("1")]).total, 2);
+  const { entry } = plan(sightings, [copy("1")]).done;
   assert.deepEqual([entry.expected_copies, entry.add, entry.update], [1, [{ uncap: 4 }], []]);
 });
 
@@ -103,4 +104,46 @@ test("a character is never counted", () => {
 test("impossible numbers are not accepted", () => {
   for (const n of [0, 1.5, -1, 1000, NaN, null, undefined, "3"]) assert.equal(validTotal(n, 1), false, String(n));
   assert.equal(validTotal(1, 1), true);
+});
+
+/** A screenshot of a list with 4 in a row. "." is an item that isn't SSR, "?" one nobody knows. A number after it is its level. */
+const shot = (id, rows, size = 100) => ({ id, cells: rows.flatMap((r, y) => r.split(" ").flatMap((c, x) => (c === "." ? [] : [{
+  x: 7 + x * size * 1.1, y: 9 + y * size * 1.5, width: size, item: c === "?" ? null : `weapon:${c[0]}`, changes: c.length > 1 ? { level: Number(c.slice(1)) } : {} }]))) });
+/** The number of copies of an item, or null when it has to be asked. */
+const count = (item, ...shots) => {
+  const at = places(shots);
+  const sightings = shots.flatMap((s) => s.cells.flatMap((c, n) => (c.item === `weapon:${item}`
+    ? [{ picture: at.get(s.id)[n].list, spot: at.get(s.id)[n].spot, kind: "weapon", item_id: item, changes: c.changes }] : [])));
+  return groups(sightings, [])[0].total;
+};
+
+test("a screenshot that continues another one shows the shared rows again", () => {
+  const a = shot("a", ["a b c c", "c d e f"]), b = shot("b", ["c d e f", "f f g h"], 63);
+  assert.deepEqual([count("c", a, b), count("f", a, b), count("f", b, a)], [3, 3, 3]);
+  // The first and the last only meet through the one between them.
+  const c = shot("c", ["f f g h", "h i k k"]);
+  assert.deepEqual([count("f", a, c), count("f", a, b, c), count("h", c, a, b)], [null, 3, 2]);
+});
+
+test("values the other screenshot couldn't show are kept, and different ones are different copies", () => {
+  const at = places([shot("a", ["a1 b c d"]), shot("b", ["a b2 c d"])]);
+  assert.deepEqual(at.get("a"), at.get("b"));
+  const [g] = groups([{ picture: "a", spot: "s", kind: "weapon", item_id: "w", changes: { uncap: 4 } }, { picture: "a", spot: "s", kind: "weapon", item_id: "w", changes: { level: 100 } }], []);
+  assert.deepEqual([g.total, g.sightings[0].changes], [1, { level: 100, uncap: 4 }]);
+  assert.equal(count("c", shot("a", ["a b c c"]), shot("b", ["a b c1 c", "d e f g"])), 2);
+  assert.equal(count("b", shot("a", ["a b1 c d"]), shot("b", ["a b2 c d"])), null);
+});
+
+test("whatever isn't clear is asked", () => {
+  // One item only: every shift would do.
+  assert.equal(count("a", shot("a", ["b c d e", "a a a a"]), shot("b", ["a a a a", "f g h i"])), null);
+  // Nothing in common but the item.
+  assert.equal(count("a", shot("a", ["b c d a"]), shot("b", ["a e f g"])), null);
+  // The same two rows twice: two shifts are possible.
+  assert.equal(count("a", shot("a", ["a b c d", "a b c d"]), shot("b", ["a b c d", "a b c d"])), null);
+  // An item that was missed in one of them, and one nobody knows.
+  assert.equal(count("c", shot("a", ["a b c d", "e f g c"]), shot("b", ["e . g c", "h i k l"])), null);
+  assert.equal(count("c", shot("a", ["a b c d", "e f g c"]), shot("b", ["e ? g c", "h i k l"])), 2);
+  // Rows without SSR items count as rows.
+  assert.equal(count("c", shot("a", ["a b c d", ". . . .", "e f g c"]), shot("b", ["e f g c", "h i k l"])), 2);
 });

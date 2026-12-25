@@ -4,6 +4,7 @@
  */
 import { importClose, importFields, importRead, type CatalogItem, type ImportError, type ImportPage, type Imported, type Kind, type Reading } from "./inventory";
 import { groups, outcome, validTotal, type Entry, type Group, type Outcome, type Sighting } from "./import-plan";
+import { places } from "./import-overlap";
 import { choices } from "./account.svelte";
 import { allItems, keyOf, owned, saveImport } from "./owned.svelte";
 
@@ -13,6 +14,8 @@ export interface Found {
   id: number;
   /** That part of the picture, with the stars, level and skill level below the item. null when the window couldn't show it. */
   cut: ImageBitmap | null;
+  /** Where it is on the picture, in the picture's own pixels. */
+  at: { x: number; y: number; width: number };
   /** The player has to say what it is, or that it's right. Without that it is never saved. All others are selected from the start. */
   asks: "item" | "values" | "sight" | null;
   offers: CatalogItem[];
@@ -121,7 +124,7 @@ async function read(p: Picture, mine: number) {
       const cut = whole && cutOut(whole, c);
       const doubt = !!c.fields && Object.values(c.fields.states).includes("conflict");
       const asks = !first ? "item" : doubt ? "values" : !cut ? "sight" : null;
-      found.push({ id: next++, cut, asks, offers, raw: c.raw, item: first, fields: first ? c.fields : null, bare: false, answer: asks ? "open" : "yes", busy: false, failed: "" });
+      found.push({ id: next++, cut, at: { x: c.x, y: c.y, width: c.width }, asks, offers, raw: c.raw, item: first, fields: first ? c.fields : null, bare: false, answer: asks ? "open" : "yes", busy: false, failed: "" });
     }
     whole?.close();
     if (mine !== session) return;
@@ -181,8 +184,13 @@ export const entryOf = (l: Line) => (l.swap && imports.swaps[l.swap] !== "take" 
 export const undecided = (plan: Line[]) => plan.filter((l) => l.swap && !imports.swaps[l.swap]);
 /** One line for each confirmed item: what is saved about it, or what still has to be said. */
 export function lines(): Line[] {
-  const seen: Sighting[] = imports.pictures.flatMap((p) => p.found.filter((f) => f.answer === "yes" && f.item)
-    .map((f) => ({ picture: p.id, kind: f.item!.kind, item_id: f.item!.id, changes: f.bare ? {} : $state.snapshot(f.fields?.changes ?? {}) })));
+  const place = places(imports.pictures.filter((p) => p.found.length).map((p) => ({ id: p.id,
+    cells: p.found.map((f) => ({ ...f.at, item: f.item && keyOfItem(f.item), changes: f.fields?.changes ?? {} })) })));
+  const seen: Sighting[] = imports.pictures.flatMap((p) => p.found.flatMap((f, n) => {
+    if (f.answer !== "yes" || !f.item) return [];
+    const { list, spot } = place.get(p.id)![n];
+    return [{ picture: list, spot, kind: f.item.kind, item_id: f.item.id, changes: f.bare ? {} : $state.snapshot(f.fields?.changes ?? {}) }];
+  }));
   const totals = Object.fromEntries(Object.entries(imports.typed).filter(([, t]) => /^\d+$/.test(t.trim())).map(([key, t]) => [key, Number(t)]));
   return groups(seen, Object.values(owned.copies ?? {}).flat(), totals).map((group) => {
     const typed = imports.typed[group.key]?.trim() ?? "";
