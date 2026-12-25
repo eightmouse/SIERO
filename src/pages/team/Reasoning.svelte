@@ -340,7 +340,7 @@
   .needs.checks { height: 57px; overflow-y: auto; padding-block: 6px; grid-auto-rows: 45px; }
   .checks .nd { align-items: center; text-align: left; padding: 3px; border-radius: 6px; }
   .checks .nd:hover, .checks .nd:focus-visible { background: var(--hi); }
-  .checks .nd b { color: var(--ink); }
+  .checks .nd b { color: var(--ink); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
   .checks .nd i { background: #24598d; }
   .checks .nd.warn i { background: #895219; }
   .checks .nd.missing i { background: #ab3424; }

@@ -108,6 +108,11 @@ export function appraisal(build: Generated) {
     evidence: messages.filter(e => e.kind === (id === "grid" ? "equipment" : "summon")),
   });
   const needs = messages.filter(e => e.kind === "encounter").map(e => requirement(e.message, build));
+  // What the raid does and SIERO doesn't evaluate. A raid without a check has nothing else to show here.
+  for (const c of build.evaluation?.checks ?? []) if (c.kind === "other_raid_effect" && c.clause) {
+    const clause = c.clause[0].toUpperCase() + c.clause.slice(1);
+    needs.push({ label: clause, status: "Not checked", message: `${clause}. SIERO doesn't check whether this team can handle it.` });
+  }
   const warnings: string[] = [];
   for (const limit of build.limits) {
     const delayed = limit.match(/^(.+) has (\d+) initially unavailable skill/);

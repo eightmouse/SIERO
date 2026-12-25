@@ -1,5 +1,5 @@
 import type { Personal, Registered } from "../../lib/personal";
-import { uncounted, unusable } from "../../lib/personal";
+import { uncounted, unusable, type Place } from "../../lib/personal";
 
 type Used = Extract<Registered, { outcome: "selected" }>;
 const rests = (c: Used) => c.standing !== "confirmed" && c.standing !== "lowered";
@@ -20,4 +20,4 @@ export function summary(p: Personal) {
 export const isAssumed = (p: Personal | null, kind: Used["kind"], position: number) =>
   !!p?.copies.some((c) => c.outcome === "selected" && c.kind === kind && c.position === position && rests(c));
 /** How many places of a kind stay open. */
-export const openOf = (p: Personal | null, kind: Used["kind"]) => p?.open_places.find((o) => o.kind === kind)?.count ?? 0;
+export const openOf = (p: Personal | null, kind: Place) => p?.open_places.find((o) => o.kind === kind)?.count ?? 0;
