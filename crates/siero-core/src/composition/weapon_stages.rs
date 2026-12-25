@@ -2,10 +2,14 @@
 //!
 //! The pack misses the second effect of several Grand skills and the HP of every sword skill.
 //! `data/weapon_stages.json` has the reviewed values. `pipeline/tools/weapon_stages.py` writes it
-//! from the D2.2 evidence, whose digest it carries.
+//! from the D2.2 evidence and one page of the wiki, whose digests it carries.
 use super::*;
 
+const PAGE: &str = "be96805991b72be7be62fa08a9642312d3dd1a922789d72ce6d17b59b5818a0d";
 const EVIDENCE: &str = "cd8f9224361ef56f079f104e6337749dbcb84308929bd0dd75b5a5064464f25f";
+
+/// Stands for a slot nobody used a Gauph Key on.
+pub(super) const NO_KEY: &str = "none";
 
 /// The skills a player chose for a copy, by slot, as the catalog's keys.
 pub type Skills = BTreeMap<u32, String>;
@@ -15,6 +19,7 @@ pub type Skills = BTreeMap<u32, String>;
 struct File {
     format: u32,
     evidence_sha256: String,
+    page_sha256: String,
     grand: BTreeMap<String, Grand>,
     swords: BTreeMap<String, Kind>,
 }
@@ -109,6 +114,11 @@ pub enum SkillGap {
 }
 
 impl Sword {
+    /// The skill a slot has without a Gauph Key, which the catalog doesn't list as an option.
+    pub fn without_key(&self) -> impl Iterator<Item = (u32, &str)> {
+        self.slots.iter().filter_map(|(slot, keys)| Some((*slot, keys.get(NO_KEY)?.name.as_str())))
+    }
+
     /// Any skills with published values. It only stands for "the skills are stated".
     pub fn any_skills(&self) -> Skills {
         self.slots.keys().filter_map(|slot| {
@@ -175,18 +185,22 @@ const DRACONIC_OPTIONS: [(u32, &[&str]); 2] = [(2, &["a1", "a2", "a3", "a4", "a5
 ///
 /// This and the second skills are from the `draconic` section of the values with the digest
 /// 287f3cf19dea053e184ecaa090724248155a212282981dc5f948ead0740dc566.
-pub(super) fn draconic(skill_level: u32) -> Bonus { bonus("atk", "ex", f64::from(skill_level) / 10.) }
+pub(super) fn draconic(skill_level: u32) -> Bonus {
+    Bonus { condition: Some("first_turn".into()), ..bonus("atk", "ex", f64::from(skill_level) / 10.) }
+}
 
 /// The second skill of a Draconic weapon. None of them changes damage dealt to a foe that has an element.
 fn draconic_extra(slot: u32, key: &str, skill_level: u32) -> Vec<(&'static str, f64)> {
+    // The page's own table has 25% at skill level 15, where step 4 had one number for all levels.
+    let reduction = if skill_level == 20 { 30. } else { 25. };
     match (slot, key, skill_level) {
         (2, "a1", 10 | 15 | 20) => vec![("def", skill_level.into())],
-        (2, "a2", _) => vec![("fire_damage_reduction", 30.)],
-        (2, "a3", _) => vec![("water_damage_reduction", 30.)],
-        (2, "a4", _) => vec![("earth_damage_reduction", 30.)],
-        (2, "a5", _) => vec![("wind_damage_reduction", 30.)],
-        (2, "a6", _) => vec![("light_damage_reduction", 30.)],
-        (2, "a7", _) => vec![("dark_damage_reduction", 30.)],
+        (2, "a2", 15 | 20) => vec![("fire_damage_reduction", reduction)],
+        (2, "a3", 15 | 20) => vec![("water_damage_reduction", reduction)],
+        (2, "a4", 15 | 20) => vec![("earth_damage_reduction", reduction)],
+        (2, "a5", 15 | 20) => vec![("wind_damage_reduction", reduction)],
+        (2, "a6", 15 | 20) => vec![("light_damage_reduction", reduction)],
+        (2, "a7", 15 | 20) => vec![("dark_damage_reduction", reduction)],
         (2, "a8", _) => vec![("added_hp", 10_000.)],
         (2, "a9", _) => vec![("non_elemental_foe_amp", 10.)],
         _ => vec![],
@@ -319,7 +333,7 @@ pub(super) fn celestial(weapon_type: &str) -> Vec<Bonus> {
 
 pub(super) fn load() -> (BTreeMap<String, Grand>, BTreeMap<String, Sword>) {
     let file: File = serde_json::from_str(include_str!("../../data/weapon_stages.json")).expect("a valid data file");
-    assert!(file.format == 2 && file.evidence_sha256 == EVIDENCE, "another version of the weapon data");
+    assert!(file.format == 3 && file.evidence_sha256 == EVIDENCE && file.page_sha256 == PAGE, "another version of the weapon data");
     let swords = file.swords.into_values().flat_map(|k| {
         let Kind { stars, types, slots } = k;
         types.into_iter().flat_map(move |(users, OfType { names, weapons })| {
@@ -377,8 +391,10 @@ mod tests {
         assert_eq!(ultima.gaps(&full), vec![]);
         assert_eq!(ultima.gaps(&skills(&[(1, "a1"), (2, "a4")])), vec![SkillGap::NotStated(3)]);
         assert_eq!(ultima.gaps(&skills(&[(1, "a9"), (2, "a4"), (3, "a2")])), vec![SkillGap::Unknown(1)]);
-        // Ars has no published numbers. Arcanum and Fortis are disputed.
-        assert_eq!(ultima.gaps(&skills(&[(1, "a6"), (2, "a3"), (3, "a1")])), vec![SkillGap::NoValues(1), SkillGap::NoValues(2), SkillGap::NoValues(3)]);
+        assert_eq!(ultima.at(&skills(&[(1, "none"), (2, "none"), (3, "none")]), 15).unwrap().dominion(), Some(("sabre", 20., 15.)));
+        assert_eq!(atma.at(&skills(&[(1, "a6")]), 20).unwrap().effects["critical_rate"], 20.);
+        // Arcanum and Fortis are disputed.
+        assert_eq!(ultima.gaps(&skills(&[(1, "a6"), (2, "a3"), (3, "a1")])), vec![SkillGap::NoValues(2), SkillGap::NoValues(3)]);
         assert_eq!(atma.gaps(&full), vec![SkillGap::Unknown(2), SkillGap::Unknown(3)], "an Atma has one slot");
         assert_eq!(atma.gaps(&Skills::new()), vec![SkillGap::NotStated(1)]);
         assert_eq!(ultima.at(&full, 20).unwrap().dominion(), Some(("sabre", 35., 20.)));

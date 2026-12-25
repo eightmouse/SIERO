@@ -23,7 +23,7 @@
     {#each slots as slot}
       <label><span>Skill {slot}</span><select disabled={!canAnswer()} value={mine[slot] ?? ""} onchange={(e) => setWeaponSkill(copy, slot, e.currentTarget.value || null)}>
         <option value="">Not specified</option>
-        {#each list.filter((s) => s.slot === slot) as s (s.key)}<option value={s.key}>{s.name}</option>{/each}
+        {#each list.filter((s) => s.slot === slot) as s (s.key)}<option value={s.key}>{s.key === "none" ? `${s.name} (no Gauph Key)` : s.name}</option>{/each}
       </select></label>
     {/each}
     {#if lockedText() || answers.failed}<p role="alert"><b>{lockedText() || answers.failed}</b></p>{/if}

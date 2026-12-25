@@ -255,6 +255,7 @@ export const CODES: { [K in keyof Codes]: Record<Codes[K][number], Wording> } = 
     triple_attack: { place: "context", words: "On triple attacks." },
     critical_rate: { place: "context", words: "Needs a critical hit rate." },
     main_weapon: { place: "context", words: "As the main weapon only." },
+    first_turn: { place: "context", words: "On the first turn. It grows each turn, and SIERO doesn't count that." },
     level: { place: "context", words: "From level {value}." },
     element: { place: "context", words: "{element} allies only." },
     elemental_advantage: { place: "context", words: "With elemental superiority." },

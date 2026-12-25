@@ -1,6 +1,7 @@
 {
- "format": 2,
+ "format": 3,
  "evidence_sha256": "cd8f9224361ef56f079f104e6337749dbcb84308929bd0dd75b5a5064464f25f",
+ "page_sha256": "be96805991b72be7be62fa08a9642312d3dd1a922789d72ce6d17b59b5818a0d",
  "grand": {
   "1040004600": {
    "name": "Murgleis",
@@ -225,7 +226,8 @@
       "a3": "Gladius Utopia",
       "a4": "Gladius Plenum",
       "a5": "Gladius Ultio",
-      "a6": "Gladius Ars"
+      "a6": "Gladius Ars",
+      "none": "Gladius Rubell"
      },
      "weapons": {
       "1040011300": "fire",
@@ -243,7 +245,8 @@
       "a3": "Sica Utopia",
       "a4": "Sica Plenum",
       "a5": "Sica Ultio",
-      "a6": "Sica Ars"
+      "a6": "Sica Ars",
+      "none": "Sica Rubell"
      },
      "weapons": {
       "1040109100": "fire",
@@ -261,7 +264,8 @@
       "a3": "Lancea Utopia",
       "a4": "Lancea Plenum",
       "a5": "Lancea Ultio",
-      "a6": "Lancea Ars"
+      "a6": "Lancea Ars",
+      "none": "Lancea Rubell"
      },
      "weapons": {
       "1040208200": "fire",
@@ -279,7 +283,8 @@
       "a3": "Labrys Utopia",
       "a4": "Labrys Plenum",
       "a5": "Labrys Ultio",
-      "a6": "Labrys Ars"
+      "a6": "Labrys Ars",
+      "none": "Labrys Rubell"
      },
      "weapons": {
       "1040307200": "fire",
@@ -297,7 +302,8 @@
       "a3": "Baculum Utopia",
       "a4": "Baculum Plenum",
       "a5": "Baculum Ultio",
-      "a6": "Baculum Ars"
+      "a6": "Baculum Ars",
+      "none": "Baculum Rubell"
      },
      "weapons": {
       "1040410200": "fire",
@@ -315,7 +321,8 @@
       "a3": "Arma Utopia",
       "a4": "Arma Plenum",
       "a5": "Arma Ultio",
-      "a6": "Arma Ars"
+      "a6": "Arma Ars",
+      "none": "Arma Rubell"
      },
      "weapons": {
       "1040506800": "fire",
@@ -333,7 +340,8 @@
       "a3": "Luctor Utopia",
       "a4": "Luctor Plenum",
       "a5": "Luctor Ultio",
-      "a6": "Luctor Ars"
+      "a6": "Luctor Ars",
+      "none": "Luctor Rubell"
      },
      "weapons": {
       "1040607500": "fire",
@@ -351,7 +359,8 @@
       "a3": "Arcus Utopia",
       "a4": "Arcus Plenum",
       "a5": "Arcus Ultio",
-      "a6": "Arcus Ars"
+      "a6": "Arcus Ars",
+      "none": "Arcus Rubell"
      },
      "weapons": {
       "1040706300": "fire",
@@ -369,7 +378,8 @@
       "a3": "Musica Utopia",
       "a4": "Musica Plenum",
       "a5": "Musica Ultio",
-      "a6": "Musica Ars"
+      "a6": "Musica Ars",
+      "none": "Musica Rubell"
      },
      "weapons": {
       "1040806400": "fire",
@@ -387,7 +397,8 @@
       "a3": "Makhaira Utopia",
       "a4": "Makhaira Plenum",
       "a5": "Makhaira Ultio",
-      "a6": "Makhaira Ars"
+      "a6": "Makhaira Ars",
+      "none": "Makhaira Rubell"
      },
      "weapons": {
       "1040906900": "fire",
@@ -436,7 +447,17 @@
       }
      },
      "a6": {
-      "effects": null
+      "effects": {
+       "specialty_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "specialty_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
+       "critical_rate": [[10, 15.0], [15, 17.5], [20, 20.0]]
+      }
+     },
+     "none": {
+      "effects": {
+       "specialty_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "specialty_hp": [[10, 10.0], [15, 15.0], [20, 20.0]]
+      }
      }
     }
    }
@@ -451,7 +472,8 @@
       "a3": "Gladius Utopia",
       "a4": "Gladius Plenum",
       "a5": "Gladius Ultio",
-      "a6": "Gladius Ars"
+      "a6": "Gladius Ars",
+      "none": "Gladius Rubell"
      },
      "weapons": {
       "1040011900": "fire",
@@ -469,7 +491,8 @@
       "a3": "Sica Utopia",
       "a4": "Sica Plenum",
       "a5": "Sica Ultio",
-      "a6": "Sica Ars"
+      "a6": "Sica Ars",
+      "none": "Sica Rubell"
      },
      "weapons": {
       "1040109700": "fire",
@@ -487,7 +510,8 @@
       "a3": "Lancea Utopia",
       "a4": "Lancea Plenum",
       "a5": "Lancea Ultio",
-      "a6": "Lancea Ars"
+      "a6": "Lancea Ars",
+      "none": "Lancea Rubell"
      },
      "weapons": {
       "1040208800": "fire",
@@ -505,7 +529,8 @@
       "a3": "Labrys Utopia",
       "a4": "Labrys Plenum",
       "a5": "Labrys Ultio",
-      "a6": "Labrys Ars"
+      "a6": "Labrys Ars",
+      "none": "Labrys Rubell"
      },
      "weapons": {
       "1040307800": "fire",
@@ -523,7 +548,8 @@
       "a3": "Baculum Utopia",
       "a4": "Baculum Plenum",
       "a5": "Baculum Ultio",
-      "a6": "Baculum Ars"
+      "a6": "Baculum Ars",
+      "none": "Baculum Rubell"
      },
      "weapons": {
       "1040410800": "fire",
@@ -541,7 +567,8 @@
       "a3": "Arma Utopia",
       "a4": "Arma Plenum",
       "a5": "Arma Ultio",
-      "a6": "Arma Ars"
+      "a6": "Arma Ars",
+      "none": "Arma Rubell"
      },
      "weapons": {
       "1040507400": "fire",
@@ -559,7 +586,8 @@
       "a3": "Luctor Utopia",
       "a4": "Luctor Plenum",
       "a5": "Luctor Ultio",
-      "a6": "Luctor Ars"
+      "a6": "Luctor Ars",
+      "none": "Luctor Rubell"
      },
      "weapons": {
       "1040608100": "fire",
@@ -577,7 +605,8 @@
       "a3": "Arcus Utopia",
       "a4": "Arcus Plenum",
       "a5": "Arcus Ultio",
-      "a6": "Arcus Ars"
+      "a6": "Arcus Ars",
+      "none": "Arcus Rubell"
      },
      "weapons": {
       "1040706900": "fire",
@@ -595,7 +624,8 @@
       "a3": "Musica Utopia",
       "a4": "Musica Plenum",
       "a5": "Musica Ultio",
-      "a6": "Musica Ars"
+      "a6": "Musica Ars",
+      "none": "Musica Rubell"
      },
      "weapons": {
       "1040807000": "fire",
@@ -613,7 +643,8 @@
       "a3": "Makhaira Utopia",
       "a4": "Makhaira Plenum",
       "a5": "Makhaira Ultio",
-      "a6": "Makhaira Ars"
+      "a6": "Makhaira Ars",
+      "none": "Makhaira Rubell"
      },
      "weapons": {
       "1040907500": "fire",
@@ -662,7 +693,17 @@
       }
      },
      "a6": {
-      "effects": null
+      "effects": {
+       "specialty_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "specialty_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
+       "critical_rate": [[10, 15.0], [15, 17.5], [20, 20.0]]
+      }
+     },
+     "none": {
+      "effects": {
+       "specialty_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "specialty_hp": [[10, 10.0], [15, 15.0], [20, 20.0]]
+      }
      }
     },
     "2": {
@@ -689,6 +730,10 @@
       "effects": {
        "chain_cap": 50.0
       }
+     },
+     "none": {
+      "name": "Soulless Passage",
+      "effects": {}
      }
     },
     "3": {
@@ -715,6 +760,10 @@
       "effects": {
        "charge_gain": 10.0
       }
+     },
+     "none": {
+      "name": "Gate of Omnipotence",
+      "effects": {}
      }
     }
    }

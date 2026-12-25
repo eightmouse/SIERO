@@ -300,6 +300,11 @@ fn lenders(rules: &Rules, wish: &Wish, available: &[Support], element: Element) 
     Ok(found)
 }
 
+/// What a summon's main aura raises, as (stat, group).
+fn aura_kinds(s: &Summon) -> BTreeSet<(&str, &str)> {
+    s.main.iter().map(|b| (b.stat.as_str(), b.group.as_str())).collect()
+}
+
 /// `Err` outside is a pack mismatch. A refusal is a normal answer.
 pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answer> {
     let considered = Considered::new(rules, wish);
@@ -463,10 +468,27 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
         if let Some(s) = &scout { working.push((s.priority.clone(), other)); }
         if let Some(s) = scout.filter(|s| most.as_ref().is_none_or(|m| s.priority > *m)) { (most, lender) = (Some(s.priority), other); }
     }
+    if most.is_some() {
+        // The short search can miss more with one kind of aura than with another, so the best of
+        // each kind compete once more with the full one.
+        working.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut kinds = BTreeSet::new();
+        let finalists: Vec<_> = working.iter().map(|w| w.1).filter(|l| kinds.insert(aura_kinds(&l.1))).take(AT_ONCE).collect();
+        if finalists.len() > 1 {
+            let full = spread(&finalists, |lender| {
+                let (mut c, inv) = with(lender);
+                c.quick = false;
+                scout(&c, &inv, &packages[main].job, wish)
+            });
+            let mut top: Option<Vec<i64>> = None;
+            for (l, s) in finalists.iter().zip(full) {
+                if let Some(s) = s.filter(|s| top.as_ref().is_none_or(|t| s.priority > *t)) { (top, lender) = (Some(s.priority), l); }
+            }
+        }
+    }
     let support = Some(lender.0.support.clone());
     if most.is_some() {
         let p = &packages[main];
-        working.sort_by(|a, b| b.0.cmp(&a.0));
         let rest = working.into_iter().map(|(_, l)| l.0.support.clone()).filter(|s| Some(s) != support.as_ref()).take(MOST_OTHERS).collect();
         return answer(ask(vec![p.job.clone()], support), compared, p.others.clone(), rest);
     }

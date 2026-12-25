@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-22";
+pub const POLICY: &str = "p5.3-23";
 
 /// Series that personal teams can use on top of the ordinary ones. The
 /// general rules read their skills: conditions, limits, and costs that nothing rates. A weapon with
@@ -424,6 +424,11 @@ impl Rules {
                 if let Some(sword) = reviewed.remove(&item.id).filter(|s| s.element == element) {
                     // Nothing of the pack's defaults may stay.
                     let blank = item.without_skills();
+                    let listed = choices.entry(item.id.clone()).or_default();
+                    listed.extend(sword.without_key().map(|(slot, name)| Choice {
+                        slot: slot.into(), key: weapon_stages::NO_KEY.into(), upgrade: 0, unlock_level: 0, from_uncap: 0, optional: false, name: name.into(),
+                    }));
+                    listed.sort_by_key(|c| (c.slot, c.key != weapon_stages::NO_KEY));
                     swords.insert(item.id.clone(), (sword, blank));
                 }
                 if let Err(why) = entry {

@@ -151,6 +151,8 @@ codes! {
         TripleAttack,
         /// Works only with a critical rate above 0.
         CriticalRate,
+        /// The value on the first turn. It grows each turn, which nothing counts.
+        FirstTurn,
         /// As worded in the source or the confirmed input.
         Text,
     }
@@ -676,6 +678,7 @@ fn conditions(b: &Bonus, element: Element, gate: Option<&Gate>, off: Option<Off>
             "family" => condition(K::SkillFamily, rest, state(off != Some(Off::NothingCounted))),
             "unique" => condition(K::SameSkillOnce, rest, state(off != Some(Off::Weaker))),
             "fixed" => condition(K::NotBoosted, "", ConditionState::Met),
+            "first_turn" => condition(K::FirstTurn, "", ConditionState::Met),
             "specialty" | "users" => condition(K::Specialty, rest, ConditionState::Unverified),
             "main_weapon" => condition(K::MainWeapon, "", gate.map_or(ConditionState::Unverified, |_| state(off != Some(Off::NotMainWeapon)))),
             "race" => condition(K::Race, rest, ConditionState::Unverified),
@@ -1199,11 +1202,14 @@ impl Catalog {
             let source = Source { ability: configured.skills.get(stat).cloned(), ..source.clone() };
             let own = configured.for_users(stat);
             let limited = own || (first.is_some() && source.ability.as_ref() == first);
-            let mut e = passive(source, &bonus(stat, "other", value), self.element, None, None);
+            let mut b = bonus(stat, "other", value);
+            // Only Ars has it, against the weaker element.
+            if stat == "critical_rate" { b.condition = Some("advantage".into()); }
+            let mut e = passive(source, &b, self.element, None, None);
             if !limited { return e; }
             let met = !members.is_empty();
             e.recipients = Recipients { kind: RecipientKind::Named, members: members.clone() };
-            e.conditions = vec![condition(ConditionKind::Specialty, users, if met { ConditionState::Met } else { ConditionState::NotMet })];
+            e.conditions.push(condition(ConditionKind::Specialty, users, if met { ConditionState::Met } else { ConditionState::NotMet }));
             if !met { e.nothing(Reason::NoRecipient) } else if own { e.counts(value) } else { e }
         }).collect()
     }
