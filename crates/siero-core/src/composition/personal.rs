@@ -4,11 +4,13 @@
 //! resolved copies reach the search: there is no sample collection and no catalog maximum to
 //! fall back on. What the Inventory doesn't record comes with the request. See docs/p5-contract.md.
 
-use super::assumptions::{AbilityGap, Asset, Assets, Basis, JobGap, Limit, Mechanics, Profile, Rules, Setting, State, Unsupported, WeaponSkill};
+use super::assumptions::{AbilityGap, Asset, Assets, Basis, Gap, JobGap, Limit, Mechanics, Profile, Rules, Setting, State, Unsupported, WeaponSkill};
 use super::aura::Aura;
 use super::lending::{lending, Lending, RIVALS};
 use super::weapon_stages::{Skills, NO_KEY};
 use super::evaluation::SourceKind;
+use super::runtime::Candidate;
+use super::worth::{Change, Finished, Judged, Verdict};
 use super::*;
 use crate::inventory::{Kind, Snapshot};
 use std::cmp::Reverse;
@@ -52,8 +54,7 @@ pub struct Request {
     /// Copies the grid has to contain besides the main hand.
     #[serde(default)]
     pub required_weapons: Vec<u32>,
-    /// The skills of weapons with selectable ones, by copy. The Inventory doesn't record them and
-    /// nothing is assumed, so a copy that isn't listed here can't be used.
+    /// The skills of weapons with selectable ones, by copy. Supported ones are assumed for the rest.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub weapon_skills: BTreeMap<u32, Skills>,
 }
@@ -86,7 +87,7 @@ pub enum Standing {
     Assumed,
     /// The current state couldn't be established. This is no evidence that an upgrade is needed.
     Unresolved,
-    /// Above a value the player confirmed. Whether the team needs it is not evaluated.
+    /// Above a value the player confirmed. `PieceWorth::upgrade` says whether the team needs it.
     Upgrade,
 }
 
@@ -137,12 +138,78 @@ pub struct Recommendation {
     pub equip_limits: BTreeMap<u32, Vec<Taken>>,
     /// The selectable skills of the team's weapons, by copy, and how SIERO knows them.
     pub weapon_skills: BTreeMap<u32, Vec<WeaponSkill>>,
+    /// What each selected weapon and own summon does for the team, by position. Empty if the
+    /// team can't be judged again.
+    pub worth: EquipmentWorth,
     /// What the search for this class package left out. Another team could be better.
     pub pruned: Pruned,
     /// Every registered copy, in kind and UID order.
     pub assets: Vec<Reviewed>,
     /// Packages that weren't compared, and why.
     pub refused_jobs: Vec<(String, Vec<JobGap>)>,
+}
+
+/// By position in the team. The friend's summon isn't judged.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct EquipmentWorth {
+    pub weapons: BTreeMap<usize, PieceWorth>,
+    pub summons: BTreeMap<usize, PieceWorth>,
+}
+
+/// What one selected piece does for the team, with everything else as it is.
+#[derive(Debug, Clone, Serialize)]
+pub struct PieceWorth {
+    /// With an empty place. Missing for the main weapon and the main summon.
+    pub without: Option<Judged>,
+    pub alternatives: Vec<Alternative>,
+    /// Other owned items that could go there. All of them were compared.
+    pub compared: usize,
+    /// Other owned items that an equip limit keeps out while the rest of the team stays.
+    pub kept_out: usize,
+    /// The weapons of the team those limits are about.
+    pub equip_limit: Vec<Taken>,
+    pub upgrade: Option<UpgradeWorth>,
+}
+
+/// An owned copy outside the team.
+#[derive(Debug, Clone, Serialize)]
+pub struct Alternative {
+    pub uid: String,
+    pub item_id: String,
+    pub name: String,
+    /// The state it was judged in, as for a selected copy.
+    pub standing: Standing,
+    pub uncap: Setting<u32>,
+    pub level: Option<Setting<u32>>,
+    pub skill_level: Option<Setting<u32>>,
+    pub limits: Vec<Limit>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub weapon_skills: Vec<WeaponSkill>,
+    #[serde(flatten)]
+    pub judged: Judged,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpgradeWorth {
+    /// Whether the team counts it already. The rest then says what the copy does as it is now, and
+    /// otherwise what its highest supported state would do.
+    pub counted: bool,
+    /// What the player confirmed, and what it takes. Where nothing is confirmed, both have the assumed value.
+    pub from: Stage,
+    pub to: Stage,
+    pub result: Option<Verdict>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strategy: Option<&'static str>,
+    pub change: Option<Change>,
+    /// Why the copy can't be evaluated as it is now.
+    pub gaps: Vec<Gap>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Stage {
+    pub uncap: u32,
+    pub level: Option<u32>,
+    pub skill_level: Option<u32>,
 }
 
 /// Places the team leaves empty. The main weapon, the main summon and the front line are always
@@ -707,6 +774,89 @@ fn prefer_ready(build: &mut Build, assets: &Assets, request: &Request) {
     }
 }
 
+/// Judges the finished team again without each piece, with other owned copies, and with upgraded
+/// ones in their other state.
+#[allow(clippy::too_many_arguments)]
+fn worth(rules: &Rules, catalog: &Catalog, inv: &Inventory, assets: &Assets, pool: &Pool, request: &Request, build: &Build, weapons: Vec<u32>)
+    -> EquipmentWorth
+{
+    let copy = |kind: Kind, of: &dyn Fn(&Candidate) -> bool| assets.assets.iter().zip(&pool.outcomes)
+        .find(|(a, o)| a.candidate.kind == kind && **o != Outcome::SpareSummon && of(&a.candidate)).map(|(a, _)| a);
+    let weapon = |uid: u32| copy(Kind::Weapon, &|c| c.uid == i64::from(uid));
+    let summon = |id: &str| copy(Kind::Summon, &|c| c.item_id == id);
+    let counted = request.progression == Progression::Obtainable;
+    // The state that the team doesn't count, if an upgrade lies between the two.
+    type Other = (std::result::Result<Profile, Vec<Gap>>, [Stage; 2]);
+    let other = |state: &State| -> Option<Other> {
+        let State::Resolved { current, potential: Some(p), .. } = state else { return None };
+        let raised = [Some(p.uncap), p.level, p.skill_level].into_iter().flatten().any(|s| matches!(s.basis, Basis::Upgrade { .. }));
+        let stage = |of: fn(Setting<u32>) -> u32| Stage { uncap: of(p.uncap), level: p.level.map(of), skill_level: p.skill_level.map(of) };
+        let stages = [stage(|s| match s.basis { Basis::Upgrade { from } => from, _ => s.value }), stage(|s| s.value)];
+        raised.then(|| (if counted { current.clone().map(|p| *p) } else { Ok((**p).clone()) }, stages))
+    };
+    let (mut weapon_states, mut summon_states, mut upgrades) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+    for (n, used) in weapons.iter().enumerate() {
+        let uid = catalog.real(*used);
+        let Some(a) = weapon(uid) else { continue };
+        let skills = pool.skills.get(used);
+        let state = match skills { Some(s) if assets.assumed.contains_key(&uid) => rules.assumed_state(&a.candidate, s), _ => a.state.clone() };
+        match other(&state) {
+            Some((Ok(Profile { mechanics: Mechanics::Weapon(w), .. }), stages)) => {
+                let configured = skills.and_then(|s| rules.configured(&w.id, s, w.skill_level));
+                weapon_states.insert(n, (w, configured));
+                upgrades.insert((true, n), (vec![], stages));
+            }
+            Some((Err(gaps), stages)) => { upgrades.insert((true, n), (gaps, stages)); }
+            _ => {}
+        }
+    }
+    for (n, pick) in build.selections.summons.iter().enumerate().filter(|(n, _)| *n != 1) {
+        match summon(&pick.id).and_then(|a| other(&a.state)) {
+            Some((Ok(Profile { uncap, mechanics: Mechanics::Summon { atk, main, sub }, .. }), stages)) => {
+                summon_states.insert(n, Summon { name: pick.name.clone(), stage: uncap.value, atk, main: main.effects, sub: sub.effects });
+                upgrades.insert((false, n), (vec![], stages));
+            }
+            Some((Err(gaps), stages)) => { upgrades.insert((false, n), (gaps, stages)); }
+            _ => {}
+        }
+    }
+    let job = Job { id: build.class_id.clone(), skills: build.skills.clone() };
+    let team = Finished { raid: &request.raid, job, ca: request.plan != Plan::Normal, plan: request.plan, build, weapons, weapon_states, summon_states };
+    let found = catalog.worth(inv, &team);
+    debug_assert!(found.is_some(), "the finished team can't be ranked again");
+    let Some((weapons, summons)) = found else { return EquipmentWorth::default() };
+    let mut upgrade = |at: (bool, usize), judged: Option<Judged>| upgrades.remove(&at).map(|(gaps, [from, to])| {
+        let (result, strategy, change) = judged.map_or((None, None, None), |j| (Some(j.result), j.strategy, j.change));
+        UpgradeWorth { counted, from, to, result, strategy, change, gaps }
+    });
+    let alternative = |a: &Asset, name: &str, weapon_skills, judged| {
+        let (p, standing) = usable(&a.state, request.progression)?;
+        Some(Alternative { uid: a.candidate.uid.to_string(), item_id: a.candidate.item_id.clone(), name: name.into(), standing,
+            uncap: p.uncap, level: p.level, skill_level: p.skill_level, limits: p.limits.clone(), weapon_skills, judged })
+    };
+    let mut all = EquipmentWorth::default();
+    for (n, w) in weapons.into_iter().enumerate() {
+        let alternatives = w.alternatives.into_iter().filter_map(|(used, judged)| {
+            let uid = catalog.real(used);
+            let a = weapon(uid)?;
+            let id = &a.candidate.item_id;
+            let stars = inv.weapons.iter().find(|c| c.uid == uid).map_or(0, |c| c.uncap);
+            let none = Skills::new();
+            let weapon_skills = rules.skills_used(id, stars, pool.skills.get(&used).unwrap_or(&none), request.weapon_skills.get(&uid));
+            alternative(a, &catalog.resolved.get(&used)?.name, weapon_skills, judged)
+        }).collect();
+        all.weapons.insert(n, PieceWorth { without: w.without, alternatives, compared: w.compared, kept_out: w.kept_out.0,
+            equip_limit: w.kept_out.1.into_iter().map(|(rule, uid)| Taken { rule, uid }).collect(), upgrade: upgrade((true, n), w.other_state) });
+    }
+    for (n, w) in summons {
+        let alternatives = w.alternatives.into_iter().filter_map(|(id, judged)| {
+            alternative(summon(&id)?, &catalog.summons.get(&id)?.name, vec![], judged)
+        }).collect();
+        all.summons.insert(n, PieceWorth { without: w.without, alternatives, compared: w.compared, kept_out: 0, equip_limit: vec![], upgrade: upgrade((false, n), w.other_state) });
+    }
+    all
+}
+
 /// `Err` outside is a pack mismatch. A refusal is a normal answer.
 pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     -> Result<std::result::Result<Box<Recommendation>, Box<Refusal>>>
@@ -745,7 +895,11 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
             }
         }
     }
-    let listed: BTreeSet<&String> = catalog.subs.keys().chain(catalog.subs.values().chain(catalog.weaker_subs.values().flatten()).flatten().flatten()).collect();
+    if let Some((build, _)) = &mut chosen {
+        catalog.polish(&inventory, &request.raid, request.plan != Plan::Normal, request.plan, build);
+    }
+    let picked = chosen.iter().flat_map(|(b, _)| &b.selections.summons).map(|s| &s.id);
+    let listed: BTreeSet<&String> = picked.chain(catalog.subs.keys()).chain(catalog.subs.values().chain(catalog.weaker_subs.values().flatten()).flatten().flatten()).collect();
     for (a, outcome) in assets.assets.iter().zip(&mut pool.outcomes) {
         if a.candidate.kind == Kind::Summon && *outcome == Outcome::NotChosen && !listed.contains(&a.candidate.item_id) {
             *outcome = Outcome::NotShortlisted;
@@ -758,6 +912,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
 
     let pruned = Pruned { reserves: reserves_pruned, ..pruned };
     let mut weapon_skills = BTreeMap::new();
+    let mut ranked_with: Vec<u32> = build.selections.weapons.iter().filter_map(|w| w.copy_uid).collect();
     for (pick, label) in build.selections.weapons.iter_mut().zip(&mut build.weapons) {
         let Some(used) = pick.copy_uid else { continue };
         let uid = catalog.real(used);
@@ -771,6 +926,11 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
         if !list.is_empty() { weapon_skills.insert(uid, list); }
     }
     prefer_ready(&mut build, &assets, request);
+    // Copies in the same state are worth the same, but the team names the ready one.
+    for (used, pick) in ranked_with.iter_mut().zip(&build.selections.weapons) {
+        if let (false, Some(uid)) = (catalog.variant_of.contains_key(used), pick.copy_uid) { *used = uid; }
+    }
+    let worth = worth(rules, &catalog, &inventory, &assets, &pool, request, &build, ranked_with);
     let picks = &build.selections;
     let (mut unclear, mut doubts): (_, [Vec<(&str, SourceKind, usize)>; 2]) = (BTreeSet::new(), Default::default());
     let mut hp = Vec::new();
@@ -877,5 +1037,5 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     build.match_details();
     report::derived(&mut build.details, hp.into_iter().sum());
     build.add_limits(limits);
-    Ok(Ok(Box::new(Recommendation { identity, element, build, support, open_places, equip_limits, weapon_skills, pruned, assets: reviewed(assets, pool.outcomes), refused_jobs: refused })))
+    Ok(Ok(Box::new(Recommendation { identity, element, build, support, open_places, equip_limits, weapon_skills, worth, pruned, assets: reviewed(assets, pool.outcomes), refused_jobs: refused })))
 }
