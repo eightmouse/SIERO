@@ -69,6 +69,8 @@ Each copy has one state:
 - **Transcendence:** a transcended character or summon counts at 5 stars, marked as [less than the player has](#b-transcended-copies). A transcended weapon is unusable. Unknown is reported as `TranscendenceUnknown`. If an unconfirmed stage or a level above the 5-star cap suggests it, there is no current profile and no potential, because 5 stars could be a step down.
 - **Characters:** abilities follow the level and are base effects only. An ability counts when its text states an unlock level below 100 and no other condition. No source says whether level 100 abilities also need a Fate Episode, so they are `UnlockNotProven`. The confirmed P4 path accepts those once the player confirms level 100.
 - **Weapons:** a lower skill level works only for a single documented ATK skill with an exact point at that level. No interpolation.
+- **Weapons below their highest uncap:** with a pack of version 9, a weapon at 3 or 4 stars counts with its ATK, HP and skills there, at level 100 or 150 and skill level 10 or 15. A skill that unlocks later is left out. This needs every skill the weapon has by then to be read, and published ATK. Another level or skill level is a gap, and so are 0 to 2 stars. The ten Grand weapons with their own reviewed values, and weapons with stated skills, still count at the highest uncap only.
+- **Summons below their highest uncap:** a gap. Version 9 has their ATK and HP and not their auras there, and the ones of the highest uncap could be stronger.
 - **Summons:** no source states the level of the pack's ATK, so profiles carry `LevelNotStated` and a recorded level is a gap. `AuraText` separates no text, unread text and read text. "Read" doesn't mean every clause was read, and only [plainly stated effects](#summon-effects) are credited.
 - **Classes:** the Inventory records neither classes nor their unlocks. `Rules::job` accepts a package only from unlocks the caller confirms.
 - **Selectable weapon skills:** such weapons stay withheld. `Rules::choices` lists what the catalog offers, with unlock levels and names, and says nothing about what a copy has.
@@ -89,7 +91,7 @@ The other 1,302 are R and SR, which the engine doesn't evaluate. "Resolved" mean
 
 - Of the 684 characters, 144 have no tool the engine reads. The rest have 854 abilities, of which 844 count at the assumed level, 9 have an unproven unlock and 1 has an unresolved form.
 - Of the 307 summons, 45 have a main aura without a readable number. Of the 342 effects the pack reads from main and sub auras, 222 are credited and 120 withheld.
-- Below the highest uncap there are no weapon or summon values at all. The pack stores one state per item.
+- A pack of version 8, like the approved one, has no weapon or summon values below the highest uncap. With version 9, 255 weapons count at 3 stars and 33 at 4. That is every weapon usable at a higher uncap except 14 at 3 stars.
 
 ### Evidence needed for more
 

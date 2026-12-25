@@ -651,6 +651,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     let mut hp = Vec::new();
     let mut evaluation = build.evaluation.take();
     let mut withheld: BTreeMap<String, Vec<(String, AbilityGap)>> = BTreeMap::new();
+    let mut lower = BTreeMap::new();
     if let Some(e) = &mut evaluation { e.add_aura(1, &support.aura, element); }
     if !support.aura.withheld.is_empty() { unclear.insert((support.name.as_str(), 1)); }
     for (a, outcome) in assets.assets.iter().zip(&mut pool.outcomes) {
@@ -688,6 +689,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
                     if let Some(e) = &mut evaluation { e.add_aura(position, aura, element); }
                 }
                 Mechanics::Character { withheld: gaps, .. } => { withheld.insert(c.item_id.clone(), gaps.clone()); }
+                Mechanics::Weapon(_) if rules.below_top(c.kind, &c.item_id, profile.uncap.value) => { lower.insert(position, profile.uncap.value); }
                 Mechanics::Weapon(w) => if let (Some(e), Some(skills)) = (&mut evaluation, rules.grand_skills(&w.id, w.skill_level)) {
                     e.name_skills(position, &skills);
                 },
@@ -732,7 +734,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
         limits.about(N::SubAuraSlotsEmpty, &[], Some(empty as f64),
             format!("{empty} sub aura {} empty.", if empty == 1 { "slot is" } else { "slots are" }));
     }
-    if let Some(e) = &mut evaluation { e.complete(&rules.index, element, &withheld); }
+    if let Some(e) = &mut evaluation { e.complete(&rules.index, element, &withheld, &lower); }
     build.evaluation = evaluation;
     build.match_details();
     report::derived(&mut build.details, hp.into_iter().sum());

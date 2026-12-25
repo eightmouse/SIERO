@@ -115,7 +115,7 @@ fn complete(game: &Connection, build: &mut Build, element: Element, sample: bool
             evaluation.review_aura(slot, &aura::Aura::read(&text.unwrap_or_default(), engine::summon_auras(game, &s.id, role)?));
         }
     }
-    evaluation.complete(&evaluation::Index::load(game, Some(&ids))?, element, &BTreeMap::new());
+    evaluation.complete(&evaluation::Index::load(game, Some(&ids))?, element, &BTreeMap::new(), &BTreeMap::new());
     build.match_details();
     Ok(())
 }

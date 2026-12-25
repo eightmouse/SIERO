@@ -453,3 +453,39 @@ fn real_pack_gives_owned_copies_the_values_the_engine_already_uses() {
     assert_eq!(found.1 + finished as usize, summons.len());
     println!("{counts:#?}");
 }
+
+/// Weapon w at 3 of its 4 stars, with a skill that comes at level 120, and weapon v with one nobody read.
+#[test]
+fn a_weapon_below_its_highest_uncap_counts_with_what_it_has_there() {
+    let db = game();
+    db.execute_batch("
+        INSERT INTO weapon_skills(weapon_id,slot,unlock_level,name,icon) VALUES ('w',1,120,'Might II','i'),('w',2,150,'Later','i'),('u',2,120,'Might','i');
+        INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,certainty) VALUES
+            ('weapon_skill','w:1:120','atk','normal','{\"unit\":\"%\",\"levels\":[1,10,15],\"values\":[5,16,20]}','documented'),
+            ('weapon_skill','w:2:150','hp','normal','{\"unit\":\"%\",\"levels\":[1,15],\"values\":[1,5]}','documented');
+        INSERT INTO equipment_stats VALUES ('weapon','w',0,300,30),('weapon','w',3,1500,150),('weapon','w',4,2000,200),
+            ('weapon','v',3,NULL,NULL),('weapon','u',3,1500,150),('weapon','k',3,1500,150),('summon','s',3,1800,500);
+    ").unwrap();
+    let rules = Rules::load(&db).unwrap();
+    let at = |kind, id: &str, changes| {
+        let assets = rules.resolve(rules.catalog.resolve(&seen(kind, id, changes, &[]))).unwrap();
+        assets.assets.into_iter().next().unwrap().state
+    };
+    let State::Resolved { current: Ok(now), potential: Some(best), .. } = at(Kind::Weapon, "w", json!({"uncap":3})) else { panic!() };
+    let gear = |p: &Profile| match &p.mechanics { Mechanics::Weapon(w) => w.clone(), _ => panic!() };
+    let (low, high) = (gear(&now), gear(&best));
+    assert_eq!((low.atk, low.skill_level, low.bonuses.len(), low.bonuses[0].value), (1500., 10, 1, 12.));
+    assert_eq!((high.atk, high.skill_level, high.bonuses.len()), (2000., 15, 2));
+    assert_eq!((now.uncap.value, now.level.unwrap().value), (3, 100));
+    assert_eq!((rules.hp(Kind::Weapon, "w", &now), rules.below_top(Kind::Weapon, "w", 4)), (Some(150.), false));
+
+    let gaps = |kind, id, changes| match at(kind, id, changes) { State::Resolved { current: Err(gaps), .. } => gaps, other => panic!("{other:?}") };
+    assert_eq!(gaps(Kind::Weapon, "w", json!({"uncap":3,"level":90})), [Gap::NoValuesAtLevel(90)]);
+    assert_eq!(gaps(Kind::Weapon, "w", json!({"uncap":3,"skill_level":9})), [Gap::NoValuesAtSkillLevel(9)]);
+    // Level 1 has values, and nothing says what the copy has between that and 3 stars.
+    assert_eq!(gaps(Kind::Weapon, "w", json!({"uncap":0})), [Gap::NoValuesAtUncap(0)]);
+    // Not published, and a summon whose auras aren't known there.
+    assert_eq!(gaps(Kind::Weapon, "v", json!({"uncap":3})), [Gap::NoValuesAtUncap(3)]);
+    assert_eq!(gaps(Kind::Summon, "s", json!({"uncap":3})), [Gap::NoValuesAtUncap(3)]);
+    assert!(matches!(at(Kind::Weapon, "u", json!({"uncap":3})), State::Unsupported(_)));
+}

@@ -110,7 +110,7 @@ impl GridWeapon {
 }
 
 /// Highest weapon level at an uncap stage (SSR): 3★ 100, 4★ 150, 5★ 200, 6★ 250.
-fn max_level(uncap: u32) -> i64 {
+pub(crate) fn max_level(uncap: u32) -> i64 {
     match uncap { 0..=3 => 100, 4 => 150, 5 => 200, _ => 250 }
 }
 
@@ -364,17 +364,45 @@ pub fn load_weapons(game: &Connection, element: Element) -> Result<Vec<GridWeapo
     load_weapons_for(game, element, true)
 }
 
+/// The weapons that go further than this uncap, as they are at its highest level: their ATK there and
+/// the skills unlocked by then. Leaves out those whose ATK there isn't published. Empty for packs
+/// without these values.
+pub(crate) fn load_weapons_at(game: &Connection, element: Element, uncap: u32) -> Result<Vec<GridWeapon>> {
+    if !has_equipment_stats(game)? { return Ok(vec![]); }
+    load(game, element, true, Some(uncap))
+}
+
+/// Since version 9 of the pack.
+pub(crate) fn has_equipment_stats(game: &Connection) -> Result<bool> {
+    Ok(game.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='equipment_stats')", [], |r| r.get(0))?)
+}
+
 /// Like [`load_weapons`]; with `same_element_only` false, weapons of every element are
 /// loaded too (teams sometimes run off-element weapons for their element-free skills).
 pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: bool) -> Result<Vec<GridWeapon>> {
+    load(game, element, same_element_only, None)
+}
+
+/// At the highest uncap, or `at` a lower one.
+fn load(game: &Connection, element: Element, same_element_only: bool, at: Option<u32>) -> Result<Vec<GridWeapon>> {
+    // Skills that unlock above this level aren't there yet.
+    let reached = at.map_or(i64::MAX, max_level);
     let el = serde_json::to_value(element).unwrap().as_str().unwrap().to_string();
     let mut stmt = game.prepare(
         "SELECT id, name, weapon_type, COALESCE(atk_max, 0), max_uncap, series FROM weapons
          WHERE (?2 = 0 OR element = ?1 OR element = 'any') AND rarity = 'SSR' AND id NOT LIKE '%\\_%' ESCAPE '\\'",
     )?;
-    let rows: Vec<(String, String, String, i64, i64, Option<String>)> = stmt
+    let mut rows: Vec<(String, String, String, i64, i64, Option<String>)> = stmt
         .query_map(rusqlite::params![&el, same_element_only as i32], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
         .collect::<std::result::Result<_, _>>()?;
+    if let Some(uncap) = at {
+        let mut stats = game.prepare("SELECT id, atk FROM equipment_stats WHERE kind = 'weapon' AND uncap = ?1 AND atk > 0")?;
+        let atk: HashMap<String, i64> = stats.query_map([uncap], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
+        rows.retain_mut(|w| match atk.get(&w.0).filter(|_| w.4 > i64::from(uncap)) {
+            Some(n) => { (w.3, w.4) = (*n, uncap.into()); true }
+            None => false,
+        });
+    }
 
     let mut skills: HashMap<String, (u32, u32)> = HashMap::new(); // weapon -> (skills, read)
     {
@@ -382,12 +410,12 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
             "SELECT ws.weapon_id, COUNT(*), SUM(EXISTS(SELECT 1 FROM effects e WHERE e.source_kind='weapon_skill'
                AND e.source_id = ws.weapon_id || ':' || ws.slot || ':' || ws.unlock_level))
              FROM weapon_skills ws
-             WHERE lower(coalesce(ws.icon,'')) NOT LIKE '%blank%'
+             WHERE ws.unlock_level <= ?1 AND (lower(coalesce(ws.icon,'')) NOT LIKE '%blank%'
                 -- Ultima and Opus key slots: their effect depends on the key chosen, not modelled yet
-                OR lower(coalesce(ws.description,'')) LIKE '%gauph key%' OR lower(coalesce(ws.description,'')) LIKE '%pendulum%'
+                OR lower(coalesce(ws.description,'')) LIKE '%gauph key%' OR lower(coalesce(ws.description,'')) LIKE '%pendulum%')
              GROUP BY ws.weapon_id",
         )?;
-        for r in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, u32>(2)?)))? {
+        for r in s.query_map([reached], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, u32>(2)?)))? {
             let (id, total, read) = r?;
             skills.insert(id, (total, read));
         }
@@ -415,6 +443,7 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
         let mut s = game.prepare("SELECT weapon_id, slot, name, unlock_level, COALESCE(description, '') FROM weapon_skills")?;
         for r in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?)))? {
             let (w, slot, name, unlock, text) = r?;
+            if unlock > reached { continue; }
             texts.insert(format!("{w}:{slot}:{unlock}"), text);
             slot_names.entry((w, slot.to_string())).or_default().push(name);
         }
@@ -482,6 +511,7 @@ pub fn load_weapons_for(game: &Connection, element: Element, same_element_only: 
             }
             let mut parts = src.split(':');
             let (_, slot, unlock) = (parts.next(), parts.next().unwrap_or("0").to_string(), parts.next().unwrap_or("0").parse::<i64>().unwrap_or(0));
+            if unlock > reached { continue; }
             let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
             let cap = v.get("cap").and_then(|c| c.as_f64());
             let bonus = if let Some(f) = v.get("formula").and_then(|f| f.as_str()) {

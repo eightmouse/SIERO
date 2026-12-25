@@ -16,7 +16,7 @@ use std::collections::HashMap;
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-12";
+pub const POLICY: &str = "p5.3-13";
 
 /// Series that personal teams can use on top of the ordinary ones. They have no equip limit, and the
 /// general rules read their skills: conditions, limits, and costs that nothing rates. A weapon with
@@ -212,6 +212,8 @@ struct Arm {
     curve: Vec<(u32, f64)>,
     /// Reviewed values that replace the pack's skills.
     grand: Option<Grand>,
+    /// The weapon at lower uncaps, where the pack has its ATK and an effect for every skill.
+    lower: BTreeMap<u32, GridWeapon>,
 }
 struct Stone {
     top: u32,
@@ -219,6 +221,10 @@ struct Stone {
     main: Aura,
     sub: Aura,
 }
+
+/// The uncaps with a value of their own below the highest. Level 1 and a transcended state aren't
+/// among them.
+const LOWER_STAGES: std::ops::RangeInclusive<u32> = 3..=4;
 
 /// Everything resolution needs, read once from the pack.
 pub struct Rules {
@@ -237,6 +243,8 @@ pub struct Rules {
     swords: BTreeMap<String, (Sword, GridWeapon)>,
     /// HP of weapons and summons at the state of the pack's ATK.
     hp: HashMap<(Kind, String), f64>,
+    /// HP of weapons by uncap.
+    lower_hp: HashMap<(String, u32), f64>,
     /// Characters with the sabre specialty.
     pub(super) sabre: BTreeSet<String>,
     pub(super) races: BTreeMap<String, Vec<String>>,
@@ -379,8 +387,19 @@ impl Rules {
                             Some([Some(points)]) if engine::only_gain(&mut item.bonuses).is_some() => std::mem::take(points),
                             _ => vec![],
                         };
-                        *entry = Ok(Arm { element, item, curve, grand });
+                        *entry = Ok(Arm { element, item, curve, grand, lower: BTreeMap::new() });
                     }
+                }
+            }
+        }
+        for uncap in LOWER_STAGES {
+            for element in Element::PLAYABLE {
+                for mut item in engine::load_weapons_at(game, element, uncap)? {
+                    let Some(Ok(arm)) = arms.get_mut(&item.id) else { continue };
+                    // Reviewed values replace the pack's, and they belong to the highest uncap.
+                    if arm.element != element || arm.grand.is_some() || !unsupported_skills(&item).is_empty() { continue; }
+                    in_order(&mut item);
+                    arm.lower.insert(uncap, item);
                 }
             }
         }
@@ -391,6 +410,13 @@ impl Rules {
             }
         }
 
+        // HP of weapons at each uncap, where the pack has it.
+        let mut lower_hp: HashMap<(String, u32), f64> = HashMap::new();
+        if engine::has_equipment_stats(game)? {
+            let mut query = game.prepare("SELECT id,uncap,hp FROM equipment_stats WHERE kind='weapon' AND hp IS NOT NULL")?;
+            let mut rows = query.query([])?;
+            while let Some(r) = rows.next()? { lower_hp.insert((r.get(0)?, r.get(1)?), r.get::<_, i64>(2)? as f64); }
+        }
         let (mut stones, mut summons) = (HashMap::new(), HashMap::new());
         let mut query = game.prepare("SELECT id,rarity,element,max_uncap,COALESCE(atk_max,0),aura,sub_aura,name FROM summons")?;
         let mut rows = query.query([])?;
@@ -412,6 +438,7 @@ impl Rules {
             stones.insert(id, stone);
         }
         let mut index = evaluation::Index::load(game, None)?;
+        if !lower_hp.is_empty() { for uncap in LOWER_STAGES { index.add_stage(game, uncap)?; } }
         for (id, arm) in &arms {
             let Ok(Arm { grand: Some(g), item, .. }) = arm else { continue };
             index.replace(id, g.bonuses(item.skill_level).expect("the values were just read"));
@@ -431,7 +458,7 @@ impl Rules {
             }
         }
         Ok(Self {
-            hp, elements,
+            hp, lower_hp, elements,
             catalog: RuntimeCatalog::load(game)?, sabre: progression::sabre_characters(game)?, races: races(game)?,
             facts, kits, arms, stones, summons, staged: stages::load(), swords, choices, index,
         })
@@ -553,7 +580,17 @@ impl Rules {
     pub(super) fn hp(&self, kind: Kind, id: &str, p: &Profile) -> Option<f64> {
         match self.staged.get(id).filter(|_| kind == Kind::Summon) {
             Some(s) => s.stats(p.uncap.value, p.level?.value).map(|v| v.1),
+            None if self.below_top(kind, id, p.uncap.value) => self.lower_hp.get(&(id.to_string(), p.uncap.value)).copied(),
             None => self.hp.get(&(kind, id.to_string())).copied(),
+        }
+    }
+
+    /// Whether this item counts with the values of a lower uncap.
+    pub(super) fn below_top(&self, kind: Kind, id: &str, uncap: u32) -> bool {
+        match kind {
+            Kind::Weapon => self.arms.get(id).and_then(|a| a.as_ref().ok()).is_some_and(|a| a.lower.contains_key(&uncap)),
+            // The pack has their ATK there and not their auras, which can be weaker or missing.
+            Kind::Summon | Kind::Character => false,
         }
     }
 
@@ -713,11 +750,12 @@ impl Rules {
         };
         let stars_confirmed = matches!(seen.uncap, Observation::Confirmed(_));
         if let Some(uncap) = uncap {
-            if c.kind != Kind::Character && uncap.value != top {
+            if c.kind != Kind::Character && uncap.value != top && (skills.is_some() || !self.below_top(c.kind, &c.item_id, uncap.value)) {
                 gaps.push(Gap::NoValuesAtUncap(uncap.value));
             }
         }
         let stars = uncap.map_or(top, |u| u.value);
+        let known = stars == top || (skills.is_none() && self.below_top(c.kind, &c.item_id, stars));
         let level = match (number(seen.level), level_cap(c.kind, stars)) {
             (Observation::Confirmed(n), _) if level_beyond(c, top) => { gaps.push(Gap::NoValuesAtLevel(n)); None }
             (Observation::Unverified(_), _) if level_beyond(c, top) => { gaps.push(Gap::Unconfirmed(Field::Level)); None }
@@ -728,7 +766,7 @@ impl Rules {
             (Observation::Confirmed(n), cap) => {
                 // A character's mechanics follow the level. A weapon's values exist only at a cap.
                 if c.kind == Kind::Weapon && !stars_confirmed && cap != Some(n) { gaps.push(Gap::UncapUnknownAtLevel(n)); }
-                else if c.kind == Kind::Weapon && stars == top && cap != Some(n) { gaps.push(Gap::NoValuesAtLevel(n)); }
+                else if c.kind == Kind::Weapon && known && cap != Some(n) { gaps.push(Gap::NoValuesAtLevel(n)); }
                 Some(Setting { value: n, basis: Basis::Confirmed })
             }
             (Observation::Unverified(n), cap) if cap != Some(n)
@@ -755,7 +793,7 @@ impl Rules {
             }
         }).flatten();
         if let (Some(s), Kind::Weapon) = (skill_level, c.kind) {
-            if stars == top && self.weapon(&c.item_id, s.value, skills).is_none() { gaps.push(Gap::NoValuesAtSkillLevel(s.value)); }
+            if known && self.weapon(&c.item_id, stars, s.value, skills).is_none() { gaps.push(Gap::NoValuesAtSkillLevel(s.value)); }
         }
         let Some(uncap) = uncap.filter(|_| gaps.is_empty()) else { return Err(gaps) };
         Ok(self.profile(c, uncap, level, skill_level, skills))
@@ -789,7 +827,7 @@ impl Rules {
                 }
                 Mechanics::Character { abilities, withheld }
             }
-            Kind::Weapon => Mechanics::Weapon(skill_level.and_then(|s| self.weapon(&c.item_id, s.value, skills))
+            Kind::Weapon => Mechanics::Weapon(skill_level.and_then(|s| self.weapon(&c.item_id, uncap.value, s.value, skills))
                 .expect("the caller checked this skill level")),
             Kind::Summon => match (self.staged.get(&c.item_id), &self.stones[&c.item_id]) {
                 (Some(s), _) => {
@@ -819,13 +857,15 @@ impl Rules {
         Profile { uncap, level, skill_level, mechanics, limits }
     }
 
-    /// The reviewed weapon at its highest uncap and level, with this skill level.
-    fn weapon(&self, id: &str, skill_level: u32, skills: Option<&Skills>) -> Option<GridWeapon> {
+    /// The reviewed weapon at the highest level of this uncap, with this skill level.
+    fn weapon(&self, id: &str, uncap: u32, skill_level: u32, skills: Option<&Skills>) -> Option<GridWeapon> {
         if let (Some((sword, item)), Some(skills)) = (self.swords.get(id), skills) {
             sword.at(skills, skill_level)?;
             return Some(GridWeapon { skill_level, ..item.clone() });
         }
         let Ok(arm) = self.arms.get(id)? else { return None };
+        // The reviewed values and the points by skill level belong to the highest uncap.
+        if let Some(item) = arm.lower.get(&uncap) { return (item.skill_level == skill_level).then(|| item.clone()); }
         let mut item = arm.item.clone();
         if let (Some(grand), true) = (&arm.grand, skill_level != item.skill_level) {
             item.bonuses = grand.bonuses(skill_level)?.into_iter().map(|(_, b)| b).collect();
