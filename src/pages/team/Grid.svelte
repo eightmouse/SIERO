@@ -12,7 +12,7 @@
   const build = $derived(generated());
   import { tick, untrack } from "svelte";
   import { itemInfo, type DisplaySlot } from "../../lib/api";
-  import { assumption, below, restsOnProgress } from "../../lib/personal";
+  import { assumption, below, restsOnProgress, SKILL_BASIS } from "../../lib/personal";
 
   const real = $derived(team());
   import { isAssumed, openOf } from "./basis";
@@ -150,8 +150,9 @@
   const chosenSkills = $derived((builder.personal?.copies ?? []).flatMap((c) => {
     if (!build || c.outcome !== "selected" || c.kind !== "weapon" || chosen?.kind !== "weapon" || !c.weapon_skills?.length || !chosenGroup.some((m) => m.slot === c.position)) return [];
     const open = picks.find((w) => w.position === c.position)?.skills ?? [];
-    return [{ uid: c.uid, open: open.length > 0, skills: c.weapon_skills.map((s) => ({ slot: s.slot, name: s.name ?? "a skill you haven't named",
-      is: s.basis === "left_out" ? "not counted" : open.some((o) => o.slot === s.slot) ? "SIERO's pick" : "yours" })) }];
+    return [{ uid: c.uid, open: open.length > 0, skills: c.weapon_skills.map((s) => ({ slot: s.slot, name: s.name ?? "Not specified",
+      // One the player confirmed since the team was built is theirs now.
+      is: SKILL_BASIS[s.basis === "assumed" && !open.some((o) => o.slot === s.slot) ? "confirmed" : s.basis] })) }];
   }));
   const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 </script>

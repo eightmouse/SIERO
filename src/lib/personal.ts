@@ -64,6 +64,7 @@ export interface Setting { value: number; basis: "confirmed" | { assumed: { unve
 /** One selectable skill of a weapon in the team. `assumed`: not stated, picked by SIERO from the skills it supports.
  *  `left_out`: on the weapon, but not counted. Its key and name are null when nobody knows which one it is. */
 export interface UsedSkill { slot: number; key: string | null; name: string | null; basis: "confirmed" | "assumed" | "left_out" }
+export const SKILL_BASIS: Record<UsedSkill["basis"], string> = { confirmed: "yours", assumed: "SIERO's pick", left_out: "not counted" };
 export type Fate =
   | { outcome: "selected"; /** Within the team's characters, weapons or summons. */ position: number; standing: "confirmed" | "lowered" | "assumed" | "unresolved" | "upgrade";
       uncap: Setting; level: Setting | null; skill_level: Setting | null; limits: Limit[]; /** Only for weapons with skills to choose. */ weapon_skills?: UsedSkill[] }
@@ -283,4 +284,4 @@ export function refusalWords(code: Refusal, raid: string, empty = false): Answer
 }
 
 /** Every code with words here, for scripts/check-presentation.mjs. */
-export const WORDED = { Unsupported: UNSUPPORTED, Gap: GAPS, Limit: LIMITS, Shortfall: SHORT, Blocker: BLOCKED, EquipRule: ONCE };
+export const WORDED = { Unsupported: UNSUPPORTED, Gap: GAPS, Limit: LIMITS, Shortfall: SHORT, Blocker: BLOCKED, EquipRule: ONCE, SkillBasis: SKILL_BASIS };

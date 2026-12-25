@@ -8,7 +8,7 @@
 
 {#if n || on}
   <div class="lacking" role="status">
-    <p>{n === 0 ? "All your weapons have their skills now." : n === 1 ? "You haven't said which skills one of your weapons has. SIERO picks them for its teams until you do." : `You haven't said which skills ${n} of your weapons have. SIERO picks them for its teams until you do.`}</p>
+    <p>{n === 0 ? "All your weapons have their skills now." : n === 1 ? "You haven't said which skills one of your weapons has. Until you do, SIERO picks supported ones for its teams or leaves them out." : `You haven't said which skills ${n} of your weapons have. Until you do, SIERO picks supported ones for its teams or leaves them out.`}</p>
     <button aria-pressed={on} onclick={toggle}>{on ? "Show everything" : n === 1 ? "Show it" : "Show them"}</button>
   </div>
 {/if}

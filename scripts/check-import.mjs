@@ -85,7 +85,7 @@ await onEmptyData(async () => { try {
   assert(notes.every((n) => n.item.item_id !== n.was?.item_id && /^[0-9a-f]{64}$/.test(n.recognizer) && n.context.candidates));
   passed(`the ${notes.length} corrected items are kept as a cut-out and a note, and only after saving`);
 
-  // Weapons with skills to choose stay out of every team until then, so the way there has to work.
+  // Teams rest on assumed skills until these are chosen, so the way there has to work.
   if (await press(".none .btn", "Choose skills")) {
     const open = () => app.run("document.querySelectorAll('.tile .lack').length");
     await until(5, "No weapon without its skills", async () => (await open()) > 0);

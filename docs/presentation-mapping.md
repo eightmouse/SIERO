@@ -174,6 +174,7 @@ The [contract](p5-contract.md#teams-from-the-registered-inventory) is the engine
 | Friend's summon | "Borrow from a friend" on Party, never as owned and never as certain to be in the support list. Others that work are listed, each with "Build with this one" |
 | "Your Inventory" and the number of assumed pieces | Team header. It opens what the team rests on: the class and skills, what isn't confirmed, the friend's summon and others that work, how much was compared, classes SIERO can't tell apart, each assumed value, and every copy SIERO can't use with the reason |
 | An assumed piece | "Assumed" on its card, and its values where the piece is explained |
+| A weapon skill the player hasn't chosen | "Check skills" on its card. Its details name each skill as "yours", "SIERO's pick" or "not counted". "It has these" saves the picked ones and keeps the team, "It has others" leads to the Inventory. Never called the best skill, and always with the warning that the weapon may have one with a drawback |
 | No team | Its own title, reason and next step. A missing item, a missing statement and a search that ended early never read alike |
 | A team from before a change | "Out of date" in the header, with a button to build again. The old team stays until then |
 

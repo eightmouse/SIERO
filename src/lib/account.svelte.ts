@@ -108,11 +108,14 @@ function answer(change: () => void, send: () => Promise<AccountAnswers>): Promis
   return done;
 }
 
-/** The slots of a weapon copy whose skill SIERO needs and the player hasn't chosen. An anklet's slot is never needed. */
+/** The skills a copy can have. Those that come with transcendence are left out only when it's known not to be transcended. */
+export const skillsFor = (copy: Copy) => (choices.data?.weapon_skills[copy.item_id] ?? []).filter((s) =>
+  s.unlock_level <= 200 || copy.unverified.includes("transcendence") || copy.progression.transcendence !== "none");
+/** The slots of a weapon copy whose skill the player can choose and hasn't. An anklet's slot is never needed. */
 export function missingSlots(copy: Copy): number[] {
   // Not stated or in doubt: SIERO assumes the highest stars, so every slot counts.
   const stars = copy.unverified.includes("uncap") ? null : copy.progression.uncap, mine = skillsOf(copy);
-  const open = (choices.data?.weapon_skills[copy.item_id] ?? []).filter((s) => !s.optional && (stars === null || stars >= s.from_uncap) && !mine[s.slot]);
+  const open = skillsFor(copy).filter((s) => !s.optional && (stars === null || stars >= s.from_uncap) && !mine[s.slot]);
   return [...new Set(open.map((s) => s.slot))];
 }
 export const lacksSkills = (copy: Copy) => copy.kind === "weapon" && missingSlots(copy).length > 0;
