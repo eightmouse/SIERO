@@ -368,13 +368,13 @@ pub fn load_weapons(game: &Connection, element: Element) -> Result<Vec<GridWeapo
 /// the skills unlocked by then. Leaves out those whose ATK there isn't published. Empty for packs
 /// without these values.
 pub(crate) fn load_weapons_at(game: &Connection, element: Element, uncap: u32) -> Result<Vec<GridWeapon>> {
-    if !has_equipment_stats(game)? { return Ok(vec![]); }
+    if !has_table(game, "equipment_stats")? { return Ok(vec![]); }
     load(game, element, true, Some(uncap))
 }
 
-/// Since version 9 of the pack.
-pub(crate) fn has_equipment_stats(game: &Connection) -> Result<bool> {
-    Ok(game.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='equipment_stats')", [], |r| r.get(0))?)
+/// Whether the pack has a table that came with version 9.
+pub(crate) fn has_table(game: &Connection, name: &str) -> Result<bool> {
+    Ok(game.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)", [name], |r| r.get(0))?)
 }
 
 /// Like [`load_weapons`]; with `same_element_only` false, weapons of every element are
@@ -1307,10 +1307,17 @@ pub fn apply_wiki_keys(w: &GridWeapon, codes: &[String]) -> GridWeapon {
 /// The numbers the pack read from an aura, without what limits them. To evaluate a team, use
 /// `composition::aura::load`, which checks them against the text.
 pub fn summon_auras(game: &Connection, summon_id: &str, kind: &str) -> Result<Vec<Bonus>> {
-    let mut s = game.prepare(
-        "SELECT stat, modifier_group, value_json, condition FROM effects WHERE source_kind = 'summon_aura' AND source_id = ?1",
-    )?;
-    let rows = s.query_map([format!("{summon_id}:{kind}")], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?)))?;
+    aura_effects(game, "summon_aura", &format!("{summon_id}:{kind}"))
+}
+
+/// The same for the aura at one uncap, from packs that have those.
+pub(crate) fn summon_auras_at(game: &Connection, summon_id: &str, kind: &str, uncap: u32) -> Result<Vec<Bonus>> {
+    aura_effects(game, "summon_aura_uncap", &format!("{summon_id}:{kind}:{uncap}"))
+}
+
+fn aura_effects(game: &Connection, source_kind: &str, source: &str) -> Result<Vec<Bonus>> {
+    let mut s = game.prepare("SELECT stat, modifier_group, value_json, condition FROM effects WHERE source_kind = ?1 AND source_id = ?2")?;
+    let rows = s.query_map([source_kind, source], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?)))?;
     let mut out = Vec::new();
     for r in rows {
         let (stat, group, json, condition) = r?;

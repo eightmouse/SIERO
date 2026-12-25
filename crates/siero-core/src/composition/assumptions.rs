@@ -16,7 +16,7 @@ use std::collections::HashMap;
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-13";
+pub const POLICY: &str = "p5.3-14";
 
 /// Series that personal teams can use on top of the ordinary ones. They have no equip limit, and the
 /// general rules read their skills: conditions, limits, and costs that nothing rates. A weapon with
@@ -220,6 +220,8 @@ struct Stone {
     atk: f64,
     main: Aura,
     sub: Aura,
+    /// ATK, main and sub aura at lower uncaps, where the pack has the ATK and the main aura.
+    lower: BTreeMap<u32, (f64, Aura, Aura)>,
 }
 
 /// The uncaps with a value of their own below the highest. Level 1 and a transcended state aren't
@@ -243,7 +245,7 @@ pub struct Rules {
     swords: BTreeMap<String, (Sword, GridWeapon)>,
     /// HP of weapons and summons at the state of the pack's ATK.
     hp: HashMap<(Kind, String), f64>,
-    /// HP of weapons by uncap.
+    /// HP of weapons and summons by uncap.
     lower_hp: HashMap<(String, u32), f64>,
     /// Characters with the sabre specialty.
     pub(super) sabre: BTreeSet<String>,
@@ -410,12 +412,20 @@ impl Rules {
             }
         }
 
-        // HP of weapons at each uncap, where the pack has it.
+        // HP of weapons and summons at each uncap, where the pack has it.
         let mut lower_hp: HashMap<(String, u32), f64> = HashMap::new();
-        if engine::has_equipment_stats(game)? {
-            let mut query = game.prepare("SELECT id,uncap,hp FROM equipment_stats WHERE kind='weapon' AND hp IS NOT NULL")?;
+        let mut lower_stones: HashMap<String, BTreeMap<u32, (f64, Aura, Aura)>> = HashMap::new();
+        if engine::has_table(game, "equipment_stats")? {
+            let mut auras = aura::load_stages(game)?;
+            let mut query = game.prepare("SELECT id,uncap,hp,atk,kind='summon' FROM equipment_stats WHERE atk>0")?;
             let mut rows = query.query([])?;
-            while let Some(r) = rows.next()? { lower_hp.insert((r.get(0)?, r.get(1)?), r.get::<_, i64>(2)? as f64); }
+            while let Some(r) = rows.next()? {
+                let key: (String, u32) = (r.get(0)?, r.get(1)?);
+                if let Some((main, sub)) = auras.remove(&key).filter(|_| r.get(4).unwrap_or(false) && LOWER_STAGES.contains(&key.1)) {
+                    lower_stones.entry(key.0.clone()).or_default().insert(key.1, (r.get::<_, i64>(3)? as f64, main, sub));
+                }
+                lower_hp.insert(key, r.get::<_, i64>(2)? as f64);
+            }
         }
         let (mut stones, mut summons) = (HashMap::new(), HashMap::new());
         let mut query = game.prepare("SELECT id,rarity,element,max_uncap,COALESCE(atk_max,0),aura,sub_aura,name FROM summons")?;
@@ -430,7 +440,10 @@ impl Rules {
                 (atk <= 0., Unsupported::NoAttack),
             ].into_iter().filter_map(|(found, reason)| found.then_some(reason)).collect();
             let stone = if why.is_empty() {
-                Ok(Stone { top: r.get(3)?, atk, main: aura::load(game, &id, "main")?, sub: aura::load(game, &id, "sub")? })
+                let top = r.get(3)?;
+                let mut lower = lower_stones.remove(&id).unwrap_or_default();
+                lower.retain(|uncap, _| *uncap < top);
+                Ok(Stone { top, atk, lower, main: aura::load(game, &id, "main")?, sub: aura::load(game, &id, "sub")? })
             } else { Err(why) };
             if let Ok(element) = serde_json::from_value(r.get::<_, String>(2)?.into()) {
                 summons.insert(id.clone(), (r.get(7)?, element));
@@ -589,8 +602,8 @@ impl Rules {
     pub(super) fn below_top(&self, kind: Kind, id: &str, uncap: u32) -> bool {
         match kind {
             Kind::Weapon => self.arms.get(id).and_then(|a| a.as_ref().ok()).is_some_and(|a| a.lower.contains_key(&uncap)),
-            // The pack has their ATK there and not their auras, which can be weaker or missing.
-            Kind::Summon | Kind::Character => false,
+            Kind::Summon => !self.staged.contains_key(id) && self.stones.get(id).and_then(|s| s.as_ref().ok()).is_some_and(|s| s.lower.contains_key(&uncap)),
+            Kind::Character => false,
         }
     }
 
@@ -838,6 +851,10 @@ impl Rules {
                         // Whether there is one below a transcendence isn't published.
                         sub: Aura { text: AuraText::NotListed, effects: vec![], withheld: vec![] },
                     }
+                }
+                (None, Ok(s)) if uncap.value != s.top => {
+                    let (atk, main, sub) = s.lower.get(&uncap.value).expect("the caller checked this uncap").clone();
+                    Mechanics::Summon { atk, main, sub }
                 }
                 (None, Ok(s)) => Mechanics::Summon { atk: s.atk, main: s.main.clone(), sub: s.sub.clone() },
                 (None, Err(_)) => unreachable!("unsupported summons have no profile"),

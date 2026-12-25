@@ -26,6 +26,21 @@ pub enum AuraText {
     Read,
 }
 
+/// The auras of every summon at the uncaps the pack has them for. A main aura without a text isn't
+/// known there. A missing sub aura is read as not listed.
+pub(crate) fn load_stages(game: &Connection) -> crate::Result<BTreeMap<(String, u32), (Aura, Aura)>> {
+    if !engine::has_table(game, "summon_auras")? { return Ok(BTreeMap::new()); }
+    let mut query = game.prepare("SELECT m.id,m.uncap,m.text,COALESCE(s.text,'') FROM summon_auras m
+        LEFT JOIN summon_auras s ON s.id=m.id AND s.uncap=m.uncap AND s.role='sub' WHERE m.role='main'")?;
+    let rows: Vec<(String, u32, String, String)> = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    rows.into_iter().map(|(id, uncap, main, sub)| {
+        let main = Aura::read(&main, engine::summon_auras_at(game, &id, "main", uncap)?);
+        let sub = Aura::read_sub(&sub, engine::summon_auras_at(game, &id, "sub", uncap)?);
+        Ok(((id, uncap), (main, sub)))
+    }).collect()
+}
+
 /// One aura of a summon (`main` or `sub`) with only what its text states. Generated and Proven
 /// teams both evaluate this.
 pub(crate) fn load(game: &Connection, summon: &str, role: &str) -> crate::Result<Aura> {

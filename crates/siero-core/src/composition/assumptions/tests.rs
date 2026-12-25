@@ -489,3 +489,36 @@ fn a_weapon_below_its_highest_uncap_counts_with_what_it_has_there() {
     assert_eq!(gaps(Kind::Summon, "s", json!({"uncap":3})), [Gap::NoValuesAtUncap(3)]);
     assert!(matches!(at(Kind::Weapon, "u", json!({"uncap":3})), State::Unsupported(_)));
 }
+
+/// Summon s (4 stars) has 100% there. At 3 stars it has 80%, and p has no aura text there.
+#[test]
+fn a_summon_below_its_highest_uncap_has_the_aura_of_that_uncap() {
+    let db = game();
+    db.execute_batch("
+        INSERT INTO equipment_stats VALUES ('summon','s',0,300,50),('summon','s',3,1800,500),('summon','s',4,2500,700),('summon','p',3,1800,500);
+        INSERT INTO summon_auras VALUES ('s',0,'main','50% boost to Fire Elemental ATK.'),('s',3,'main','80% boost to Fire Elemental ATK.'),
+            ('p',3,'sub','Something');
+        INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,condition,certainty) VALUES
+            ('summon_aura_uncap','s:main:0','atk','elemental','{\"value\":50}','element:fire','documented'),
+            ('summon_aura_uncap','s:main:3','atk','elemental','{\"value\":80}','element:fire','documented');
+    ").unwrap();
+    let rules = Rules::load(&db).unwrap();
+    let at = |id: &str, uncap: u32| {
+        let assets = rules.resolve(rules.catalog.resolve(&seen(Kind::Summon, id, json!({"uncap":uncap}), &[]))).unwrap();
+        let State::Resolved { current, .. } = assets.assets.into_iter().next().unwrap().state else { panic!() };
+        current
+    };
+    let values = |p: &Profile| match &p.mechanics {
+        Mechanics::Summon { atk, main, sub } => (*atk, main.effects.iter().map(|b| b.value).collect::<Vec<_>>(), sub.text),
+        _ => panic!(),
+    };
+    let low = at("s", 3).unwrap();
+    // Its sub aura is unknown there, although the one at 4 stars is on record.
+    assert_eq!(values(&low), (1800., vec![80.], AuraText::NotListed));
+    assert_eq!(rules.hp(Kind::Summon, "s", &low), Some(500.));
+    let high = at("s", 4).unwrap();
+    assert_eq!((values(&high), rules.hp(Kind::Summon, "s", &high)), ((2500., vec![100.], AuraText::Unread), None));
+    // Level 1 doesn't say what a copy at 0 stars has. Without a main aura on record the summon stays out.
+    assert_eq!(at("s", 0).unwrap_err(), [Gap::NoValuesAtUncap(0)]);
+    assert_eq!(at("p", 3).unwrap_err(), [Gap::NoValuesAtUncap(3)]);
+}

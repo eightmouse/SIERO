@@ -302,8 +302,10 @@ fn collect(rules: &Rules, assets: &Assets, element: Element, request: &Request) 
         };
         pool.outcomes.push(outcome);
     }
-    // They exclude each other and give the same, so one of them is all a team can use.
-    if RIVALS.iter().all(|id| pool.summons.contains_key(*id)) { pool.summons.remove(RIVALS[1]); }
+    // They exclude each other and give the same at the same uncap, so the higher one is all a team can use.
+    if let [Some(a), Some(b)] = RIVALS.map(|id| pool.summons.get(id).map(|s| s.stage)) {
+        pool.summons.remove(RIVALS[usize::from(a >= b)]);
+    }
     pool
 }
 
