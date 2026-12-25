@@ -1481,7 +1481,7 @@ In 36 generated teams on e3352b76, 97 of 108 places got three alternatives and 3
 - A passive has one value and a list of the weapon skill families it raises (`families`). The engine also reads the older form with a single `family`, so the approved catalog still works. An engine before this step refuses a catalog in the new form. So the engine has to be integrated first and the catalog promoted afterwards.
 - It counts for Omega skills, for Normal skills or for both, if the team has a weapon of such a family for its element. It adds to the summon auras.
 - It counts for sub allies and, new, for the three front characters.
-- Two passives add up only if the catalog names the other character in `stacks_with`. That is documented for Michael with Chichiri and for Uriel with Shushuku. Otherwise only the stronger counts, and the weaker is reported as `unevaluated` with `stacking_not_established`.
+- Two passives add up only if the catalog names the other character in `stacks_with`. That is documented for all six pairs of one element: gbf.wiki's Advanced Grids (revision 1038451) lists both kinds of passive and the sub auras, and says that they stack within the same element. Without such a source only the stronger counts, and the weaker is reported as `unevaluated` with `stacking_not_established`.
 - Details has "Normal boost from characters" and "Omega boost from characters" in place of "Reserve boost". The reviewed P4 teams keep the old row and their results.
 - The search compares equipment before it knows the front row. So it counts only the passives of sub allies then, adds those of the front row to the team it found, and uses them in the last swaps. A team that would only win through a front passive can be missed.
 
@@ -1489,10 +1489,11 @@ Results with invented Inventories, compared by the ATK forecast, which is before
 
 | Catalog | Teams | Result |
 | --- | --- | --- |
-| Candidate 5eee9205, with the passives, next to e3352b76 and the engine before | 36 | All higher, by 7.4 to 30.9%. An Archangel is a sub ally in 33 and in front in 3 |
+| Candidate a498b765, with the passives and all six pairs, next to e3352b76 and the engine before | 36 | All higher, by 8.1 to 35.8%. An Archangel is a sub ally in 33 and in front in 3 |
+| The same with 5eee9205, which had two of the pairs | 36 | All higher, by 7.4 to 30.9%. The other four pairs then raised 16 teams by 2.9 to 12.8% and lowered none |
 | e3352b76 and the approved 771870c8, next to the engine before | 72 | 14 higher by 0.8 to 13.1%, 57 equal, one 1.1% lower |
 
-Most of the first row is a passive that was ignored before and now counts. It isn't that much more damage in a team that reaches its damage cap. In 14 of the 36 teams a second passive didn't count, because nothing says whether it adds up.
+Most of the first two rows is a passive that was ignored before and now counts. It isn't that much more damage in a team that reaches its damage cap.
 
 The last round of the automatic selection is part of this step. Without it, the new values turned the choice of class around in a few teams, and one lost 9%. An answer takes about 0.4 s longer with it (median 4.4 to 4.9 s in the test program, of which 3.6 s is loading the catalog).
 
