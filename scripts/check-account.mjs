@@ -2,14 +2,21 @@
 //   node scripts/check-account.mjs "standalone/review/SIERO Review.exe" [folder for pictures]
 // It starts and stops that build itself, on data of its own. See review-app.mjs.
 import assert from "node:assert/strict";
-import { copyFileSync } from "node:fs";
+import { copyFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { clear, file, onEmptyData, passed, start, temp, wait } from "./review-app.mjs";
+import { clear, data, file, onEmptyData, passed, start, temp, wait } from "./review-app.mjs";
 
 const KEY = "siero.account", sword = "1040011900";
 const record = (more) => ({ version: 1, classes: [], skills: [], locked: { classes: [], skills: [] }, sub_aura_slots: null, weapon_skills: [], ...more });
 let app, other;
+/** Waits for the answers in the player file, up to ten seconds. A session's first one makes a backup before it is saved. */
+const until = async (a, good) => {
+  const from = Date.now();
+  let r;
+  do { r = (await a.answers()).record; if (good(r)) { await wait(200); return r; } await wait(100); } while (Date.now() - from < 10000);
+  assert.fail(`Not saved: ${JSON.stringify(r)} ${JSON.stringify(await a.shown())}`);
+};
 /** The app with its Inventory loaded, and what it reads. */
 const open = async (port, web) => {
   const a = await start(port, web);
@@ -20,7 +27,7 @@ const open = async (port, web) => {
   /** Goes to Inventory > Account, or stays there. */
   a.account = async () => { await a.run(`(async () => { const b = (css, t) => [...document.querySelectorAll(css)].find((x) => x.innerText.trim().startsWith(t)); b(".nav button", "Inventory").click(); await new Promise((r) => setTimeout(r, 700)); b(".kinds .chip", "Account").click(); await new Promise((r) => setTimeout(r, 900)); })()`); };
   a.slots = (text) => a.run(`[...document.querySelectorAll(".slots button")].find((b) => b.innerText.trim() === ${JSON.stringify(text)}).click()`);
-  a.shown = () => a.run(`({ slots: document.querySelector(".slots .on")?.innerText.trim() ?? null, status: document.querySelector(".kept")?.innerText.trim() ?? null, notice: document.querySelector(".notice p")?.innerText ?? null, off: document.querySelectorAll(".slots button:disabled").length, classes: document.querySelectorAll(".cls.on").length })`);
+  a.shown = () => a.run(`({ slots: document.querySelector(".slots .on")?.innerText.trim() ?? null, status: document.querySelector(".kept")?.innerText.trim() ?? null, notice: document.querySelector(".notice p")?.innerText ?? null, off: document.querySelectorAll(".slots button:disabled").length, classes: document.querySelectorAll("button.cls.on").length })`);
   return a;
 };
 
@@ -54,9 +61,9 @@ await onEmptyData(async () => { try {
   other = await open(9634);
   await other.account();
   await app.slots("Not open");
-  await wait(500);
-  await other.run(`document.querySelector(".cls:not(.on)").click()`);
-  await wait(500);
+  await until(app, (r) => r.sub_aura_slots === false);
+  await other.run(`document.querySelector("button.cls:not(.on)").click()`);
+  await until(other, (r) => r.classes.length === 3);
   now = await app.answers();
   assert.deepEqual([now.record.sub_aura_slots, now.record.classes.length], [false, 3]);
   seen = await other.shown();
@@ -91,7 +98,7 @@ await onEmptyData(async () => { try {
   blocker.exec("ROLLBACK");
   blocker.close();
   await app.slots("Not sure");
-  await wait(500);
+  await until(app, (r) => r.sub_aura_slots === null);
   seen = await app.shown();
   assert.deepEqual([seen.slots, seen.status, (await app.answers()).record.sub_aura_slots], ["Not sure", "Saved with your Inventory.", null]);
   passed("an answer that can't be saved is taken back with the reason, and the next one works");
@@ -99,13 +106,14 @@ await onEmptyData(async () => { try {
   // 5. A backup with answers is put back
   const backed = (await app.answers()).record;
   await app.stop();
-  copyFileSync(file, join(temp, "backup.sqlite"));
   app = await open(9635, 9631);
   await app.account();
   await app.slots("Open");
-  await wait(500);
-  const later = (await app.answers()).record;
+  const later = await until(app, (r) => r.sub_aura_slots === true);
   await app.stop();
+  // The backup SIERO made itself before this session's first change.
+  const latest = readdirSync(join(data, "backups")).filter((n) => n.startsWith("user-edit-")).sort().at(-1);
+  copyFileSync(join(data, "backups", latest), join(temp, "backup.sqlite"));
   clear();
   copyFileSync(join(temp, "backup.sqlite"), file);
   app = await open(9636, 9631);

@@ -160,4 +160,5 @@
   .pieces { list-style: none; margin: 8px 0 0; padding: 0; columns: 2; column-gap: 22px; } li { display: flex; gap: 8px; break-inside: avoid; padding: 4px 0; font-size: 12px; } li span { min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } li small { margin-left: auto; flex: none; font-size: 11px; font-weight: 650; color: var(--ink-2); }
   details { border-bottom: 1px solid var(--edge-2); } summary { display: flex; align-items: flex-start; gap: 12px; padding: 8px 0; cursor: pointer; font-size: 12.5px; font-weight: 600; } summary::before { content: "›"; font-weight: 900; color: var(--gold); transition: rotate .2s; } details[open] summary::before { rotate: 90deg; } summary em { margin-left: auto; }
   details p { padding: 0 0 10px 14px; font-size: 12px; }
+  .ask button:disabled { opacity: .5; pointer-events: none; }
 </style>

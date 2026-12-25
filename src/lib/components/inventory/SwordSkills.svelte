@@ -31,4 +31,5 @@
   label { display: grid; grid-template-columns: 44px 1fr; align-items: center; gap: 8px; } label span { font-size: 11px; font-weight: 650; color: var(--ink-2); }
   select { min-width: 0; width: 100%; padding: 6px 8px; border-radius: 8px; font: inherit; font-size: 11.5px; font-weight: 700; color: var(--ink); background: var(--card); border: 1px solid var(--edge); }
   p { font-size: 11px; font-weight: 600; line-height: 1.45; color: var(--ink-2); }
+  select:disabled { opacity: .5; }
 </style>

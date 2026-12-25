@@ -120,4 +120,5 @@
   .slots { display: grid; gap: 8px; } .slots b { font-weight: 800; } .slots .set button { flex: 1; padding: 0 6px; } .slots small { font-size: 11px; font-weight: 600; color: var(--ink-2); }
   .side .btn { justify-content: center; }
   .side .kept { margin-top: auto; font-size: 11px; } .side .kept.warn { padding: 8px 10px; border-radius: 10px; color: var(--ink); background: color-mix(in srgb, var(--warn) 18%, transparent); }
+  button:disabled { opacity: .5; cursor: default; pointer-events: none; }
 </style>

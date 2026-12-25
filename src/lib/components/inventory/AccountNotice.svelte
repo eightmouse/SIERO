@@ -4,12 +4,16 @@
   import { allItems, keyOf } from "../../owned.svelte";
 
   const items = $derived(new Map(allItems().map((i) => [keyOf(i.kind, i.id), i.name])));
-  const weapons = $derived([...new Set(answers.notice?.left_out ?? [])].map((id) => items.get(keyOf("weapon", id)) ?? "a weapon SIERO doesn't know").join(", "));
+  const weapons = $derived([...new Set(answers.notice?.left_out ?? [])].map((id) => items.get(keyOf("weapon", id)) ?? "a weapon SIERO doesn't know"));
+  const text = $derived([
+    answers.notice?.damaged ? "Your earlier account answers were damaged and couldn't be read. SIERO kept a copy of them and started without any." : "",
+    weapons.length ? `The skills you chose for ${weapons.join(", ")} were left out, because ${(answers.notice?.left_out.length ?? 0) > 1 ? "those copies aren't in your Inventory. Choose them again if you still have them." : "that copy isn't in your Inventory. Choose them again if you still have it."}` : "",
+  ].filter(Boolean).join(" "));
 </script>
 
 {#if answers.notice}
   <div class="notice" role="status">
-    <p>{#if answers.notice.damaged}Your earlier account answers were damaged and couldn't be read. SIERO kept a copy of them and started without any. {/if}{#if weapons}The skills you chose for {weapons} were left out, because that copy isn't in your Inventory. Choose them again if you still have it.{/if}</p>
+    <p>{text}</p>
     <button onclick={closeNotice}>Got it</button>
   </div>
 {/if}
