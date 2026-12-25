@@ -4,7 +4,8 @@
    * isn't registered registers it; clicking a registered one only opens it.
    */
   import { tick, untrack } from "svelte";
-  import type { Kind, Previous, Rarity } from "../lib/inventory";
+  import { importAvailable, type Kind, type Previous, type Rarity } from "../lib/inventory";
+  import { addPictures, imports, reading, unanswered } from "../lib/import.svelte";
   import { addCopy, allItems, canEdit, copiesOf, keyOf, loadInventory, offerOf, owned, possible, storageText, undoRemoval, type Failure, type Item } from "../lib/owned.svelte";
   import { families, familyOf, modifiers, modifiersOf } from "../lib/families";
   import { ELEMENTS } from "../lib/profile.svelte";
@@ -14,6 +15,7 @@
   import ScrollRail from "../lib/components/ScrollRail.svelte";
   import Account from "../lib/components/inventory/Account.svelte";
   import AccountNotice from "../lib/components/inventory/AccountNotice.svelte";
+  import Import from "../lib/components/inventory/Import.svelte";
   import ItemPanel from "../lib/components/inventory/ItemPanel.svelte";
   import Picture from "../lib/components/inventory/Picture.svelte";
   import Stars from "../lib/components/inventory/Stars.svelte";
@@ -124,6 +126,34 @@
   }
   $effect(() => { if (ui.screen === "collection") untrack(loadInventory); });
 
+  // Importing screenshots. It stays as it is while the player looks at something else.
+  let canRead = $state(false), importing = $state(false), dragging = $state(false);
+  $effect(() => { if (owned.ready) importAvailable().then((yes) => (canRead = yes), () => (canRead = false)); });
+  const canImport = $derived(canRead && canEdit());
+  function startImport() { ui.account = false; moreOpen = false; importing = true; }
+  $effect(() => { if (ui.account) importing = false; });
+  const toCheck = $derived(imports.pictures.length && !importing ? unanswered() : 0);
+  const isFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+  let still: ReturnType<typeof setTimeout> | undefined;
+  /** A file dropped outside an input would otherwise open in place of SIERO. */
+  function over(e: DragEvent) {
+    if (!isFiles(e)) return;
+    e.preventDefault();
+    const here = ui.screen === "collection" && canImport;
+    e.dataTransfer!.dropEffect = here ? "copy" : "none";
+    dragging = here;
+    clearTimeout(still);
+    still = setTimeout(() => (dragging = false), 250);
+  }
+  function drop(e: DragEvent) {
+    if (!isFiles(e)) return;
+    e.preventDefault();
+    dragging = false;
+    if (ui.screen !== "collection" || !canImport || !e.dataTransfer!.files.length) return;
+    startImport();
+    addPictures([...e.dataTransfer!.files]);
+  }
+
   // registering
   let busy = $state(false);
   let offer = $state<{ uid: string; previous: Previous } | null>(null);
@@ -199,21 +229,24 @@
   }
 </script>
 
-<svelte:window onclick={() => (moreOpen = false)} onkeydown={(e) => ui.screen === "collection" && escape(e)} />
+<svelte:window ondragover={over} ondrop={drop} onclick={() => (moreOpen = false)} onkeydown={(e) => ui.screen === "collection" && escape(e)} />
 
 <section class="screen" class:on={ui.screen === "collection"}>
   <div class="head">
-    <div><h2 class="ptitle">Inventory</h2><p>{ui.account ? "Optional: say which classes and skills you have." : owned.copies || !owned.ready ? "Click what you own to register it." : "You can browse, but nothing can be registered right now."}{ui.account ? "" : " SIERO builds your teams from what is registered here."}</p></div>
+    <div><h2 class="ptitle">Inventory</h2><p>{importing ? "Check what I found on your screenshots. Nothing is registered until you save." : ui.account ? "Optional: say which classes and skills you have." : owned.copies || !owned.ready ? "Click what you own to register it." : "You can browse, but nothing can be registered right now."}{ui.account || importing ? "" : " SIERO builds your teams from what is registered here."}</p></div>
     <div class="kinds" role="group" aria-label="Category">
       {#each KINDS as [k, text]}
-        <button class="chip" class:on={!ui.account && kind === k} aria-pressed={!ui.account && kind === k} onclick={() => { ui.account = false; if (kind !== k) { kind = k; moreOpen = false; more.family = more.modifier = []; } }}>{text}{#if count}<small>{count[k].toLocaleString("en-US")}</small>{/if}</button>
+        <button class="chip" class:on={!ui.account && !importing && kind === k} aria-pressed={!ui.account && !importing && kind === k} onclick={() => { ui.account = importing = false; if (kind !== k) { kind = k; moreOpen = false; more.family = more.modifier = []; } }}>{text}{#if count}<small>{count[k].toLocaleString("en-US")}</small>{/if}</button>
       {/each}
       <button class="chip" class:on={ui.account} aria-pressed={ui.account} onclick={() => { ui.account = true; moreOpen = false; }}>Account</button>
+      {#if canImport}<button class="chip" class:on={importing} aria-pressed={importing} onclick={startImport}>Import screenshots{#if toCheck}<small>{toCheck}</small>{:else if !importing && reading()}<small>…</small>{/if}</button>{/if}
     </div>
   </div>
 
   {#if ui.account}
     <Account />
+  {:else if importing}
+    <Import onclose={() => (importing = false)} />
   {:else}
   <div class="panel shelf">
     <div class="tools">
@@ -292,7 +325,9 @@
   </aside>
   {/if}
 
-  {#if last}
+  {#if dragging}<div class="drop" aria-hidden="true"><b>Drop your screenshots</b></div>{/if}
+
+  {#if last && !importing}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="undo card" bind:this={bar} onpointerenter={() => (hold = true)} onpointerleave={() => (hold = false)} onfocusin={(e) => (hold = (e.target as HTMLElement).matches(":focus-visible"))} onfocusout={() => (hold = false)}>
       <span role="status">{undoFailed || `Removed ${last.name}.`}{owned.removed.length > 1 && !undoFailed ? ` ${owned.removed.length} removals can be undone.` : ""}</span>
@@ -362,6 +397,7 @@
   .hello { margin: auto; padding: 0 28px 20px; display: grid; justify-items: center; gap: 7px; text-align: center; } .hello img { width: 104px; filter: drop-shadow(0 8px 10px #0004); }
   .hello b { font-size: 14px; font-weight: 850; } .hello p { font-weight: 550; line-height: 1.5; color: var(--ink-2); }
 
+  .drop { position: absolute; inset: 76px 28px 14px; z-index: 50; display: grid; place-items: center; border-radius: 26px; border: 3px dashed var(--gold); background: var(--overlay); opacity: .94; pointer-events: none; } .drop b { font-size: 22px; font-weight: 850; }
   .undo { position: absolute; left: 482px; bottom: 44px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 12px; max-width: 620px; padding: 8px 8px 8px 18px; border-radius: 18px; font-weight: 700; background: var(--overlay); border-color: color-mix(in srgb, var(--gold) 55%, var(--edge)); box-shadow: 0 16px 40px #0005, inset 0 1px 0 var(--hi); animation: up .25s var(--ease); }
   .undo .btn { padding: 7px 16px; } .undo .x { width: 26px; height: 26px; font-size: 16px; color: var(--ink-2); }
   @keyframes up { from { opacity: 0; transform: translate(-50%, 10px); } }

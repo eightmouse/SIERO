@@ -1,7 +1,8 @@
 /** What the interface knows of the player's Inventory: the catalog, the registered copies and the edits. */
 import { untrack } from "svelte";
-import { inventoryAdd, inventoryCatalog, inventoryList, inventoryRemove, inventoryRestore, inventoryUpdate,
-  type Added, type CatalogItem, type Copy, type InventoryError, type Field, type InventoryStorage, type Kind, type Previous, type Progression } from "./inventory";
+import { inventoryAdd, inventoryCatalog, inventoryImport, inventoryList, inventoryRemove, inventoryRestore, inventoryUpdate,
+  type Added, type CatalogItem, type Copy, type InventoryError, type Field, type Imported, type InventoryStorage, type Kind, type Previous, type Progression } from "./inventory";
+import type { Entry } from "./import-plan";
 import { readAccount, weaponRemoved } from "./account.svelte";
 
 /** `gone` marks an item that is registered but no longer in the game data. */
@@ -137,6 +138,30 @@ export const removeCopy = (item: Item, copy: Copy): Promise<Result<Copy>> => run
   owned.removed.push({ copy: row, name: item.name });
   return row;
 });
+
+/** Saves a confirmed import, all or nothing. If the Inventory changed meanwhile, it is read again first. */
+export async function saveImport(entries: Entry[]): Promise<Result<Imported>> {
+  try {
+    const saved = await inventoryImport(entries);
+    const rows = new Map<string, Copy[]>();
+    for (const row of [...saved.added, ...saved.updated]) rows.set(keyOf(row.kind, row.item_id), [...(rows.get(keyOf(row.kind, row.item_id)) ?? []), row]);
+    for (const [row, ...rest] of rows.values()) {
+      const mine = [row, ...rest];
+      put(row.kind, row.item_id, [...copiesOf({ kind: row.kind, id: row.item_id }).filter((c) => !mine.some((m) => m.uid === c.uid)), ...mine]);
+    }
+    return { ok: saved };
+  } catch (e) {
+    if (asError(e)?.code !== "changed") return { failure: failure(e, entries[0] && { kind: entries[0].kind, id: entries[0].item_id }) };
+    try {
+      const { copies } = await inventoryList();
+      const grouped: Record<string, Copy[]> = {};
+      for (const copy of copies ?? []) (grouped[keyOf(copy.kind, copy.item_id)] ??= []).push(copy);
+      for (const list of Object.values(grouped)) list.sort(byAge);
+      if (copies) { owned.copies = grouped; owned.edits++; }
+    } catch { /* The next try is refused again. */ }
+    return { failure: { text: "Your Inventory changed meanwhile, so nothing was saved. The list is up to date again: check it and save.", retry: true } };
+  }
+}
 
 /** Undoes the latest removal: the same copy with the same values. */
 export async function undoRemoval(): Promise<Result<Copy>> {

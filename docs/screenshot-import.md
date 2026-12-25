@@ -77,6 +77,18 @@ Values go to a copy only when it is clear which copy they belong to:
 - One registered copy that must be the one seen: its values are completed. A value that differs from the registered one is shown as old and new before the player confirms.
 - Several registered copies: they are left as they are.
 
+## The screen
+
+"Import screenshots" is beside the Inventory's categories, and only there when the recognizer is present and the Inventory can be edited. [Import.svelte](../src/lib/components/inventory/Import.svelte) shows it, [import.svelte.ts](../src/lib/import.svelte.ts) holds what is known until it is saved.
+
+- The left side has each screenshot with its items: the cut-out, the catalog picture, the name and every value that was read. An item is confirmed, replaced by another one, or skipped. "Leave out values" registers the item without what was read.
+- "Confirm the recognized items above" is below a screenshot's items and takes only `matched` ones that have a cut-out. Items left for review are always answered one by one.
+- The right side has what will be saved, asks for the number of copies where the rules above need it, and shows a replaced value as old and new. Its button is the only thing that saves.
+- Leaving for another part of SIERO keeps everything. Closing the import asks first, then forgets it and ends the helper.
+- Files can be dropped anywhere on the Inventory page. A file dropped elsewhere in the window does nothing, so it can't open in place of SIERO.
+
+In the browser preview, `?import=list,too_small` answers the pictures in that order with the made-up answers, and `?import=none` is a build without the recognizer.
+
 ## Saving
 
 `inventory_import` takes one entry for each item:

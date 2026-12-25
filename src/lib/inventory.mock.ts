@@ -4,8 +4,12 @@
  *
  * ?inventory=unavailable | newer_database | temporary shows that storage state,
  * ?inventory=failing makes every edit fail, ?inventory=empty starts with nothing registered.
+ * ?import=list,too_small answers the pictures of an import in that order, with the made-up answers in
+ * scripts/import-examples.json. "failed" and "not_a_picture" fail. ?import=none is a build without the recognizer.
  */
-import { UNKNOWN, type Added, type CatalogItem, type Copy, type Field, type InventoryError, type InventoryList, type InventoryStorage, type Kind, type Progression, type AccountAnswers, type TakenOver } from "./inventory";
+import { UNKNOWN, type Added, type CatalogItem, type Copy, type Field, type InventoryError, type InventoryList, type InventoryStorage, type Kind, type Progression, type AccountAnswers, type Imported, type ImportError, type ImportPage, type Reading, type TakenOver } from "./inventory";
+import examples from "../../scripts/import-examples.json";
+import type { Entry } from "./import-plan";
 import { nothingSaid, type AccountRecord } from "./account-record";
 
 const mode = new URLSearchParams(location.search).get("inventory") ?? "";
@@ -147,6 +151,43 @@ export async function inventoryRestore(kind: Kind, uid: string): Promise<Copy> {
   bump(row);
   revision++;
   return out(row);
+}
+
+// ---- importing screenshots ----
+
+const answersFor = new URLSearchParams(location.search).get("import") ?? "list,levels_incomplete,only_review,no_items";
+const order = answersFor.split(",");
+let picture = 0;
+const pages = examples as unknown as Record<string, ImportPage> & { fields_after_picking: Reading };
+export const importAvailable = async () => answersFor !== "none";
+export async function importRead(_: Uint8Array): Promise<ImportPage> {
+  await new Promise((r) => setTimeout(r, 700));
+  const name = order[picture++ % order.length];
+  if (!pages[name]) throw { code: name } as ImportError;
+  return structuredClone(pages[name]);
+}
+export async function importFields(): Promise<Reading> { await wait(); return structuredClone(pages.fields_after_picking); }
+export async function importClose() {}
+export async function inventoryImport(entries: Entry[]): Promise<Imported> {
+  await open();
+  for (const e of entries) {
+    const now = active(e.kind, e.item_id);
+    if (now.length !== e.expected_copies || e.update.some((u) => !now.some((r) => r.uid === u.uid && r.revision === u.revision))) fail({ code: "changed", rows: now.map(out) });
+  }
+  writable();
+  const names = new Map((await inventoryCatalog()).map((i) => [`${i.kind}:${i.id}`, i.name]));
+  const added = entries.flatMap((e) => e.add.map((values): Row => ({ kind: e.kind, uid: String(next++), item_id: e.item_id, item_name: names.get(`${e.kind}:${e.item_id}`) ?? null,
+    in_catalog: true, revision: "1", source: "import", unverified: [], progression: { ...UNKNOWN, ...values } })));
+  rows.push(...added);
+  const updated = entries.flatMap((e) => e.update.map((u) => {
+    const row = find(e.kind, u.uid, u.revision);
+    row.progression = { ...row.progression, ...u.changes };
+    row.unverified = row.unverified.filter((field) => !(field in u.changes));
+    bump(row);
+    return row;
+  }));
+  revision++;
+  return { added: added.map(out), updated: updated.map(out) };
 }
 
 // ---- the account answers ----
