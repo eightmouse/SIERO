@@ -1,15 +1,15 @@
 # Screenshot import
 
-Registers owned characters, weapons and summons from screenshots of the game's lists. It works offline, and nothing is registered before the player confirms it. The Inventory's own rules are in [Inventory](inventory.md).
+Registers owned characters, weapons and summons from screenshots of the game's lists. It works offline, and nothing is registered before the player confirms it with the Save button. The Inventory's own rules are in [Inventory](inventory.md).
 
 **Status:** in development on `engineering/screenshot-import`. The recognizer is not qualified yet, so no accuracy is promised and the import is in no released build.
 
 ## What the player does
 
 1. Drops screenshots on the window, or chooses files. Several at once are fine.
-2. Checks what SIERO found: confirms, picks another item, searches the catalog, or skips.
+2. Answers what SIERO isn't sure about: picks the item, searches the catalog, or skips. Recognized items are already selected. The player can look at each, change it or leave it out, but doesn't have to.
 3. Answers how many copies they own, only where the screenshots can't tell.
-4. Presses one button. Everything confirmed is saved together, or nothing is.
+4. Presses one button. It confirms everything selected. All of it is saved together, or nothing is.
 
 Level and skill level are never asked for. What was read is shown and saved with the item. The rest stays "Not specified".
 
@@ -35,14 +35,14 @@ Pictures go to the helper through memory. SIERO writes no copy of them.
 | `import_read(picture)` | Reads one picture, sent as raw bytes: PNG, JPEG or WebP, up to 32 MB. Pictures are read one after the other |
 | `import_fields(raw, item_id)` | Checks what was read on a cell again, for the item the player picked |
 | `import_close()` | Ends the helper at once and frees its memory. A picture being read fails with `failed` |
-| `inventory_import(entries)` | Saves everything confirmed |
+| `inventory_import(entries)` | Saves everything selected |
 
 `import_read` returns `outcome`, `item_width` and `cells`. Outcomes: `list`, `levels_incomplete`, `too_small`, `no_items`, `unsupported_screen`.
 
 | Cell field | Meaning |
 | --- | --- |
 | `x`, `y`, `width`, `height` | Where the item is in the picture, in its own pixels, so the screen can show that part. A picture with an EXIF rotation is turned first, as browsers do by default |
-| `match` | `matched` (one item, still to be confirmed) or `review` (nothing may be preselected) |
+| `match` | `matched` (one item, selected from the start) or `review` (nothing may be preselected) |
 | `candidates` | Items to offer, best first: `kind`, `item_id`. Can be empty |
 | `fields` | What was read, for a matched cell. Otherwise `null` until the player picks an item |
 | `raw` | Opaque. Goes back unchanged in `import_fields` |
@@ -74,16 +74,17 @@ Values go to a copy only when it is clear which copy they belong to:
 - None registered, anything else: `least` copies get what all sightings share.
 - Some registered: new copies get what all sightings share, and only when a picture shows every copy.
 - All other new copies stay "Not specified".
-- One registered copy that must be the one seen: its values are completed. A value that differs from the registered one is shown as old and new before the player confirms.
+- One registered copy that must be the one seen: its values are completed. A value that differs from the registered one is shown as old and new before the player saves. A lower value is never saved without an answer: progress isn't lost in the game, so one of the two is wrong.
 - Several registered copies: they are left as they are.
 
 ## The screen
 
 "Import screenshots" is beside the Inventory's categories, and only there when the recognizer is present and the Inventory can be edited. [Import.svelte](../src/lib/components/inventory/Import.svelte) shows it, [import.svelte.ts](../src/lib/import.svelte.ts) holds what is known until it is saved.
 
-- The left side has each screenshot with its items: the cut-out with the values below the item, the catalog picture, the name and every value that was read. An item is confirmed, replaced by another one, or skipped. "Leave out values" registers the item without what was read.
-- "Confirm the recognized items above" is below a screenshot's items and takes only `matched` ones that have a cut-out. Items left for review are always answered one by one.
-- The right side has what will be saved, asks for the number of copies where the rules above need it, and shows a replaced value as old and new. Its button is the only thing that saves.
+- "Needs your attention" comes first, for all screenshots together: `review` items, items with a value in `conflict`, and items without a cut-out. Each needs its own answer. Unanswered ones are never saved, and the screen says so.
+- Below it, each screenshot has its recognized items, already selected: the cut-out with the values below the item, the catalog picture, the name and the values. One press leaves an item out. Opening it shows every value and offers another item, and "Leave out values" registers it without what was read.
+- This only decides what the player is asked. What counts as `matched` is the recognizer's decision, and its limits stay as they are.
+- The right side has what will be saved, asks for the number of copies where the rules above need it, and shows a replaced value as old and new. For a lower one the player chooses between their own and the screenshot's. Its button is the only thing that saves.
 - Leaving for another part of SIERO keeps everything. Closing the import asks first, then forgets it and ends the helper.
 - Files can be dropped anywhere on the Inventory page. A file dropped elsewhere in the window does nothing, so it can't open in place of SIERO.
 
@@ -100,7 +101,7 @@ In the browser preview, `?import=list,too_small` answers the pictures in that or
 ```
 
 - `expected_copies` and `revision` are what the screen showed. If the Inventory changed since, everything is refused with `changed`, and nothing is saved.
-- New copies get the source `import`. The values count as confirmed, because the player saw and confirmed them.
+- New copies get the source `import`. The values count as confirmed, because the player saw them and confirmed them by saving.
 - The item's own maximum and all other Inventory rules apply.
 - The whole import raises the Inventory revision once. It uses the session's routine backup like any edit.
 - It returns the added and updated copies.

@@ -13,8 +13,8 @@ export interface Found {
   id: number;
   /** That part of the picture, with the stars, level and skill level below the item. null when the window couldn't show it. */
   cut: ImageBitmap | null;
-  /** One item SIERO recognized. It still has to be confirmed. */
-  matched: boolean;
+  /** The player has to say what it is, or that it's right. Without that it is never saved. All others are selected from the start. */
+  asks: "item" | "values" | "sight" | null;
   offers: CatalogItem[];
   raw: unknown;
   item: CatalogItem | null;
@@ -55,6 +55,8 @@ export const imports = $state({
   typed: {} as Record<string, string>,
   /** Items the player says they own more of than the pictures show. */
   more: {} as Record<string, boolean>,
+  /** Whether lower values from a screenshot replace the registered ones, by what would be replaced. */
+  lower: {} as Record<string, "take" | "keep">,
   /** A picture that was already here, by name. */
   repeated: "",
   saving: false,
@@ -117,7 +119,9 @@ async function read(p: Picture, mine: number) {
       // An item this catalog doesn't have can't be proposed as the one that was found.
       const first = c.match === "matched" && c.candidates.length ? itemOf(c.candidates[0].kind, c.candidates[0].item_id) : null;
       const cut = whole && cutOut(whole, c);
-      found.push({ id: next++, cut, matched: !!first, offers, raw: c.raw, item: first, fields: first ? c.fields : null, bare: false, answer: "open", busy: false, failed: "" });
+      const doubt = !!c.fields && Object.values(c.fields.states).includes("conflict");
+      const asks = !first ? "item" : doubt ? "values" : !cut ? "sight" : null;
+      found.push({ id: next++, cut, asks, offers, raw: c.raw, item: first, fields: first ? c.fields : null, bare: false, answer: asks ? "open" : "yes", busy: false, failed: "" });
     }
     whole?.close();
     if (mine !== session) return;
@@ -158,15 +162,22 @@ export async function choose(f: Found, item: CatalogItem) {
   f.busy = false;
 }
 
-/** Items SIERO recognized, seen as a cut-out, and not answered yet. Never one left for review. */
-export const ready = (p: Picture) => p.found.filter((f) => f.matched && f.item && f.cut && !f.busy && f.answer === "open");
-export const confirmAll = (p: Picture) => { for (const f of ready(p)) f.answer = "yes"; };
 export const reading = () => imports.pictures.some((p) => p.state === "waiting" || p.state === "reading");
 /** Another item was picked for one of them, and its values are still being checked. */
 export const choosing = () => imports.pictures.some((p) => p.found.some((f) => f.busy));
 export const unanswered = () => imports.pictures.reduce((n, p) => n + p.found.filter((f) => f.answer === "open").length, 0);
 
-export interface Line { group: Group; item: CatalogItem; result: Outcome | null; wrong: boolean }
+export interface Line {
+  group: Group; item: CatalogItem; result: Outcome | null; wrong: boolean;
+  /** Set when a registered value would go down. Progress is never lost in the game, so one of the two is wrong and the player decides. */
+  lower: string | null;
+}
+const ORDER = ["none", "started", "1", "2", "3", "4", "5"];
+const height = (v: unknown) => (v === "sp" ? Infinity : typeof v === "string" ? ORDER.indexOf(v) : Number(v));
+const lowerIn = (key: string, r: Outcome | null) => (r?.replaces.some((x) => height(x.to) < height(x.from)) ? `${key} ${JSON.stringify(r.replaces)}` : null);
+/** What a line saves. Lower values wait for the player's answer. */
+export const entryOf = (l: Line) => (l.lower && imports.lower[l.lower] !== "take" ? null : l.result?.entry ?? null);
+export const undecided = (plan: Line[]) => plan.filter((l) => l.lower && !imports.lower[l.lower]).length;
 /** One line for each confirmed item: what is saved about it, or what still has to be said. */
 export function lines(): Line[] {
   const seen: Sighting[] = imports.pictures.flatMap((p) => p.found.filter((f) => f.answer === "yes" && f.item)
@@ -175,7 +186,8 @@ export function lines(): Line[] {
   return groups(seen, Object.values(owned.copies ?? {}).flat(), totals).map((group) => {
     const typed = imports.typed[group.key]?.trim() ?? "";
     // A number that can't be right is said, not quietly replaced by the one from the pictures.
-    return { group, item: itemOf(group.kind, group.item_id)!, result: outcome(group), wrong: typed !== "" && !validTotal(totals[group.key], group.least) };
+    const result = outcome(group);
+    return { group, item: itemOf(group.kind, group.item_id)!, result, lower: lowerIn(group.key, result), wrong: typed !== "" && !validTotal(totals[group.key], group.least) };
   });
 }
 
@@ -183,7 +195,7 @@ export async function save(entries: Entry[]) {
   if (imports.saving || choosing() || !entries.length) return;
   imports.saving = true;
   imports.failed = "";
-  const left = unanswered();
+  const left = unanswered() + undecided(lines());
   const { ok, failure } = await saveImport($state.snapshot(entries) as Entry[]);
   imports.saving = false;
   if (!ok) { imports.failed = failure!.text; return; }
@@ -201,7 +213,7 @@ export function forget() {
   running = false;
   files.clear();
   for (const p of imports.pictures) for (const f of p.found) f.cut?.close();
-  Object.assign(imports, { pictures: [], typed: {}, more: {}, repeated: "", failed: "", done: null });
+  Object.assign(imports, { pictures: [], typed: {}, more: {}, lower: {}, repeated: "", failed: "", done: null });
   importClose().catch(() => { /* It ends with SIERO at the latest. */ });
 }
 

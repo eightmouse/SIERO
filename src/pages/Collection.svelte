@@ -233,7 +233,7 @@
 
 <section class="screen" class:on={ui.screen === "collection"}>
   <div class="head">
-    <div><h2 class="ptitle">Inventory</h2><p>{importing ? "Check what I found on your screenshots. Nothing is registered until you save." : ui.account ? "Optional: say which classes and skills you have." : owned.copies || !owned.ready ? "Click what you own to register it." : "You can browse, but nothing can be registered right now."}{ui.account || importing ? "" : " SIERO builds your teams from what is registered here."}</p></div>
+    <div><h2 class="ptitle">Inventory</h2><p>{importing ? "What I recognized is selected. Nothing is registered until you save." : ui.account ? "Optional: say which classes and skills you have." : owned.copies || !owned.ready ? "Click what you own to register it." : "You can browse, but nothing can be registered right now."}{ui.account || importing ? "" : " SIERO builds your teams from what is registered here."}</p></div>
     <div class="kinds" role="group" aria-label="Category">
       {#each KINDS as [k, text]}
         <button class="chip" class:on={!ui.account && !importing && kind === k} aria-pressed={!ui.account && !importing && kind === k} onclick={() => { ui.account = importing = false; if (kind !== k) { kind = k; moreOpen = false; more.family = more.modifier = []; } }}>{text}{#if count}<small>{count[k].toLocaleString("en-US")}</small>{/if}</button>

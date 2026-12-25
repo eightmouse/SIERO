@@ -6,7 +6,7 @@
   import { onMount } from "svelte";
   import { loadChoices } from "../../account.svelte";
   import type { CatalogItem, Field, Progression } from "../../inventory";
-  import { addPictures, choose, choosing, confirmAll, dropPicture, forget, imports, keyOfItem, lines, readAgain, reading, ready, save, unanswered, type Found, type Line, type Picture as Shot } from "../../import.svelte";
+  import { addPictures, choose, choosing, dropPicture, entryOf, forget, imports, keyOfItem, lines, readAgain, reading, save, unanswered, undecided, type Found, type Line, type Picture as Shot } from "../../import.svelte";
   import { allItems } from "../../owned.svelte";
   import ElementMark from "../ElementMark.svelte";
   import ScrollRail from "../ScrollRail.svelte";
@@ -22,14 +22,19 @@
     unsupported_screen: "I can't find an item list here. Use screenshots of your character, weapon or summon list.",
   };
   const plan = $derived(lines());
-  const entries = $derived(plan.flatMap((l) => l.result?.entry ?? []));
-  const open = $derived(unanswered());
+  const entries = $derived(plan.flatMap((l) => entryOf(l) ?? []));
+  const open = $derived(unanswered() + undecided(plan));
   const asked = $derived(plan.filter((l) => l.wrong || !l.result).length);
   const busy = $derived(reading()), waiting = $derived(choosing());
   const fresh = $derived(entries.reduce((n, e) => n + e.add.length, 0)), filled = $derived(entries.reduce((n, e) => n + e.update.length, 0));
-  /** Where the player has to give a number comes first, and stays there while they type it. */
-  const last = (l: Line) => Number(!!l.result && (imports.typed[l.group.key] === undefined || !!imports.more[l.group.key]));
+  /** Where the player has to give a number comes first, and stays there while they type it. Then what replaces a registered value. */
+  const last = (l: Line) => (!l.result || (imports.typed[l.group.key] !== undefined && !imports.more[l.group.key]) || l.lower ? 0 : l.result.replaces.length ? 1 : 2);
   const sorted = $derived([...plan].sort((a, b) => last(a) - last(b)));
+  /** What needs the player, from all screenshots. An answered one stays where it is. */
+  const doubts = $derived(imports.pictures.flatMap((p) => p.found.filter((f) => f.asks)));
+  const sure = $derived(imports.pictures.reduce((n, p) => n + p.found.filter((f) => !f.asks).length, 0));
+  /** The selected item the player looks at more closely. */
+  let looking = $state<number | null>(null);
   const at = $derived(imports.pictures.findIndex((p) => p.state === "reading"));
 
   let input = $state<HTMLInputElement>(), scroller = $state<HTMLDivElement>(), sums = $state<HTMLDivElement>();
@@ -62,6 +67,8 @@
     const c = f.fields?.changes ?? {};
     return [c.transcendence != null && c.transcendence !== "none" ? stage(c.transcendence) : "", c.level != null ? `Lvl ${c.level}` : "", c.skill_level != null ? `Skill ${skill(c.skill_level)}` : ""].filter(Boolean).join(" · ");
   };
+  /** The same for a small tile: the stars already show a transcendence. */
+  const short = (f: Found) => { const c = f.fields?.changes ?? {}; return [c.level != null ? `Lvl ${c.level}` : "", c.skill_level != null ? `SL ${skill(c.skill_level)}` : ""].filter(Boolean).join(" · ") || (c.uncap != null ? "" : "No values read"); };
   const NAME: Record<Field, string> = { uncap: "Uncap", transcendence: "Transcendence", level: "Level", skill_level: "Skill level", plus: "Plus marks" };
   const shown = (field: Field, v: Progression[Field]) => (field === "uncap" ? `${v}★` : field === "transcendence" ? stage(v as Progression["transcendence"]) : field === "skill_level" ? `${skill(v as Progression["skill_level"])}` : `${v}`);
   const copies = (n: number) => `${n} ${n === 1 ? "copy" : "copies"}`;
@@ -74,6 +81,7 @@
   const reason = ({ group: g }: Line) => (g.pictures > 1 ? `It is on ${g.pictures} screenshots, and they could show the same copy.` : `One screenshot shows ${g.most}, and ${g.registered.length} ${g.registered.length === 1 ? "is" : "are"} registered.`);
 
   function focus(el: HTMLInputElement) { el.focus({ preventScroll: true }); el.closest("article")?.scrollIntoView({ block: "nearest" }); }
+  function show(el: HTMLElement) { el.scrollIntoView({ block: "nearest" }); }
   /** The cut-out, drawn at its own size and scaled by the page. */
   function draw(canvas: HTMLCanvasElement, cut: ImageBitmap) {
     canvas.width = cut.width; canvas.height = cut.height;
@@ -81,11 +89,55 @@
   }
 </script>
 
+{#snippet card(f: Found)}
+  <article class:yes={f.answer === "yes"} class:off={f.answer === "skipped"} style:--c={color(f.item)} aria-label={f.item?.name ?? "Item not recognized"}>
+    <div class="two">
+      <span class="cut">{#if f.cut}<canvas use:draw={f.cut} aria-label="On your screenshot"></canvas>{:else}<small>No preview</small>{/if}</span>
+      <span class="pic {f.item?.kind ?? ''}">{#if f.item}<Picture item={f.item} />{:else}<i aria-hidden="true">?</i>{/if}</span>
+    </div>
+    {#if f.item}
+      <div class="nm">{#if f.item.element !== "any" && f.item.element}<ElementMark el={f.item.element} size={14} />{/if}<b title={f.item.name}>{f.item.name}</b></div>
+      <small class="sub">{about(f.item)}</small>
+      <div class="read" class:bare={f.bare}>
+        {#if f.fields?.changes.uncap != null}<Stars kind={f.item.kind} uncap={f.fields.changes.uncap} max={f.item.max_uncap} transcendence={f.fields.changes.transcendence ?? null} size={11} />{/if}
+        <span>{values(f) || (f.fields?.changes.uncap != null ? "" : f.failed || "No values read")}</span>
+        {#if f.fields && !f.busy && Object.keys(f.fields.changes).length && f.answer !== "skipped"}<button class="link" onclick={() => (f.bare = !f.bare)}>{f.bare ? "Use values" : "Leave out values"}</button>{/if}
+      </div>
+    {:else}
+      <div class="nm"><b>Which item is this?</b></div>
+      <div class="offers">{#each f.offers.slice(0, 3) as i (keyOfItem(i))}<button disabled={f.busy} onclick={() => take(f, i)} title={i.title ?? undefined}><span class="mini {i.kind}"><Picture item={i} /></span><span>{i.name}{#if i.title}<small>{i.title}</small>{/if}</span></button>{:else}<p>I have no suggestion. Search for it by name.</p>{/each}</div>
+    {/if}
+    {#if f.asks === "values" && f.answer === "open"}<p class="why">Part of its values contradict each other, so I left that part out. Is the rest right?</p>
+    {:else if f.asks === "sight" && f.answer === "open"}<p class="why">I can't show it from your screenshot. Is it the right item?</p>{/if}
+    {#if finding === f.id}
+      <div class="seek">
+        {#if f.item}<div class="offers">{#each f.offers.filter((i) => keyOfItem(i) !== keyOfItem(f.item!)).slice(0, 3) as i (keyOfItem(i))}<button disabled={f.busy} onclick={() => take(f, i)}><span class="mini {i.kind}"><Picture item={i} /></span><span>{i.name}{#if i.title}<small>{i.title}</small>{/if}</span></button>{/each}</div>{/if}
+        <input bind:value={query} use:focus placeholder="Search by name…" aria-label="Search the item by name" onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); finding = null; } }} />
+        <div class="offers">{#each hits as i (keyOfItem(i))}<button disabled={f.busy} onclick={() => take(f, i)}><span class="mini {i.kind}"><Picture item={i} /></span><span>{i.name}<small>{[i.title, i.element && i.element !== "any" ? cap(i.element) : "", i.rarity].filter(Boolean).join(" · ")}</small></span></button>{:else}{#if query.trim()}<p>Nothing matches.</p>{/if}{/each}</div>
+      </div>
+    {/if}
+    <div class="acts">
+      {#if f.busy}<span role="status">Checking its values…</span>
+      {:else if !f.asks}
+        <button onclick={() => find(f)} aria-expanded={finding === f.id}>Other item</button>
+        <button onclick={() => { f.answer = f.answer === "yes" ? "skipped" : "yes"; finding = null; }}>{f.answer === "yes" ? "Leave out" : "Select"}</button>
+        <button class="link" onclick={() => { looking = finding = null; }}>Close</button>
+      {:else if f.answer === "yes"}<span class="tick">✓ Confirmed</span><button class="link" onclick={() => (f.answer = "open")}>Undo</button>
+      {:else if f.answer === "skipped"}<span>Skipped</span><button class="link" onclick={() => (f.answer = "open")}>Undo</button>
+      {:else}
+        {#if f.item}<button class="ok" onclick={() => { f.answer = "yes"; finding = null; }}>Confirm</button>{/if}
+        <button onclick={() => find(f)} aria-expanded={finding === f.id}>{f.item ? "Other item" : "Search"}</button>
+        <button onclick={() => { f.answer = "skipped"; finding = null; }}>Skip</button>
+      {/if}
+    </div>
+  </article>
+{/snippet}
+
 <div class="panel shelf">
   <div class="bar">
     <input bind:this={input} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onchange={picked} />
     <button class="btn" class:dark={!plan.length} onclick={() => input?.click()}>{imports.pictures.length ? "Add more screenshots" : "Choose screenshots"}</button>
-    <span role="status">{#if at >= 0}Reading screenshot {at + 1} of {imports.pictures.length}…{:else if imports.repeated}{imports.repeated} is already here.{:else if open}{open} still to check{:else if imports.pictures.length}Everything is checked{:else}Or drop them anywhere in this window.{/if}</span>
+    <span role="status">{#if at >= 0}Reading screenshot {at + 1} of {imports.pictures.length}…{:else if imports.repeated}{imports.repeated} is already here.{:else if open}{open === 1 ? "1 item needs" : `${open} items need`} your attention{:else if sure}Nothing left to answer. You can save.{:else if imports.pictures.length}Nothing left to answer.{:else}Or drop them anywhere in this window.{/if}</span>
     {#if leaving}<span class="sure">Nothing here is saved yet.</span><button class="btn" onclick={leave}>Discard</button><button class="btn" onclick={() => (leaving = false)}>Stay</button>
     {:else}<button class="x" aria-label="Close the import" title="Close" onclick={leave}>×</button>{/if}
   </div>
@@ -95,64 +147,44 @@
         {@const d = imports.done}
         <div class="none" role="status">
           <b>{d.added || d.completed ? "Saved to your Inventory." : "Nothing had to be saved."}</b>
-          <p>{[d.added && `${copies(d.added)} added`, d.completed && `${copies(d.completed)} updated`].filter(Boolean).join(", ")}{d.added || d.completed ? "." : ""}{#if d.left}{" "}{d.left} {d.left === 1 ? "item wasn't" : "items weren't"} checked and {d.left === 1 ? "wasn't" : "weren't"} saved.{/if}</p>
+          <p>{[d.added && `${copies(d.added)} added`, d.completed && `${copies(d.completed)} updated`].filter(Boolean).join(", ")}{d.added || d.completed ? "." : ""}{#if d.left}{" "}{d.left} {d.left === 1 ? "item wasn't" : "items weren't"} answered and {d.left === 1 ? "wasn't" : "weren't"} saved.{/if}</p>
           {#if d.skills}<p>{d.skills === 1 ? "One new weapon" : `${d.skills} of the new weapons`} can have skills you choose. Open {d.skills === 1 ? "it" : "them"} in the Inventory to say which.</p>{/if}
           <button class="btn dark" onclick={() => { forget(); onclose(); }}>Show my Inventory</button>
         </div>
       {:else if !imports.pictures.length}
         <div class="none"><b>Drop screenshots of your lists here.</b>
           <p>Character, weapon and summon lists work. Several at once are fine. Where they overlap, I ask how many copies you own.</p>
-          <p>I look for SSR items and read their stars, level and skill level where I can. You check everything before it's saved. The pictures stay on this computer.</p></div>
+          <p>I look for SSR items and read their stars, level and skill level where I can. What I recognize is selected for you, and I only ask about the rest. Nothing is saved until you press Save. The pictures stay on this computer.</p></div>
+      {/if}
+      {#if doubts.length}
+        <section class="doubts" aria-label="Needs your attention">
+          <header><b>Needs your attention</b><small>{unanswered() ? `${unanswered()} of ${doubts.length} left` : "All answered"}</small></header>
+          <div class="cells">{#each doubts as f (f.id)}{@render card(f)}{/each}</div>
+        </section>
       {/if}
       {#each imports.pictures as p (p.id)}
-        {@const all = ready(p).length}
+        {@const good = p.found.filter((f) => !f.asks).length}
         <section aria-label={p.name}>
-          <header><b>{p.name}</b><small>{p.state === "waiting" ? "Waiting" : p.state === "reading" ? "Reading…" : p.state === "failed" ? "" : p.found.length ? `${p.found.length} found` : ""}</small>
+          <header><b>{p.name}</b><small>{p.state === "waiting" ? "Waiting" : p.state === "reading" ? "Reading…" : p.state === "failed" ? "" : p.found.length ? `${good} recognized${good < p.found.length ? `, ${p.found.length - good} above` : ""}` : ""}</small>
             {#if p.state !== "reading"}<button class="link" onclick={() => dropPicture(p)}>Remove</button>{/if}</header>
           {#if p.state === "failed"}<p class="remark">{p.failed}{#if p.retry} <button class="link" onclick={() => readAgain(p)}>Try again</button>{/if}</p>
           {:else if p.outcome === "too_small" && !p.found.length}<p class="remark">The items in this screenshot are too small to recognize. Use a larger one.</p>
           {:else if p.outcome && SAYS[p.outcome]}<p class="remark">{SAYS[p.outcome]}</p>{/if}
-          <div class="cells">
-            {#each p.found as f (f.id)}
-              <article class:yes={f.answer === "yes"} class:off={f.answer === "skipped"} style:--c={color(f.item)} aria-label={f.item?.name ?? "Item not recognized"}>
-                <div class="two">
-                  <span class="cut">{#if f.cut}<canvas use:draw={f.cut} aria-label="On your screenshot"></canvas>{:else}<small>No preview</small>{/if}</span>
-                  <span class="pic {f.item?.kind ?? ''}">{#if f.item}<Picture item={f.item} />{:else}<i aria-hidden="true">?</i>{/if}</span>
+          <div class="tiles">
+            {#each p.found.filter((f) => !f.asks) as f (f.id)}
+              {#if looking === f.id}<div class="wide" use:show>{@render card(f)}</div>
+              {:else}
+                <div class="tile" class:off={f.answer === "skipped"} style:--c={color(f.item)}>
+                  <button class="look" onclick={() => { looking = f.id; finding = null; }} aria-label="{f.item?.name}: look closer or change">
+                    <span class="cut"><canvas use:draw={f.cut!}></canvas></span><span class="pic {f.item?.kind}"><Picture item={f.item!} /></span>
+                    <b title={f.item?.name}>{f.item?.name}</b>
+                    <small>{#if f.bare}No values{:else}{#if f.fields?.changes.uncap != null}<Stars kind={f.item!.kind} uncap={f.fields.changes.uncap} max={f.item!.max_uncap} transcendence={f.fields.changes.transcendence ?? null} size={10} />{/if}{short(f)}{/if}</small>
+                  </button>
+                  <button class="mark" role="checkbox" aria-checked={f.answer === "yes"} aria-label="Save {f.item?.name}" disabled={f.busy} onclick={() => (f.answer = f.answer === "yes" ? "skipped" : "yes")}>{f.answer === "yes" ? "✓" : ""}</button>
                 </div>
-                {#if f.item}
-                  <div class="nm">{#if f.item.element !== "any" && f.item.element}<ElementMark el={f.item.element} size={14} />{/if}<b title={f.item.name}>{f.item.name}</b></div>
-                  <small class="sub">{about(f.item)}</small>
-                  <div class="read" class:bare={f.bare}>
-                    {#if f.fields?.changes.uncap != null}<Stars kind={f.item.kind} uncap={f.fields.changes.uncap} max={f.item.max_uncap} transcendence={f.fields.changes.transcendence ?? null} size={11} />{/if}
-                    <span>{values(f) || (f.fields?.changes.uncap != null ? "" : f.failed || "No values read")}</span>
-                    {#if f.fields && !f.busy && Object.keys(f.fields.changes).length && f.answer !== "skipped"}<button class="link" onclick={() => (f.bare = !f.bare)}>{f.bare ? "Use values" : "Leave out values"}</button>{/if}
-                  </div>
-                {:else}
-                  <div class="nm"><b>Which item is this?</b></div>
-                  <div class="offers">{#each f.offers.slice(0, 3) as i (keyOfItem(i))}<button disabled={f.busy} onclick={() => take(f, i)} title={i.title ?? undefined}><span class="mini {i.kind}"><Picture item={i} /></span><span>{i.name}{#if i.title}<small>{i.title}</small>{/if}</span></button>{:else}<p>I have no suggestion. Search for it by name.</p>{/each}</div>
-                {/if}
-                {#if finding === f.id}
-                  <div class="seek">
-                    {#if f.item}<div class="offers">{#each f.offers.filter((i) => keyOfItem(i) !== keyOfItem(f.item!)).slice(0, 3) as i (keyOfItem(i))}<button disabled={f.busy} onclick={() => take(f, i)}><span class="mini {i.kind}"><Picture item={i} /></span><span>{i.name}{#if i.title}<small>{i.title}</small>{/if}</span></button>{/each}</div>{/if}
-                    <input bind:value={query} use:focus placeholder="Search by name…" aria-label="Search the item by name" onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); finding = null; } }} />
-                    <div class="offers">{#each hits as i (keyOfItem(i))}<button disabled={f.busy} onclick={() => take(f, i)}><span class="mini {i.kind}"><Picture item={i} /></span><span>{i.name}<small>{[i.title, i.element && i.element !== "any" ? cap(i.element) : "", i.rarity].filter(Boolean).join(" · ")}</small></span></button>{:else}{#if query.trim()}<p>Nothing matches.</p>{/if}{/each}</div>
-                  </div>
-                {/if}
-                <div class="acts">
-                  {#if f.busy}<span role="status">Checking its values…</span>
-                  {:else if f.answer === "yes"}<span class="tick">✓ Confirmed</span><button class="link" onclick={() => (f.answer = "open")}>Undo</button>
-                  {:else if f.answer === "skipped"}<span>Skipped</span><button class="link" onclick={() => (f.answer = "open")}>Undo</button>
-                  {:else}
-                    {#if f.item}<button class="ok" onclick={() => { f.answer = "yes"; finding = null; }}>Confirm</button>{/if}
-                    <button onclick={() => find(f)} aria-expanded={finding === f.id}>{f.item ? "Other item" : "Search"}</button>
-                    <button onclick={() => { f.answer = "skipped"; finding = null; }}>Skip</button>
-                  {/if}
-                </div>
-              </article>
+              {/if}
             {/each}
           </div>
-          <!-- Below the items on purpose: they have been on screen by then. -->
-          {#if all > 1}<button class="btn all" onclick={() => confirmAll(p)}>Confirm the {all} recognized items above</button>{/if}
         </section>
       {/each}
     </div>
@@ -166,12 +198,15 @@
     <div class="scroll sums" bind:this={sums}>
       {#each sorted as l (l.group.key)}
         {@const g = l.group}
-        <div class="line" class:ask={!l.result || l.wrong}>
+        <div class="line" class:ask={!l.result || l.wrong || (l.lower && !imports.lower[l.lower])}>
           <span class="mini {g.kind}"><Picture item={l.item} /></span>
           <div>
             <b>{l.item.name}</b>
-            {#if l.result && !l.wrong}<small>{says(l)}</small>{/if}
+            {#if l.result && !l.wrong}<small>{l.lower ? "Your screenshot shows less than you registered." : says(l)}</small>{/if}
             {#each l.result?.replaces ?? [] as r}<small class="swap">{NAME[r.field]}: {shown(r.field, r.from)} → {shown(r.field, r.to)}</small>{/each}
+            {#if l.lower}{@const key = l.lower}<div class="many" role="group" aria-label="Which values of {l.item.name} are right?">
+                <button class:on={imports.lower[key] === "keep"} aria-pressed={imports.lower[key] === "keep"} onclick={() => (imports.lower[key] = "keep")}>Keep mine</button>
+                <button class:on={imports.lower[key] === "take"} aria-pressed={imports.lower[key] === "take"} onclick={() => (imports.lower[key] = "take")}>Use the screenshot</button></div>{/if}
             {#if !l.result || l.wrong || imports.typed[g.key] !== undefined || imports.more[g.key]}
               {#if !l.result}<small>{reason(l)}</small>{/if}
               <div class="many" role="group" aria-label="How many {l.item.name} do you own in total?"><span>How many do you own in total?</span>
@@ -181,13 +216,13 @@
             {:else if g.kind !== "character"}<button class="link" onclick={() => (imports.more[g.key] = true)}>I own more</button>{/if}
           </div>
         </div>
-      {:else}<p class="empty">What you confirm appears here.</p>{/each}
+      {:else}<p class="empty">Selected items appear here.</p>{/each}
     </div>
     <ScrollRail target={sums} right={3} />
   </div>
   <footer>
     {#if imports.failed}<p class="bad" role="alert">{imports.failed}</p>{/if}
-    {#if plan.length}<p>{busy ? "You can save when all screenshots are read." : waiting ? "Checking the values of the item you picked." : asked ? `${asked === 1 ? "One item needs" : `${asked} items need`} a number first.` : !entries.length ? "All of this is already in your Inventory." : open ? `${open === 1 ? "One item isn't" : `${open} items aren't`} checked yet and won't be saved.` : ""}</p>{/if}
+    {#if plan.length}<p>{busy ? "You can save when all screenshots are read." : waiting ? "Checking the values of the item you picked." : asked ? `${asked === 1 ? "One item needs" : `${asked} items need`} a number first.` : !entries.length && !open ? "There is nothing new to save." : `${open ? `${open === 1 ? "One item still needs" : `${open} items still need`} your answer and won't be saved. ` : ""}${entries.length ? "Saving confirms the selected items and the values shown." : ""}`}</p>{/if}
     <button class="btn dark" disabled={busy || waiting || !!asked || !entries.length || imports.saving} onclick={() => save(entries)}>{imports.saving ? "Saving…" : !entries.length ? "Save" : `Save ${[fresh && `${fresh} new`, filled && `${filled} updated`].filter(Boolean).join(", ")}`}</button>
   </footer>
 </aside>
@@ -227,7 +262,13 @@
   .seek { margin-top: 6px; } .seek .offers { max-height: 170px; overflow-y: auto; scrollbar-width: thin; }
   input:not([type="file"]) { font: inherit; font-weight: 650; color: var(--ink); background: var(--card); border: 1px solid var(--edge-2); border-radius: 8px; outline: none; } input:focus { border-color: var(--gold); box-shadow: 0 0 0 2px #e0ad4a44; }
   .seek input { width: 100%; height: 28px; margin-top: 6px; padding: 0 9px; font-size: 11px; }
-  .all { margin: 12px auto 0; display: flex; padding: 8px 18px; }
+  .why { margin-top: 6px; font-size: 11px; font-weight: 600; line-height: 1.4; color: var(--ink-2); }
+  .doubts { padding: 12px 14px 14px; border-radius: 16px; background: color-mix(in srgb, var(--warn) 12%, transparent); } .doubts + section { border-top: 0; }
+  .tiles { margin-top: 10px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; align-items: start; } .wide { grid-column: span 2; }
+  .tile { position: relative; min-width: 0; border-radius: 12px; background: var(--card-2); border: 1.5px solid var(--gold); } .tile.off { border-color: var(--edge-2); } .tile.off .look { opacity: .45; } .tile:hover { box-shadow: 0 0 0 1px var(--gold); }
+  .look { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 5px; padding: 6px 7px 7px; text-align: left; } .look .cut, .look .pic { height: 78px; border-radius: 8px; } .look canvas { height: 78px; }
+  .look b, .look small { grid-column: 1 / -1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .look b { font-size: 11.5px; font-weight: 800; } .look > small { display: flex; align-items: center; gap: 6px; height: 14px; margin-top: -3px; font-size: 10.5px; font-weight: 700; color: var(--ink-2); }
+  .mark { position: absolute; right: 5px; top: 5px; width: 22px; height: 22px; border-radius: 7px; font-size: 12px; font-weight: 900; line-height: 1; color: var(--ink); background: var(--card); border: 1.5px solid var(--ink-3); } .mark[aria-checked="true"] { color: #4a2f04; background: linear-gradient(180deg, var(--gold-2), var(--gold)); border-color: var(--gold); }
 
   h3 { flex: none; padding: 15px 20px 11px; font-size: 15px; font-weight: 850; border-bottom: 1px solid var(--edge-2); }
   .sums { padding: 6px 18px 10px; } .empty { padding: 16px 2px; font-weight: 600; color: var(--ink-2); }
@@ -235,7 +276,7 @@
   .line small { display: block; font-size: 11px; font-weight: 600; line-height: 1.4; color: var(--ink-2); } .line .swap { color: var(--ink); font-weight: 750; }
   .ask { margin: 0 -10px; padding: 9px 10px; border-radius: 10px; background: color-mix(in srgb, var(--warn) 16%, transparent); }
   .many { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 5px; font-size: 11px; font-weight: 700; } .many span { flex: 0 0 100%; } .many input { width: 52px; height: 26px; text-align: center; font-size: 11px; }
-  .many button { min-width: 28px; height: 26px; border-radius: 8px; font-weight: 750; background: var(--card); border: 1px solid var(--edge-2); } .many button:hover { border-color: var(--gold); } .many button.on { background: var(--btn); color: var(--btn-ink); border-color: var(--btn-edge); } input[aria-invalid="true"] { border-color: var(--warn); }
+  .many button { min-width: 28px; height: 26px; padding: 0 8px; border-radius: 8px; font-weight: 750; background: var(--card); border: 1px solid var(--edge-2); } .many button:hover { border-color: var(--gold); } .many button.on { background: var(--btn); color: var(--btn-ink); border-color: var(--btn-edge); } input[aria-invalid="true"] { border-color: var(--warn); }
   .bad { font-weight: 700 !important; color: var(--ink) !important; }
   footer { flex: none; padding: 12px 18px 16px; border-top: 1px solid var(--edge-2); display: grid; gap: 9px; } footer p { font-size: 11.5px; font-weight: 600; line-height: 1.4; color: var(--ink-2); } footer .btn { justify-content: center; } footer .btn:disabled { opacity: .5; pointer-events: none; }
   button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
