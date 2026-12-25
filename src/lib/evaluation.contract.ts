@@ -489,6 +489,15 @@ export default {
       "not_an_option",
       "unlock_not_confirmed"
     ],
+    "EquipRule": [
+      "ultima",
+      "celestial",
+      "destroyer",
+      "bahamut",
+      "hollowsky",
+      "opus_draconic",
+      "provenance_draconic"
+    ],
     "Field": [
       "uncap",
       "transcendence",

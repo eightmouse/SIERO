@@ -348,25 +348,45 @@ fn bonus(stat: &str, group: &str, value: f64) -> Bonus {
 /// Ordinary series with reviewed slot rules. Weapons without a series count as ordinary too.
 const ORDINARY_SERIES: [&str; 6] = ["omega", "omega rebirth", "xeno", "proven", "olden primal", "regalia"];
 
+/// One weapon per party of each. The interface has its own words for every code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EquipRule {
+    /// With Atma.
+    Ultima,
+    Celestial,
+    /// Doombringer.
+    Destroyer,
+    Bahamut,
+    Hollowsky,
+    OpusDraconic,
+    ProvenanceDraconic,
+}
+
 /// The equip limits that a weapon falls under. A party takes one weapon of each, in any slot. Dark
 /// Opus and Draconic Provenance each exclude an ordinary Draconic weapon, but not one another.
 /// Source: gbf.wiki, Weapons, "Series-Based Restriction", read on 2026-12-24. Seraphic has none.
-fn equip_limits(w: &GridWeapon) -> &'static [&'static str] {
+fn equip_limits(w: &GridWeapon) -> &'static [EquipRule] {
+    use EquipRule::*;
     match w.series.as_deref() {
-        Some("ultima") => &["ultima"],
-        Some("celestial") => &["celestial"],
-        Some("destroyer") => &["destroyer"],
-        Some("bahamut") => &["bahamut"],
-        Some("hollowsky") => &["hollowsky"],
-        Some("dark opus") => &["dark opus"],
-        Some("draconicprovenance") => &["provenance"],
-        Some("draconic") => &["dark opus", "provenance"],
+        Some("ultima") => &[Ultima],
+        Some("celestial") => &[Celestial],
+        Some("destroyer") => &[Destroyer],
+        Some("bahamut") => &[Bahamut],
+        Some("hollowsky") => &[Hollowsky],
+        Some("dark opus") => &[OpusDraconic],
+        Some("draconicprovenance") => &[ProvenanceDraconic],
+        Some("draconic") => &[OpusDraconic, ProvenanceDraconic],
         _ => &[],
     }
 }
+/// The rule that keeps these two out of one party. The first, if both apply.
+fn exclusion(a: &GridWeapon, b: &GridWeapon) -> Option<EquipRule> {
+    equip_limits(a).iter().find(|l| equip_limits(b).contains(l)).copied()
+}
 /// Whether an equip limit keeps these two out of one party.
 fn exclude_each_other(a: &GridWeapon, b: &GridWeapon) -> bool {
-    equip_limits(a).iter().any(|l| equip_limits(b).contains(l))
+    exclusion(a, b).is_some()
 }
 /// The most of these weapons that one party can take.
 fn most_together<'a>(weapons: impl Iterator<Item = &'a GridWeapon>) -> usize {

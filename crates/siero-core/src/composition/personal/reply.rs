@@ -59,12 +59,15 @@ pub struct Unfilled {
     pub not_supported: usize,
     /// Further copies of a summon. The search takes one of each.
     pub spare: usize,
+    /// Usable weapons that a weapon of the team keeps out. None of them counts above.
+    pub equip_limit: usize,
 }
 
 impl Unfilled {
     fn new(open: OpenPlaces, rules: &Rules, element: Element, copies: &[Registered]) -> Self {
-        let mut it = Self { open, to_settle: 0, not_supported: 0, spare: 0 };
+        let mut it = Self { open, to_settle: 0, not_supported: 0, spare: 0, equip_limit: 0 };
         for c in copies.iter().filter(|c| c.kind == it.open.kind && rules.catalog_element(c.kind, &c.item_id) == Some(element)) {
+            it.equip_limit += usize::from(!c.equip_limit.is_empty());
             match c.fate {
                 Fate::SpareSummon => it.spare += 1,
                 Fate::NoCurrentProfile { .. } | Fate::Unusable { .. } => if c.fate.to_settle() { it.to_settle += 1 } else { it.not_supported += 1 },
@@ -88,6 +91,9 @@ pub struct Registered {
     pub item_id: String,
     #[serde(flatten)]
     pub fate: Fate,
+    /// Weapons of the team that keep this one out, each once. Only for a usable copy that wasn't chosen.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub equip_limit: Vec<Taken>,
 }
 
 #[derive(Debug, Serialize)]
@@ -177,14 +183,14 @@ fn registered(rules: &Rules, copy: Reviewed, progression: Progression) -> Regist
                         kind: candidate.kind, uid: candidate.uid.to_string(),
                         fate: Fate::Unusable { why: if rules.selectable(&candidate.item_id) { Unusable::SkillsNotStated }
                             else { Unusable::Unsupported(vec![Unsupported::SelectableSkills]) } },
-                        item_id: candidate.item_id,
+                        item_id: candidate.item_id, equip_limit: vec![],
                     },
                 Disposition::Withheld(blockers) => blockers,
                 Disposition::PendingRules { .. } => vec![],
             }),
         } },
     };
-    Registered { kind: candidate.kind, uid: candidate.uid.to_string(), item_id: candidate.item_id, fate }
+    Registered { kind: candidate.kind, uid: candidate.uid.to_string(), item_id: candidate.item_id, fate, equip_limit: vec![] }
 }
 
 /// A friend's summon. It is never one of the player's, and nothing says that a friend offers it.
@@ -215,8 +221,11 @@ impl Reply {
         let copies = |list: Vec<Reviewed>| list.into_iter().map(|c| registered(rules, c, progression)).collect::<Vec<_>>();
         match result {
             Ok(found) => {
-                let Recommendation { identity, element, build, support, open_places, pruned, assets, refused_jobs } = *found;
-                let copies = copies(assets);
+                let Recommendation { identity, element, build, support, open_places, mut equip_limits, pruned, assets, refused_jobs } = *found;
+                let mut copies = copies(assets);
+                for c in copies.iter_mut().filter(|c| c.kind == Kind::Weapon) {
+                    c.equip_limit = c.uid.parse().ok().and_then(|uid| equip_limits.remove(&uid)).unwrap_or_default();
+                }
                 let open_places = open_places.into_iter().map(|o| Unfilled::new(o, rules, element, &copies)).collect();
                 Reply {
                     team: Some(Team { element, build }),
@@ -305,6 +314,11 @@ pub fn codes() -> BTreeMap<&'static str, Vec<String>> {
         })),
         ("Unlock", every!(Unlock { Unlock::Confirmed => Unlock::Confirmed, Unlock::NotConfirmed => Unlock::NotConfirmed })),
         ("Open", every!(Open { Open::NothingLeft => Open::NothingLeft, Open::NoneHelps => Open::NoneHelps })),
+        ("EquipRule", every!(EquipRule {
+            EquipRule::Ultima => EquipRule::Ultima, EquipRule::Celestial => EquipRule::Celestial, EquipRule::Destroyer => EquipRule::Destroyer,
+            EquipRule::Bahamut => EquipRule::Bahamut, EquipRule::Hollowsky => EquipRule::Hollowsky,
+            EquipRule::OpusDraconic => EquipRule::OpusDraconic, EquipRule::ProvenanceDraconic => EquipRule::ProvenanceDraconic,
+        })),
         ("Origin", every!(Origin { Origin::Borrowed => Origin::Borrowed })),
         ("Basis", every!(Basis<u32> {
             Basis::Confirmed => Basis::Confirmed, Basis::Assumed { .. } => Basis::Assumed { unverified: None }, Basis::Upgrade { .. } => Basis::Upgrade { from: 0 },

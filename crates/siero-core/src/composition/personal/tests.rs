@@ -1645,7 +1645,7 @@ fn stated_skills_are_refused_when_they_do_not_fit() {
     // Two swords and eight others: one place stays open, because the second sword can't join.
     let r = run(&rules, &store, &Request { weapon_skills: both, ..fire() }).unwrap();
     assert_eq!(r.build.selections.weapons.iter().filter(|w| w.id.starts_with("104001")).count(), 1);
-    assert_eq!(r.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NoneHelps }]);
+    assert_eq!(r.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NothingLeft }]);
 }
 
 #[test]

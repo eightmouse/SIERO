@@ -254,8 +254,8 @@ A player without ten usable weapons or five usable summons still gets a team. No
 
 - The main weapon, the main summon and the front line are always filled. Other weapons, the four stat summons and the two reserves can stay open. Lists in the result are then shorter, with the filled places first.
 - In the search an open weapon place is a weapon without ATK, HP or skills. The ranking is unchanged. A place therefore also stays open when every weapon that is left would take away more than it gives, and a weapon's downside is never hidden to fill the grid. Required weapons always count in full.
-- `personal.open_places` lists them by kind, with `count` and `why`. `nothing_left` means that every usable copy is in the team. `none_helps` means that usable ones are left, but none that was compared can join and improves it.
-- Copies of the element that SIERO can't use as they are count in three groups: `to_settle` (the player can state or correct what is missing), `not_supported` (SIERO can't evaluate the item or its state yet) and `spare` (further copies of a summon, because the search takes one of each). The player can still equip all of them. `copies` has the reason for each.
+- `personal.open_places` lists them by kind, with `count` and `why`. `nothing_left` means that every usable copy is in the team, or an [equip limit](#b-equip-limits) keeps it out. `none_helps` means that other usable ones are left, but none that was compared can join and improves it.
+- Copies of the element that SIERO can't use as they are count in three groups: `to_settle` (the player can state or correct what is missing), `not_supported` (SIERO can't evaluate the item or its state yet) and `spare` (further copies of a summon, because the search takes one of each). The player can still equip all of them. `copies` has the reason for each. `equip_limit` counts usable weapons that a weapon of the team keeps out. No copy is in two groups.
 - In `selections.summons`, 2 to 5 are always ordinary sub places and 6 to 7 sub aura slots. A sub aura slot is only filled when no ordinary sub place is open.
 - What the player adds to an open place doesn't reduce anything the result counts for the other pieces. A weapon that SIERO can't evaluate can still take something away itself, and nothing says so.
 - Closed or empty sub aura slots aren't open places. The notice `sub_aura_slots_empty` counts them.
@@ -273,10 +273,12 @@ A party takes one weapon of each of these, in any slot. Source: gbf.wiki, Weapon
 | Together | Draconic Provenance and Draconic |
 
 - A Dark Opus and a Draconic Provenance go together. Seraphic weapons have no limit.
-- The rule is about legal teams, not ownership or worth. Further copies stay in the Inventory as `not_chosen`, and the search compares which one to take.
+- The rule is about legal teams, not ownership or worth. Further copies stay in the Inventory as `not_chosen` or `not_shortlisted`, and the search compares which one to take.
+- Each of these copies has `equip_limit`: a list of the weapons in the team that keep it out, with the `rule` as a code and their `uid`. Every weapon is listed once. Where two rules apply, it is `opus_draconic`. The field is missing if no limit applies, and it doesn't say that the copy would have helped.
+- The codes are `EquipRule` in the contract file: `ultima`, `celestial`, `destroyer`, `bahamut`, `hollowsky`, `opus_draconic` and `provenance_draconic`.
 - Two required weapons that exclude each other are refused with `required_weapon`, naming the second.
 - Beelzebub and The Supreme Conqueror exclude each other as summons. The catalog gives them the same ATK and auras, so the search takes only Beelzebub if the player has both. It takes every other summon once, which covers those limited to one copy.
-- Of these series, SIERO can use only the Atma and Ultima Swords so far. The rule comes before the others are admitted.
+- Of these series, SIERO can use the Atma and Ultima Swords, and [Dark Opus](#b-dark-opus) with a pack of version 9. The rule comes before the others are admitted.
 
 <a id="b-reviewed-families"></a>
 ### Grand, Revans and Odious weapons

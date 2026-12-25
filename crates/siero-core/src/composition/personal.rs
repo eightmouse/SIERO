@@ -131,6 +131,8 @@ pub struct Recommendation {
     pub build: Build,
     pub support: Borrowed,
     pub open_places: Vec<OpenPlaces>,
+    /// Usable weapons that can't join this team, by copy.
+    pub equip_limits: BTreeMap<u32, Vec<Taken>>,
     /// What the search for this class package left out. Another team could be better.
     pub pruned: Pruned,
     /// Every registered copy, in kind and UID order.
@@ -148,12 +150,22 @@ pub struct OpenPlaces {
     pub why: Open,
 }
 
+/// A weapon of the team that keeps another copy out. It says nothing about which of them is worth more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Taken {
+    pub rule: EquipRule,
+    /// The copy in the team.
+    #[serde(serialize_with = "as_text")]
+    pub uid: u32,
+}
+fn as_text<S: serde::Serializer>(uid: &u32, s: S) -> std::result::Result<S::Ok, S::Error> { s.collect_str(uid) }
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Open {
-    /// Every usable copy is in the team.
+    /// Every usable copy is in the team, or an equip limit keeps it out.
     NothingLeft,
-    /// Usable copies are left. None that was compared can join and improves the team.
+    /// Usable copies are left that no equip limit keeps out. None that was compared can join and improves the team.
     NoneHelps,
 }
 
@@ -698,10 +710,20 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
             }
         }
     }
+    let left_over = |a: &Asset, o: &Outcome, kind| a.candidate.kind == kind && matches!(o, Outcome::NotChosen | Outcome::NotShortlisted);
+    let equip_limits: BTreeMap<u32, Vec<Taken>> = assets.assets.iter().zip(&pool.outcomes).filter(|(a, o)| left_over(a, o, Kind::Weapon)).filter_map(|(a, _)| {
+        let uid = u32::try_from(a.candidate.uid).ok()?;
+        let out = catalog.resolved.get(&uid)?;
+        let taken: Vec<_> = picks.weapons.iter().filter_map(|s| {
+            let uid = s.copy_uid?;
+            Some(Taken { rule: exclusion(out, catalog.resolved.get(&uid)?)?, uid })
+        }).collect();
+        (!taken.is_empty()).then_some((uid, taken))
+    }).collect();
     let open_places = [(Kind::Character, 5, picks.characters.len()), (Kind::Weapon, 10, picks.weapons.len()), (Kind::Summon, 6, picks.summons.len())]
         .into_iter().filter(|(_, places, filled)| filled < places).map(|(kind, places, filled)| {
             let left = kind != Kind::Character && assets.assets.iter().zip(&pool.outcomes)
-                .any(|(a, o)| a.candidate.kind == kind && matches!(o, Outcome::NotChosen | Outcome::NotShortlisted));
+                .any(|(a, o)| left_over(a, o, kind) && !(kind == Kind::Weapon && u32::try_from(a.candidate.uid).is_ok_and(|uid| equip_limits.contains_key(&uid))));
             OpenPlaces { kind, count: places - filled, why: if left { Open::NoneHelps } else { Open::NothingLeft } }
         }).collect();
     let mut limits = Caveats::default();
@@ -741,5 +763,5 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     build.match_details();
     report::derived(&mut build.details, hp.into_iter().sum());
     build.add_limits(limits);
-    Ok(Ok(Box::new(Recommendation { identity, element, build, support, open_places, pruned, assets: reviewed(assets, pool.outcomes), refused_jobs: refused })))
+    Ok(Ok(Box::new(Recommendation { identity, element, build, support, open_places, equip_limits, pruned, assets: reviewed(assets, pool.outcomes), refused_jobs: refused })))
 }
