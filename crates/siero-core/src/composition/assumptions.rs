@@ -16,12 +16,14 @@ use std::collections::HashMap;
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-15";
+pub const POLICY: &str = "p5.3-16";
 
-/// Series that personal teams can use on top of the ordinary ones. They have no equip limit, and the
+/// Series that personal teams can use on top of the ordinary ones. The
 /// general rules read their skills: conditions, limits, and costs that nothing rates. A weapon with
-/// an unread skill stays out like any other. docs/p5-contract.md has the review.
-const REVIEWED_SERIES: [&str; 3] = ["grand", "revans", "odious"];
+/// an unread skill stays out like any other, except that a Celestial's second skill has reviewed values at 5
+/// stars. docs/p5-contract.md has the review.
+const REVIEWED_SERIES: [&str; 4] = ["grand", "revans", "odious", CELESTIAL];
+const CELESTIAL: &str = "celestial";
 
 /// The highest stage any reviewed rule covers. A finished transcendence counts as 6 in the pack.
 const HIGHEST_STAGE: i64 = 5;
@@ -182,6 +184,8 @@ pub struct Choice {
     pub key: String,
     pub upgrade: i64,
     pub unlock_level: i64,
+    /// The stars from which a copy has this slot. 0 means that no limit is known.
+    pub from_uncap: u32,
     pub name: String,
 }
 
@@ -252,6 +256,7 @@ pub struct Rules {
     /// Characters with the sabre specialty.
     pub(super) sabre: BTreeSet<String>,
     pub(super) races: BTreeMap<String, Vec<String>>,
+    pub(super) specialties: BTreeMap<String, Vec<String>>,
     choices: HashMap<String, Vec<Choice>>,
     pub(super) index: evaluation::Index,
 }
@@ -340,13 +345,14 @@ impl Rules {
         let mut rows = query.query([])?;
         while let Some(r) = rows.next()? {
             choices.entry(r.get(0)?).or_default().push(Choice {
-                slot: r.get(1)?, key: r.get(2)?, upgrade: r.get(3)?, unlock_level: r.get(4)?, name: r.get(5)?,
+                slot: r.get(1)?, key: r.get(2)?, upgrade: r.get(3)?, unlock_level: r.get(4)?, from_uncap: 0, name: r.get(5)?,
             });
         }
 
         let (mut grands, mut reviewed) = weapon_stages::load();
         let mut swords = BTreeMap::new();
         let mut arms = HashMap::new();
+        let mut celestial = Vec::new();
         let mut query = game.prepare("SELECT id,rarity,max_uncap,series,element FROM weapons")?;
         let mut rows = query.query([])?;
         while let Some(r) = rows.next()? {
@@ -384,6 +390,14 @@ impl Rules {
                         // The reviewed list is complete, whatever the pack couldn't read.
                         (item.unread_skills, item.base_unread) = (0, 0);
                     }
+                    // Both stages of the second skill are missing, and nothing else. Otherwise it isn't the reviewed weapon.
+                    if item.series.as_deref() == Some(CELESTIAL) && item.unread_skills == 2 {
+                        let new = weapon_stages::celestial(&item.weapon_type);
+                        item.bonuses.extend(new.iter().cloned());
+                        item.fixed = item.bonuses.clone();
+                        (item.unread_skills, item.base_unread) = (0, 0);
+                        celestial.push((item.id.clone(), new));
+                    }
                     why.extend(unsupported_skills(&item));
                     if why.is_empty() {
                         in_order(&mut item);
@@ -418,6 +432,11 @@ impl Rules {
             }
         }
         opus.retain(|_, o| o.has(HIGHEST_STAGE as u32));
+        for (id, o) in &opus {
+            for c in choices.get_mut(id).into_iter().flatten() {
+                c.from_uncap = u32::try_from(c.slot).ok().and_then(|slot| o.opens(slot)).unwrap_or(0);
+            }
+        }
         // Anything the engine didn't load has no element it can play.
         for entry in arms.values_mut() {
             if let Err(why) = entry {
@@ -465,6 +484,7 @@ impl Rules {
         }
         let mut index = evaluation::Index::load(game, None)?;
         if !lower_hp.is_empty() { for uncap in 3..=HIGHEST_STAGE as u32 { index.add_stage(game, uncap)?; } }
+        for (id, new) in &celestial { index.fill(id, new); }
         for (id, arm) in &arms {
             let Ok(Arm { grand: Some(g), item, .. }) = arm else { continue };
             index.replace(id, g.bonuses(item.skill_level).expect("the values were just read"));
@@ -485,7 +505,7 @@ impl Rules {
         }
         Ok(Self {
             hp, lower_hp, elements,
-            catalog: RuntimeCatalog::load(game)?, sabre: progression::sabre_characters(game)?, races: races(game)?,
+            catalog: RuntimeCatalog::load(game)?, sabre: progression::sabre_characters(game)?, races: races(game)?, specialties: specialties(game)?,
             facts, kits, arms, stones, summons, staged: stages::load(), swords, opus, choices, index,
         })
     }

@@ -184,6 +184,11 @@ impl Opus {
 
     pub fn has(&self, stars: u32) -> bool { self.stages.contains_key(&stars) }
 
+    /// The lowest stars at which the player chooses a skill for this slot.
+    pub fn opens(&self, slot: u32) -> Option<u32> {
+        self.stages.iter().find(|(_, w)| w.key_slots.iter().any(|(s, _)| *s == slot)).map(|(stars, _)| *stars)
+    }
+
     /// Whether the engine can use this option once its slot is open.
     pub fn knows(&self, slot: u32, key: &str) -> bool {
         self.stages.values().flat_map(|w| &w.key_slots).any(|(s, options)| *s == slot && options.iter().any(|o| o.key == key))
@@ -214,6 +219,23 @@ impl Opus {
         item.unread_skills = 0;
         Some(item)
     }
+}
+
+/// The second skill of a Celestial weapon at level 200, which the pack doesn't read. All ten have the same
+/// numbers. Everyone gets the first part, and users of the weapon's type the rest up to their own number.
+///
+/// From the `second_skill` section of the values with the digest
+/// 18de75bb035b108b29068e8d7e6ca2774daacd9d8812d85d6deb673451e92ae1. The pages don't say which weapon level
+/// their numbers belong to. They include Elemental ATK, which only the text for level 200 has.
+pub(super) fn celestial(weapon_type: &str) -> Vec<Bonus> {
+    [
+        // Stat, group, everyone's, a user's.
+        ("atk", "ex", 20., 40.), ("atk", "elemental", 0., 10.), ("double_attack_rate", "other", 10., 15.), ("triple_attack_rate", "other", 5., 10.),
+        ("ougi_damage", "other", 10., 20.), ("ougi_damage_cap", "other", 5., 15.), ("damage_cap", "other", 5., 10.),
+    ].into_iter().flat_map(|(stat, group, all, own)| {
+        let more = Bonus { condition: Some(format!("users:{weapon_type}")), ..bonus(stat, group, own - all) };
+        (all > 0.).then(|| bonus(stat, group, all)).into_iter().chain([more])
+    }).collect()
 }
 
 pub(super) fn load() -> (BTreeMap<String, Grand>, BTreeMap<String, Sword>) {

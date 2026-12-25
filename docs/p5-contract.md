@@ -278,7 +278,27 @@ A party takes one weapon of each of these, in any slot. Source: gbf.wiki, Weapon
 - The codes are `EquipRule` in the contract file: `ultima`, `celestial`, `destroyer`, `bahamut`, `hollowsky`, `opus_draconic` and `provenance_draconic`.
 - Two required weapons that exclude each other are refused with `required_weapon`, naming the second.
 - Beelzebub and The Supreme Conqueror exclude each other as summons. The catalog gives them the same ATK and auras, so the search takes only Beelzebub if the player has both. It takes every other summon once, which covers those limited to one copy.
-- Of these series, SIERO can use the Atma and Ultima Swords, and [Dark Opus](#b-dark-opus) with a pack of version 9. The rule comes before the others are admitted.
+- Of these series, SIERO can use the Atma and Ultima Swords, [Celestial weapons](#b-celestial) at 5 stars, and [Dark Opus](#b-dark-opus) with a pack of version 9. The rule comes before the others are admitted.
+
+<a id="b-celestial"></a>
+### Celestial weapons
+
+The ten Celestial weapons count at 5 stars, with either catalog. The pack doesn't read their second skill, so its values come from the ten weapon pages that Data Engineering read on 2026-12-25. All ten are the same. The digest is that of the `second_skill` section of `opus_celestial.json`, as JSON with sorted keys and no spaces: `18de75bb035b108b29068e8d7e6ca2774daacd9d8812d85d6deb673451e92ae1`.
+
+| Second skill at level 200 | Everyone | Allies with the weapon's specialty |
+| --- | ---: | ---: |
+| EX ATK | 20% | 40% |
+| Elemental ATK | | 10% |
+| Double and triple attack rate | 10% and 5% | 15% and 10% |
+| Charge attack damage and its cap | 10% and 5% | 20% and 15% |
+| Damage cap | 5% | 10% |
+
+- **Inferred:** the pages don't say which weapon level the numbers are for. They include elemental ATK, which only the text for level 200 has. Nothing is known for level 100, so 3 and 4 stars stay out.
+- **Not published:** whether the EX ATK shares a limit with anything. It counts outside the 80% of Voltage.
+- Everyone's part counts in the totals. What users of the specialty get on top is an effect of its own. Its ATK counts for exactly those members, in `specialty_atk` and in a Details row like `Name · dagger ex atk`, and in no total.
+- The rest of what they get on top is `unsupported` with `recipients_not_supported`, because only ATK is worked out for each member.
+- Two packages with the same forecast and weapon types can now have different ATK, because the package decides who has to be in front. The same holds for boosts to a race and for sabre skills. Such packages are searched last, and `left_out` says when some remain.
+- A bounded search improves one setup only, and a weapon that fits once per party can win the start and still lead to less. If the Inventory has any with an [equip limit](#b-equip-limits) and grids were left out, the search runs again without them and the better team counts. Without this, 4 of 945 requests got worse by up to 12% when Celestial weapons were added.
 
 <a id="b-reviewed-families"></a>
 ### Grand, Revans and Odious weapons
@@ -312,7 +332,7 @@ A transcended weapon stays unusable, because no values from before are known. Th
 
 With a pack of version 9, the twelve Dark Opus weapons count at 3, 4 and 5 stars, with their ATK, HP and first skill there. The approved catalog has no such values, so they stay unusable with it.
 
-The player states the other skills per copy in `weapon_skills`, like those of a sword. `team_choices` lists the options. No field or label is new.
+The player states the other skills per copy in `weapon_skills`, like those of a sword. `team_choices` lists the options. Each entry has `from_uncap`, the stars from which a copy has that slot: 4 for the second skill and 5 for the third. It is 0 for Atma and Ultima Swords, which means that no limit is known.
 
 | Stars | Skills to state |
 | ---: | --- |

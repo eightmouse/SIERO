@@ -1197,8 +1197,9 @@ fn more_main_hands_never_hide_shade_and_suffering() {
     }
     // With open slots, stronger spare weapons crowd it out of the compared grids too.
     let spare: Vec<String> = db.prepare("SELECT id FROM weapons WHERE rarity='SSR' AND element='earth' AND max_uncap<6 AND atk_max>2617
-        AND weapon_type NOT IN ('staff','boost') ORDER BY atk_max DESC,id").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
-    // Only weapons without double attack of their own, so that everything depends on this one.
+        AND weapon_type NOT IN ('staff','boost') AND COALESCE(series,'')<>'celestial' ORDER BY atk_max DESC,id").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+    // Only weapons without double attack of their own, so that everything depends on this one. The pack
+    // doesn't list that of a Celestial.
     let plain: Vec<&str> = spare.iter().map(String::as_str).filter(|id| {
         let n: i64 = db.query_row("SELECT count(*) FROM effects WHERE source_kind='weapon_skill' AND source_id LIKE ?1||':%'
             AND stat IN ('double_attack_rate','da_per_type')", [id], |r| r.get(0)).unwrap();
@@ -1449,7 +1450,9 @@ fn expand(element: &str, raid: &str) {
     let weapons = collect(&rules, &assets, rules.encounter(raid).unwrap(), &Request { progression: Progression::Current, ..ask(0) }).weapons;
     let weapons: Vec<&GridWeapon> = weapons.values().map(|(_, w)| w).collect();
     let atk = |w: &GridWeapon| w.bonuses.iter().any(|b| matches!(b.stat.as_str(), "atk" | "atk_per_type" | "stamina" | "enmity"));
-    let kinds = [weapons.iter().filter(|w| !atk(w)).collect::<Vec<_>>(), weapons.iter().filter(|w| atk(w)).collect()];
+    // Nine copies of one weapon are required, so none that a party takes once.
+    let many = |w: &&&GridWeapon| equip_limits(w).is_empty();
+    let kinds = [weapons.iter().filter(many).filter(|w| !atk(w)).collect::<Vec<_>>(), weapons.iter().filter(many).filter(|w| atk(w)).collect()];
     let people: Vec<(&str, bool)> = facts.actors.iter().filter(|(_, a)| serde_json::to_value(a.element).unwrap() == element)
         .map(|(id, a)| (id.as_str(), a.skills.is_empty())).collect();
     let classes: Vec<_> = facts.classes.iter().filter(|(_, c)| !c.own.is_empty()).collect();
@@ -2204,4 +2207,49 @@ fn weapons_below_their_highest_uncap_have_what_the_pack_lists_there() {
     println!("{seen:?} weapons at 3 and 4 stars");
     // Few weapons with 5 stars are usable at all, so few are at 4.
     assert!(seen[0] > 200 && seen[1] > 30, "{seen:?}");
+}
+
+/// w6 as a Celestial dagger: its second skill comes from the reviewed values.
+#[test]
+fn a_celestial_gives_everyone_its_skill_and_more_to_users_of_its_type() {
+    use crate::composition::evaluation::{Domain, Reason as Why, SourceKind, Status};
+    let team = |series: &str, specialties: [&str; 6]| {
+        let db = game(1);
+        db.execute_batch("UPDATE weapons SET series=NULL, weapon_type='dagger', max_uncap=5 WHERE id='w6';
+            DELETE FROM weapon_skills WHERE weapon_id='w6' AND slot<>1;
+            INSERT INTO weapon_skills(weapon_id,slot,unlock_level,name,icon,description) VALUES ('w6',2,100,'Bond','i','Boost.'),('w6',2,200,'Bond II','i','Boost.');").unwrap();
+        db.execute("UPDATE weapons SET series=?1 WHERE id='w6'", [series]).unwrap();
+        for (i, s) in specialties.iter().enumerate() {
+            db.execute("UPDATE characters SET specialty=?1 WHERE id=?2", [s.to_string(), format!("c{}", i + 1)]).unwrap();
+        }
+        let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+        enough(&mut store);
+        let uid = own(&mut store, Kind::Weapon, "w6", json!({})).uid as u32;
+        run(&rules, &store, &Request { required_weapons: vec![uid], ..ask(1) })
+    };
+    // Any other weapon with an unread skill stays out.
+    assert!(team("grand", ["Axe"; 6]).is_err());
+    let raw = |r: &Recommendation| r.build.priority[9] as f64;
+    let total = |r: &Recommendation, label: &str| r.build.details.iter().find(|d| d.label == label).unwrap().value.unwrap();
+    let nobody = team("celestial", ["Axe"; 6]).unwrap();
+    let ex = total(&nobody, "EX ATK");
+    let elemental = total(&nobody, "Elemental ATK");
+    assert_eq!((ex, total(&nobody, "Double attack rate incl. base")), (20., 16.5));
+    // What one user gets on top of everyone's: 20% EX ATK and 10% elemental ATK.
+    let own = (100. + ex + 20.) / (100. + ex) * (100. + elemental + 10.) / (100. + elemental);
+    for (specialties, reached) in [(["Dagger"; 6], 3), (["Axe,Dagger"; 6], 3), (["Axe"; 6], 0)] {
+        let r = team("celestial", specialties).unwrap();
+        let expected = 1. + (own - 1.) * reached as f64 / 4.;
+        assert!((raw(&r) / raw(&nobody) - expected).abs() < 1e-3, "{specialties:?}: {} {expected}", raw(&r) / raw(&nobody));
+        assert_eq!(total(&r, "EX ATK"), ex);
+        let effects: Vec<_> = r.build.evaluation.as_ref().unwrap().effects.iter()
+            .filter(|e| e.source.kind == SourceKind::Weapon && e.source.ability.as_deref() == Some("Bond II")).collect();
+        assert_eq!(effects.len(), 13);
+        let (atk, rest): (Vec<_>, Vec<_>) = effects.into_iter().filter(|e| !e.conditions.is_empty()).partition(|e| e.domain == Some(Domain::SpecialtyAtk));
+        assert_eq!((atk.len(), rest.len()), (2, 5));
+        assert!(atk.iter().all(|e| e.recipients.members.len() == reached && (e.status == Status::Active) == (reached > 0)));
+        assert!(rest.iter().all(|e| (e.status, e.reason, e.counted) == (Status::Unsupported, Some(Why::RecipientsNotSupported), None)));
+        let rows: BTreeSet<_> = r.build.details.iter().filter(|d| d.label.contains(" dagger ")).map(|d| (d.label.as_str(), d.value.unwrap() as i64)).collect();
+        assert_eq!(rows, if reached > 0 { [("w6 · dagger elemental atk", 10), ("w6 · dagger ex atk", 20)].into() } else { BTreeSet::new() });
+    }
 }
