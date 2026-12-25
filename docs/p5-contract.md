@@ -1459,7 +1459,7 @@ Required before the first public alpha. None of it is part of P5.3.
 
 1. **Owned character alternatives.** Engine and interface, no catalog change. Each front character is replaced by every other owned one, and the finished team is ranked again as in P5.4: class, equipment, summons and the other characters stay. The proposed fields are below.
 2. **Passives of the Archangel characters.** Implemented, with the results below. The candidate with the values is built aside, and promotion stays a separate decision.
-3. **Yngwie's mode** and conditions on charge attack values in `party.rs`. The engine part is done, see below. The corrected ability data isn't integrated yet.
+3. **Yngwie's mode** and conditions on charge attack values in `party.rs`. The engine part is done, and a candidate has the corrected charge attacks, see below. The new ability tables aren't integrated.
 4. **Encounter needs with timing**, as far as the ability data supports them. Assessed below, not started.
 
 **What the engine reports (step 1).** Agreed with UI/UX on 2026-12-26. The contract stays at version 4.
@@ -1501,9 +1501,11 @@ The last round of the automatic selection is part of this step. Without it, the 
 
 - A multiplier or cap with any condition besides its target isn't taken as the character's usual charge attack. Nothing there follows modes, so without an unconditional value the character keeps the common SSR values and counts as incomplete. The rule reads the condition in the data and names no character.
 - No charge attack in the approved catalog or the candidates has such a condition, so nothing changes with them. With the corrected ability data (`609c8c8`) it applies to Yngwie, whose stored 900% needs Tough Guy mode.
-- Data Engineering checked the saved pages on 2026-12-26. Besides Yngwie, 11 characters have numbers of a mode or condition stored as their usual charge attack, such as 1250% instead of 450% for Dorothy and Claudia. The ten Eternals have the numbers of transcendence stage 5. No catalog or candidate marks any of these yet, a498b765 included.
+- Data Engineering checked the saved pages on 2026-12-26. Besides Yngwie, 11 characters have numbers of a mode or condition stored as their usual charge attack, such as 1250% instead of 450% for Dorothy and Claudia. The ten Eternals have the numbers of transcendence stage 5. The approved catalog and a498b765 mark none of these.
 - 56 of the 183 documented caps are under 600,000. Some of them belong to a secondary hit and not to the charge attack, as for Yuisis. They aren't checked one by one.
-- Both are corrected in a later candidate. Until then the Proven teams calculation uses the wrong numbers for these characters. Recommendations from the Inventory aren't affected.
+- Candidate efaa9e52 (`78c4853` on `engineering/equipment-stats`) is a498b765 with both corrected. Such values now have their condition, 23 characters in all, and the second styles of Yngwie, Lecia and Cidala are marked too. No documented cap is under 600,000 anymore. Only charge attack rows differ.
+- **Nothing the app shows changes.** The 778 Proven teams keep their pieces, order, totals and notes with either file. None has a damage number, because in none of them everything is readable, and only that number would use charge attacks. 36 generated teams are identical as well. The numbers matter for the developers' comparison tool and for the later damage cap work.
+- **The estimated caps have no good basis.** They take the median cap per 1% of the documented ones, most of which belong to attacks of 1250% and more. For 500% that gives 1,160,000, while the 17 documented caps are 1,685,000 to 2,020,000. No estimated cap may influence a ranking. The damage cap work needs a source for the usual charge attack first.
 
 **Encounter needs with timing (step 4): assessment.** Checked on 2026-12-26 with 5eee9205 and the saved raid pages. Nothing is implemented.
 
