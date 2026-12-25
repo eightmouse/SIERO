@@ -1912,10 +1912,10 @@ impl Catalog {
 
     /// A search that left grids out improves one setup only. A weapon that a party takes once can win the
     /// start and still lead to less than the rest would. So this also searches without the
-    /// weapons of each limit in turn, without those that didn't win, and without any, and keeps the best team.
+    /// weapons of each limit in turn, without those the best team so far doesn't use, and without any, and keeps
+    /// the best team.
     fn without_limited(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan, found: (Build, Pruned)) -> (Build, Pruned) {
         if !self.personal || !self.swaps || !found.1.equipment { return found; }
-        let used: BTreeSet<u32> = found.0.selections.weapons.iter().filter_map(|w| w.copy_uid).collect();
         let mut best = found;
         // The weapons to leave out, each set once.
         // `None` stands for a skill of which only the strongest counts.
@@ -1926,13 +1926,20 @@ impl Catalog {
         let of = |out: &dyn Fn(u32, &[Option<EquipRule>]) -> bool| limited.iter().filter(|(uid, rules)| out(*uid, rules)).map(|(uid, _)| *uid).collect::<BTreeSet<_>>();
         let rules: BTreeSet<Option<EquipRule>> = limited.iter().flat_map(|(_, rules)| rules.iter().copied()).collect();
         let mut leave: BTreeSet<_> = rules.iter().map(|rule| of(&|_, rules| rules.contains(rule))).collect();
-        leave.extend([of(&|uid, _| !used.contains(&uid)), of(&|_, _| true)]);
-        for out in leave.iter().filter(|out| !out.is_empty()) {
+        leave.insert(of(&|_, _| true));
+        leave.remove(&BTreeSet::new());
+        let mut tried = BTreeSet::new();
+        // Without those the best team doesn't use, and again whenever that is a new set.
+        loop {
+            let used: BTreeSet<u32> = best.0.selections.weapons.iter().filter_map(|w| w.copy_uid).collect();
+            let unused = of(&|uid, _| !used.contains(&uid));
+            let Some(out) = [unused].into_iter().chain(leave.iter().cloned()).find(|out| !out.is_empty() && !tried.contains(out)) else { break };
             let mut rest = inv.clone();
             rest.weapons.retain(|w| !out.contains(&w.uid));
             if let Ok(other) = self.attempt(&rest, raid_id, ca, Search::Bounded, plan, None) {
                 if other.0.priority > best.0.priority { best = other; }
             }
+            tried.insert(out);
         }
         best
     }

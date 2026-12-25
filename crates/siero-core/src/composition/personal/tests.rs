@@ -1687,6 +1687,57 @@ fn amplified_damage_counts_once_and_raises_the_rank() {
     assert_eq!((seen[0].0.as_str(), seen[0].2, seen[1].0.as_str(), seen[1].3), ("Blessing III", Some(Why::StrongerSameKind), "Fulgor Impetus", Some(25.)));
 }
 
+/// The third skill of a Doombringer weapon needs an anklet. Without a statement the copy counts and leaves it out.
+#[test]
+fn a_doombringer_counts_with_and_without_a_stated_third_skill() {
+    use super::super::assumptions::{Limit, Unsupported};
+    use super::super::weapon_stages::SkillGap;
+    use evaluation::{Domain, Reason as Why};
+    let db = game(ELEMENTS.iter().position(|e| e.0 == "fire").unwrap());
+    db.execute_batch("INSERT INTO weapons(id,name,series,rarity,element,weapon_type,max_uncap,atk_max) VALUES ('d1','Doombringer Sword','destroyer','SSR','fire','sabre',5,3931);
+        INSERT INTO weapon_skills(weapon_id,slot,name,icon,description,unlock_level) VALUES ('d1',1,'Godblade I','i','',100),('d1',1,'Godblade II','i','',150),('d1',3,'Cycle of Strife','ws_skill_blank.png','',150);
+        INSERT INTO weapon_skill_options(weapon_id,ix,key,upgrade,unlock_level,name) VALUES ('d1',3,'a1',0,0,'Godstrike I'),('d1',3,'a1',1,200,'Godstrike II');
+        INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,condition,certainty) VALUES
+            ('weapon_skill','d1:1:100','atk','ex','{\"unit\":\"%\",\"value\":25}','element:fire;mc_only','documented'),
+            ('weapon_skill','d1:1:150','atk','ex','{\"unit\":\"%\",\"value\":25}','element:fire','documented'),
+            ('weapon_option','d1:3:a1:0','damage_amp','other','{\"unit\":\"%\",\"value\":30}','advantage;mc_only','documented'),
+            ('weapon_option','d1:3:a1:1','damage_amp','other','{\"unit\":\"%\",\"value\":30}','advantage;boost_at_least:10','documented');").unwrap();
+    let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+    enough(&mut store);
+    let uid = own(&mut store, Kind::Weapon, "d1", json!({})).uid as u32;
+    let listed: Vec<_> = rules.stated_skills().find(|(id, _)| *id == "d1").unwrap().1.into_iter().map(|c| (c.slot, c.name.as_str(), c.from_uncap, c.optional)).collect();
+    assert_eq!(listed, [(3, "Godstrike II", 5, true)]);
+    let request = |skills: &[(u32, &[(u32, &str)])]| Request { required_weapons: vec![uid], weapon_skills: stated(skills), ..fire() };
+    let left_out = |r: &Recommendation| r.assets.iter().filter(|a| a.asset.candidate.item_id == "d1").any(|a| match &a.asset.state {
+        State::Resolved { current, .. } => current.as_ref().unwrap().limits.contains(&Limit::AnkletSkillLeftOut),
+        other => panic!("{other:?}"),
+    });
+    let amplified = |r: &Recommendation| r.build.evaluation.as_ref().unwrap().effects.iter().filter(|e| e.domain == Some(Domain::DamageAmplified))
+        .map(|e| (e.source.ability.clone().unwrap(), e.counted, e.reason)).collect::<Vec<_>>();
+    let plain = run(&rules, &store, &request(&[])).unwrap();
+    assert!(left_out(&plain) && amplified(&plain).is_empty());
+    let empty = run(&rules, &store, &request(&[(uid, &[])])).unwrap();
+    assert!(left_out(&empty) && empty.build.priority == plain.build.priority);
+    let given = run(&rules, &store, &request(&[(uid, &[(3, "a1")])])).unwrap();
+    assert!(!left_out(&given));
+    // Leaving the power out doesn't lower the copy.
+    for r in [&plain, &given] {
+        assert!(r.assets.iter().any(|a| a.asset.candidate.item_id == "d1" && matches!(a.outcome, Outcome::Selected { standing: Standing::Assumed, .. })));
+    }
+    // The boost to weapon skills decides whether it works.
+    let [(name, counted, reason)] = &amplified(&given)[..] else { panic!("one effect") };
+    assert_eq!(name, "Godstrike II");
+    match reason {
+        Some(why) => assert!(*why == Why::SkillBoostTooLow && *counted == Some(0.)),
+        None => assert!(*counted == Some(30.) && given.build.priority > plain.build.priority),
+    }
+    for (slot, key) in [(3, "a9"), (2, "a1")] {
+        let refused = run(&rules, &store, &request(&[(uid, &[(slot, key)])])).unwrap_err();
+        let state = &refused.assets.iter().find(|a| a.asset.candidate.item_id == "d1").unwrap().asset.state;
+        assert!(matches!(state, State::Unsupported(why) if *why == [Unsupported::StatedSkills(vec![SkillGap::Unknown(slot)])]), "{state:?}");
+    }
+}
+
 #[test]
 fn stated_skills_are_refused_when_they_do_not_fit() {
     use super::super::weapon_stages::SkillGap::*;
@@ -1914,7 +1965,8 @@ fn penalize(element: &str, raid: &str) {
     let haunt = kind(&|w| has(w, "double_attack_rate", true));
     let cut = kind(&|w| has(w, "hp", true) && !has(w, "double_attack_rate", true));
     let gain = kind(&|w| double(w) && !has(w, "double_attack_rate", true));
-    let plain = kind(&|w| !double(w) && w.bonuses.iter().all(|b| b.value >= 0.) && has(w, "atk", false));
+    // Several copies of these may be locked, so none that fits only once.
+    let plain = kind(&|w| !double(w) && w.bonuses.iter().all(|b| b.value >= 0.) && has(w, "atk", false) && equip_limits(w).is_empty());
     println!("{element}: {} take double attack, {} cut HP", haunt.len(), cut.len());
     let people = |f: &dyn Fn(&crate::composition::Actor) -> bool| facts.actors.iter()
         .filter(|(_, a)| serde_json::to_value(a.element).unwrap() == element && f(a)).map(|(id, _)| id.as_str()).collect::<Vec<_>>();

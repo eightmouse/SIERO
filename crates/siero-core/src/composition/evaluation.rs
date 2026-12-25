@@ -220,7 +220,9 @@ codes! {
         AuraNotListed,
         /// The pack has no sub aura text. It doesn't say whether the summon has one.
         SubAuraNotListed,
-        TranscendenceNotRecorded, TranscendenceLeftOut, PlusMarksNotEvaluated, AwakeningNotEvaluated, ExtrasNotEvaluated,
+        TranscendenceNotRecorded, TranscendenceLeftOut,
+        /// The skill an anklet gives, unless the player states it.
+        AnkletSkillLeftOut, PlusMarksNotEvaluated, AwakeningNotEvaluated, ExtrasNotEvaluated,
     }
     CheckKind {
         Guard, SkillHits, Debuffs, ChargeAttackDamage, SkillDamageReduced, WeaponSkillBoost,
@@ -1564,6 +1566,7 @@ impl Evaluation {
         piece.gaps.extend(limits.iter().filter_map(|l| match l {
             Limit::TranscendenceUnknown => Some(AssetGap::TranscendenceNotRecorded),
             Limit::TranscendenceLeftOut => Some(AssetGap::TranscendenceLeftOut),
+            Limit::AnkletSkillLeftOut => Some(AssetGap::AnkletSkillLeftOut),
             Limit::PlusMarksNotModelled => Some(AssetGap::PlusMarksNotEvaluated),
             Limit::AwakeningNotModelled => Some(AssetGap::AwakeningNotEvaluated),
             Limit::ExtrasNotModelled => Some(AssetGap::ExtrasNotEvaluated),

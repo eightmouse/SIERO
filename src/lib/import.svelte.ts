@@ -177,7 +177,7 @@ export async function save(entries: Entry[]) {
 function finish(saved: Imported, left: number) {
   forget();
   imports.done = { added: saved.added.length, completed: saved.updated.length, left,
-    skills: saved.added.filter((c) => c.kind === "weapon" && choices.data?.weapon_skills[c.item_id]?.length).length };
+    skills: saved.added.filter((c) => c.kind === "weapon" && choices.data?.weapon_skills[c.item_id]?.some((s) => !s.optional)).length };
 }
 
 /** Forgets everything and frees the recognizer's memory. What was saved stays. */

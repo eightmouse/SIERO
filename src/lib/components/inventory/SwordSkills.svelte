@@ -12,7 +12,10 @@
   const stars = $derived(copy.unverified.includes("uncap") ? null : copy.progression.uncap);
   /** A skill already chosen stays visible, so it can be cleared. */
   const slots = $derived([...new Set(list.filter((s) => stars === null || stars >= s.from_uncap || mine[s.slot]).map((s) => s.slot))].sort((a, b) => a - b));
-  const missing = $derived(slots.filter((s) => !mine[s]).length);
+  /** The game gives this one only with an anklet, so it's never missing. */
+  const optional = $derived(slots.filter((slot) => list.some((s) => s.slot === slot && s.optional)));
+  const needed = $derived(slots.filter((s) => !optional.includes(s)));
+  const missing = $derived(needed.filter((s) => !mine[s]).length);
 </script>
 
 {#if slots.length}
@@ -24,7 +27,8 @@
       </select></label>
     {/each}
     {#if lockedText() || answers.failed}<p role="alert"><b>{lockedText() || answers.failed}</b></p>{/if}
-    {#if missing}<p>{slots.length === 1 ? "Choose the skill this copy has. SIERO needs it" : "Choose the skills this copy has. SIERO needs them"} to use it in teams. If one isn't in the list, SIERO can't use it yet.</p>{/if}
+    {#if missing}<p>{needed.length === 1 ? "Choose the skill this copy has. SIERO needs it" : "Choose the skills this copy has. SIERO needs them"} to use it in teams. If one isn't in the list, SIERO can't use it yet.</p>{/if}
+    {#if optional.length}<p>Skill {optional.join(" and ")} needs an anklet. Leave it at “Not specified” if this weapon has none.</p>{/if}
   </div>
 {/if}
 
