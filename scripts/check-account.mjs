@@ -25,7 +25,7 @@ const open = async (port, web) => {
   a.local = (key = KEY) => a.run(`localStorage.getItem(${JSON.stringify(key)})`);
   a.keep = (text, key = KEY) => a.run(`localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(text)})`);
   /** Goes to Inventory > Account, or stays there. */
-  a.account = async () => { await a.run(`(async () => { const b = (css, t) => [...document.querySelectorAll(css)].find((x) => x.innerText.trim().startsWith(t)); b(".nav button", "Inventory").click(); await new Promise((r) => setTimeout(r, 700)); b(".kinds .chip", "Account").click(); await new Promise((r) => setTimeout(r, 900)); })()`); };
+  a.account = async () => { await a.run(`(async () => { const b = (css, t) => [...document.querySelectorAll(css)].find((x) => x.innerText.trim().startsWith(t)); b(".nav button", "Inventory").click(); await new Promise((r) => setTimeout(r, 700)); b(".kinds .chip", "Account").click(); for (let i = 0; i < 100 && !document.querySelector("button.cls"); i++) await new Promise((r) => setTimeout(r, 100)); await new Promise((r) => setTimeout(r, 300)); })()`); };
   a.slots = (text) => a.run(`[...document.querySelectorAll(".slots button")].find((b) => b.innerText.trim() === ${JSON.stringify(text)}).click()`);
   a.shown = () => a.run(`({ slots: document.querySelector(".slots .on")?.innerText.trim() ?? null, status: document.querySelector(".kept")?.innerText.trim() ?? null, notice: document.querySelector(".notice p")?.innerText ?? null, off: document.querySelectorAll(".slots button:disabled").length, classes: document.querySelectorAll("button.cls.on").length })`);
   return a;
