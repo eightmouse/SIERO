@@ -63,8 +63,10 @@ For each item, `r` copies are registered and `most` is the largest number in one
 | Case | What happens |
 | --- | --- |
 | Character | Never asked. Added when not registered |
+| In pictures that aren't clearly joined, but no more items in all than `r` | Counts as already registered. Not asked |
 | All in one picture or joined list | The larger of `r` and `most`. Not asked, because the registered copies can be among those shown. The player can say they own more |
-| In pictures that aren't clearly joined | The player enters how many they own in total. Nothing is filled in beforehand |
+| `most` is larger than `r`, and the registered copies can't all be among those shown, going by their values | The player enters how many they own. Values that nobody registered or confirmed contradict nothing |
+| Anything else in pictures that aren't clearly joined | The player enters how many they own in total. Nothing is filled in beforehand |
 
 The number can be anything from `least`, the larger of `r` and `most`, up. Copies are only ever added here, never removed. The same file dropped twice is read once.
 
@@ -74,7 +76,8 @@ Values go to a copy only when it is clear which copy they belong to:
 - None registered, and as many copies as sightings: each sighting is one copy.
 - None registered, one picture, and more copies than it shows: the ones it shows get their values.
 - None registered, anything else: `least` copies get what all sightings share.
-- Some registered: new copies get what all sightings share, and only when a picture shows every copy.
+- Some registered, and one picture shows every copy with the registered ones just as they are: the others are the new ones, and each gets its own values.
+- Some registered otherwise: new copies get what all sightings share, and only when a picture shows every copy.
 - All other new copies stay "Not specified".
 - One registered copy that must be the one seen: its values are completed. A value that differs from the registered one is shown as old and new before the player saves. It is never replaced without an answer, because it could be misread. Keeping the registered values leaves the whole update out. Filling in unknown values needs no question. A transcendence whose stage the list doesn't show agrees with a registered stage from 1 to 4, so that stage stays.
 - Several registered copies: they are left as they are.

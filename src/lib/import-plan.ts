@@ -66,6 +66,30 @@ function once(sightings: Sighting[]): Sighting[] {
   return out;
 }
 
+/** What the game's list shows never contradicts a registered stage from 1 to 4: it only shows that a transcendence is under way. */
+const agrees = (seen: unknown, now: unknown, f: Field) => seen === now || (f === "transcendence" && seen === "started" && typeof now === "number" && now < 5);
+const read = (s: Sighting) => FIELDS.filter((f) => s.changes[f] !== undefined && s.changes[f] !== null);
+/** Whether the item seen can be this copy. A value nobody registered or confirmed contradicts nothing. */
+const canBe = (s: Sighting, c: Copy) => read(s).every((f) => c.progression[f] === null || c.unverified.includes(f) || agrees(s.changes[f], c.progression[f], f));
+/** Whether everything read on the item is registered for this copy. */
+const isSame = (s: Sighting, c: Copy) => read(s).length > 0 && read(s).every((f) => agrees(s.changes[f], c.progression[f], f));
+
+/** The items left over when each copy takes one of its own. null: they can't all have one. */
+function leftOver(seen: Sighting[], copies: Copy[], fits: (s: Sighting, c: Copy) => boolean): Sighting[] | null {
+  // Most values first, so that what is left over never claims more than was read.
+  const order = [...seen].sort((a, b) => read(b).length - read(a).length);
+  const owner = new Map<Sighting, Copy>();
+  const take = (c: Copy, tried: Set<Sighting>): boolean => order.some((s) => {
+    if (tried.has(s) || !fits(s, c)) return false;
+    tried.add(s);
+    const other = owner.get(s);
+    if (other && !take(other, tried)) return false;
+    owner.set(s, c);
+    return true;
+  });
+  return copies.every((c) => take(c, new Set())) ? seen.filter((s) => !owner.has(s)) : null;
+}
+
 /** The confirmed items, one group each, in the order they were first seen. `totals` are the player's answers by key. */
 export function groups(sightings: Sighting[], copies: Copy[], totals: Record<string, number> = {}): Group[] {
   const found = new Map<string, Sighting[]>();
@@ -85,8 +109,11 @@ export function groups(sightings: Sighting[], copies: Copy[], totals: Record<str
     let total: number | null = null;
     if (kind === "character") total = 1;
     else if (validTotal(totals[key], least)) total = totals[key];
-    // One list shows every copy once. The registered ones can be among them, so this never counts too many.
-    else if (perPicture.size === 1) total = least;
+    // One list shows every copy once. The registered ones can be among them, so this never counts too many. If they
+    // can't all be, a copy is missing on the list or its values are wrong, and the player has to say.
+    else if (perPicture.size === 1 && (most <= registered.length || leftOver(seen, registered, canBe))) total = least;
+    // Even if every item on every list were its own copy, all of them are registered.
+    else if (seen.length <= registered.length) total = least;
     return { key, kind, item_id, sightings: seen, registered, pictures: perPicture.size, least, total };
   });
 }
@@ -118,7 +145,10 @@ export function outcome(group: Group): Outcome | null {
   /** The pictures that show every copy there is. */
   const complete = pictures.filter((p) => p.length === total);
   let values: Changes[];
-  if (registered.length) values = complete.length ? Array(count).fill(common) : [];
+  // When the picture shows every copy and the registered ones are on it just as they are, the others are the new ones.
+  const others = registered.length && complete.length === 1 ? leftOver(complete[0], registered, isSame) : null;
+  if (others) values = others.map((s) => s.changes);
+  else if (registered.length) values = complete.length ? Array(count).fill(common) : [];
   else if (complete.length === 1) values = complete[0].map((s) => s.changes);
   else if (complete.length) values = Array(count).fill(common);
   else if (pictures.length === 1 || count === sightings.length) values = sightings.map((s) => s.changes);
@@ -131,8 +161,7 @@ export function outcome(group: Group): Outcome | null {
   if (registered.length === 1 && total === 1 && registered[0].in_catalog) {
     const [copy] = registered;
     const now = copy.progression;
-    // The game's list shows that a transcendence is under way, not its stage. A stage from 1 to 4 agrees with that and says more.
-    const known = (f: Field) => f === "transcendence" && common[f] === "started" && typeof now[f] === "number" && now[f] < 5;
+    const known = (f: Field) => common[f] !== now[f] && agrees(common[f], now[f], f);
     const changed = FIELDS.filter((f) => common[f] !== undefined && !known(f) && (common[f] !== now[f] || copy.unverified.includes(f)));
     if (changed.length) {
       const changes: Record<string, unknown> = Object.fromEntries(changed.map((f) => [f, common[f]]));

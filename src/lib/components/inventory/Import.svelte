@@ -80,7 +80,7 @@
     if (n) return g.kind === "character" ? "New" : g.registered.length ? `${copies(n)} more, ${g.total} in total` : n === 1 ? "New" : `New, ${copies(n)}`;
     return result.entry ? "Already registered, gets the values read" : g.registered.length > 1 ? `Already registered, ${copies(g.registered.length)}` : "Already registered";
   }
-  const REASON = "It is on several screenshots, and I can't tell whether they show the same copy.";
+  const reason = ({ group: g }: Line) => (g.pictures > 1 ? "It is on several screenshots, and I can't tell whether they show the same copy." : "A copy you registered isn't on this screenshot with those values.");
 
   function focus(el: HTMLInputElement) { el.focus({ preventScroll: true }); el.closest("article")?.scrollIntoView({ block: "nearest" }); }
   function show(el: HTMLElement) { el.scrollIntoView({ block: "nearest" }); }
@@ -212,7 +212,7 @@
                 <button class:on={imports.swaps[key] === "keep"} aria-pressed={imports.swaps[key] === "keep"} onclick={() => (imports.swaps[key] = "keep")}>Keep mine</button>
                 <button class:on={imports.swaps[key] === "take"} aria-pressed={imports.swaps[key] === "take"} onclick={() => (imports.swaps[key] = "take")}>Use new</button></div>{/if}
             {#if !l.result || l.wrong || imports.typed[g.key] !== undefined || imports.more[g.key]}
-              {#if !l.result}<small>{REASON}</small>{/if}
+              {#if !l.result}<small>{reason(l)}</small>{/if}
               <div class="many" role="group" aria-label="How many {l.item.name} do you own in total?"><span>How many do you own in total?</span>
                 {#each [0, 1, 2].map((n) => `${g.least + n}`) as n}<button class:on={imports.typed[g.key] === n} aria-pressed={imports.typed[g.key] === n} onclick={() => (imports.typed[g.key] = n)}>{n}</button>{/each}
                 <input inputmode="numeric" maxlength="3" value={imports.typed[g.key] ?? ""} oninput={(e) => (imports.typed[g.key] = e.currentTarget.value)} aria-invalid={l.wrong} aria-label="Another number" placeholder="Other" /></div>

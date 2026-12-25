@@ -60,6 +60,37 @@ test("more in one picture than registered adds only the difference", () => {
   assert.deepEqual([entry.expected_copies, entry.add, entry.update], [1, [{ uncap: 4 }], []]);
 });
 
+test("the new copies on a list get their own values when the registered ones are on it", () => {
+  const sightings = [seen("a", { uncap: 4, level: 100 }), seen("a", { uncap: 4, level: 150 })];
+  // Which of the two is registered isn't known, so the new one gets only what both share.
+  const open = plan(sightings, [copy("1")]);
+  assert.deepEqual([open.total, open.done.entry.expected_copies, open.done.entry.add, open.done.entry.update], [2, 1, [{ uncap: 4 }], []]);
+  // The registered one is on the picture as it is, so the other one is new.
+  assert.deepEqual(plan(sightings, [copy("1", { uncap: 4, level: 150 })]).done.entry.add, [{ uncap: 4, level: 100 }]);
+  assert.deepEqual(plan([...sightings, seen("a", { uncap: 3 })], [copy("1", { uncap: 3, level: 1 }), copy("2", { uncap: 4, level: 100 })]).done.entry.add, [{ uncap: 4, level: 150 }]);
+  // The player owns more than the picture shows: the copy left over keeps nothing it may not have.
+  assert.deepEqual(plan(sightings, [copy("1", { uncap: 4, level: 150 })], 3).done.entry.add, [{}, {}]);
+});
+
+test("a registered copy that isn't on the picture has to be answered", () => {
+  const sightings = [seen("a", { uncap: 4, level: 100 }), seen("a", { uncap: 4, level: 150 })];
+  assert.equal(plan(sightings, [copy("1", { uncap: 4, level: 120 })]).total, null);
+  // Both registered copies can only be the same one of the three.
+  const three = [seen("a", { level: 1 }), seen("a", { level: 2 }), seen("a", { level: 3 })];
+  assert.equal(plan(three, [copy("1", { level: 1 }), copy("2", { level: 1 })]).total, null);
+  // Nobody confirmed that value, so it contradicts nothing. A stage agrees with a transcendence under way.
+  assert.equal(plan(sightings, [copy("1", { level: 120 }, ["level"])]).total, 2);
+  const under = { uncap: 5, transcendence: "started" };
+  assert.deepEqual(plan([seen("a", under), seen("a", { uncap: 4 })], [copy("1", { uncap: 5, transcendence: 3 })]).done.entry.add, [{ uncap: 4 }]);
+});
+
+test("several pictures ask only when they could show an unregistered copy", () => {
+  const sightings = [seen("a", { uncap: 4 }), seen("b", { uncap: 4 })];
+  assert.equal(plan(sightings, [copy("1")]).total, null);
+  const p = plan(sightings, [copy("1"), copy("2")]);
+  assert.deepEqual([p.total, p.done.entry], [2, null]);
+});
+
 test("a single registered copy is completed, and replaced values are named", () => {
   const { entry, replaces } = plan([seen("a", { uncap: 5, transcendence: "none", level: 200 })], [copy("7", { uncap: 4, level: 200 })]).done;
   assert.deepEqual(entry.add, []);
