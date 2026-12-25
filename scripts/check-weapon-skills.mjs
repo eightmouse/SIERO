@@ -79,6 +79,18 @@ await onEmptyData(async () => { try {
   assert.match((await texts(".epop"))[0], /Skill 2 .+ · yours Skill 3 .+ · yours/);
   passed("the next build uses them as the player's own skills");
 
+  // A sub summon either has a sub aura that counts, or says that only its ATK and HP do.
+  let plain = 0;
+  for (const place of ["S1", "S2", "S3", "S4"]) {
+    if (!await press(".slist button", place)) continue;
+    await wait(400);
+    const [said] = await texts(".epop");
+    assert.match(said, /COUNTED IN THIS BUILD .*(sub aura: |SIERO counts only its ATK and HP here)/i);
+    assert.match(said, /The ATK estimate doesn't count damage caps|no other summon/);
+    if (/only its ATK and HP/.test(said)) plain++;
+  }
+  passed(`every sub summon says what counts, ${plain} of them only ATK and HP`);
+
   assert(await press(".slist button", "Main,")); await wait(400);
   assert.match((await texts(".epop"))[0], /Every team needs a main summon/);
   await app.picture("reasons-summon");
@@ -86,7 +98,18 @@ await onEmptyData(async () => { try {
   assert.doesNotMatch((await texts(".epop"))[0], /Why it's here/i);
   passed("the main summon is only compared with others, and nothing is claimed about the friend's");
 
-  for (const raid of raids.slice(1)) { await build(raid); await app.picture(`skills-${raid}`); passed(`${raid} gets a team`); }
+  let capped = 0;
+  const caps = async () => {
+    assert(await press(".statsbtn")); await wait(400);
+    const row = (await texts(".details .cell")).find((t) => t.startsWith("DMG cap")), [all] = await texts(".details");
+    if (row) { capped++; assert.match(row, /incomplete/); assert.match(all, /DMG cap is incomplete\. SIERO adds up/); await app.picture("details-cap"); }
+    assert(await press(".statsbtn")); await wait(200);
+  };
+  await caps();
+
+  for (const raid of raids.slice(1)) { await build(raid); await app.picture(`skills-${raid}`); passed(`${raid} gets a team`); await caps(); }
+  assert(capped, "No team here has a total for the damage cap");
+  passed(`the total of the damage cap is marked incomplete in ${capped} teams`);
   assert.deepEqual(app.errors, []);
   await app.stop();
   app = null;

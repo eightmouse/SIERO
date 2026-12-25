@@ -42,12 +42,15 @@ export async function start(port, web = port) {
   socket.addEventListener("message", (e) => {
     const m = JSON.parse(e.data);
     if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.text);
-    waiting.get(m.id)?.(m);
+    waiting.get(m.id)?.(m); waiting.delete(m.id);
   });
+  // Without this a check would wait for an answer that never comes, and end without a word.
+  socket.addEventListener("close", () => { for (const done of waiting.values()) done({ gone: true }); waiting.clear(); });
   const send = (method, params = {}) => new Promise((done) => { waiting.set(++id, done); socket.send(JSON.stringify({ id, method, params })); });
   await send("Runtime.enable");
   const run = async (expression) => {
-    const { result } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    const { result, gone } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    assert(!gone, `The app closed by itself (exit code ${app.exitCode})`);
     assert(!result.exceptionDetails, result.exceptionDetails?.exception?.description ?? result.exceptionDetails?.text);
     return result.result.value;
   };
