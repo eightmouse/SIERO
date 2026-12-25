@@ -1501,7 +1501,9 @@ The last round of the automatic selection is part of this step. Without it, the 
 
 - A multiplier or cap with any condition besides its target isn't taken as the character's usual charge attack. Nothing there follows modes, so without an unconditional value the character keeps the common SSR values and counts as incomplete. The rule reads the condition in the data and names no character.
 - No charge attack in the approved catalog or the candidates has such a condition, so nothing changes with them. With the corrected ability data (`609c8c8`) it applies to Yngwie, whose stored 900% needs Tough Guy mode.
-- Still open for Data Engineering: which other characters have a charge attack of a mode stored without it.
+- Data Engineering checked the saved pages on 2026-12-26. Besides Yngwie, 11 characters have numbers of a mode or condition stored as their usual charge attack, such as 1250% instead of 450% for Dorothy and Claudia. The ten Eternals have the numbers of transcendence stage 5. No catalog or candidate marks any of these yet, a498b765 included.
+- 56 of the 183 documented caps are under 600,000. Some of them belong to a secondary hit and not to the charge attack, as for Yuisis. They aren't checked one by one.
+- Both are corrected in a later candidate. Until then the Proven teams calculation uses the wrong numbers for these characters. Recommendations from the Inventory aren't affected.
 
 **Encounter needs with timing (step 4): assessment.** Checked on 2026-12-26 with 5eee9205 and the saved raid pages. Nothing is implemented.
 
