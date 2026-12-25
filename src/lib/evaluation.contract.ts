@@ -7,6 +7,7 @@ export default {
       "sub_aura_not_listed",
       "transcendence_not_recorded",
       "transcendence_left_out",
+      "anklet_skill_left_out",
       "plus_marks_not_evaluated",
       "awakening_not_evaluated",
       "extras_not_evaluated"
@@ -526,6 +527,7 @@ export default {
       "transcendence_not_supported",
       "transcendence_unknown",
       "transcendence_left_out",
+      "anklet_skill_left_out",
       "level_not_stated",
       "plus_marks_not_modelled",
       "awakening_not_modelled",

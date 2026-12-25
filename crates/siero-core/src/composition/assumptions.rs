@@ -16,15 +16,31 @@ use std::collections::HashMap;
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.3-18";
+pub const POLICY: &str = "p5.3-19";
 
 /// Series that personal teams can use on top of the ordinary ones. The
 /// general rules read their skills: conditions, limits, and costs that nothing rates. A weapon with
 /// an unread skill stays out like any other, except that a Celestial's second skill has reviewed values at 5
 /// stars. docs/p5-contract.md has the review.
-const REVIEWED_SERIES: [&str; 5] = ["grand", "revans", "odious", CELESTIAL, SERAPHIC];
+const REVIEWED_SERIES: [&str; 6] = ["grand", "revans", "odious", CELESTIAL, SERAPHIC, DESTROYER];
 const CELESTIAL: &str = "celestial";
 const SERAPHIC: &str = "seraphic";
+const DESTROYER: &str = "destroyer";
+const ANKLET_SLOT: u32 = 3;
+
+/// Takes the third skill off a Doombringer weapon, and gives the powers it can have. It does nothing until an
+/// anklet gives it one. All of them only add, and nothing recorded says which one a copy has.
+fn without_anklet(w: &mut GridWeapon) -> Vec<engine::KeyOption> {
+    if w.series.as_deref() != Some(DESTROYER) || w.key_slots.iter().any(|(slot, _)| *slot != ANKLET_SLOT) { return vec![]; }
+    let mut powers: Vec<_> = std::mem::take(&mut w.key_slots).into_iter().flat_map(|(_, options)| options).collect();
+    w.chosen.clear();
+    w.bonuses = w.fixed.clone();
+    // Amplified damage doesn't add up with that of Seraphic weapons.
+    for b in powers.iter_mut().flat_map(|o| &mut o.bonuses).filter(|b| b.stat == "damage_amp") {
+        b.condition = Some(b.condition.iter().map(String::as_str).chain([weapon_stages::AMPLIFY_ONCE]).collect::<Vec<_>>().join(";"));
+    }
+    powers
+}
 
 /// The highest stage any reviewed rule covers. A finished transcendence counts as 6 in the pack.
 const HIGHEST_STAGE: i64 = 5;
@@ -62,6 +78,8 @@ pub enum Limit {
     TranscendenceUnknown,
     /// The copy is transcended and counts at 5 stars. What the transcendence adds is left out.
     TranscendenceLeftOut,
+    /// The skill an anklet gives isn't stated, or has no values below 5 stars. It is left out.
+    AnkletSkillLeftOut,
     /// The pack gives the values of the highest stage without naming their level.
     LevelNotStated,
     PlusMarksNotModelled,
@@ -187,6 +205,8 @@ pub struct Choice {
     pub unlock_level: i64,
     /// The stars from which a copy has this slot. 0 means that no limit is known.
     pub from_uncap: u32,
+    /// The copy counts without this slot too, and leaves out what it would add.
+    pub optional: bool,
     pub name: String,
 }
 
@@ -250,6 +270,8 @@ pub struct Rules {
     swords: BTreeMap<String, (Sword, GridWeapon)>,
     /// Empty for packs without values below a transcendence.
     opus: BTreeMap<String, Opus>,
+    /// What an anklet can give the third skill of a weapon. Stating it is optional.
+    anklets: BTreeMap<String, Vec<engine::KeyOption>>,
     /// HP of weapons and summons at the state of the pack's ATK.
     hp: HashMap<(Kind, String), f64>,
     /// HP of weapons and summons by uncap.
@@ -344,13 +366,14 @@ impl Rules {
         let mut rows = query.query([])?;
         while let Some(r) = rows.next()? {
             choices.entry(r.get(0)?).or_default().push(Choice {
-                slot: r.get(1)?, key: r.get(2)?, upgrade: r.get(3)?, unlock_level: r.get(4)?, from_uncap: 0, name: r.get(5)?,
+                slot: r.get(1)?, key: r.get(2)?, upgrade: r.get(3)?, unlock_level: r.get(4)?, from_uncap: 0, optional: false, name: r.get(5)?,
             });
         }
 
         let (mut grands, mut reviewed) = weapon_stages::load();
         let mut swords = BTreeMap::new();
         let mut arms = HashMap::new();
+        let mut anklets = BTreeMap::new();
         // Skills the pack doesn't read, by weapon.
         let mut added = Vec::new();
         let mut blessings: HashMap<String, String> = game.prepare("SELECT s.weapon_id,s.description FROM weapon_skills s JOIN weapons w ON w.id=s.weapon_id
@@ -392,6 +415,7 @@ impl Rules {
                         // The reviewed list is complete, whatever the pack couldn't read.
                         (item.unread_skills, item.base_unread) = (0, 0);
                     }
+                    let powers = without_anklet(&mut item);
                     // Both stages of the second skill are missing, and nothing else. Otherwise it isn't the reviewed weapon.
                     let new = match item.series.as_deref() {
                         Some(CELESTIAL) if item.unread_skills == 2 => Some(weapon_stages::celestial(&item.weapon_type)),
@@ -408,6 +432,7 @@ impl Rules {
                     }
                     why.extend(unsupported_skills(&item));
                     if why.is_empty() {
+                        if !powers.is_empty() { anklets.insert(item.id.clone(), powers); }
                         in_order(&mut item);
                         let curve = match curves.get_mut(&item.id).map(Vec::as_mut_slice) {
                             Some([Some(points)]) if engine::only_gain(&mut item.bonuses).is_some() => std::mem::take(points),
@@ -423,6 +448,7 @@ impl Rules {
                 for mut item in engine::load_weapons_at(game, element, uncap)? {
                     let Some(Ok(arm)) = arms.get_mut(&item.id) else { continue };
                     // Reviewed values replace the pack's, and they belong to the highest uncap.
+                    without_anklet(&mut item);
                     if arm.element != element || arm.grand.is_some() || !unsupported_skills(&item).is_empty() { continue; }
                     in_order(&mut item);
                     arm.lower.insert(uncap, item);
@@ -444,6 +470,10 @@ impl Rules {
             for c in choices.get_mut(id).into_iter().flatten() {
                 c.from_uncap = u32::try_from(c.slot).ok().and_then(|slot| o.opens(slot)).unwrap_or(0);
             }
+        }
+        // At 4 stars the slot is open, but its power reaches only the main character and never counts.
+        for id in anklets.keys() {
+            for c in choices.get_mut(id).into_iter().flatten() { (c.from_uncap, c.optional) = (HIGHEST_STAGE as u32, true); }
         }
         // Anything the engine didn't load has no element it can play.
         for entry in arms.values_mut() {
@@ -514,7 +544,7 @@ impl Rules {
         Ok(Self {
             hp, lower_hp, elements,
             catalog: RuntimeCatalog::load(game)?, races: races(game)?, specialties: specialties(game)?,
-            facts, kits, arms, stones, summons, staged: stages::load(), swords, opus, choices, index,
+            facts, kits, arms, stones, summons, staged: stages::load(), swords, opus, anklets, choices, index,
         })
     }
 
@@ -584,6 +614,10 @@ impl Rules {
             (id.as_str(), self.choices(id).iter().filter(known).collect())
         }).chain(self.opus.iter().map(|(id, opus)| {
             let known = |c: &&Choice| c.upgrade == 0 && u32::try_from(c.slot).is_ok_and(|slot| opus.knows(slot, &c.key));
+            (id.as_str(), self.choices(id).iter().filter(known).collect())
+        })).chain(self.anklets.iter().map(|(id, powers)| {
+            // The one that reaches all allies.
+            let known = |c: &&Choice| c.upgrade == 1 && c.slot == i64::from(ANKLET_SLOT) && powers.iter().any(|o| o.key == c.key);
             (id.as_str(), self.choices(id).iter().filter(known).collect())
         }))
     }
@@ -658,7 +692,9 @@ impl Rules {
     }
 
     /// Whether the skills of this weapon can be stated.
-    pub fn selectable(&self, weapon: &str) -> bool { self.swords.contains_key(weapon) || self.opus.contains_key(weapon) }
+    pub fn selectable(&self, weapon: &str) -> bool {
+        self.swords.contains_key(weapon) || self.opus.contains_key(weapon) || self.anklets.contains_key(weapon)
+    }
 
     /// What keeps a sword from being used even once its skills are stated. `None` if stating them
     /// is all that is missing. Which skill levels have values depends on the skills, so it's left out.
@@ -721,11 +757,12 @@ impl Rules {
         let stars = match number(c.observations.uncap) { Observation::Confirmed(n) => n, _ => HIGHEST_STAGE as u32 };
         // Below 4 stars there is nothing to choose yet.
         let none = Skills::new();
+        let powers = self.anklets.get(&c.item_id);
         let skills = skills.filter(|_| self.selectable(&c.item_id)).or(opus.filter(|_| stars == 3).map(|_| &none));
         let uid = match &c.disposition {
             Disposition::PendingRules { uid } => Some(*uid),
             // The stated skills are the evidence that was missing.
-            Disposition::Withheld(why) if skills.is_some() && matches!(why.as_slice(), [Blocker::UnresolvedWeaponOptions(_)]) => u32::try_from(c.uid).ok(),
+            Disposition::Withheld(why) if (skills.is_some() || powers.is_some()) && matches!(why.as_slice(), [Blocker::UnresolvedWeaponOptions(_)]) => u32::try_from(c.uid).ok(),
             Disposition::Withheld(_) => None,
         };
         let (Some(uid), Some(catalog_max)) = (uid, c.catalog_max_uncap) else { return State::Withheld };
@@ -738,6 +775,11 @@ impl Rules {
                 Some(kit) if kit.element == Element::Any => Some(vec![Unsupported::Element]),
                 Some(_) => None,
             },
+            Kind::Weapon if powers.is_some() => {
+                let gaps: Vec<_> = skills.into_iter().flatten().filter(|(slot, key)| **slot != ANKLET_SLOT || powers.is_none_or(|p| p.iter().all(|o| o.key != **key)))
+                    .map(|(slot, _)| SkillGap::Unknown(*slot)).collect();
+                (!gaps.is_empty()).then(|| vec![Unsupported::StatedSkills(gaps)])
+            }
             Kind::Weapon if skills.is_some() => skills.map(|s| opus.map_or_else(|| self.swords[&c.item_id].0.gaps(s), |o| o.gaps(stars, s)))
                 .filter(|gaps| !gaps.is_empty()).map(|gaps| vec![Unsupported::StatedSkills(gaps)]),
             Kind::Weapon => self.arms.get(&c.item_id).map_or(Some(missing), |a| a.as_ref().err().cloned()),
@@ -810,7 +852,7 @@ impl Rules {
 
     /// Whether there are values at an uncap below the highest. A sword's stated skills have none there.
     fn has_lower(&self, c: &Candidate, stars: u32, skills: Option<&Skills>) -> bool {
-        (skills.is_none() || self.opus.contains_key(&c.item_id)) && self.below_top(c.kind, &c.item_id, stars)
+        (skills.is_none() || self.opus.contains_key(&c.item_id) || self.anklets.contains_key(&c.item_id)) && self.below_top(c.kind, &c.item_id, stars)
     }
 
     /// What the player confirmed, with assumptions only where nothing was said.
@@ -927,6 +969,7 @@ impl Rules {
             (beyond && uncap.value == HIGHEST_STAGE as u32 && !matches!(seen.transcendence, Observation::Confirmed(_))
                 && !matches!(uncap.basis, Basis::Upgrade { .. }), Limit::TranscendenceUnknown),
             (c.kind == Kind::Summon && level.is_none(), Limit::LevelNotStated),
+            (self.anklets.contains_key(&c.item_id) && (uncap.value != HIGHEST_STAGE as u32 || skills.is_none_or(|s| s.is_empty())), Limit::AnkletSkillLeftOut),
             (!matches!(seen.plus, Observation::Absent | Observation::Confirmed(0)), Limit::PlusMarksNotModelled),
             (seen.has_unverified_awakening, Limit::AwakeningNotModelled),
             (seen.has_unverified_extras, Limit::ExtrasNotModelled),
@@ -963,6 +1006,11 @@ impl Rules {
             effect.value = at(skill_level)?;
             item.fixed = item.bonuses.clone();
             item.skill_level = skill_level;
+        }
+        let power = self.anklets.get(id).zip(skills).and_then(|(powers, s)| powers.iter().find(|o| s.get(&ANKLET_SLOT) == Some(&o.key)));
+        if let Some(power) = power {
+            item.bonuses.extend(power.bonuses.iter().cloned());
+            (item.key_slots, item.chosen) = (vec![(ANKLET_SLOT, vec![power.clone()])], vec![0]);
         }
         Some(item)
     }

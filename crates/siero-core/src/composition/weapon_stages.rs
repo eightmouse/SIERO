@@ -239,13 +239,16 @@ impl Opus {
     }
 }
 
+/// The mark of what amplifies damage without adding up.
+pub(super) const AMPLIFY_ONCE: &str = "unique:Seraphic amplification";
+
 /// What amplifies elemental damage against the weaker element, from the first skill of a Seraphic weapon or
 /// Fulgor Impetus of an Ultima. "Only the highest counts" among all of them, and none has to be the main weapon.
 ///
 /// From the `amplify_stacking` section of the values with the digest
 /// baf1884f5ac956df855af1f96e5920ead4a6080a1f78dbc174ebec74ad5ff2fb.
 pub(super) fn amplify(percent: f64) -> Bonus {
-    Bonus { condition: Some("advantage;unique:Seraphic amplification".into()), ..bonus("damage_amp", "other", percent) }
+    Bonus { condition: Some(format!("advantage;{AMPLIFY_ONCE}")), ..bonus("damage_amp", "other", percent) }
 }
 
 /// The percentage of a Seraphic weapon's first skill, if its text is exactly the known one for this element.
