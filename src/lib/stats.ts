@@ -24,8 +24,10 @@ export interface StatKind {
   /** Rates that include a base every character has: at the base, the build adds nothing. */
   base?: number;
   /** The engine's total leaves out rules of the game, so it isn't shown as an established value. */
-  incomplete?: string;
+  incomplete?: { generated: string; proven: string };
 }
+
+const capNote = (also: string) => `SIERO adds up weapon skills and summon auras, but doesn't apply the game's limit on DMG cap from weapon skills. It leaves out ${also}character skills, overskills and penetration, so the real value can be lower or higher.`;
 
 export const STAT_KINDS: StatKind[] = [
   { id: "atk", short: "Normal ATK", family: "atk", labels: ["Normal ATK"] },
@@ -41,7 +43,7 @@ export const STAT_KINDS: StatKind[] = [
   { id: "hp", short: "HP", family: "hp", labels: ["Max HP modifier", "HP"] },
   { id: "defign", short: "DEF ignored", family: "def", labels: ["DEF ignored"] },
   { id: "cap", short: "DMG cap", family: "cap", labels: ["Damage cap (estimate)", "DMG cap"], qualifier: "≈",
-    incomplete: "SIERO adds up what it finds on every source. It doesn't apply the game's limit on DMG cap from weapon skills and leaves out overskills and penetration, so the real value can be lower or higher." },
+    incomplete: { generated: capNote(""), proven: capNote("sub summons, ") } },
   { id: "amplify", short: "DMG amplified", family: "cap", labels: ["Amplification", "Amplify"] },
   { id: "echo", short: "Bonus DMG", family: "cap", labels: ["Bonus damage (upper bound)", "Echo"], qualifier: "≤" },
   { id: "supp", short: "Supplemental DMG", family: "cap", labels: ["Supplemental damage", "Supplemental"] },

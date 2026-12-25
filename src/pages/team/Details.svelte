@@ -40,7 +40,7 @@
       const unit = row.unit === "%" ? "%" : row.unit ? ` ${row.unit}` : "";
       const text = row.value === null ? "—" : typeof row.value === "string" ? row.value : (kind?.qualifier ?? "") + number.format(row.value) + unit;
       out.push({ key: row.label, order: ORDER.indexOf(kind?.id ?? ""), short: kind?.short ?? row.label, icon: kind?.id ?? "other", family: kind?.family ?? "other",
-        text, missing: row.value === null, condition: row.condition ? condition(row.condition) : "", full: row.label, wide: !!kind?.wide || (!!kind?.incomplete && row.value !== null), incomplete: row.value === null ? "" : kind?.incomplete ?? "" });
+        text, missing: row.value === null, condition: row.condition ? condition(row.condition) : "", full: row.label, wide: !!kind?.wide || (!!kind?.incomplete && row.value !== null), incomplete: row.value === null ? "" : kind?.incomplete?.[generated ? "generated" : "proven"] ?? "" });
     }
     const rank = (c: Cell) => { return c.order < 0 ? ORDER.length : c.order; };
     return out.sort((a, b) => rank(a) - rank(b));
