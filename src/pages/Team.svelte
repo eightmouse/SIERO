@@ -91,7 +91,7 @@
     </nav>
   </div>
   {#if statsOpen && (details || reference || !builder.show)}
-    <Details rows={details ?? stats.map((s) => ({ group: s.group, label: s.label, value: s.value }))} generated={!!details} gap={reference ? gridGap(reference) : ""} weapons={listed}
+    <Details rows={details ?? stats.map((s) => ({ group: s.group, label: s.label, value: s.value }))} generated={!!details} gap={reference ? gridGap(reference) : ""} weapons={listed} open={details ? builder.personal?.open_places ?? [] : []}
       element={(details ? build?.element : reference?.element) ?? (real ? "" : "fire")}
       caption={details ? basis(build?.evaluation?.reference) : real ? "Proven · pack levels, keys excluded" : "what the grid and summons add up to"} />
   {/if}
@@ -131,7 +131,7 @@
     </div>
   {:else}
     <Party more={() => basisDialog?.open()} />
-    <Grid />
+    <Grid more={() => basisDialog?.open()} />
     {#key build}<Reasoning />{/key}
   {/if}
   <Basis bind:this={basisDialog} />

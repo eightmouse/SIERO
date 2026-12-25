@@ -175,13 +175,14 @@ fn a_transcendable_character_counts_at_5_stars_with_only_its_proven_abilities() 
     let c7 = store.update(Kind::Character, c7.uid, c7.revision, Change::from_json(&json!({"level": 54})).unwrap()).unwrap();
     let r = run(&rules, &store, &now).unwrap();
     assert!(!ids(&r.build.selections.characters[..3]).contains(&"c7"));
-    // Transcended: no profile, not even the 5 star one.
+    // Transcended to any stage: it counts at 5 stars again, and the result says so.
     for stage in [json!("started"), json!(3), json!(5)] {
         let row = store.snapshot().unwrap().copies.into_iter().find(|c| c.item_id == "c7").unwrap();
         store.update(Kind::Character, c7.uid, row.revision, Change::from_json(&json!({"uncap": 5, "transcendence": stage})).unwrap()).unwrap();
         let r = run(&rules, &store, &ask(0)).unwrap();
-        assert_eq!(outcome(&r.assets, Kind::Character, c7.uid), Outcome::Unusable);
-        assert!(!ids(&r.build.selections.characters).contains(&"c7"));
+        assert!(matches!(outcome(&r.assets, Kind::Character, c7.uid), Outcome::Selected { standing: Standing::Lowered, position: 0..3 }));
+        assert!(!serde_json::to_string(&r.build.evidence).unwrap().contains("50 skill hits"));
+        assert!(r.build.limits.iter().any(|l| l == "Counted at 5 stars, without what their transcendence adds: c7."));
     }
 }
 
@@ -407,10 +408,9 @@ fn selectable_weapons_never_fill_a_gap_and_a_new_copy_does() {
     let gone = store.snapshot().unwrap().copies.into_iter().find(|c| c.kind == Kind::Weapon).unwrap();
     store.remove(gone.kind, gone.uid, gone.revision).unwrap();
     let k = own(&mut store, Kind::Weapon, "k", json!({"uncap": 4, "level": 150, "skill_level": 15}));
-    let short = Reason::TooFew { kind: Kind::Weapon, usable: 9, needed: 10 };
-    let no = run(&rules, &store, &ask(0)).unwrap_err();
-    assert_eq!((&no.reason, outcome(&no.assets, Kind::Weapon, k.uid)), (&short, Outcome::Unusable));
-    assert!(!no.assets.iter().any(|a| matches!(a.outcome, Outcome::Selected { .. })));
+    let no = run(&rules, &store, &ask(0)).unwrap();
+    assert_eq!((no.build.selections.weapons.len(), outcome(&no.assets, Kind::Weapon, k.uid)), (9, Outcome::Unusable));
+    assert_eq!(no.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NothingLeft }]);
     // An unusable copy can't be required either.
     let mut request = ask(0);
     request.required_weapons = vec![u32::try_from(k.uid).unwrap()];
@@ -424,7 +424,7 @@ fn selectable_weapons_never_fill_a_gap_and_a_new_copy_does() {
 #[test]
 fn too_little_of_anything_is_refused_with_the_count() {
     let (mut store, rules) = setup(1);
-    assert_eq!(refused(&rules, &store, &ask(1)), Reason::TooFew { kind: Kind::Character, usable: 0, needed: 5 });
+    assert_eq!(refused(&rules, &store, &ask(1)), Reason::TooFew { kind: Kind::Character, usable: 0, needed: 3 });
     enough(&mut store);
     let remove = |store: &mut Store, kind: Kind, id: &str| {
         let row = store.snapshot().unwrap().copies.into_iter().find(|c| c.kind == kind && c.item_id == id).unwrap();
@@ -432,10 +432,14 @@ fn too_little_of_anything_is_refused_with_the_count() {
         row.uid
     };
     for id in ["s1", "s2"] { remove(&mut store, Kind::Summon, id); }
-    let uid = remove(&mut store, Kind::Summon, "s3");
-    assert_eq!(refused(&rules, &store, &ask(1)), Reason::TooFew { kind: Kind::Summon, usable: 4, needed: 5 });
-    store.restore(Kind::Summon, uid).unwrap();
+    let gone: Vec<_> = (3..=7).map(|i| remove(&mut store, Kind::Summon, &format!("s{i}"))).collect();
+    assert_eq!(refused(&rules, &store, &ask(1)), Reason::TooFew { kind: Kind::Summon, usable: 0, needed: 1 });
+    for uid in gone { store.restore(Kind::Summon, uid).unwrap(); }
     assert!(run(&rules, &store, &ask(1)).is_ok());
+    let gone: Vec<_> = store.snapshot().unwrap().copies.iter().filter(|c| c.kind == Kind::Weapon).map(|c| c.item_id.clone()).collect();
+    let gone: Vec<_> = gone.iter().map(|id| remove(&mut store, Kind::Weapon, id)).collect();
+    assert_eq!(refused(&rules, &store, &ask(1)), Reason::TooFew { kind: Kind::Weapon, usable: 0, needed: 1 });
+    for uid in gone { store.restore(Kind::Weapon, uid).unwrap(); }
     // Five characters remain, and only two of them have a tool the engine reads. That is enough
     // here, and the result says so about the third.
     remove(&mut store, Kind::Character, "c3");
@@ -517,10 +521,14 @@ fn all_15_transcendable_characters_reach_the_search_only_at_supported_stages() {
             tools += actor.skills.len();
         }
         let beyond = [json!("started"), json!(1), json!(4), json!(5)].map(|t| json!({"uncap": 5, "transcendence": t}));
-        for changes in beyond.into_iter().chain([json!({"level": 130})]) {
-            for progression in [Current, Obtainable] {
-                assert!(seen_by_search(&rules, &db, id, changes.clone(), progression).is_none(), "{id} {changes}");
+        for progression in [Current, Obtainable] {
+            // The state before the transcendence, with nothing that came later.
+            for changes in &beyond {
+                let actor = seen_by_search(&rules, &db, id, changes.clone(), progression).unwrap();
+                assert_eq!((actor.uncap, actor.skills.iter().map(|s| s.source.clone()).collect::<Vec<_>>()), (5, known_at(100)), "{id} {changes}");
             }
+            // Only a level points to one, and nobody confirmed it.
+            assert!(seen_by_search(&rules, &db, id, json!({"level": 130}), progression).is_none(), "{id}");
         }
     }
     assert!(tools > 0);
@@ -1446,7 +1454,7 @@ fn expand(element: &str, raid: &str) {
         .map(|(id, a)| (id.as_str(), a.skills.is_empty())).collect();
     let classes: Vec<_> = facts.classes.iter().filter(|(_, c)| !c.own.is_empty()).collect();
     let (mut teams, mut gained, mut none, mut open, mut lower, mut tried) = (0, 0, 0, 0, 0, 0);
-    while tried < 14 {
+    while tried < 24 {
         let (class, c) = classes[next(classes.len())];
         // Two grids in three have no ATK skill of their own.
         let kind = &kinds[usize::from(tried % 3 == 2)];
@@ -1634,7 +1642,10 @@ fn stated_skills_are_refused_when_they_do_not_fit() {
         let row = store.snapshot().unwrap().copies.into_iter().find(|c| c.kind == Kind::Weapon && c.item_id == "w1").unwrap();
         store.remove(Kind::Weapon, row.uid, row.revision).unwrap();
     }
-    assert_eq!(refused(&rules, &store, &Request { weapon_skills: both, ..fire() }), Reason::TooFew { kind: Kind::Weapon, usable: 9, needed: 10 });
+    // Two swords and eight others: one place stays open, because the second sword can't join.
+    let r = run(&rules, &store, &Request { weapon_skills: both, ..fire() }).unwrap();
+    assert_eq!(r.build.selections.weapons.iter().filter(|w| w.id.starts_with("104001")).count(), 1);
+    assert_eq!(r.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NoneHelps }]);
 }
 
 #[test]
@@ -1733,10 +1744,15 @@ fn few_readable_characters_still_get_the_grids_without_penalties() {
             let r = run(&rules, &store, &request).unwrap();
             check(&r, &store.snapshot().unwrap());
         }
-        // Without its two sources of double attack nothing works, and that isn't a matter of the search.
+        // Without its two sources of double attack, only leaving out what takes it away works.
+        let plain: Vec<&str> = weapons.iter().map(|id| if ["1040619000", "1040020600"].contains(id) { "1040300800" } else { id }).collect();
+        let answer = run(&rules, &owning(&db, &party, &plain, &summons), &request);
         if locks == 0 {
-            let plain: Vec<&str> = weapons.iter().map(|id| if ["1040619000", "1040020600"].contains(id) { "1040300800" } else { id }).collect();
-            assert!(matches!(refused(&rules, &owning(&db, &party, &plain, &summons), &request), Reason::NoTeam(_)));
+            let r = answer.unwrap();
+            assert!(matches!(r.open_places[..], [OpenPlaces { kind: Kind::Weapon, why: Open::NoneHelps, .. }]));
+            let used: Vec<_> = r.assets.iter().filter(|a| a.asset.candidate.kind == Kind::Weapon)
+                .map(|a| (matches!(a.outcome, Outcome::Selected { .. }), rules.arms_cost(&a.asset.candidate.item_id))).collect();
+            assert!(used.iter().any(|(_, cost)| *cost) && used.iter().all(|(selected, cost)| selected != cost), "{used:?}");
         }
     }
 }
@@ -1903,6 +1919,41 @@ penalized! {
     penalties_agree_with_an_exact_dark_search "dark" "luminiera-credo-omega-impossible",
 }
 
+/// Grand, Revans and Odious weapons in teams that ask for them: conditions are checked, and what
+/// no rule covers counts nowhere and says why.
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn reviewed_families_count_what_their_skills_state() {
+    use crate::composition::evaluation::{Reason as Why, Status};
+    let db = pack();
+    let (rules, facts) = (Rules::load(&db).unwrap(), real_facts(&db));
+    let ids = |sql: &str, element: &str| -> Vec<String> {
+        db.prepare(sql).unwrap().query_map([element], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    };
+    let effects = |raid: &str, element: &str, weapon: &str| {
+        let own = ids("SELECT id FROM characters WHERE rarity='SSR' AND element=?1 ORDER BY id", element);
+        let mut grid = ids("SELECT id FROM weapons WHERE rarity='SSR' AND element=?1 AND series IS NULL AND weapon_type<>'boost' ORDER BY id", element);
+        grid.insert(0, weapon.into());
+        let store = real(&db, element, &own.iter().map(String::as_str).collect::<Vec<_>>(), &grid.iter().map(String::as_str).collect::<Vec<_>>());
+        let uid = store.snapshot().unwrap().copies.iter().find(|c| c.kind == Kind::Weapon && c.item_id == weapon).unwrap().uid as u32;
+        let request = Request { progression: Progression::Obtainable, required_weapons: vec![uid], ..real_request(&db, &facts, raid, element, "100301_sw", Plan::Auto, 0) };
+        let build = run(&rules, &store, &request).unwrap().build;
+        assert!(build.selections.weapons.iter().any(|w| w.id == weapon));
+        build.evaluation.unwrap().effects.into_iter().filter(|e| e.source.id == weapon).map(|e| (e.status, e.reason)).collect::<Vec<_>>()
+    };
+    // Damage every turn: its ATK doesn't count, while its other skill does.
+    let costly = effects("leviathan-mare-omega-impossible", "earth", "1040116400");
+    assert!(costly.contains(&(Status::Unevaluated, Some(Why::CostNotEvaluated))) && costly.contains(&(Status::Active, None)), "{costly:?}");
+    // The EX ATK of Enforcement needs a 280% boost, and holds or fails together with its DEF.
+    let gated = effects("leviathan-mare-omega-impossible", "earth", "1040316600");
+    let low = gated.iter().filter(|e| e.1 == Some(Why::SkillBoostTooLow)).count();
+    assert!(low == 0 || low == 2, "{gated:?}");
+    assert_eq!(gated.len(), 4, "{gated:?}");
+    // No source says how Odious boosts to skills add up here, so none counts.
+    let odious = effects("atum-impossible", "water", "1040221600");
+    assert!(odious.contains(&(Status::Unsupported, Some(Why::NoRule))) && odious.contains(&(Status::Active, None)), "{odious:?}");
+}
+
 /// The feasibility bound relies on this: what a weapon takes away is max HP or double attack, by a
 /// fixed amount that neither boosts nor the rest of the grid change.
 #[test]
@@ -1975,14 +2026,19 @@ fn what_a_spare_weapon_takes_away_never_rules_a_team_out() {
 }
 
 #[test]
-fn weapons_the_grid_cannot_do_without_take_away_in_full() {
-    // Ten weapons are all used, so the two that take double attack away are as good as required.
+fn a_place_stays_open_rather_than_undo_the_team() {
+    // Ten weapons, and both that take double attack away can't join together. One place stays open.
     let (mut store, rules) = taking("10% hit to double attack rate", 15.);
     for i in 1..=6 { own(&mut store, Kind::Character, &format!("c{i}"), json!({})); }
     for i in 1..=7 { own(&mut store, Kind::Summon, &format!("s{i}"), json!({})); }
     for id in ["w1", "w1", "w2", "w2", "w3", "w3", "w4", "w5", "w5", "w6"] { own(&mut store, Kind::Weapon, id, json!({})); }
     let request = Request { plan: Plan::Normal, ..ask(1) };
-    assert!(matches!(refused(&rules, &store, &request), Reason::NoTeam(_)));
+    let r = run(&rules, &store, &request).unwrap();
+    assert_eq!(ids(&r.build.selections.weapons).iter().filter(|w| **w == "w5").count(), 1);
+    assert_eq!(r.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NoneHelps }]);
+    // Required ones do take away in full.
+    let both = store.snapshot().unwrap().copies.iter().filter(|c| c.item_id == "w5").map(|c| c.uid as u32).collect();
+    assert!(run(&rules, &store, &Request { required_weapons: both, ..request.clone() }).is_err());
     // One more weapon leaves one of them out.
     own(&mut store, Kind::Weapon, "w4", json!({}));
     let r = run(&rules, &store, &request).unwrap();
@@ -2018,4 +2074,106 @@ fn recovery_makes_up_for_a_required_penalty_with_several_weapons() {
     let full = request(&[less, 2, 3, 4, 5, 6, 7, 8]);
     assert!(!exact(&rules, &store, &full));
     assert!(matches!(refused(&rules, &store, &full), Reason::SearchLimited(_)));
+}
+
+#[test]
+fn equip_limits_hold_in_every_slot_and_never_cost_the_player_a_team() {
+    let series = ["dark opus", "draconic", "draconicprovenance", "ultima", "celestial", "seraphic"];
+    // The rule itself: what one party can take, for every pair.
+    let weapon = |s: &str| { let (_, rules) = setup(0); let mut w = rules.arm("w1").clone(); w.series = Some(s.into()); w };
+    let kinds: Vec<_> = series.iter().map(|s| weapon(s)).collect();
+    for (i, a) in kinds.iter().enumerate() { for (j, b) in kinds.iter().enumerate() {
+        let apart = (i == j && series[i] != "seraphic") || [(0, 1), (1, 0), (1, 2), (2, 1)].contains(&(i, j));
+        assert_eq!(exclude_each_other(a, b), apart, "{} {}", series[i], series[j]);
+    } }
+    assert_eq!(most_together([1, 0, 2, 0, 1].map(|i| &kinds[i]).into_iter()), 2);
+    assert_eq!(most_together([1, 1].map(|i| &kinds[i]).into_iter()), 1);
+
+    // Random series for the six weapons, and random copies. `w1` has the most ATK.
+    let mut seed = 7u64;
+    let mut next = |n: u64| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) % n };
+    let mut limited = 0;
+    for round in 0..60 {
+        let (mut store, mut rules) = setup(0);
+        for i in 1..=6 { if next(3) > 0 { rules.set_series(&format!("w{i}"), series[next(6) as usize]); } }
+        for i in 1..=6 { own(&mut store, Kind::Character, &format!("c{i}"), json!({})); }
+        for i in 1..=7 { own(&mut store, Kind::Summon, &format!("s{i}"), json!({})); }
+        let copies: Vec<_> = (0..next(9) + 4).map(|_| own(&mut store, Kind::Weapon, &format!("w{}", next(6) + 1), json!({}))).collect();
+        let r = run(&rules, &store, &ask(0)).unwrap();
+        let used: Vec<_> = r.build.selections.weapons.iter().map(|w| rules.arm(&w.id)).collect();
+        for (n, a) in used.iter().enumerate() { assert!(!used[..n].iter().any(|b| exclude_each_other(a, b)), "{round}"); }
+        // These weapons only add, so a team is as full as the limits allow.
+        let most = most_together(copies.iter().map(|c| rules.arm(&c.item_id))).min(10);
+        assert_eq!(used.len(), most, "{round}");
+        limited += u32::from(most < copies.len().min(10));
+        // No legal grid of the same size has more ATK. All six have the same skill.
+        let atk = |ws: &[&GridWeapon]| ws.iter().map(|w| w.atk).sum::<f64>();
+        let all: Vec<_> = copies.iter().map(|c| rules.arm(&c.item_id)).collect();
+        let best = (0u32..1 << all.len()).filter(|m| m.count_ones() as usize == most).filter_map(|m| {
+            let ws: Vec<_> = all.iter().enumerate().filter(|(i, _)| m >> i & 1 == 1).map(|(_, w)| *w).collect();
+            (0..ws.len()).all(|n| !ws[..n].iter().any(|b| exclude_each_other(ws[n], b))).then(|| atk(&ws))
+        }).fold(0., f64::max);
+        assert_eq!(atk(&used), best, "{round}");
+    }
+    assert!(limited > 20, "{limited}");
+
+    // Two required weapons that exclude each other are refused by name.
+    let (mut store, mut rules) = setup(0);
+    enough(&mut store);
+    rules.set_series("w1", "dark opus");
+    rules.set_series("w2", "draconic");
+    let uid = |id: &str| store.snapshot().unwrap().copies.iter().find(|c| c.item_id == id).unwrap().uid as u32;
+    let both = Request { required_weapons: vec![uid("w1"), uid("w2")], ..ask(0) };
+    assert_eq!(refused(&rules, &store, &both), Reason::RequiredWeapon(uid("w2")));
+    let one = run(&rules, &store, &Request { required_weapons: vec![uid("w2")], ..ask(0) }).unwrap();
+    assert!(ids(&one.build.selections.weapons).contains(&"w2") && !ids(&one.build.selections.weapons).contains(&"w1"));
+}
+
+/// The screens tell the slots apart by position: 2 to 5 are ordinary subs, 6 and 7 sub aura slots.
+#[test]
+fn a_sub_aura_slot_is_only_filled_when_no_sub_place_is_open() {
+    let (mut store, rules) = setup(0);
+    enough(&mut store);
+    for c in store.snapshot().unwrap().copies { if c.kind == Kind::Summon { store.remove(c.kind, c.uid, c.revision).unwrap(); } }
+    own(&mut store, Kind::Summon, "s7", json!({}));
+    // Only `x` has a sub aura, and its ATK is the lowest.
+    own(&mut store, Kind::Summon, "x", json!({}));
+    for more in 0..=4 {
+        if more > 0 { own(&mut store, Kind::Summon, &format!("s{more}"), json!({})); }
+        let r = run(&rules, &store, &Request { sub_aura_slots: true, ..ask(0) }).unwrap();
+        let used = ids(&r.build.selections.summons);
+        let open = r.open_places.iter().find(|o| o.kind == Kind::Summon).map_or(0, |o| o.count);
+        assert_eq!((used.len(), open), (3 + more, 3 - more.min(3)), "{more}");
+        assert_eq!(used.iter().position(|id| *id == "x"), Some(2 + more), "{more}");
+    }
+}
+
+#[test]
+fn a_small_inventory_gets_a_team_with_open_places() {
+    let (mut store, rules) = setup(0);
+    for i in 1..=3 { own(&mut store, Kind::Character, &format!("c{i}"), json!({})); }
+    own(&mut store, Kind::Weapon, "w1", json!({}));
+    own(&mut store, Kind::Summon, "s3", json!({}));
+    own(&mut store, Kind::Summon, "s3", json!({}));
+    let r = run(&rules, &store, &ask(0)).unwrap();
+    let s = &r.build.selections;
+    assert_eq!((ids(&s.characters).len(), ids(&s.weapons), ids(&s.summons)), (3, vec!["w1"], vec!["s3", "s8"]));
+    let open = |kind, count| OpenPlaces { kind, count, why: Open::NothingLeft };
+    assert_eq!(r.open_places, [open(Kind::Character, 2), open(Kind::Weapon, 9), open(Kind::Summon, 4)]);
+    // Nothing without a name gets out, in any part of the answer.
+    assert!(!serde_json::to_string(&r).unwrap().contains("\"id\":\"\""));
+    assert!(r.build.reserves.is_empty() && r.build.weapons.len() == 1);
+    // Every further usable copy goes in, and is worth at least as much.
+    let mut last = r.build.priority.clone();
+    for (n, (kind, id)) in [(Kind::Weapon, "w2"), (Kind::Weapon, "w2"), (Kind::Summon, "s1"), (Kind::Summon, "s7"), (Kind::Character, "c4"), (Kind::Weapon, "w5")].into_iter().enumerate() {
+        own(&mut store, kind, id, json!({}));
+        let r = run(&rules, &store, &ask(0)).unwrap();
+        assert!(r.build.priority >= last, "{n}");
+        assert!(r.assets.iter().all(|a| matches!(a.outcome, Outcome::Selected { .. } | Outcome::SpareSummon)), "{n}");
+        last = r.build.priority.clone();
+    }
+    // The slots for sub auras are only open once the others are filled.
+    let r = run(&rules, &store, &ask(0)).unwrap();
+    let e = r.build.evaluation.as_ref().unwrap();
+    assert_eq!(e.notices.iter().find(|n| n.code == N::SubAuraSlotsEmpty).unwrap().value, Some(2.));
 }

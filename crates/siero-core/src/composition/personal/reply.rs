@@ -5,6 +5,7 @@ use super::automatic::{Answer, Compared, Unlock, Used, UsedClass};
 use super::*;
 use crate::composition::assumptions::Gap;
 use crate::composition::runtime::{Blocker, Disposition};
+use crate::composition::lending::Lending;
 use crate::composition::weapon_stages::SkillGap;
 use crate::inventory::Field;
 
@@ -36,12 +37,42 @@ pub struct Personal {
     pub sub_aura_slots_stated: bool,
     /// Other summons a friend could lend for this team, the best one first.
     pub other_supports: Vec<Lent<Named>>,
+    /// Places the team leaves empty, by kind.
+    pub open_places: Vec<Unfilled>,
     /// Copies whose stated skills no longer match the registered item. They have to be stated again.
     pub ignored_weapon_skills: Vec<String>,
     pub pruned: Option<Pruned>,
     pub refused_classes: Vec<RefusedClass>,
     /// Every registered copy, in kind and UID order. Empty for an unsupported encounter.
     pub copies: Vec<Registered>,
+}
+
+/// Places the team leaves empty, with the copies of its element that SIERO can't use as they are.
+/// The player could still equip each of them.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Unfilled {
+    #[serde(flatten)]
+    pub open: OpenPlaces,
+    /// The player can settle what is missing: a value, a contradiction or the weapon's skills.
+    pub to_settle: usize,
+    /// SIERO can't evaluate the item or its state yet.
+    pub not_supported: usize,
+    /// Further copies of a summon. The search takes one of each.
+    pub spare: usize,
+}
+
+impl Unfilled {
+    fn new(open: OpenPlaces, rules: &Rules, element: Element, copies: &[Registered]) -> Self {
+        let mut it = Self { open, to_settle: 0, not_supported: 0, spare: 0 };
+        for c in copies.iter().filter(|c| c.kind == it.open.kind && rules.catalog_element(c.kind, &c.item_id) == Some(element)) {
+            match c.fate {
+                Fate::SpareSummon => it.spare += 1,
+                Fate::NoCurrentProfile { .. } | Fate::Unusable { .. } => if c.fate.to_settle() { it.to_settle += 1 } else { it.not_supported += 1 },
+                _ => {}
+            }
+        }
+        it
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -90,6 +121,22 @@ pub enum Unusable {
     Contradictory(Vec<Field>),
     /// The copy couldn't be matched safely.
     Withheld(Vec<Blocker>),
+}
+
+impl Fate {
+    /// Whether the copy is unusable only because of something the player can state or correct.
+    fn to_settle(&self) -> bool {
+        match self {
+            Self::NoCurrentProfile { gaps } => !gaps.is_empty()
+                && gaps.iter().all(|g| matches!(g, Gap::Unconfirmed(_) | Gap::UncapUnknownAtLevel(_) | Gap::LevelCapUnknown(_))),
+            Self::Unusable { why } => match why {
+                Unusable::SkillsNotStated | Unusable::Contradictory(_) => true,
+                Unusable::Unsupported(why) => matches!(&why[..], [Unsupported::StatedSkills(gaps)] if !gaps.iter().any(|g| matches!(g, SkillGap::NoValues(_)))),
+                Unusable::Withheld(blockers) => !blockers.is_empty() && blockers.iter().all(|b| matches!(b, Blocker::Conflict(_))),
+            },
+            _ => false,
+        }
+    }
 }
 
 fn registered(rules: &Rules, copy: Reviewed, progression: Progression) -> Registered {
@@ -165,16 +212,18 @@ impl Reply {
         let other_supports = other_supports.into_iter().map(|support| Lent { origin: Origin::Borrowed, summon: Named { name: rules.summon(&support.id).unwrap_or_default().into(), support } }).collect();
         let ignored_weapon_skills = ignored_weapon_skills.iter().map(u32::to_string).collect();
         let progression = request.progression;
-        let copies = |list: Vec<Reviewed>| list.into_iter().map(|c| registered(rules, c, progression)).collect();
+        let copies = |list: Vec<Reviewed>| list.into_iter().map(|c| registered(rules, c, progression)).collect::<Vec<_>>();
         match result {
             Ok(found) => {
-                let Recommendation { identity, element, build, support, pruned, assets, refused_jobs } = *found;
+                let Recommendation { identity, element, build, support, open_places, pruned, assets, refused_jobs } = *found;
+                let copies = copies(assets);
+                let open_places = open_places.into_iter().map(|o| Unfilled::new(o, rules, element, &copies)).collect();
                 Reply {
                     team: Some(Team { element, build }),
                     refusal: None,
                     personal: Personal {
-                        inventory_revision: identity.inventory_revision.to_string(), request, support: Some(Lent { origin: Origin::Borrowed, summon: support }), compared, same_classes, package, sub_aura_slots_stated, other_supports, ignored_weapon_skills,
-                        pruned: Some(pruned), copies: copies(assets),
+                        inventory_revision: identity.inventory_revision.to_string(), request, support: Some(Lent { origin: Origin::Borrowed, summon: support }), compared, same_classes, package, sub_aura_slots_stated, other_supports, ignored_weapon_skills, open_places,
+                        pruned: Some(pruned), copies,
                         refused_classes: refused_jobs.into_iter().map(|(class, why)| RefusedClass { class, why }).collect(),
                     },
                 }
@@ -185,7 +234,7 @@ impl Reply {
                     team: None,
                     refusal: Some(reason),
                     personal: Personal {
-                        inventory_revision: identity.inventory_revision.to_string(), request, support: None, compared, same_classes, package, sub_aura_slots_stated, other_supports, ignored_weapon_skills,
+                        inventory_revision: identity.inventory_revision.to_string(), request, support: None, compared, same_classes, package, sub_aura_slots_stated, other_supports, ignored_weapon_skills, open_places: vec![],
                         pruned: None, copies: copies(assets), refused_classes: vec![],
                     },
                 }
@@ -223,9 +272,13 @@ pub fn codes() -> BTreeMap<&'static str, Vec<String>> {
             Reason::NoSupportGiven => Reason::NoSupportGiven, Reason::UnknownSupport => Reason::UnknownSupport,
             Reason::SupportUnsupported(_) => Reason::SupportUnsupported(vec![]), Reason::SupportUncap(_) => Reason::SupportUncap(vec![]),
             Reason::SupportElement => Reason::SupportElement, Reason::SupportAura => Reason::SupportAura,
+            Reason::SupportNotAllowed => Reason::SupportNotAllowed,
             Reason::RequiredWeapon(_) => Reason::RequiredWeapon(0), Reason::WeaponSkills(_) => Reason::WeaponSkills(0),
             Reason::TooFew { .. } => Reason::TooFew { kind: Kind::Weapon, usable: 0, needed: 0 },
             Reason::NoMainSummon => Reason::NoMainSummon, Reason::NoTeam(_) => Reason::NoTeam(vec![]), Reason::SearchLimited(_) => Reason::SearchLimited(vec![]),
+        })),
+        ("Lending", every!(Lending {
+            Lending::Checked => Lending::Checked, Lending::NotChecked => Lending::NotChecked, Lending::Never => Lending::Never,
         })),
         ("Shortfall", every!(Shortfall {
             Shortfall::Characters => Shortfall::Characters, Shortfall::Equipment => Shortfall::Equipment, Shortfall::Protection => Shortfall::Protection,
@@ -247,16 +300,19 @@ pub fn codes() -> BTreeMap<&'static str, Vec<String>> {
             })
         }),
         ("Standing", every!(Standing {
-            Standing::Confirmed => Standing::Confirmed, Standing::Assumed => Standing::Assumed,
+            Standing::Confirmed => Standing::Confirmed, Standing::Lowered => Standing::Lowered, Standing::Assumed => Standing::Assumed,
             Standing::Unresolved => Standing::Unresolved, Standing::Upgrade => Standing::Upgrade,
         })),
         ("Unlock", every!(Unlock { Unlock::Confirmed => Unlock::Confirmed, Unlock::NotConfirmed => Unlock::NotConfirmed })),
+        ("Open", every!(Open { Open::NothingLeft => Open::NothingLeft, Open::NoneHelps => Open::NoneHelps })),
         ("Origin", every!(Origin { Origin::Borrowed => Origin::Borrowed })),
         ("Basis", every!(Basis<u32> {
             Basis::Confirmed => Basis::Confirmed, Basis::Assumed { .. } => Basis::Assumed { unverified: None }, Basis::Upgrade { .. } => Basis::Upgrade { from: 0 },
+            Basis::Lowered { .. } => Basis::Lowered { from: 0 },
         })),
         ("Limit", every!(Limit {
             Limit::TranscendenceNotSupported => Limit::TranscendenceNotSupported, Limit::TranscendenceUnknown => Limit::TranscendenceUnknown,
+            Limit::TranscendenceLeftOut => Limit::TranscendenceLeftOut,
             Limit::LevelNotStated => Limit::LevelNotStated, Limit::PlusMarksNotModelled => Limit::PlusMarksNotModelled,
             Limit::AwakeningNotModelled => Limit::AwakeningNotModelled, Limit::ExtrasNotModelled => Limit::ExtrasNotModelled,
         })),

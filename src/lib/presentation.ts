@@ -214,6 +214,7 @@ export const CODES: { [K in keyof Codes]: Record<Codes[K][number], Wording> } = 
     aura_not_listed: { place: "context", words: "SIERO has no aura on record for this summon." },
     sub_aura_not_listed: { place: "context", words: "No sub aura on record. It may still have one." },
     transcendence_not_recorded: { place: "context", words: "Counts as 5★. Its transcendence isn't recorded." },
+    transcendence_left_out: { place: "context", words: "Counts at 5★. What transcendence adds isn't included." },
     plus_marks_not_evaluated: { place: "context", words: "Plus bonuses aren't counted." },
     awakening_not_evaluated: { place: "context", words: "Awakening isn't counted." },
     extras_not_evaluated: { place: "context", words: "Extra bonuses on this copy aren't counted." },
@@ -380,6 +381,7 @@ export const CODES: { [K in keyof Codes]: Record<Codes[K][number], Wording> } = 
     no_readable_skill: { place: "limitations", words: "SIERO can't read any skill of {name}. Someone else could take that place." },
     reserves_shortlisted: { place: "limitations", words: "Only three sub ally passives were compared." },
     transcendence_not_recorded: { place: "limitations", words: "{name} counts as 5★. Transcendence isn't recorded." },
+    transcendence_left_out: { place: "limitations", words: "{name} counts at 5★. What transcendence adds isn't included." },
     aura_text_unclear: { place: "limitations", words: "Part of {name}'s aura isn't counted. Its text is unclear." },
     weapon_cost_not_evaluated: { place: "limitations", words: "Some boosts from {name} aren't counted, because SIERO can't rate their downside." },
     sub_aura_slots_empty: { place: "reasoning", words: "Empty sub aura slots: {value}." },
@@ -453,6 +455,7 @@ export const CODES: { [K in keyof Codes]: Record<Codes[K][number], Wording> } = 
   },
   Standing: {
     confirmed: { place: "context", words: "Confirmed" },
+    lowered: { place: "context", words: "Counts at 5★. What transcendence adds isn't included." },
     assumed: { place: "context", words: "Not specified. Counts at the highest progression SIERO supports." },
     unresolved: { place: "context", words: "What this copy can do now isn't known." },
     upgrade: { place: "context", words: "Counts with progression this copy doesn't have yet." },

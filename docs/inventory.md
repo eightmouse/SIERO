@@ -167,7 +167,11 @@ The ordinary way to a team is a raid, an optional strategy and **Build my team**
 
 A class or skill the player hasn't mentioned may be used, and the team then says that its unlock isn't confirmed. The player answers "I have it" or "I don't" right there. The same answers can be given in advance under **Account**, next to the Inventory. "Not said" and "don't have it" are different: only the second keeps SIERO from using something.
 
-The friend's summon is a recommendation for what to pick in the game. It is never shown as owned, or as certain to be in the support list.
+The friend's summon is a recommendation for what to pick in the game. It is never shown as owned, or as certain to be in the support list. SIERO only picks summons the game lets friends set as support.
+
+A small Inventory still gives a team. Places SIERO can't fill stay **open**, for the player's own choice. The team says how many copies wait for something from the player, how many SIERO can't evaluate yet, and that its numbers only count the filled places. It never says that no better piece exists.
+
+Transcended characters and summons count at 5★. They are listed apart from assumed progression, because the player has nothing to correct.
 
 The answers are not in `user.sqlite`. They are one versioned JSON object, `siero.account`, in the app's local storage, written by [account.svelte.ts](../src/lib/account.svelte.ts). It holds classes and class skills the player has or doesn't have, whether the sub aura slots are open, and the skills of weapons that have a choice.
 

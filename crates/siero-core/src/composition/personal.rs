@@ -6,6 +6,7 @@
 
 use super::assumptions::{AbilityGap, Asset, Assets, Basis, JobGap, Limit, Mechanics, Profile, Rules, Setting, State, Unsupported};
 use super::aura::Aura;
+use super::lending::{lending, Lending, RIVALS};
 use super::weapon_stages::Skills;
 use super::evaluation::SourceKind;
 use super::*;
@@ -78,6 +79,8 @@ pub struct Identity {
 #[serde(rename_all = "snake_case")]
 pub enum Standing {
     Confirmed,
+    /// Below what the player has, because SIERO can't evaluate the transcended state.
+    Lowered,
     /// The player's state as assumed. At least one value isn't confirmed, which includes whether
     /// the copy is transcended.
     Assumed,
@@ -116,6 +119,8 @@ pub struct Borrowed {
     #[serde(flatten)]
     pub support: Support,
     pub name: String,
+    /// What is known about whether a friend can lend it.
+    pub lending: Lending,
     pub aura: Aura,
 }
 
@@ -125,12 +130,31 @@ pub struct Recommendation {
     pub element: Element,
     pub build: Build,
     pub support: Borrowed,
+    pub open_places: Vec<OpenPlaces>,
     /// What the search for this class package left out. Another team could be better.
     pub pruned: Pruned,
     /// Every registered copy, in kind and UID order.
     pub assets: Vec<Reviewed>,
     /// Packages that weren't compared, and why.
     pub refused_jobs: Vec<(String, Vec<JobGap>)>,
+}
+
+/// Places the team leaves empty. The main weapon, the main summon and the front line are always
+/// filled. Sub aura slots are a setting of the account and don't count here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OpenPlaces {
+    pub kind: Kind,
+    pub count: usize,
+    pub why: Open,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Open {
+    /// Every usable copy is in the team.
+    NothingLeft,
+    /// Usable copies are left. None that was compared can join and improves the team.
+    NoneHelps,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -148,6 +172,8 @@ pub enum Reason {
     SupportElement,
     /// No main aura effect is verified for this summon.
     SupportAura,
+    /// The game doesn't let players set this summon as support.
+    SupportNotAllowed,
     /// This copy isn't usable, isn't owned or is listed twice.
     RequiredWeapon(u32),
     /// Skills were stated for a copy that isn't owned or whose skills SIERO can't take from a request.
@@ -209,9 +235,11 @@ fn usable(state: &State, progression: Progression) -> Option<(&Profile, Standing
     if let (Progression::Obtainable, Some(p)) = (progression, potential) {
         let raised = [Some(p.uncap), p.level, p.skill_level].into_iter().flatten()
             .any(|s| matches!(s.basis, Basis::Upgrade { .. }));
-        return Some((p, if raised { Standing::Upgrade } else { Standing::Unresolved }));
+        let lowered = p.limits.contains(&Limit::TranscendenceLeftOut);
+        return Some((p, if raised { Standing::Upgrade } else if lowered { Standing::Lowered } else { Standing::Unresolved }));
     }
     let p = current.as_ref().ok()?;
+    if p.limits.contains(&Limit::TranscendenceLeftOut) { return Some((p, Standing::Lowered)); }
     let confirmed = [Some(p.uncap), p.level, p.skill_level].into_iter().flatten()
         .all(|s| s.basis == Basis::Confirmed) && !p.limits.contains(&Limit::TranscendenceUnknown);
     Some((p, if confirmed { Standing::Confirmed } else { Standing::Assumed }))
@@ -274,6 +302,8 @@ fn collect(rules: &Rules, assets: &Assets, element: Element, request: &Request) 
         };
         pool.outcomes.push(outcome);
     }
+    // They exclude each other and give the same, so one of them is all a team can use.
+    if RIVALS.iter().all(|id| pool.summons.contains_key(*id)) { pool.summons.remove(RIVALS[1]); }
     pool
 }
 
@@ -308,13 +338,11 @@ fn distinct_mains(summons: &BTreeMap<String, Summon>, element: Element) -> Vec<&
 /// skills on. It is always among the aura candidates while those slots are open.
 fn shortlist(pool: &Pool, element: Element, aura_slots: bool) -> std::result::Result<BTreeMap<String, [Vec<String>; 2]>, Reason> {
     let summons = &pool.summons;
-    if summons.len() < 5 {
-        return Err(Reason::TooFew { kind: Kind::Summon, usable: summons.len(), needed: 5 });
-    }
+    if summons.is_empty() { return Err(Reason::TooFew { kind: Kind::Summon, usable: 0, needed: 1 }); }
     let mains = distinct_mains(summons, element);
     if mains.is_empty() { return Err(Reason::NoMainSummon); }
     Ok(mains.into_iter().map(|main| {
-        (main.clone(), subs_beside(summons, main, element, aura_slots, |_| true).expect("five summons"))
+        (main.clone(), subs_beside(summons, main, element, aura_slots, |_| true))
     }).collect())
 }
 
@@ -340,23 +368,21 @@ fn weaker_subs(summons: &BTreeMap<String, Summon>, listed: &BTreeMap<String, [Ve
         let mut found: Vec<[Vec<String>; 2]> = Vec::new();
         for normal in &steps[0] { for omega in &steps[1] {
             let within = |s: &Summon| { let [n, o] = boosts(s, element); n <= *normal && o <= *omega };
-            if let Some(subs) = subs_beside(summons, main, element, aura_slots, within) {
-                if subs != *all && !found.contains(&subs) { found.push(subs); }
-            }
+            let subs = subs_beside(summons, main, element, aura_slots, within);
+            if subs != *all && !found.contains(&subs) { found.push(subs); }
         } }
         (main.clone(), found)
     }).collect()
 }
 
-/// The stat subs and aura candidates beside a main summon, from those that `may` be used. `None` if
-/// they don't fill the stat slots.
+/// The stat subs and aura candidates beside a main summon, from those that `may` be used. Stat slots
+/// are filled first, and stay open if there aren't enough.
 fn subs_beside(summons: &BTreeMap<String, Summon>, main: &String, element: Element, aura_slots: bool, may: impl Fn(&Summon) -> bool)
-    -> Option<[Vec<String>; 2]>
+    -> [Vec<String>; 2]
 {
     let mut left: Vec<_> = summons.iter().filter(|(id, s)| *id != main && may(s)).map(|(id, _)| id.clone()).collect();
-    if left.len() < 4 { return None; }
     left.sort_by_key(|id| (Reverse(summons[id].atk as i64), id.clone()));
-    let stat_subs: Vec<_> = left.drain(..4).collect();
+    let stat_subs: Vec<_> = left.drain(..left.len().min(4)).collect();
     let mut auras = Vec::new();
     if aura_slots {
         let worth = |id: &String, (stat, group): (&str, &str)| summons[id].sub.iter()
@@ -375,7 +401,7 @@ fn subs_beside(summons: &BTreeMap<String, Summon>, main: &String, element: Eleme
         // One more HP aura than caps, because the strongest of a kind may already sit in a stat slot.
         for kind in [("hp", ""), ("damage_cap", ""), ("hp", "")] { take(kind, -1); }
     }
-    Some([stat_subs, auras])
+    [stat_subs, auras]
 }
 
 /// Reserves worth asking for: the strongest passives, three at most. Everyone else can only fill
@@ -393,12 +419,14 @@ fn bench(actors: &BTreeMap<String, Actor>, element: Element) -> (BTreeMap<String
 fn borrow(rules: &Rules, wanted: Option<&Support>, element: Element) -> std::result::Result<(Borrowed, Summon), Reason> {
     let wanted = wanted.ok_or(Reason::NoSupportGiven)?;
     let name = rules.summon_name(&wanted.id).ok_or(Reason::UnknownSupport)?;
+    let lending = lending(&wanted.id);
+    if lending == Lending::Never { return Err(Reason::SupportNotAllowed); }
     let main = rules.support(&wanted.id, wanted.uncap).map_err(Reason::SupportUnsupported)?;
     if rules.element(Kind::Summon, &wanted.id) != Some(element) { return Err(Reason::SupportElement); }
     let main = main.map_err(Reason::SupportUncap)?;
     if best(&main.effects, element, "atk") + best(&main.effects, element, "aura_boost") == 0 { return Err(Reason::SupportAura); }
     Ok((
-        Borrowed { support: wanted.clone(), name: name.into(), aura: main.clone() },
+        Borrowed { support: wanted.clone(), name: name.into(), lending, aura: main.clone() },
         // It lends its aura and nothing else.
         Summon { name: name.into(), stage: wanted.uncap, atk: 0., main: main.effects, sub: vec![] },
     ))
@@ -438,13 +466,16 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request, 
             return Err(Reason::RequiredWeapon(*uid));
         }
     }
-    // Only one of these swords fits in a grid.
-    let mut swords = request.required_weapons.iter().filter(|uid| pool.configured.contains_key(uid));
-    if let (Some(_), Some(second)) = (swords.next(), swords.next()) { return Err(Reason::RequiredWeapon(*second)); }
-    let weapons = pool.weapons.len() - pool.configured.len().saturating_sub(1);
+    // Equip limits hold for required weapons too.
+    for (n, uid) in request.required_weapons.iter().enumerate() {
+        if request.required_weapons[..n].iter().any(|other| exclude_each_other(&pool.weapons[other].1, &pool.weapons[uid].1)) {
+            return Err(Reason::RequiredWeapon(*uid));
+        }
+    }
+    let weapons = most_together(pool.weapons.values().map(|w| &w.1));
     let names = rules.scoped_facts(&request.raid, std::iter::empty(), &pool.actors).actors
         .into_values().map(|a| a.name).collect::<BTreeSet<_>>().len();
-    for (kind, usable, needed) in [(Kind::Character, names, 5), (Kind::Weapon, weapons, 10)] {
+    for (kind, usable, needed) in [(Kind::Character, names, 3), (Kind::Weapon, weapons, 1)] {
         if usable < needed { return Err(Reason::TooFew { kind, usable, needed }); }
     }
     let subs = shortlist(pool, element, request.sub_aura_slots)?;
@@ -456,6 +487,18 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request, 
     // stage with itself, and no ability beyond the profile is left to find.
     let facts = rules.scoped_facts(&request.raid, jobs.iter().map(|j| j.id.as_str()), &pool.actors);
     let (reserves, reserves_pruned) = bench(&facts.actors, element);
+    // An open place is a weapon without anything. The search takes one where no other weapon is left,
+    // or where each of them would take away more than it gives.
+    let costly = pool.weapons.values().filter(|(_, w)| !penalties(w).is_empty()).count();
+    let open = (10usize.saturating_sub(weapons) + costly).min(9);
+    let open: Vec<u32> = (0..=u32::MAX).rev().filter(|uid| !pool.weapons.contains_key(uid)).take(open).collect();
+    for uid in open {
+        let nothing = GridWeapon {
+            id: String::new(), name: String::new(), weapon_type: "none".into(), atk: 0., skill_level: 0, series: None,
+            ..pool.weapons.values().next().expect("one weapon").1.without_skills()
+        };
+        pool.weapons.insert(uid, (CopyState { uid, id: String::new(), uncap: 0, skill_level: 0 }, nothing));
+    }
     let inventory = Inventory {
         front: facts.actors.iter().map(|(id, a)| (id.clone(), a.uncap)).collect(),
         reserves,
@@ -504,7 +547,7 @@ type Need = (u32, u32);
 fn needs(kind: Kind, p: &Profile) -> [Need; 3] {
     let stars = match p.uncap.basis { Basis::Upgrade { from } => Some(from), _ => None };
     let of = |s: Option<Setting<u32>>, most: Option<u32>| s.map_or((0, 0), |s| match s.basis {
-        Basis::Confirmed => (0, 0),
+        Basis::Confirmed | Basis::Lowered { .. } => (0, 0),
         Basis::Upgrade { from } => (s.value - from.min(s.value), s.value - from.min(s.value)),
         Basis::Assumed { .. } => (s.value - most.unwrap_or(s.value).min(s.value), s.value),
     });
@@ -604,7 +647,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     let pruned = Pruned { reserves: reserves_pruned, ..pruned };
     prefer_ready(&mut build, &assets, element, rules, request);
     let picks = &build.selections;
-    let (mut unclear, mut unknown): (_, Vec<(&str, SourceKind, usize)>) = (BTreeSet::new(), Vec::new());
+    let (mut unclear, mut doubts): (_, [Vec<(&str, SourceKind, usize)>; 2]) = (BTreeSet::new(), Default::default());
     let mut hp = Vec::new();
     let mut evaluation = build.evaluation.take();
     let mut withheld: BTreeMap<String, Vec<(String, AbilityGap)>> = BTreeMap::new();
@@ -623,8 +666,9 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
             *outcome = Outcome::Selected { position, standing };
             // The pieces of "Equipment ATK". Summons in aura slots add neither.
             if c.kind == Kind::Weapon || (c.kind == Kind::Summon && position <= 5) { hp.push(rules.hp(c.kind, &c.item_id, profile)); }
-            if profile.limits.contains(&Limit::TranscendenceUnknown) {
-                unknown.push(match c.kind {
+            let doubt = [Limit::TranscendenceUnknown, Limit::TranscendenceLeftOut].iter().position(|l| profile.limits.contains(l));
+            if let Some(doubt) = doubt {
+                doubts[doubt].push(match c.kind {
                     Kind::Character => (picks.characters[position].name.as_str(), if position < 3 { SourceKind::Character } else { SourceKind::Reserve }, position),
                     Kind::Weapon => (picks.weapons[position].name.as_str(), SourceKind::Weapon, position),
                     Kind::Summon => (picks.summons[position].name.as_str(), SourceKind::summon(position), position),
@@ -650,6 +694,12 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
             }
         }
     }
+    let open_places = [(Kind::Character, 5, picks.characters.len()), (Kind::Weapon, 10, picks.weapons.len()), (Kind::Summon, 6, picks.summons.len())]
+        .into_iter().filter(|(_, places, filled)| filled < places).map(|(kind, places, filled)| {
+            let left = kind != Kind::Character && assets.assets.iter().zip(&pool.outcomes)
+                .any(|(a, o)| a.candidate.kind == kind && matches!(o, Outcome::NotChosen | Outcome::NotShortlisted));
+            OpenPlaces { kind, count: places - filled, why: if left { Open::NoneHelps } else { Open::NothingLeft } }
+        }).collect();
     let mut limits = Caveats::default();
     limits.about(N::FriendSummonNeeded, &[(SourceKind::SupportSummon, 1)], Some(support.support.uncap.into()),
         format!("Needs a friend with {} at {} stars.", support.name, support.support.uncap));
@@ -662,11 +712,14 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
         }
     }
     if pruned.reserves { limits.push(N::ReservesShortlisted, "Only the three strongest reserve passives were compared."); }
-    if !unknown.is_empty() {
-        let subjects: Vec<_> = unknown.iter().map(|(_, kind, n)| (*kind, *n)).collect();
-        let names: Vec<_> = unknown.iter().map(|(name, ..)| *name).collect();
-        limits.about(N::TranscendenceNotRecorded, &subjects, None,
-            format!("Counted at 5 stars, because it isn't recorded whether they are transcended: {}.", names.join(", ")));
+    for ((code, text), copies) in [
+        (N::TranscendenceNotRecorded, "Counted at 5 stars, because it isn't recorded whether they are transcended"),
+        (N::TranscendenceLeftOut, "Counted at 5 stars, without what their transcendence adds"),
+    ].into_iter().zip(&doubts) {
+        if copies.is_empty() { continue; }
+        let subjects: Vec<_> = copies.iter().map(|(_, kind, n)| (*kind, *n)).collect();
+        let names: Vec<_> = copies.iter().map(|(name, ..)| *name).collect();
+        limits.about(code, &subjects, None, format!("{text}: {}.", names.join(", ")));
     }
     if !unclear.is_empty() {
         let subjects: Vec<_> = unclear.iter().map(|(_, n)| (SourceKind::summon(*n), *n)).collect();
@@ -674,7 +727,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
         limits.about(N::AuraTextUnclear, &subjects, None,
             format!("Some aura effects are left out because their conditions are unclear: {}.", names.into_iter().collect::<Vec<_>>().join(", ")));
     }
-    let empty = 8 - picks.summons.len();
+    let empty = 8 - picks.summons.len().max(6);
     if empty > 0 {
         limits.about(N::SubAuraSlotsEmpty, &[], Some(empty as f64),
             format!("{empty} sub aura {} empty.", if empty == 1 { "slot is" } else { "slots are" }));
@@ -684,5 +737,5 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     build.match_details();
     report::derived(&mut build.details, hp.into_iter().sum());
     build.add_limits(limits);
-    Ok(Ok(Box::new(Recommendation { identity, element, build, support, pruned, assets: reviewed(assets, pool.outcomes), refused_jobs: refused })))
+    Ok(Ok(Box::new(Recommendation { identity, element, build, support, open_places, pruned, assets: reviewed(assets, pool.outcomes), refused_jobs: refused })))
 }

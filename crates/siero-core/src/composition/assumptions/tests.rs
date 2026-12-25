@@ -20,7 +20,7 @@ fn game() -> Connection {
             ('t','skill',1,'','One','Lvl 95');
         INSERT INTO weapons(id,name,rarity,element,weapon_type,max_uncap,atk_max,series) VALUES
             ('w','W','SSR','fire','sabre',4,2000,NULL),('v','V','SSR','fire','sabre',4,2000,'omega'),
-            ('k','K','SSR','fire','sabre',4,2000,NULL),('o','O','SSR','fire','sabre',4,2000,'grand'),
+            ('k','K','SSR','fire','sabre',4,2000,NULL),('o','O','SSR','fire','sabre',4,2000,'celestial'),
             ('x','X','SSR','fire','sabre',6,4000,NULL),('n','N','SSR','any','sabre',4,2000,NULL),
             ('u','U','SSR','fire','sabre',4,2000,NULL);
         INSERT INTO weapon_skills(weapon_id,slot,unlock_level,name,icon) VALUES
@@ -223,13 +223,21 @@ fn confirmed_contradictions_resolve_to_nothing() {
 }
 
 #[test]
-fn transcendence_is_never_lowered_or_read_as_absent() {
-    let t = |changes, unverified: &[Field]| state(Kind::Character, "t", changes, unverified);
-    // Begun or unknown stage: withheld in P5.1a. Finished: known, and not supported.
-    for stage in [json!("started"), json!(1), json!(4)] {
-        assert!(matches!(t(json!({"uncap":5,"transcendence":stage}), &[]), State::Withheld));
+fn transcendence_counts_at_5_stars_and_is_never_read_as_absent() {
+    // Transcended to any stage: the state before it, marked as less than the player has.
+    let at = |changes, unverified: &[Field]| {
+        let (now, better) = resolved(Kind::Character, "t", changes, unverified);
+        let now = now.unwrap();
+        assert!(better.is_none() && now.limits == [Limit::TranscendenceLeftOut]);
+        (now.uncap, now.level.unwrap())
+    };
+    let stars = set(5, Basis::Confirmed);
+    for stage in [json!("started"), json!(1), json!(4), json!(5)] {
+        assert_eq!(at(json!({"uncap":5,"transcendence":stage}), &[]), (stars, set(100, ASSUMED)));
+        assert_eq!(at(json!({"uncap":5,"transcendence":stage,"level":130}), &[]), (stars, set(100, Basis::Lowered { from: 130 })));
+        assert_eq!(at(json!({"uncap":5,"transcendence":stage,"level":100}), &[]), (stars, set(100, Basis::Confirmed)));
+        assert_eq!(at(json!({"uncap":5,"transcendence":stage,"level":54}), &[Field::Level]), (stars, set(100, ASSUMED)));
     }
-    assert!(matches!(t(json!({"uncap":5,"transcendence":5}), &[]), State::Unsupported(w) if w == [Unsupported::Transcended]));
     // Nothing said, or only 5 stars. It stays an open question beside the supported state.
     for changes in [json!({}), json!({"uncap":5})] {
         let (now, better) = resolved(Kind::Character, "t", changes, &[]);
@@ -250,6 +258,16 @@ fn transcendence_is_never_lowered_or_read_as_absent() {
     }
     assert!(matches!(state(Kind::Weapon, "x", json!({}), &[]), State::Unsupported(w) if w == [Unsupported::OnlyTranscendedValues]));
     assert!(matches!(state(Kind::Summon, "z", json!({"uncap":5}), &[]), State::Unsupported(w) if w == [Unsupported::OnlyTranscendedValues]));
+    // No values from before a transcendence: still unusable.
+    for (kind, id) in [(Kind::Weapon, "x"), (Kind::Summon, "z")] {
+        assert!(matches!(state(kind, id, json!({"uncap":5,"transcendence":5}), &[]), State::Unsupported(_)));
+    }
+    let (now, better) = resolved(Kind::Summon, "2040094000", json!({"uncap":5,"transcendence":3,"level":230}), &[]);
+    let now = now.unwrap();
+    let Mechanics::Summon { atk, main, .. } = &now.mechanics else { panic!() };
+    assert_eq!((*atk, main.effects[0].value, now.level, better.is_none()), (3685., 150., Some(set(200, Basis::Lowered { from: 230 })), true));
+    // Without its level there is still nothing to go by.
+    assert_eq!(resolved(Kind::Summon, "2040094000", json!({"uncap":5,"transcendence":3}), &[]).0.unwrap_err(), [Gap::LevelCapUnknown(5)]);
 }
 
 /// Agni's values below its transcendence come from the approved evidence.
@@ -300,7 +318,7 @@ fn selectable_skills_and_unsupported_items_stay_explicit() {
     assert_eq!(listed, [("a2", 120), ("a10", 0)]);
     assert!(rules.choices("w").is_empty());
     for (id, why) in [
-        ("o", Unsupported::Series("grand".into())), ("n", Unsupported::Element), ("u", Unsupported::UnreadSkills),
+        ("o", Unsupported::Series("celestial".into())), ("n", Unsupported::Element), ("u", Unsupported::UnreadSkills),
     ] {
         let State::Unsupported(found) = state(Kind::Weapon, id, json!({}), &[]) else { panic!("{id}") };
         assert_eq!(found[0], why);
@@ -379,11 +397,11 @@ fn real_pack_gives_owned_copies_the_values_the_engine_already_uses() {
             (id, (stage, serde_json::to_value(w).unwrap()))
         }));
         summons.extend(c.summons);
-        grand.extend(engine::load_weapons(&db, element).unwrap().into_iter().filter(|w| w.series.as_deref() == Some("grand")).map(|w| (w.id.clone(), w)));
+        grand.extend(engine::load_weapons(&db, element).unwrap().into_iter().filter(|w| w.series.as_deref().is_some_and(|s| REVIEWED_SERIES.contains(&s))).map(|w| (w.id.clone(), w)));
     }
     let mut counts = BTreeMap::<_, u32>::new();
     let mut found = (0, 0);
-    let mut reviewed = 0;
+    let mut reviewed = BTreeMap::<String, u32>::new();
     for a in &assets.assets {
         let label = match &a.state {
             State::Withheld => "withheld", State::Unsupported(_) => "unsupported", State::Contradictory(_) => "contradictory",
@@ -393,12 +411,15 @@ fn real_pack_gives_owned_copies_the_values_the_engine_already_uses() {
         let State::Resolved { current: Ok(p), .. } = &a.state else { continue };
         match &p.mechanics {
             // The pack has the same ATK, and only values that the reviewed list has too.
-            Mechanics::Weapon(w) if w.series.as_deref() == Some("grand") => {
+            Mechanics::Weapon(w) if w.series.as_deref().is_some_and(|s| REVIEWED_SERIES.contains(&s)) => {
                 let pack = &grand[&w.id];
-                assert_eq!((pack.atk, pack.skill_level, p.uncap.value), (w.atk, w.skill_level, 4));
+                let highest: u32 = db.query_row("SELECT max_uncap FROM weapons WHERE id=?1", [&w.id], |r| r.get(0)).unwrap();
+                assert_eq!((pack.atk, pack.skill_level, highest), (w.atk, w.skill_level, p.uncap.value), "{}", w.name);
                 let values = |w: &GridWeapon| w.bonuses.iter().map(|b| format!("{b:?}")).collect::<BTreeSet<_>>();
                 assert!(values(pack).is_subset(&values(w)), "{}: {:?} {:?}", w.name, values(pack), values(w));
-                reviewed += 1;
+                *reviewed.entry(w.series.clone().unwrap()).or_insert(0) += 1;
+                let more = values(w).difference(&values(pack)).cloned().collect::<Vec<_>>();
+                if !more.is_empty() { eprintln!("{}: only reviewed {more:?}", w.name); }
             }
             Mechanics::Weapon(w) => {
                 assert_eq!(weapons[&w.id], (p.uncap.value, serde_json::to_value(w).unwrap()));
@@ -425,7 +446,9 @@ fn real_pack_gives_owned_copies_the_values_the_engine_already_uses() {
         }
     }
     // Nothing the engine supports is lost, apart from finished transcendence it reads through stage 5.
-    assert_eq!((found.0, reviewed), (weapons.len(), 10));
+    assert_eq!(found.0, weapons.len());
+    // Ten Grand weapons have values of their own. The rest passes the general rules.
+    assert_eq!(reviewed, BTreeMap::from([("grand".into(), 40), ("odious".into(), 17), ("revans".into(), 16)]));
     let finished: i64 = db.query_row("SELECT count(*) FROM summons WHERE rarity='SSR' AND max_uncap=6 AND element<>'any'", [], |r| r.get(0)).unwrap();
     assert_eq!(found.1 + finished as usize, summons.len());
     println!("{counts:#?}");

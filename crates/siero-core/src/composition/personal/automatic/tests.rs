@@ -1,7 +1,7 @@
 use super::super::tests::{armory, ask, enough, own, run, setup, ELEMENTS};
 use super::*;
 use crate::composition::personal::reply::Reply;
-use crate::inventory::Store;
+use crate::inventory::{Items, Store};
 use serde_json::{json, Value};
 
 fn unlocked(ids: &[&str]) -> Stated { Stated { unlocked: ids.iter().map(|i| i.to_string()).collect(), ..Stated::default() } }
@@ -75,7 +75,7 @@ fn missing_statements_are_refused_by_name() {
     assert_eq!(refuse(&|w| { w.available.classes.locked.insert("bow".into()); w.class = Some("bow".into()); }), Reason::Classes(vec![("bow".into(), vec![unlocked])]));
     assert!(matches!(refuse(&|w| { w.available.classes.locked.insert("j".into()); }), Reason::NoTeam(why) if why[0].why == Shortfall::Equipment));
     let (empty, rules) = setup(2);
-    assert_eq!(reason(&rules, &empty, &wish(2)), Reason::TooFew { kind: Kind::Character, usable: 0, needed: 5 });
+    assert_eq!(reason(&rules, &empty, &wish(2)), Reason::TooFew { kind: Kind::Character, usable: 0, needed: 3 });
 }
 
 #[test]
@@ -221,6 +221,27 @@ fn without_any_statement_everything_is_considered_and_named() {
 }
 
 #[test]
+fn open_places_say_what_the_player_can_do_about_the_rest() {
+    let (mut store, rules) = setup(0);
+    for i in 1..=3 { own(&mut store, Kind::Character, &format!("c{i}"), json!({})); }
+    // Usable, usable, no values below the highest uncap, a missing uncap, and skills SIERO can't use.
+    for (id, changes) in [("w1", json!({})), ("w1", json!({})), ("w2", json!({"uncap": 3})), ("w3", json!({"level": 100})), ("k", json!({}))] {
+        own(&mut store, Kind::Weapon, id, changes);
+    }
+    for _ in 0..3 { own(&mut store, Kind::Summon, "s3", json!({})); }
+    let mut w = Wish { progression: Progression::Current, ..wish(0) };
+    let reply = |w: &Wish| serde_json::to_value(Reply::new(&rules, answer(&rules, &store, w))).unwrap();
+    let place = |kind: &str, count: u32, to_settle: u32, not_supported: u32, spare: u32|
+        json!({"kind": kind, "count": count, "why": "nothing_left", "to_settle": to_settle, "not_supported": not_supported, "spare": spare});
+    assert_eq!(reply(&w)["personal"]["open_places"], json!([place("character", 2, 0, 0, 0), place("weapon", 8, 1, 2, 0), place("summon", 4, 0, 0, 2)]));
+    // A refusal repeats exactly, also the part nobody chose.
+    w.available = Available { classes: locked(&["j", "bow"]), ..Available::default() };
+    let first = reply(&w);
+    assert!(first["team"].is_null());
+    for _ in 0..5 { assert_eq!(reply(&w), first); }
+}
+
+#[test]
 fn an_unlocked_twin_wins_and_a_locked_class_takes_its_skills_along() {
     let (_, mut rules) = setup(0);
     let j = rules.facts.classes["j"].clone();
@@ -239,4 +260,53 @@ fn an_unlocked_twin_wins_and_a_locked_class_takes_its_skills_along() {
     assert_eq!(offer(Available { classes: unlocked(&["k"]), ..Available::default() }).1, ["j"]);
     let (id, others, left) = offer(Available { classes: locked(&["k"]), ..Available::default() });
     assert_eq!((id.as_str(), others.len(), left.contains("k:0"), left.contains("j:0")), ("j", 0, false, true));
+}
+
+/// Every summon of the game's own catalog: whether it can be borrowed, and that an owned one still can
+/// be used.
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn only_summons_that_friends_can_lend_are_borrowed() {
+    use crate::composition::lending::{lending, Lending, CHECKED, NEVER, RIVALS};
+    let db = rusqlite::Connection::open_with_flags(std::env::var_os("SIERO_PACK").unwrap(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let rules = Rules::load(&db).unwrap();
+    // The list names summons of this catalog.
+    for (id, name) in NEVER.iter().chain(&CHECKED) {
+        let real: String = db.query_row("SELECT name FROM summons WHERE id=?1 AND rarity='SSR'", [id], |r| r.get(0)).unwrap();
+        assert!(name.starts_with(&real), "{id} {name} {real}");
+    }
+    let listed = choices(&rules).supports;
+    assert!(listed.iter().all(|s| s.lending == lending(&s.id) && s.lending != Lending::Never));
+    let offered = |state| listed.iter().filter(|s| s.lending == state).count();
+    println!("{} checked, {} not checked", offered(Lending::Checked), offered(Lending::NotChecked));
+    for (element, raid) in [("fire", "tiamat-aura-omega-impossible"), ("water", "atum-impossible"), ("earth", "leviathan-mare-omega-impossible"),
+        ("wind", "yggdrasil-arbos-omega-impossible"), ("light", "celeste-ater-omega-impossible"), ("dark", "luminiera-credo-omega-impossible")]
+    {
+        let of: Element = serde_json::from_value(json!(element)).unwrap();
+        let mut store = Store::temporary(Items::load(&db).unwrap()).unwrap();
+        for (kind, table) in [(Kind::Character, "characters"), (Kind::Weapon, "weapons")] {
+            let mut query = db.prepare(&format!("SELECT id FROM {table} WHERE rarity='SSR' AND element=?1 AND max_uncap<6 ORDER BY id LIMIT 60")).unwrap();
+            for id in query.query_map([element], |r| r.get::<_, String>(0)).unwrap() { store.add(kind, &id.unwrap(), 0).unwrap(); }
+        }
+        // Owned, the restricted ones are main or sub summons like any other.
+        for (id, _) in &NEVER { store.add(Kind::Summon, id, 0).unwrap(); }
+        let restricted: Vec<_> = NEVER.iter().filter(|s| rules.catalog_element(Kind::Summon, s.0) == Some(of)).collect();
+        let wish: Wish = serde_json::from_value(json!({"raid": raid, "plan": "auto", "progression": "current", "available": {}, "sub_aura_slots": true})).unwrap();
+        let a = recommend(&rules, &store.snapshot().unwrap(), &wish).unwrap();
+        assert!(a.other_supports.iter().all(|s| lending(&s.id) == Lending::Checked));
+        if let Ok(r) = &a.result {
+            assert_eq!(r.support.lending, Lending::Checked);
+            let own: Vec<_> = r.build.selections.summons.iter().enumerate().filter(|(n, _)| *n != 1).map(|(_, s)| s.id.as_str()).collect();
+            assert!(!own.is_empty() && own.iter().all(|id| lending(id) == Lending::Never), "{own:?}");
+            assert!(!RIVALS.iter().all(|id| own.contains(id)), "{own:?}");
+        } else { assert!(restricted.is_empty(), "{element} {:?}", a.result.err()); }
+        for (id, _) in &restricted {
+            let wish = Wish { support: Some(Support { id: id.to_string(), uncap: 4 }), ..wish.clone() };
+            assert_eq!(recommend(&rules, &store.snapshot().unwrap(), &wish).unwrap().result.unwrap_err().reason, Reason::SupportNotAllowed);
+        }
+        // One that nobody checked can be asked for, and says so.
+        let unknown = listed.iter().find(|s| s.element == of && s.lending == Lending::NotChecked).unwrap();
+        let wish = Wish { support: Some(Support { id: unknown.id.clone(), uncap: unknown.uncaps[0] }), ..wish };
+        if let Ok(r) = recommend(&rules, &store.snapshot().unwrap(), &wish).unwrap().result { assert_eq!(r.support.lending, Lending::NotChecked); }
+    }
 }

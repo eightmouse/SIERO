@@ -200,17 +200,39 @@ try {
   })()`);
   const ask = (available = {}) => app.run(`__TAURI_INTERNALS__.invoke('inventory_team', { wish: ${JSON.stringify({ raid, plan: "auto", progression: "current", available })} })`);
   await app.run("localStorage.removeItem('siero.account')");
-  // Most copies in the old file are too low to evaluate, so it can't fill a grid.
+  // Most copies in the old file are too low to evaluate, so its team can't fill the grid.
   const few = await ask(), short = await onScreen(raid);
-  assert.equal(few.refusal?.too_few?.kind, "weapon", JSON.stringify(few.refusal));
-  assert.deepEqual([short.team, short.refusal], [null, "Not enough weapons for this fight"]);
+  const gaps = few.personal.open_places.find((o) => o.kind === "weapon");
+  assert(few.team && gaps?.count > 0 && gaps.to_settle > 0 && gaps.not_supported > 0, JSON.stringify(few.refusal ?? few.personal.open_places));
+  assert(short.team?.includes(few.team.class), JSON.stringify(short));
+  assert.equal(await app.run('document.querySelectorAll(".wt.vacant").length'), gaps.count);
   await app.picture("too-few");
-  passed("an Inventory with too few usable weapons is refused with that reason");
+  passed("an Inventory with too few usable weapons gets a team with open places");
   // A new file with one copy of every SSR item. In the old one, copies come after a UID that the engine can't take.
   await app.stop();
   clear();
   app = await start(9618, 9614);
-  const more = catalog.filter((i) => i.rarity === "SSR").map((i) => ({ kind: i.kind, itemId: i.id, expectedCopies: 0 }));
+  // Three characters, a weapon and a summon are enough. Every other place stays open and says so.
+  const small = [["character", "3040633000"], ["character", "3040481000"], ["character", "3040601000"], ["weapon", "1040612700"], ["summon", "2040306000"]], fire = "tiamat-aura-omega-impossible";
+  const register = async (list) => {
+    await app.run(`(async () => { for (const [kind, itemId] of ${JSON.stringify(list)}) await __TAURI_INTERNALS__.invoke("inventory_add", { kind, itemId, expectedCopies: 0 }); })()`);
+    await app.run("setTimeout(() => location.reload(), 50), 0");
+    await wait(3000);
+  };
+  await register(small.filter(([kind]) => kind !== "weapon"));
+  const unarmed = await onScreen(fire);
+  assert.deepEqual([unarmed.team, unarmed.refusal], [null, "Not enough weapons for this fight"]);
+  passed("an Inventory without a usable weapon is refused with that reason");
+  await register(small.filter(([kind]) => kind === "weapon"));
+  const lean = await onScreen(fire), tiny = await app.run(`__TAURI_INTERNALS__.invoke('inventory_team', { wish: ${JSON.stringify({ raid: fire, plan: "auto", progression: "current", available: {} })} })`);
+  const open = Object.fromEntries(tiny.personal.open_places.map((o) => [o.kind, o.count]));
+  assert.deepEqual(open, { character: 2, weapon: 9, summon: 4 });
+  assert.equal(tiny.personal.support.lending, "checked");
+  assert(lean.team?.includes(tiny.team.class), JSON.stringify(lean));
+  assert.deepEqual(await app.run(`[document.querySelectorAll(".pcard.vacant").length, document.querySelectorAll(".wt.vacant").length, document.querySelectorAll(".sm.vacant").length]`), [2, 9, 4]);
+  await app.picture("open-places");
+  passed("a very small Inventory gets a team, and every place it can't fill is shown as open");
+  const more = catalog.filter((i) => i.rarity === "SSR" && !small.some(([kind, id]) => kind === i.kind && id === i.id)).map((i) => ({ kind: i.kind, itemId: i.id, expectedCopies: 0 }));
   await app.run(`(async () => { for (const a of ${JSON.stringify(more)}) await __TAURI_INTERNALS__.invoke("inventory_add", a); })()`);
   await app.run("setTimeout(() => location.reload(), 50), 0");
   await wait(3000);

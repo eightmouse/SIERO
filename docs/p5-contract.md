@@ -22,7 +22,7 @@ Load [RuntimeCatalog](../crates/siero-core/src/composition/runtime.rs) once from
 `Resolution` carries the pack build stamp, session-scoped Inventory revision and candidates in kind and UID order. Preserve the original signed 64-bit UID and copy revision. The physical key is the pair of kind and UID. Recheck the catalog ID and maximum independently. Each observation is absent, unverified or confirmed according to its value and field mark. Row source alone never confirms progression.
 
 - `PendingRules` supplies a checked 32-bit UID for subsequent mechanical resolution. It grants no eligibility, numeric value or unlock. This applies even to a fully populated copy.
-- `Withheld` lists identity, catalog, conflict and unsupported-state reasons. Confirmed transcendence that is begun but not finished, with a known stage or not, and confirmed SP are withheld. The observation keeps the stage, and nothing lowers it to 5 stars. C1 has no selectable weapon configurations. Preserve distinct catalog slot numbers as unresolved without assuming any slot is active. A missing option record does not establish mechanical support.
+- `Withheld` lists identity, catalog, conflict and unsupported-state reasons. Confirmed transcendence that is begun but not finished, with a known stage or not, and confirmed SP are withheld. The observation keeps the stage. For characters and summons the assumption policy then uses [the state before it](#b-transcended-copies). C1 has no selectable weapon configurations. Preserve distinct catalog slot numbers as unresolved without assuming any slot is active. A missing option record does not establish mechanical support.
 
 `transcendence_unresolved` marks a copy confirmed at 5 stars on an item with catalog maximum 6 whose transcendence is absent or unverified. It is an open question for P5.1b, not a reason to withhold and not "not transcended". It can accompany either outcome.
 
@@ -44,14 +44,14 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-9`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-12`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
 | State | Meaning |
 | --- | --- |
 | `Withheld` | P5.1a withheld it. The candidate has the reasons |
-| `Unsupported` | SIERO has no mechanics for the item or for its finished transcendence, whatever else is known |
+| `Unsupported` | SIERO has no mechanics for the item, or for a transcended weapon, whatever else is known |
 | `Contradictory` | Confirmed values that can't belong to one copy |
 | `Resolved` | `current` is a profile or a list of gaps. `potential` is the highest supported state, present only when `current` isn't already that |
 
@@ -66,7 +66,7 @@ Each copy has one state:
 - **Nothing recorded:** assume the highest supported state. That is the catalog maximum up to 5 stars, the level cap where a reviewed rule states it (weapons 100, 150 and 200 at 3, 4 and 5 stars, characters 80 and 100 at 4 and 5), and the matching weapon skill level.
 - **Confirmed lower:** it stays. If no reviewed value exists for that state, `current` lists the gap and only `potential` has numbers.
 - **Unconfirmed:** a value that differs from the assumption is a gap, neither used nor replaced. One that equals it is still `Assumed`. An unconfirmed level or skill level that is too high for a confirmed uncap is ignored.
-- **Transcendence:** unfinished stays withheld and finished is unsupported. Neither is lowered to 5 stars. Unknown is reported as `TranscendenceUnknown`. If an unconfirmed stage or a level above the 5-star cap suggests it, there is no current profile and no potential, because 5 stars could be a step down.
+- **Transcendence:** a transcended character or summon counts at 5 stars, marked as [less than the player has](#b-transcended-copies). A transcended weapon is unusable. Unknown is reported as `TranscendenceUnknown`. If an unconfirmed stage or a level above the 5-star cap suggests it, there is no current profile and no potential, because 5 stars could be a step down.
 - **Characters:** abilities follow the level and are base effects only. An ability counts when its text states an unlock level below 100 and no other condition. No source says whether level 100 abilities also need a Fate Episode, so they are `UnlockNotProven`. The confirmed P4 path accepts those once the player confirms level 100.
 - **Weapons:** a lower skill level works only for a single documented ATK skill with an exact point at that level. No interpolation.
 - **Summons:** no source states the level of the pack's ATK, so profiles carry `LevelNotStated` and a recorded level is a gap. `AuraText` separates no text, unread text and read text. "Read" doesn't mean every clause was read, and only [plainly stated effects](#summon-effects) are credited.
@@ -170,7 +170,7 @@ The grid search keeps three hands and favors ATK. That can drop the only weapon 
 Double attack is read from `engine::evaluate`, so conditions, weapon counts, caps and boost thresholds follow the same rules as the final result. There is no separate list of effects to keep up to date. With open slots the check counts more than any real grid can have:
 
 - The main hand and the required weapons count in full, with what they take away. Every kind of main hand is tried.
-- All other weapons count at once, but only with what they give. Nobody has to equip them, so what they take away can't rule a team out. If the Inventory has exactly ten usable weapons, all of them are needed and count in full.
+- All other weapons count at once, but only with what they give. Nobody has to equip them, so what they take away can't rule a team out. A place can also stay open, so no weapon is needed only to fill the grid.
 
 It can therefore call for a needless second search or `SearchLimited`, but it can't rule out a grid that works. This relies on penalties being fixed amounts of max HP or double attack that no aura changes. `supported_penalties_are_fixed_amounts` checks that for every SSR weapon in the pack.
 
@@ -194,7 +194,7 @@ The minimum counts, class packages, required copies and the borrowed summon are 
 ### Bounds
 
 - Two main summons per grid, four stat subs by ATK, up to six aura candidates and three reserve passives reach the ranking. One copy of each summon is used. Another choice could be better, and results say so.
-- Five characters with different names, ten weapons and five summons are the minimum.
+- Three characters with different names, a main weapon and a main summon are the minimum. [Everything else can stay open](#b-open-places).
 - Characters use base abilities only. Reviewed enhancements and interactions remain on the confirmed path.
 
 ### Reproduce the checks
@@ -237,11 +237,71 @@ The ordinary request is a raid, a strategy and `available: {}`. Nothing has to b
 - An unlocked class includes its own fixed skill, because it can't be used without it. A skill that only locked classes bring counts as locked, unless it was stated as unlocked. A skill that can be equipped on several classes isn't ruled out by a locked class.
 - `package` in the reply names the class and the equipped skills of the team, each `confirmed` or `not_confirmed`. The second is something to check or unlock, never shown as available. `same_classes` says the same about each class, and nothing about its skills.
 - `support` is the summon to borrow in the game, at the highest uncap with values. A friend's copy at a lower uncap can give less than shown. `other_supports` names up to five more that work with the same class and skills, the best one first. The rest of the team can change with them, so one of them needs its own request. All have the origin `borrowed`: none is owned, and nothing says that a friend offers it.
-- `available.supports` limits the summons to a list. The app doesn't send it.
+- The game doesn't let players set some summons as support. [lending.rs](../crates/siero-core/src/composition/lending.rs) lists nine SSR ones whose gbf.wiki page says so, read on 2026-12-25. They are never borrowed, aren't in `team_choices`, and a request for one is refused with `support_not_allowed`. Owned ones can be main, sub or aura summons as before.
+- `lending` on `support` and on each summon in `team_choices` is `checked` or `not_checked`. Checked means that the summon's page states no restriction or that a recorded team borrowed it. SIERO only picks checked ones by itself: 34 of the 162 it could evaluate. The other 128 are used only if the player asks for one, and must not be shown as certain to be allowed.
+- `available.supports` limits the summons to a list, checked or not. The app doesn't send it.
 - `sub_aura_slots` can be left out. The slots then count as closed, and `sub_aura_slots_stated` is false.
 - A class, its skills and the support can be fixed for one request. A chosen skill that is locked is refused.
 
 Skills of Atma and Ultima Swords are stated per copy, together with the item ID. A restored backup can give a UID to another item. A statement that no longer matches is left out and listed in `ignored_weapon_skills`.
+
+<a id="b-open-places"></a>
+### Open places
+
+A player without ten usable weapons or five usable summons still gets a team. Nothing is made up to fill it.
+
+- The main weapon, the main summon and the front line are always filled. Other weapons, the four stat summons and the two reserves can stay open. Lists in the result are then shorter, with the filled places first.
+- In the search an open weapon place is a weapon without ATK, HP or skills. The ranking is unchanged. A place therefore also stays open when every weapon that is left would take away more than it gives, and a weapon's downside is never hidden to fill the grid. Required weapons always count in full.
+- `personal.open_places` lists them by kind, with `count` and `why`. `nothing_left` means that every usable copy is in the team. `none_helps` means that usable ones are left, but none that was compared can join and improves it.
+- Copies of the element that SIERO can't use as they are count in three groups: `to_settle` (the player can state or correct what is missing), `not_supported` (SIERO can't evaluate the item or its state yet) and `spare` (further copies of a summon, because the search takes one of each). The player can still equip all of them. `copies` has the reason for each.
+- In `selections.summons`, 2 to 5 are always ordinary sub places and 6 to 7 sub aura slots. A sub aura slot is only filled when no ordinary sub place is open.
+- What the player adds to an open place doesn't reduce anything the result counts for the other pieces. A weapon that SIERO can't evaluate can still take something away itself, and nothing says so.
+- Closed or empty sub aura slots aren't open places. The notice `sub_aura_slots_empty` counts them.
+- `too_few` is left for no usable weapon, no usable summon, or fewer than three characters with different names.
+
+<a id="b-equip-limits"></a>
+### Equip limits
+
+A party takes one weapon of each of these, in any slot. Source: gbf.wiki, Weapons, "Series-Based Restriction", read on 2026-12-24. The 778 recorded teams agree.
+
+| One per party | Series |
+| --- | --- |
+| Each on its own | Ultima (with Atma), Celestial, Destroyer (Doombringer), Bahamut, Hollowsky |
+| Together | Dark Opus and Draconic |
+| Together | Draconic Provenance and Draconic |
+
+- A Dark Opus and a Draconic Provenance go together. Seraphic weapons have no limit.
+- The rule is about legal teams, not ownership or worth. Further copies stay in the Inventory as `not_chosen`, and the search compares which one to take.
+- Two required weapons that exclude each other are refused with `required_weapon`, naming the second.
+- Beelzebub and The Supreme Conqueror exclude each other as summons. The catalog gives them the same ATK and auras, so the search takes only Beelzebub if the player has both. It takes every other summon once, which covers those limited to one copy.
+- Of these series, SIERO can use only the Atma and Ultima Swords so far. The rule comes before the others are admitted.
+
+<a id="b-reviewed-families"></a>
+### Grand, Revans and Odious weapons
+
+They have no equip limit and pass the same rules as ordinary weapons: at their highest state without transcendence, with an effect in the catalog for every skill and no selectable skill. 40 Grand, 16 Revans and 17 Odious weapons can be used. The ten Grand weapons from D2.2 keep their reviewed values. The rest stays `unsupported`, mostly with `unread_skills`.
+
+| Skill | What SIERO does |
+| --- | --- |
+| Enforcement (Revans) | 20% EX ATK and 15% DEF, only from a boost of 280% to weapon skills on. The catalog has the DEF alone, so SIERO reads the ATK from the text, under the same condition. DEF counts nowhere |
+| Insignia III, Bloodshed III (Revans), Bloodrage (Grand) | Their downside has no rule. The boost is `unevaluated` with `cost_not_evaluated`. Other skills of the weapon count |
+| Tyranny (Odious) | Its ATK counts and so does the 10% cut to max HP |
+| Optimus Exalto (Grand) | 30% to Normal skills, with the limit of 90% together |
+| Odious Exalto | `unsupported`. Odious skills count without any boost, which understates them |
+| Odious Stamina and Enmity | `unsupported` with `stacking_not_published` |
+| Skill damage cap, charge attack damage cap, supplemental charge attack damage, healing cap, debuff resistance | `unsupported` with `no_rule` |
+| Amplified, supplemental and bonus damage, ignored DEF | Shown as totals. The ranking doesn't use them |
+
+The catalog has no effect for the supplemental skill damage of Tempering or the chain burst part of Glory, on any weapon. Both only understate a weapon.
+
+<a id="b-transcended-copies"></a>
+### Transcended copies
+
+Transcended states aren't reviewed. A character or summon confirmed as transcended, at any stage, counts at 5 stars and at level 100 or 200. Its standing is `lowered`, its level has the basis `lowered` with the level it really has, and the limit `transcendence_left_out` says what is missing.
+
+This understates the copy and never overstates it. In the approved catalog, transcendence changes only two of the 13 abilities that SIERO reads on the 15 characters, and only adds to both. All twelve staged summons keep their main aura and have more ATK and HP. An unrecorded summon level stays `level_cap_unknown`.
+
+A transcended weapon stays unusable, because no values from before are known. Signs of a transcendence that nobody confirmed still give no profile.
 
 ### Automatic selection
 
@@ -265,6 +325,9 @@ The forecast in step 2 counts everything that depends on equipment as reached, s
 | 54 larger accounts, against the class stated in the stored request | 23 better, 6 equal, none worse. The other 25 have no team either way |
 | Each automatic answer asked again as its explicit request | Same team |
 | Time with eight supports, before all of them were compared | 12 accounts of 2,037 to 4,235 copies, five runs each on a quiet machine: median 0.23 s, slowest 0.56 s. Under other load up to 0.92 s |
+| Open places: 945 requests made before them, next to the engine before | 47 new teams where there were too few items. None lost, none ranked lower |
+| Open places: 525 Inventories with one weapon or summon less | None ranked higher than with it |
+| Open places: Inventories made from recorded teams | A team for 56% with the items of one team, 94% of three and 100% of ten. Before: 0%, 1% and 61% |
 | Time with nothing stated: 1,388 packages and up to 27 supports | Three accounts of 43 to 2,160 copies, three runs each: 0.11 to 0.28 s |
 
 Large accounts were only compared with one stated class, not with every package, so the best one can be missed there. `left_out` says when that is possible.
@@ -477,7 +540,7 @@ Personal recommendations count two more kinds. The confirmed P4 profiles keep th
 
 The values come from [D2.2](d22-weapon-normalization.md), digest `cd8f9224361ef56f079f104e6337749dbcb84308929bd0dd75b5a5064464f25f`. [weapon_stages.py](../pipeline/tools/weapon_stages.py) checks them against the pack and writes [weapon_stages.json](../crates/siero-core/data/weapon_stages.json). Like the summons, they belong in the pack at the next promotion.
 
-**Grand weapons.** Ten of 74 count, at 4 stars and level 150: Murgleis, Blutgang, Love Eternal, Reunion, Parazonium, Gambanteinn, Benedia, AK-4A, Fist of Destruction and Taisai Spirit Bow. D2.2 states every skill they have there, and its ATK and HP match the pack. The pack alone isn't enough, because it misses the second effect of several skills. The other 64 stay unsupported.
+**Grand weapons.** At this milestone ten of 74 counted (more do [since](#b-reviewed-families)), at 4 stars and level 150: Murgleis, Blutgang, Love Eternal, Reunion, Parazonium, Gambanteinn, Benedia, AK-4A, Fist of Destruction and Taisai Spirit Bow. D2.2 states every skill they have there, and its ATK and HP match the pack. The pack alone isn't enough, because it misses the second effect of several skills. The other 64 stay unsupported.
 
 - The skill that unlocks at level 120 or 150 replaces the first one in its slot. The one in the second slot adds to it.
 - Values exist at skill levels 1, 10 and 15 only. Anything between is a gap (`no_values_at_skill_level`).
@@ -495,7 +558,7 @@ The values come from [D2.2](d22-weapon-normalization.md), digest `cd8f9224361ef5
 - Values exist for the highest stage: 3 stars and skill level 10 for Atma, 5 stars and skill level 10, 15 or 20 for Ultima. An Ultima needs all three slots stated.
 - "Counted" affects the ranking by the share of the four active members who use sabres. It never changes the party's totals.
 - "Listed" effects are `unsupported` in the evidence with their stated value.
-- Only one of these swords fits in a grid. That is the cautious rule P4 uses, not a documented limit.
+- Only one of these swords fits in a grid. That is an [equip limit](#b-equip-limits) of the whole series.
 - Skills that don't describe the sword give `stated_skills` with `not_stated`, `unknown` or `no_values` per slot. Skills stated for any other copy refuse the request with `weapon_skills`.
 
 **The other five elements.** D2.2 reviewed the Fire swords. Its values are tables per skill, not per weapon. The water, earth, wind, light and dark swords use them only because their own catalog rows list the same skills, texts and values, and the same type, stars, ATK and HP. Both tools stop if a row differs. `check_p42` builds one Atma and one Ultima configuration per element on the pinned P4 pack. It also refuses a missing, locked, disputed or unknown skill, and a second sword.
@@ -980,7 +1043,7 @@ Black Dragon's Maw has two skills with 18% ATK. Inferno's Might counts. Inferno'
 ### Limits
 
 - **Required or optional upgrades:** results still say which selected copies are used above their confirmed state, and nothing about whether the team needs that. Only judging the team again without the upgrade can show it, which starts in P5.4.
-- Weapons and ordinary summons have values for their highest stage only. Finished transcendence is unsupported.
+- Weapons and ordinary summons have values for their highest stage only. What transcendence adds is left out.
 - Two uses of the summon evidence go beyond what its approval names, and need mine: ATK of an owned copy at an exact confirmed level, and keeping the values with the engine instead of the pack.
 - The Inventory can't record a sword's skills, so only a request can state them. The interface has no input for it.
 

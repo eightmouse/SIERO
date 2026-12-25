@@ -15,27 +15,32 @@
   import { assumption } from "../../lib/personal";
 
   const real = $derived(team());
-  import { isAssumed } from "./basis";
+  import { isAssumed, openOf } from "./basis";
+  let { more }: { /** Opens what the team rests on. */ more: () => void } = $props();
   /** An Inventory piece only gets a tag when its progression was assumed. */
   const assumed = (kind: "weapon" | "summon", at: number) => !!build && isAssumed(builder.personal, kind, at);
   const tagOf = (s: DisplaySlot) => (build ? (builder.personal ? "" : "Test") : s.how === "Kept" ? "Kept" : s.how === "Swapped" ? "Swap" : "Open");
   const idOf = (s: DisplaySlot) => (s.how === "Open" ? "" : s.id);
   const nameOf = (s: DisplaySlot) => (s.how === "Open" ? s.wiki : s.name);
-  type W = Weapon & { img?: string; swap?: boolean; assumed?: boolean };
+  type W = Weapon & { img?: string; swap?: boolean; assumed?: boolean; vacant?: boolean };
   const main = $derived(real && real.weapons[0] ? {
     id: idOf(real.weapons[0]), name: nameOf(real.weapons[0]), img: `weapon_b_${idOf(real.weapons[0])}.png`,
     note: build ? build.class : real.weapons[0].how === "Swapped" ? `for ${real.weapons[0].wiki}` : real.weapons[0].how === "Kept" ? "as recorded" : "nothing fits",
     uncap: 0, maxUncap: 0, sl: 0, element: real.element,
   } : { ...MAIN_WEAPON, img: undefined as string | undefined });
   const order = $derived(weaponOrder(real?.weapons.map(idOf) ?? []));
-  const grid: W[] = $derived(real ? order.slice(1).map(slot => {
+  /** Places nobody fills. They come after the filled ones and aren't pieces, so nothing can be selected there. */
+  const vacant = $derived({ weapon: build ? openOf(builder.personal, "weapon") : 0, summon: build ? openOf(builder.personal, "summon") : 0 });
+  const grid: W[] = $derived(real ? [...order.slice(1).map(slot => {
     const s = real!.weapons[slot];
     return { id: idOf(s), name: nameOf(s), tag: assumed("weapon", slot) ? "Assumed" : tagOf(s), assumed: assumed("weapon", slot), img: `weapon_b_${idOf(s)}.png`,
       open: s.how === "Open", swap: s.how === "Swapped" };
-  }) : GRID);
+  }), ...Array.from({ length: vacant.weapon }, (): W => ({ name: "Open", open: true, vacant: true }) as W)] : GRID);
+  /** Where the summons start among the pieces. */
+  const first = $derived(build ? order.length : grid.length + 1);
   const summons = $derived(real ? [
     { label: "Main & support", size: "big" as const, items: real.summons.slice(0, 2).map((s, i) => ({ id: idOf(s), role: i ? "SUPPORT" : "MAIN", name: nameOf(s).replace(" (friend summon)", ""), note: i ? "a friend's summon" : assumed("summon", 0) ? "assumed" : tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })) },
-    { label: "Sub summons", size: "" as const, items: real.summons.slice(2, 6).map((s, i) => ({ id: idOf(s), role: "SUB", name: nameOf(s), note: assumed("summon", i + 2) ? "assumed" : tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })) },
+    { label: "Sub summons", size: "" as const, items: [...real.summons.slice(2, 6).map((s, i) => ({ id: idOf(s), role: "SUB", name: nameOf(s), note: assumed("summon", i + 2) ? "assumed" : tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })), ...Array.from({ length: vacant.summon }, () => ({ id: "", role: "SUB", name: "Open", note: "your choice" }))] },
     { label: "Extra subs", size: "ex" as const, items: real.summons.slice(6).map((s, i) => ({ id: idOf(s), role: "EXTRA", name: nameOf(s), note: assumed("summon", i + 6) ? "assumed" : "" })) },
   ].filter((g) => g.items.length) : SUMMON_GROUPS);
   // for a real team: every piece that differs from the recorded one, and why
@@ -134,7 +139,7 @@
   });
   /** Which of the player's copies fill the chosen entry, and what was assumed about them. */
   const used = $derived((builder.personal?.copies ?? []).flatMap((c) =>
-    c.outcome === "selected" && c.kind === chosen?.kind && chosenGroup.some((m) => m.slot === c.position) && c.standing !== "confirmed" ? [`Assumed: ${assumption(c) || "progression not confirmed"}. You haven't confirmed this copy.`] : [])
+    c.outcome === "selected" && c.kind === chosen?.kind && chosenGroup.some((m) => m.slot === c.position) && c.standing !== "confirmed" ? [c.standing === "lowered" ? "Counts at 5★. What transcendence adds isn't included." : `Assumed: ${assumption(c) || "progression not confirmed"}. You haven't confirmed this copy.`] : [])
     .filter((line, i, all) => all.indexOf(line) === i));
   const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 </script>
@@ -150,7 +155,7 @@
     <p class="nosample">{#if current.error}<b>Couldn't build this raid's team:</b> {current.error}. Showing the sample.{:else}<b>No recorded clears for this raid yet.</b> Showing the sample team; building from damage maths comes next.{/if}</p>
   {/if}
   <div class="panel gp" class:extra={ADDITIONAL} class:wide={grid.length > 9}>
-    <div class="pnh"><b>Weapon grid</b><span>{build ? build.strategy : real ? "based on a recorded team" : "Omega · katana"}</span></div>
+    <div class="pnh"><b>Weapon grid</b><span>{#if vacant.weapon + vacant.summon}<button class="whyopen" aria-haspopup="dialog" onclick={more}>Why are places open?</button>{/if}{build ? build.strategy : real ? "based on a recorded team" : "Omega · katana"}</span></div>
     <div class="gbody">
       <div class="tl wt main" class:chosen={isChosen(0)} class:marked={!!(real ? elementOf(main.id) : main.element)} data-tip={main.id ? `weapon:${main.id}` : undefined}><div class="fc"><div class="in">
         {@render inspect(0)}
@@ -163,14 +168,14 @@
       <div class="ggrid">
         {#each grid as w, i}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-          <div class="tl wt" class:chosen={isChosen(i + 1)} class:marked={!!elementOf(w.id)} data-tip={w.id ? `weapon:${w.id}` : undefined} class:om={w.omega} class:open={w.open} onclick={() => !real && w.open && toast("Added Heat of the Sun to slot 9")}><div class="fc"><div class="in">
-            {@render inspect(i + 1)}
+          <div class="tl wt" class:chosen={!w.vacant && isChosen(i + 1)} class:vacant={w.vacant} class:marked={!!elementOf(w.id)} data-tip={w.id ? `weapon:${w.id}` : undefined} class:om={w.omega} class:open={w.open} onclick={() => !real && w.open && toast("Added Heat of the Sun to slot 9")}><div class="fc"><div class="in">
+            {#if !w.vacant}{@render inspect(i + 1)}{/if}
             {#if w.id && w.img}<img class="wflat" src={art(w.img)} alt="" />{:else if w.id}<img class="wf" src={art(weaponArt(w.id))} alt="" use:blade={{ blob: w.blob, inset: 14 }} />{/if}
             {#if w.tag}<span class="tg" class:add={w.open && !real} class:swap={w.swap} class:guess={w.assumed}>{w.tag}</span>{/if}
             {#if !w.open && elementOf(w.id)}<span class="el"><ElementMark el={elementOf(w.id)} size={15} /></span>{/if}
             {#if !w.open && w.maxUncap}<span class="stars">{#each Array(w.maxUncap) as _, k}<i class:on={k < (w.uncap ?? 0)}>★</i>{/each}</span>
               <span class="sl">SL {w.sl}</span>{/if}
-            <b class="nm">{w.name}{#if w.open}<em> +6%</em>{/if}</b>
+            <b class="nm">{w.name}{#if w.open && !real}<em> +6%</em>{/if}</b>
           </div></div></div>
         {/each}
       </div>
@@ -187,7 +192,7 @@
 
   <div class="panel ap">
     {#if build}
-      <div class="pnh"><b>Selected equipment</b><span>{items.filter((x) => x.kind === "weapon").length} weapons · {summonGroups.length} summons</span></div>
+      <div class="pnh"><b>Selected equipment</b><span>{order.length} weapon{order.length === 1 ? "" : "s"} · {summonGroups.length} summons</span></div>
       <!-- Seven or more distinct weapons: denser rows, so both lists still fit. Select an entry
            for what it contributes; the cards' hover tooltips say where to get each piece. -->
       <div class="rack" class:dense={weaponGroups.length > 6}>
@@ -239,11 +244,11 @@
       {#each summons as g, group}
         <div class="grp"><span class="eye">{g.label}</span><div>
           {#each g.items as s, i}
-            {@const index = grid.length + 1 + [0, 2, 6][group] + i}
-            <div class="tl sm {g.size}" class:chosen={isChosen(index)} class:main={s.role === "MAIN"} data-tip="summon:{s.id}"><div class="fc"><div class="in">
-              {@render inspect(index)}
-              <img src={art(summonArt(s.id))} alt="" /><span class="shd"></span><span class="sheen"></span>
-              <span class="sel"><ElementMark el={(real && s.id && real.reference?.elements[s.id]) || real?.element || "fire"} size={g.size === "ex" ? 15 : 17} /></span>
+            {@const index = first + [0, 2, 6][group] + i}
+            <div class="tl sm {g.size}" class:chosen={!!s.id && isChosen(index)} class:vacant={build && !s.id} class:main={s.role === "MAIN"} data-tip={s.id ? `summon:${s.id}` : undefined}><div class="fc"><div class="in">
+              {#if s.id || !build}{@render inspect(index)}{/if}
+              {#if s.id}<img src={art(summonArt(s.id))} alt="" />{/if}<span class="shd"></span><span class="sheen"></span>
+              <span class="sel" hidden={!s.id}><ElementMark el={(real && s.id && real.reference?.elements[s.id]) || real?.element || "fire"} size={g.size === "ex" ? 15 : 17} /></span>
               <span class="lab"><small>{s.role}</small><b>{s.name}</b><span class:guess={s.note === "assumed"}>{s.note}</span></span>
             </div></div></div>
           {/each}
@@ -377,6 +382,9 @@
   .wt.main .nm { font-size: 14px; bottom: 12px; right: 24px; }
   .wt.main .tg { right: 26px; top: 10px; }
   .wt.open > .fc { background: var(--warn); }
+  .whyopen { margin-right: 10px; font: inherit; font-weight: 750; color: var(--ink); border-bottom: 2px solid var(--gold); }
+  .wt.vacant > .fc, .sm.vacant > .fc { background: var(--edge); } .wt.vacant .in, .sm.vacant .in { background: repeating-linear-gradient(135deg, #e0ad4a1f 0 7px, transparent 7px 14px), var(--tile); }
+  .sm.vacant .shd, .sm.vacant .sheen { display: none; } .sm.vacant .lab { color: var(--ink); }
   .wt.open .in { background: repeating-linear-gradient(135deg, #e0922a26 0 7px, transparent 7px 14px), var(--tile); }
   .wt.open :global(img) { opacity: .35; filter: grayscale(.5); }
   .ap { left: 818px; right: 40px; top: 0; height: 344px; display: flex; flex-direction: column; }

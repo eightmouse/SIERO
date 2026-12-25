@@ -6,11 +6,11 @@
   import { asRecorded, builder, team, current, generated, haveUnlocks, lackUnlock, openUnlocks } from "../../lib/current.svelte";
   const build = $derived(generated());
 
-  import { isAssumed } from "./basis";
+  import { isAssumed, openOf } from "./basis";
 
   let { more }: { /** Opens what the team rests on. */ more: () => void } = $props();
 
-  type M = (typeof PARTY)[number];
+  type M = (typeof PARTY)[number] & { /** Nobody is in this place. */ open?: boolean };
   const KANJI: Record<string, string> = { fire: "火", water: "水", earth: "土", wind: "風", light: "光", dark: "闇" };
   const SETUP: Record<string, string> = { fa: "full auto", noca: "CA off", caoff: "CA off", blue: "speed", guard: "guard on", manual: "manual" };
   const cap = (x: string) => (x ? x[0].toUpperCase() + x.slice(1) : x);
@@ -33,6 +33,7 @@
       return { line: build ? (i < 3 ? `c${i}` : `s${i}`) : undefined, code: i < 3 ? `C${i + 1}` : `S${i - 2}`, name: s.how === "Open" ? s.wiki : s.name, role: (assumed(i) && i >= 3 ? "Assumed" : job || (i < 3 ? "Front line" : "Sub ally")) + (back && i >= 3 ? " · sub ally" : "") + swapped + (assumed(i) && i < 3 ? " · assumed" : ""),
         img: id ? `npc_t_${id}.png` : "", id: id || undefined, sub: i >= 3 } as M;
     }),
+    ...Array.from({ length: build ? openOf(builder.personal, "character") : 0 }, (_, i): M => ({ code: `S${real.slots.length - 2 + i}`, name: "Open", role: "Your choice", img: "", sub: true, open: true }) as M),
   ] : PARTY);
   const reference = $derived(real?.reference);
   const headline = $derived(build ? {
@@ -44,10 +45,11 @@
       ? `Reference from ${reference.built_for}. Suitability for this fight is unverified.`
       : `${reference.title ? reference.title + ", " : ""}${[...new Set(reference.setup.map((t) => SETUP[t]).filter(Boolean))].join(", ") || "setup not recorded"}, ${asRecorded(reference).kept === asRecorded(reference).total ? "as recorded" : "with stand-ins from a test inventory"}.`,
   } : HEADLINE);
+  const vacant = (kind: "weapon" | "summon") => { const n = openOf(builder.personal, kind); return n ? `${n} place${n === 1 ? "" : "s"} open` : ""; };
   const numbers = $derived(build ? [
-    { v: String(build.selections.characters.length), u: "", t: "Characters", s: "3 active · 2 sub allies" },
-    { v: String(build.selections.weapons.length), u: "", t: "Weapons", s: "including main hand" },
-    { v: String(build.selections.summons.length), u: "", t: "Summons", s: "including friend support" },
+    { v: String(build.selections.characters.length), u: "", t: "Characters", s: `3 active · ${build.selections.characters.length - 3} sub all${build.selections.characters.length === 4 ? "y" : "ies"}` },
+    { v: String(build.selections.weapons.length), u: "", t: "Weapons", s: vacant("weapon") || "including main hand" },
+    { v: String(build.selections.summons.length), u: "", t: "Summons", s: vacant("summon") || "including friend support" },
     { v: String(build.limits.length), u: "", t: "Limitations", s: "see Reasoning", hot: true },
   ] : reference ? [
     { v: `${reference.slots.filter((s) => s.how === "Kept").length}`, u: `/${reference.slots.length}`, t: "Characters", s: "as recorded" },
@@ -71,7 +73,7 @@
 
 {#snippet slot(m: M, i: number)}
   <!-- The frame is slanted; the text sits above it untransformed, so it stays sharp. -->
-  <button class="pcard" class:reveal={!!build && active} style:--order={i} data-tip={m.id ? `character:${m.id}` : undefined} class:s={m.sub} class:in={shown} style:transition-delay="{i * 70}ms" onclick={() => why(m.line)}>
+  <button class="pcard" class:reveal={!!build && active} style:--order={i} data-tip={m.id ? `character:${m.id}` : undefined} class:s={m.sub} class:vacant={m.open} class:in={shown} style:transition-delay="{i * 70}ms" onclick={() => (m.open ? more() : why(m.line))}>
     <span class="frame">
       <span class="ph">{#if m.img}<img class="face" src={art(m.img)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = "hidden")} use:portrait={{ zoom: m.sub ? .86 : .8, key: m.img }} />{/if}</span>
       <span class="sh"></span><span class="edge"></span><span class="trim"></span><span class="sweep"></span>
@@ -104,6 +106,7 @@
   {#if lent}
     <div class="before card" role="group" aria-label="Before you play">
       <p><span>Borrow from a friend</span><b class="full">{lent.name}&nbsp;{lent.uncap}★</b>{#if builder.personal?.other_supports.length}<button onclick={more}>Not there?</button>{/if}</p>
+      {#if lent.lending === "not_checked"}<p><span>Check in the game that a friend can set it as support.</span></p>{/if}
       {#if asks.length}
         <p class="asks"><span>Unlocked?</span><b class="full" title={asks.map((u) => u.name).join(", ")}>{asking}</b></p>
         <div><button class="yes" onclick={() => haveUnlocks(asks)}>{asks.length === 1 ? "I have it" : "I have them all"}</button><button onclick={() => (asks.length === 1 ? lackUnlock(asks[0]) : more())}>{asks.length === 1 ? "I don't" : "I'm missing one"}</button></div>
@@ -169,6 +172,7 @@
     color: var(--elc, var(--fire)); opacity: .07; filter: blur(.5px); }
   .spot { position: absolute; left: 50%; top: 98px; width: 980px; height: 420px; transform: translateX(-50%); pointer-events: none;
     background: radial-gradient(50% 55% at 50% 55%, color-mix(in srgb, var(--elc, var(--fire)) 16%, transparent), transparent 70%); }
+  .pcard.vacant .frame { background: repeating-linear-gradient(135deg, #e0ad4a1f 0 8px, transparent 8px 16px), var(--tile); } .pcard.vacant .sh { opacity: .75; }
   .ph { position: absolute; top: 0; bottom: 0; left: -34px; right: -34px; transform: skewX(10deg); }
   .ph img { transition: transform .7s var(--ease); }
   .pcard:hover .ph img { transform: scale(1.05); }
