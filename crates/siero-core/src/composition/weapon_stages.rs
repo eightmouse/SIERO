@@ -1,4 +1,4 @@
-//! Grand weapons and Atma and Ultima Swords at their highest supported stage.
+//! Grand weapons and Atma and Ultima weapons at their highest supported stage.
 //!
 //! The pack misses the second effect of several Grand skills and the HP of every sword skill.
 //! `data/weapon_stages.json` has the reviewed values. `pipeline/tools/weapon_stages.py` writes it
@@ -58,13 +58,22 @@ impl Grand {
 #[serde(deny_unknown_fields)]
 struct Kind {
     stars: u32,
-    weapons: BTreeMap<String, Element>,
+    types: BTreeMap<String, OfType>,
     slots: BTreeMap<u32, BTreeMap<String, Choice>>,
+}
+
+/// What differs between the weapon types: the names of the first skill, and who it is for.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OfType {
+    names: BTreeMap<String, String>,
+    weapons: BTreeMap<String, Element>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Choice {
+    #[serde(default)]
     name: String,
     /// Missing when a value isn't published.
     effects: Option<BTreeMap<String, Value>>,
@@ -79,7 +88,7 @@ enum Value {
     Disputed(()),
 }
 
-/// A sword whose skills the player chooses. Only one of these fits in a grid.
+/// An Atma or Ultima weapon, whose skills the player chooses. Only one of these fits in a grid.
 #[derive(Debug, Clone)]
 pub(super) struct Sword {
     pub element: Element,
@@ -87,7 +96,7 @@ pub(super) struct Sword {
     slots: BTreeMap<u32, BTreeMap<String, Choice>>,
 }
 
-/// Why the stated skills don't describe the sword at its highest stage.
+/// Why the stated skills don't describe the weapon at its highest stage.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkillGap {
@@ -118,13 +127,22 @@ impl Sword {
         }).collect()
     }
 
+    /// The stated skill that amplifies damage joins the grid, where only the strongest of its kind counts.
+    pub fn amplifies(&self, skills: &Skills) -> Option<(u32, engine::KeyOption)> {
+        skills.iter().find_map(|(slot, key)| {
+            let skill = self.slots.get(slot)?.get(key)?;
+            let Value::Fixed(v) = skill.effects.as_ref()?.get("damage_amp")? else { return None };
+            Some((*slot, engine::KeyOption { key: key.clone(), name: skill.name.clone(), bonuses: vec![amplify(*v)] }))
+        })
+    }
+
     /// The stated skills at a skill level, if every value is published there.
     pub fn at(&self, skills: &Skills, skill_level: u32) -> Option<progression::Configured> {
         if !self.gaps(skills).is_empty() { return None; }
         let (mut names, mut effects) = (Vec::new(), Vec::new());
         for (slot, key) in skills {
             let skill = &self.slots[slot][key];
-            for (stat, value) in skill.effects.as_ref()? {
+            for (stat, value) in skill.effects.as_ref()?.iter().filter(|(stat, _)| *stat != "damage_amp") {
                 effects.push((skill.name.clone(), stat.clone(), match value {
                     Value::ByLevel(points) => at(points, skill_level)?,
                     Value::Fixed(v) => *v,
@@ -184,6 +202,11 @@ impl Opus {
 
     pub fn has(&self, stars: u32) -> bool { self.stages.contains_key(&stars) }
 
+    /// The lowest stars at which the player chooses a skill for this slot.
+    pub fn opens(&self, slot: u32) -> Option<u32> {
+        self.stages.iter().find(|(_, w)| w.key_slots.iter().any(|(s, _)| *s == slot)).map(|(stars, _)| *stars)
+    }
+
     /// Whether the engine can use this option once its slot is open.
     pub fn knows(&self, slot: u32, key: &str) -> bool {
         self.stages.values().flat_map(|w| &w.key_slots).any(|(s, options)| *s == slot && options.iter().any(|o| o.key == key))
@@ -216,12 +239,55 @@ impl Opus {
     }
 }
 
+/// What amplifies elemental damage against the weaker element, from the first skill of a Seraphic weapon or
+/// Fulgor Impetus of an Ultima. "Only the highest counts" among all of them, and none has to be the main weapon.
+///
+/// From the `amplify_stacking` section of the values with the digest
+/// baf1884f5ac956df855af1f96e5920ead4a6080a1f78dbc174ebec74ad5ff2fb.
+pub(super) fn amplify(percent: f64) -> Bonus {
+    Bonus { condition: Some("advantage;unique:Seraphic amplification".into()), ..bonus("damage_amp", "other", percent) }
+}
+
+/// The percentage of a Seraphic weapon's first skill, if its text is exactly the known one for this element.
+pub(super) fn seraphic(element: Element, text: &str) -> Option<f64> {
+    let foe = Element::PLAYABLE.into_iter().find(|foe| element.advantage() == Some(*foe))?;
+    let name = |e: Element| serde_json::to_value(e).ok()?.as_str().map(str::to_string);
+    let text = text.to_lowercase();
+    text.strip_prefix(&format!("amplify {} allies' damage against {} foes by ", name(element)?, name(foe)?))?.strip_suffix("%.")?.parse().ok()
+}
+
+/// The second skill of a Celestial weapon at level 200, which the pack doesn't read. All ten have the same
+/// numbers. Everyone gets the first part, and users of the weapon's type the rest up to their own number.
+///
+/// From the `second_skill` section of the values with the digest
+/// 18de75bb035b108b29068e8d7e6ca2774daacd9d8812d85d6deb673451e92ae1. The pages don't say which weapon level
+/// their numbers belong to. They include Elemental ATK, which only the text for level 200 has.
+pub(super) fn celestial(weapon_type: &str) -> Vec<Bonus> {
+    [
+        // Stat, group, everyone's, a user's.
+        ("atk", "ex", 20., 40.), ("atk", "elemental", 0., 10.), ("double_attack_rate", "other", 10., 15.), ("triple_attack_rate", "other", 5., 10.),
+        ("ougi_damage", "other", 10., 20.), ("ougi_damage_cap", "other", 5., 15.), ("damage_cap", "other", 5., 10.),
+    ].into_iter().flat_map(|(stat, group, all, own)| {
+        let more = Bonus { condition: Some(format!("users:{weapon_type}")), ..bonus(stat, group, own - all) };
+        (all > 0.).then(|| bonus(stat, group, all)).into_iter().chain([more])
+    }).collect()
+}
+
 pub(super) fn load() -> (BTreeMap<String, Grand>, BTreeMap<String, Sword>) {
     let file: File = serde_json::from_str(include_str!("../../data/weapon_stages.json")).expect("a valid data file");
-    assert!(file.format == 1 && file.evidence_sha256 == EVIDENCE, "another version of the weapon data");
+    assert!(file.format == 2 && file.evidence_sha256 == EVIDENCE, "another version of the weapon data");
     let swords = file.swords.into_values().flat_map(|k| {
-        let Kind { stars, weapons, slots } = k;
-        weapons.into_iter().map(move |(id, element)| (id, Sword { element, stars, slots: slots.clone() }))
+        let Kind { stars, types, slots } = k;
+        types.into_iter().flat_map(move |(users, OfType { names, weapons })| {
+            let mut slots = slots.clone();
+            for (key, choice) in slots.get_mut(&1).expect("a first skill") {
+                choice.name = names[key].clone();
+                // The skill's own users: "dagger_atk".
+                choice.effects = choice.effects.take().map(|e| e.into_iter()
+                    .map(|(stat, v)| (stat.strip_prefix("specialty_").map_or(stat.clone(), |s| format!("{users}_{s}")), v)).collect());
+            }
+            weapons.into_iter().map(move |(id, element)| (id, Sword { element, stars, slots: slots.clone() }))
+        }).collect::<Vec<_>>()
     }).collect();
     (file.grand, swords)
 }
@@ -256,7 +322,11 @@ mod tests {
     #[test]
     fn swords_need_every_skill_stated_and_published() {
         let (_, swords) = load();
-        assert_eq!(swords.len(), 12);
+        assert_eq!(swords.len(), 120);
+        // Each type has its own name and users for the same values.
+        let bow = swords["1040707100"].at(&skills(&[(1, "a2"), (2, "a4"), (3, "a2")]), 15).unwrap();
+        assert_eq!(bow.dominion(), Some(("bow", 20., 15.)));
+        assert_eq!(bow.skills["bow_atk"], "Arcus Parity");
         let (atma, ultima) = (&swords["1040011800"], &swords["1040012400"]);
         assert_eq!((atma.element, atma.stars, ultima.stars), (Element::Dark, 3, 5));
         let full = skills(&[(1, "a1"), (2, "a4"), (3, "a2")]);
@@ -267,9 +337,9 @@ mod tests {
         assert_eq!(ultima.gaps(&skills(&[(1, "a6"), (2, "a3"), (3, "a1")])), vec![SkillGap::NoValues(1), SkillGap::NoValues(2), SkillGap::NoValues(3)]);
         assert_eq!(atma.gaps(&full), vec![SkillGap::Unknown(2), SkillGap::Unknown(3)], "an Atma has one slot");
         assert_eq!(atma.gaps(&Skills::new()), vec![SkillGap::NotStated(1)]);
-        assert_eq!(ultima.at(&full, 20).unwrap().dominion(), Some((35., 20.)));
-        assert_eq!(atma.at(&skills(&[(1, "a1")]), 10).unwrap().dominion(), Some((25., 10.)));
-        assert_eq!(atma.at(&skills(&[(1, "a3")]), 10).unwrap().dominion(), Some((15., 20.)));
+        assert_eq!(ultima.at(&full, 20).unwrap().dominion(), Some(("sabre", 35., 20.)));
+        assert_eq!(atma.at(&skills(&[(1, "a1")]), 10).unwrap().dominion(), Some(("sabre", 25., 10.)));
+        assert_eq!(atma.at(&skills(&[(1, "a3")]), 10).unwrap().dominion(), Some(("sabre", 15., 20.)));
         assert!(atma.at(&skills(&[(1, "a1")]), 9).is_none());
     }
 }

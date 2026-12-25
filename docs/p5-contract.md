@@ -128,7 +128,7 @@ The Inventory doesn't record everything, so the request states the rest. Nothing
 | Support | One summon the player can borrow, at an uncap with reviewed values: 0, 3, 4 or 5 stars for the [twelve by stage](#b-summons), the highest one for the rest. It is never matched against owned copies |
 | Progression | `Current` uses what the player has. `Obtainable` uses the highest supported state of each owned copy |
 | Required weapons | Optional physical copies the grid must contain |
-| Weapon skills | `weapon_skills`: the chosen skills of [Atma and Ultima Swords](#c-weapon-progression) and [Dark Opus](#b-dark-opus) weapons by copy, as slot and catalog key. One that isn't listed can't be used, except an Opus at 3 stars |
+| Weapon skills | `weapon_skills`: the chosen skills of [Atma and Ultima weapons](#c-weapon-progression) and [Dark Opus](#b-dark-opus) weapons by copy, as slot and catalog key. One that isn't listed can't be used, except an Opus at 3 stars |
 
 ### Characters
 
@@ -245,7 +245,7 @@ The ordinary request is a raid, a strategy and `available: {}`. Nothing has to b
 - `sub_aura_slots` can be left out. The slots then count as closed, and `sub_aura_slots_stated` is false.
 - A class, its skills and the support can be fixed for one request. A chosen skill that is locked is refused.
 
-Skills of Atma and Ultima Swords and of Dark Opus weapons are stated per copy, together with the item ID. A restored backup can give a UID to another item. A statement that no longer matches is left out and listed in `ignored_weapon_skills`.
+Skills of Atma, Ultima and Dark Opus weapons are stated per copy, together with the item ID. A restored backup can give a UID to another item. A statement that no longer matches is left out and listed in `ignored_weapon_skills`.
 
 <a id="b-open-places"></a>
 ### Open places
@@ -278,7 +278,41 @@ A party takes one weapon of each of these, in any slot. Source: gbf.wiki, Weapon
 - The codes are `EquipRule` in the contract file: `ultima`, `celestial`, `destroyer`, `bahamut`, `hollowsky`, `opus_draconic` and `provenance_draconic`.
 - Two required weapons that exclude each other are refused with `required_weapon`, naming the second.
 - Beelzebub and The Supreme Conqueror exclude each other as summons. The catalog gives them the same ATK and auras, so the search takes only Beelzebub if the player has both. It takes every other summon once, which covers those limited to one copy.
-- Of these series, SIERO can use the Atma and Ultima Swords, and [Dark Opus](#b-dark-opus) with a pack of version 9. The rule comes before the others are admitted.
+- Of these series, SIERO can use the Atma and Ultima weapons, [Celestial weapons](#b-celestial) at 5 stars and [Dark Opus](#b-dark-opus) with a pack of version 9. The rule comes before the others are admitted.
+
+<a id="b-celestial"></a>
+### Celestial weapons
+
+The ten Celestial weapons count at 5 stars, with either catalog. The pack doesn't read their second skill, so its values come from the ten weapon pages that Data Engineering read on 2026-12-25. All ten are the same. The digest is that of the `second_skill` section of `opus_celestial.json`, as JSON with sorted keys and no spaces: `18de75bb035b108b29068e8d7e6ca2774daacd9d8812d85d6deb673451e92ae1`.
+
+| Second skill at level 200 | Everyone | Allies with the weapon's specialty |
+| --- | ---: | ---: |
+| EX ATK | 20% | 40% |
+| Elemental ATK | | 10% |
+| Double and triple attack rate | 10% and 5% | 15% and 10% |
+| Charge attack damage and its cap | 10% and 5% | 20% and 15% |
+| Damage cap | 5% | 10% |
+
+- **Inferred:** the pages don't say which weapon level the numbers are for. They include elemental ATK, which only the text for level 200 has. Nothing is known for level 100, so 3 and 4 stars stay out.
+- **Not published:** whether the EX ATK shares a limit with anything. It counts outside the 80% of Voltage.
+- Everyone's part counts in the totals. What users of the specialty get on top is an effect of its own. Its ATK counts for exactly those members, in `specialty_atk` and in a Details row like `Name · dagger ex atk`, and in no total.
+- The rest of what they get on top is `unsupported` with `recipients_not_supported`, because only ATK is worked out for each member.
+- Two packages with the same forecast and weapon types can now have different ATK, because the package decides who has to be in front. The same holds for boosts to a race and for sabre skills. Such packages are searched last, and `left_out` says when some remain.
+- A weapon that fits once per party can be a sub weapon in any grid, so its ATK no longer decides which classes are searched first.
+- A bounded search improves one setup only, and a weapon that fits once per party can win the start and still lead to less. If the Inventory has any with an [equip limit](#b-equip-limits) and grids were left out, the search runs again without the weapons of each limit in turn, without those that didn't win, and without any. The best team counts. Without this, 4 of 945 requests got worse by up to 12% when Celestial weapons were added.
+
+<a id="b-seraphic"></a>
+### Seraphic weapons and amplified damage
+
+The twelve SSR Seraphic weapons count at their highest uncap, with either catalog. The pack doesn't read their first skill, so SIERO reads its text: "Amplify Fire allies' damage against Wind foes by 23%." It has to be exactly that sentence with the weapon's element, the element it is strong against and a number. Any other text keeps the weapon out. Six amplify by 23% and six by 20%. The second skill is an ordinary boost from the catalog.
+
+- **Documented: only the highest counts** among Seraphic weapons and Fulgor Impetus, the third skill of an Ultima (25%). The others are inactive with `stronger_same_kind`. gbf.wiki states it on both sides: "Template:Weapon Skills/Fulgor Impetus" names Blessing, Godflair, Godheart and Godstrike, and the template for Blessing names that Ultima skill. Data Engineering's copy of these pages is `pipeline/.cache/d2fbb1934710ea4cba070e0d.json` (SHA-256 `3e960e6f49ceb5b51b692441bc7293499cbdd048292084030fcb21084a64e7b6`). The digest of the `amplify_stacking` section of `step4_part2.json`, as JSON with sorted keys and no spaces, is `baf1884f5ac956df855af1f96e5920ead4a6080a1f78dbc174ebec74ad5ff2fb`.
+- "Basic Grids" says that a front-row character's passive for amplified damage doesn't stack with Seraphic weapons either. SIERO counts no such passive.
+- They need elemental advantage and don't have to be the main weapon.
+- **The ranking now uses amplified damage.** It multiplies the ATK that a personal team is compared by. What amplifies normal attacks only counts for the normal attack strategy. The label "Amplification" and the domain `damage_amplified` stay, and its `influence` can now be `ranking`. The strict P4 path keeps its ranking.
+- **Inferred:** other amplification in the grid adds to it, as the total already did. No source was read for that.
+- Amplified skill damage is still only listed.
+- If grids were left out, the search also runs again without these weapons, like those with an [equip limit](#b-celestial).
 
 <a id="b-reviewed-families"></a>
 ### Grand, Revans and Odious weapons
@@ -294,7 +328,8 @@ They have no equip limit and pass the same rules as ordinary weapons: at their h
 | Odious Exalto | `unsupported`. Odious skills count without any boost, which understates them |
 | Odious Stamina and Enmity | `unsupported` with `stacking_not_published` |
 | Skill damage cap, charge attack damage cap, supplemental charge attack damage, healing cap, debuff resistance | `unsupported` with `no_rule` |
-| Amplified, supplemental and bonus damage, ignored DEF | Shown as totals. The ranking doesn't use them |
+| Amplified damage | Shown as a total, and [the ranking uses it](#b-seraphic) |
+| Supplemental and bonus damage, ignored DEF | Shown as totals. The ranking doesn't use them |
 
 The catalog has no effect for the supplemental skill damage of Tempering or the chain burst part of Glory, on any weapon. Both only understate a weapon.
 
@@ -312,7 +347,7 @@ A transcended weapon stays unusable, because no values from before are known. Th
 
 With a pack of version 9, the twelve Dark Opus weapons count at 3, 4 and 5 stars, with their ATK, HP and first skill there. The approved catalog has no such values, so they stay unusable with it.
 
-The player states the other skills per copy in `weapon_skills`, like those of a sword. `team_choices` lists the options. No field or label is new.
+The player states the other skills per copy in `weapon_skills`, like those of a sword. `team_choices` lists the options. Each entry has `from_uncap`, the stars from which a copy has that slot: 4 for the second skill and 5 for the third. It is 0 for Atma and Ultima weapons, which means that no limit is known.
 
 | Stars | Skills to state |
 | ---: | --- |
@@ -361,7 +396,7 @@ Large accounts were only compared with one stated class, not with every package,
 
 - `team` has the fields of a sample result. `refusal` is one of the reasons above. Exactly one of them is set.
 - For each class package, `no_team` and `search_limited` say `why` in a code: `characters`, `equipment`, `protection`, `plan`, `route`, `search_limit` or `request`. The sentence beside it is for diagnostics.
-- `copies` has an outcome for every registered copy. `skills_not_stated` means that a sword works once the player states its skills. Whatever else keeps it out is reported first, such as an uncap without values. Weapons whose selectable skills SIERO can't use yet are `unsupported`.
+- `copies` has an outcome for every registered copy. `skills_not_stated` means that a weapon with selectable skills works once the player states its skills. Whatever else keeps it out is reported first, such as an uncap without values. Weapons whose selectable skills SIERO can't use yet are `unsupported`.
 - UIDs and revisions are decimal text.
 - Every code is listed under `personal` in [evaluation.contract.ts](../src/lib/evaluation.contract.ts), which the engine writes.
 
@@ -572,21 +607,23 @@ The values come from [D2.2](d22-weapon-normalization.md), digest `cd8f9224361ef5
 - Several copies of one weapon are allowed, each with its own skill level.
 - Below 4 stars there are no values, because no source links the published ATK numbers to a stage.
 
-**Atma and Ultima Swords.** The Inventory doesn't record their selectable skills and nothing is assumed, so the request states them for each copy. That counts as confirmed. Without it the copy stays withheld.
+**Atma and Ultima weapons.** The Inventory doesn't record their selectable skills and nothing is assumed, so the request states them for each copy. That counts as confirmed. Without it the copy stays withheld.
 
 | Slot | Counted | Listed, not counted | Refused |
 | --- | --- | --- | --- |
-| 1. For sabre users | EX ATK and HP of Dominion, Parity, Utopia, Plenum and Ultio | The multiattack rates of Parity, Stamina of Plenum, Enmity of Ultio | Ars, which has no published values |
+| 1. For users of the weapon's type | EX ATK and HP of Dominion, Parity, Utopia, Plenum and Ultio | The multiattack rates of Parity, Stamina of Plenum, Enmity of Ultio | Ars, which has no published values |
 | 2. Ultima only | | Normal attack cap (Aggressio), skill cap (Facultas), chain burst cap (Catena) | Arcanum, whose sources disagree |
-| 3. Ultima only | | Healing cap (Sanatio), amplified damage (Impetus), charge bar gain (Elatio) | Fortis, whose cap isn't clear |
+| 3. Ultima only | [Amplified damage](#b-seraphic) (Impetus), for the whole party | Healing cap (Sanatio), charge bar gain (Elatio) | Fortis, whose cap isn't clear |
 
 - Values exist for the highest stage: 3 stars and skill level 10 for Atma, 5 stars and skill level 10, 15 or 20 for Ultima. An Ultima needs all three slots stated.
-- "Counted" affects the ranking by the share of the four active members who use sabres. It never changes the party's totals.
+- "Counted" in the first slot affects the ranking by the share of the four active members who use the weapon's type. It never changes the party's totals.
 - "Listed" effects are `unsupported` in the evidence with their stated value.
-- Only one of these swords fits in a grid. That is an [equip limit](#b-equip-limits) of the whole series.
-- Skills that don't describe the sword give `stated_skills` with `not_stated`, `unknown` or `no_values` per slot. Skills stated for any other copy refuse the request with `weapon_skills`.
+- Only one of these weapons fits in a grid. That is an [equip limit](#b-equip-limits) of the whole series.
+- Skills that don't describe the weapon give `stated_skills` with `not_stated`, `unknown` or `no_values` per slot. Skills stated for any other copy refuse the request with `weapon_skills`.
 
-**The other five elements.** D2.2 reviewed the Fire swords. Its values are tables per skill, not per weapon. The water, earth, wind, light and dark swords use them only because their own catalog rows list the same skills, texts and values, and the same type, stars, ATK and HP. Both tools stop if a row differs. `check_p42` builds one Atma and one Ultima configuration per element on the pinned P4 pack. It also refuses a missing, locked, disputed or unknown skill, and a second sword.
+**The other elements and types.** D2.2 reviewed the Fire swords. Its values are tables per skill, not per weapon. The other 118 weapons use them only because their own catalog rows list the same skills, texts and values. Between types, only the names of the first skill (Gladius, Sica, Arcus and so on) and the specialty in its text may differ. Stars, ATK and HP have to be the same for all six elements of a type. `weapon_stages.py` stops if a row differs. Its values fit both the approved catalog and the pinned P4 pack, whose `check_p42` still knows the swords only.
+
+The effects are `dagger_atk` and `dagger_hp`, and the Details rows `Name #1 SL15 · dagger atk` and `Name #1 SL15 · dagger hp`, with the weapon's own type. The domains `specialty_atk` and `specialty_hp` are the same for all types, and the condition `specialty` names the type. `check_p42` builds one Atma and one Ultima configuration per element on the pinned P4 pack. It also refuses a missing, locked, disputed or unknown skill, and a second sword.
 
 That covers the five scenarios missing from the historical 43/48. [P4.4.1](p441-search.md#accepted-deviation-and-open-work) asks for a separately approved digest before they count. There is none, so 48/48 waits for that approval.
 
@@ -671,7 +708,7 @@ The engine added every Stamina and Enmity skill that wasn't Omega to Normal ATK.
 | 120 × Enmity of Ultio (108 of the 216) | Stay withheld. The published numbers are for 1% HP. The base value they come from isn't published |
 | 1 × Stamina of Whirlwind's Verve, Normal | Can go in with the coefficient 65.0 of Medium Stamina. The 3.0 read from its page is a table width, not a value |
 
-Stated sword skills in personal teams still list both and count neither.
+Stated Atma and Ultima skills in personal teams still list both and count neither.
 
 **"When main weapon" effects.** [`main_weapon_effects.json`](../crates/siero-core/fixtures/main_weapon_effects.json) names all 156 effects that belong to such skills, the 14 that were read from other skills by mistake, with what their text says, and the 25 withdrawn with the equipment data. `main_weapon_skills_give_the_effects_their_text_states` compares the pack with it record by record. It accepts only a pack with none of the 39.
 

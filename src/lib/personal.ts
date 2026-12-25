@@ -11,7 +11,8 @@ export interface Support { id: string; uncap: number }
 export interface ClassChoice { id: string; name: string; weapons: string[]; own: string[]; /** Keys of the skills it can equip. */ options: string[] }
 export interface SkillChoice { key: string; name: string; /** false: it can never change a team. */ counts: boolean }
 export interface SupportChoice { id: string; name: string; element: string; uncaps: number[]; lending: Lending }
-export interface WeaponSkill { slot: number; key: string; upgrade: number; unlock_level: number; name: string }
+/** `from_uncap`: the stars from which a copy has this slot. 0 when no limit is known. */
+export interface WeaponSkill { slot: number; from_uncap: number; key: string; upgrade: number; unlock_level: number; name: string }
 export interface Choices { classes: ClassChoice[]; skills: SkillChoice[]; supports: SupportChoice[]; weapon_skills: Record<string, WeaponSkill[]> }
 
 export interface Known { unlocked: string[]; locked: string[] }

@@ -1,5 +1,5 @@
 {
- "format": 1,
+ "format": 2,
  "evidence_sha256": "cd8f9224361ef56f079f104e6337749dbcb84308929bd0dd75b5a5064464f25f",
  "grand": {
   "1040004600": {
@@ -217,57 +217,225 @@
  "swords": {
   "atma": {
    "stars": 3,
-   "weapons": {
-    "1040011300": "fire",
-    "1040011400": "water",
-    "1040011500": "earth",
-    "1040011600": "wind",
-    "1040011700": "light",
-    "1040011800": "dark"
+   "types": {
+    "sabre": {
+     "names": {
+      "a1": "Gladius Dominion",
+      "a2": "Gladius Parity",
+      "a3": "Gladius Utopia",
+      "a4": "Gladius Plenum",
+      "a5": "Gladius Ultio",
+      "a6": "Gladius Ars"
+     },
+     "weapons": {
+      "1040011300": "fire",
+      "1040011400": "water",
+      "1040011500": "earth",
+      "1040011600": "wind",
+      "1040011700": "light",
+      "1040011800": "dark"
+     }
+    },
+    "dagger": {
+     "names": {
+      "a1": "Sica Dominion",
+      "a2": "Sica Parity",
+      "a3": "Sica Utopia",
+      "a4": "Sica Plenum",
+      "a5": "Sica Ultio",
+      "a6": "Sica Ars"
+     },
+     "weapons": {
+      "1040109100": "fire",
+      "1040109200": "water",
+      "1040109300": "earth",
+      "1040109400": "wind",
+      "1040109500": "light",
+      "1040109600": "dark"
+     }
+    },
+    "spear": {
+     "names": {
+      "a1": "Lancea Dominion",
+      "a2": "Lancea Parity",
+      "a3": "Lancea Utopia",
+      "a4": "Lancea Plenum",
+      "a5": "Lancea Ultio",
+      "a6": "Lancea Ars"
+     },
+     "weapons": {
+      "1040208200": "fire",
+      "1040208300": "water",
+      "1040208400": "earth",
+      "1040208500": "wind",
+      "1040208600": "light",
+      "1040208700": "dark"
+     }
+    },
+    "axe": {
+     "names": {
+      "a1": "Labrys Dominion",
+      "a2": "Labrys Parity",
+      "a3": "Labrys Utopia",
+      "a4": "Labrys Plenum",
+      "a5": "Labrys Ultio",
+      "a6": "Labrys Ars"
+     },
+     "weapons": {
+      "1040307200": "fire",
+      "1040307300": "water",
+      "1040307400": "earth",
+      "1040307500": "wind",
+      "1040307600": "light",
+      "1040307700": "dark"
+     }
+    },
+    "staff": {
+     "names": {
+      "a1": "Baculum Dominion",
+      "a2": "Baculum Parity",
+      "a3": "Baculum Utopia",
+      "a4": "Baculum Plenum",
+      "a5": "Baculum Ultio",
+      "a6": "Baculum Ars"
+     },
+     "weapons": {
+      "1040410200": "fire",
+      "1040410300": "water",
+      "1040410400": "earth",
+      "1040410500": "wind",
+      "1040410600": "light",
+      "1040410700": "dark"
+     }
+    },
+    "gun": {
+     "names": {
+      "a1": "Arma Dominion",
+      "a2": "Arma Parity",
+      "a3": "Arma Utopia",
+      "a4": "Arma Plenum",
+      "a5": "Arma Ultio",
+      "a6": "Arma Ars"
+     },
+     "weapons": {
+      "1040506800": "fire",
+      "1040506900": "water",
+      "1040507000": "earth",
+      "1040507100": "wind",
+      "1040507200": "light",
+      "1040507300": "dark"
+     }
+    },
+    "melee": {
+     "names": {
+      "a1": "Luctor Dominion",
+      "a2": "Luctor Parity",
+      "a3": "Luctor Utopia",
+      "a4": "Luctor Plenum",
+      "a5": "Luctor Ultio",
+      "a6": "Luctor Ars"
+     },
+     "weapons": {
+      "1040607500": "fire",
+      "1040607600": "water",
+      "1040607700": "earth",
+      "1040607800": "wind",
+      "1040607900": "light",
+      "1040608000": "dark"
+     }
+    },
+    "bow": {
+     "names": {
+      "a1": "Arcus Dominion",
+      "a2": "Arcus Parity",
+      "a3": "Arcus Utopia",
+      "a4": "Arcus Plenum",
+      "a5": "Arcus Ultio",
+      "a6": "Arcus Ars"
+     },
+     "weapons": {
+      "1040706300": "fire",
+      "1040706400": "water",
+      "1040706500": "earth",
+      "1040706600": "wind",
+      "1040706700": "light",
+      "1040706800": "dark"
+     }
+    },
+    "harp": {
+     "names": {
+      "a1": "Musica Dominion",
+      "a2": "Musica Parity",
+      "a3": "Musica Utopia",
+      "a4": "Musica Plenum",
+      "a5": "Musica Ultio",
+      "a6": "Musica Ars"
+     },
+     "weapons": {
+      "1040806400": "fire",
+      "1040806500": "water",
+      "1040806600": "earth",
+      "1040806700": "wind",
+      "1040806800": "light",
+      "1040806900": "dark"
+     }
+    },
+    "katana": {
+     "names": {
+      "a1": "Makhaira Dominion",
+      "a2": "Makhaira Parity",
+      "a3": "Makhaira Utopia",
+      "a4": "Makhaira Plenum",
+      "a5": "Makhaira Ultio",
+      "a6": "Makhaira Ars"
+     },
+     "weapons": {
+      "1040906900": "fire",
+      "1040907000": "water",
+      "1040907100": "earth",
+      "1040907200": "wind",
+      "1040907300": "light",
+      "1040907400": "dark"
+     }
+    }
    },
    "slots": {
     "1": {
      "a1": {
-      "name": "Gladius Dominion",
       "effects": {
-       "sabre_atk": [[10, 25.0], [15, 30.0], [20, 35.0]],
-       "sabre_hp": [[10, 10.0], [15, 15.0], [20, 20.0]]
+       "specialty_atk": [[10, 25.0], [15, 30.0], [20, 35.0]],
+       "specialty_hp": [[10, 10.0], [15, 15.0], [20, 20.0]]
       }
      },
      "a2": {
-      "name": "Gladius Parity",
       "effects": {
-       "sabre_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
-       "sabre_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
+       "specialty_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "specialty_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
        "double_attack_rate": [[10, 20.0], [15, 22.5], [20, 25.0]],
        "triple_attack_rate": [[10, 20.0], [15, 22.5], [20, 25.0]]
       }
      },
      "a3": {
-      "name": "Gladius Utopia",
       "effects": {
-       "sabre_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
-       "sabre_hp": [[10, 20.0], [15, 25.0], [20, 30.0]]
+       "specialty_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "specialty_hp": [[10, 20.0], [15, 25.0], [20, 30.0]]
       }
      },
      "a4": {
-      "name": "Gladius Plenum",
       "effects": {
-       "sabre_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
-       "sabre_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
+       "specialty_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "specialty_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
        "stamina": [[10, 13.0], [15, 17.79], [20, 20.4]]
       }
      },
      "a5": {
-      "name": "Gladius Ultio",
       "effects": {
-       "sabre_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
-       "sabre_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
+       "specialty_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "specialty_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
        "enmity": [[10, 30.0], [15, 37.5], [20, 40.5]]
       }
      },
      "a6": {
-      "name": "Gladius Ars",
       "effects": null
      }
     }
@@ -275,57 +443,225 @@
   },
   "ultima": {
    "stars": 5,
-   "weapons": {
-    "1040011900": "fire",
-    "1040012000": "water",
-    "1040012100": "earth",
-    "1040012200": "wind",
-    "1040012300": "light",
-    "1040012400": "dark"
+   "types": {
+    "sabre": {
+     "names": {
+      "a1": "Gladius Dominion",
+      "a2": "Gladius Parity",
+      "a3": "Gladius Utopia",
+      "a4": "Gladius Plenum",
+      "a5": "Gladius Ultio",
+      "a6": "Gladius Ars"
+     },
+     "weapons": {
+      "1040011900": "fire",
+      "1040012000": "water",
+      "1040012100": "earth",
+      "1040012200": "wind",
+      "1040012300": "light",
+      "1040012400": "dark"
+     }
+    },
+    "dagger": {
+     "names": {
+      "a1": "Sica Dominion",
+      "a2": "Sica Parity",
+      "a3": "Sica Utopia",
+      "a4": "Sica Plenum",
+      "a5": "Sica Ultio",
+      "a6": "Sica Ars"
+     },
+     "weapons": {
+      "1040109700": "fire",
+      "1040109800": "water",
+      "1040109900": "earth",
+      "1040110000": "wind",
+      "1040110100": "light",
+      "1040110200": "dark"
+     }
+    },
+    "spear": {
+     "names": {
+      "a1": "Lancea Dominion",
+      "a2": "Lancea Parity",
+      "a3": "Lancea Utopia",
+      "a4": "Lancea Plenum",
+      "a5": "Lancea Ultio",
+      "a6": "Lancea Ars"
+     },
+     "weapons": {
+      "1040208800": "fire",
+      "1040208900": "water",
+      "1040209000": "earth",
+      "1040209100": "wind",
+      "1040209200": "light",
+      "1040209300": "dark"
+     }
+    },
+    "axe": {
+     "names": {
+      "a1": "Labrys Dominion",
+      "a2": "Labrys Parity",
+      "a3": "Labrys Utopia",
+      "a4": "Labrys Plenum",
+      "a5": "Labrys Ultio",
+      "a6": "Labrys Ars"
+     },
+     "weapons": {
+      "1040307800": "fire",
+      "1040307900": "water",
+      "1040308000": "earth",
+      "1040308100": "wind",
+      "1040308200": "light",
+      "1040308300": "dark"
+     }
+    },
+    "staff": {
+     "names": {
+      "a1": "Baculum Dominion",
+      "a2": "Baculum Parity",
+      "a3": "Baculum Utopia",
+      "a4": "Baculum Plenum",
+      "a5": "Baculum Ultio",
+      "a6": "Baculum Ars"
+     },
+     "weapons": {
+      "1040410800": "fire",
+      "1040410900": "water",
+      "1040411000": "earth",
+      "1040411100": "wind",
+      "1040411200": "light",
+      "1040411300": "dark"
+     }
+    },
+    "gun": {
+     "names": {
+      "a1": "Arma Dominion",
+      "a2": "Arma Parity",
+      "a3": "Arma Utopia",
+      "a4": "Arma Plenum",
+      "a5": "Arma Ultio",
+      "a6": "Arma Ars"
+     },
+     "weapons": {
+      "1040507400": "fire",
+      "1040507500": "water",
+      "1040507600": "earth",
+      "1040507700": "wind",
+      "1040507800": "light",
+      "1040507900": "dark"
+     }
+    },
+    "melee": {
+     "names": {
+      "a1": "Luctor Dominion",
+      "a2": "Luctor Parity",
+      "a3": "Luctor Utopia",
+      "a4": "Luctor Plenum",
+      "a5": "Luctor Ultio",
+      "a6": "Luctor Ars"
+     },
+     "weapons": {
+      "1040608100": "fire",
+      "1040608200": "water",
+      "1040608300": "earth",
+      "1040608400": "wind",
+      "1040608500": "light",
+      "1040608600": "dark"
+     }
+    },
+    "bow": {
+     "names": {
+      "a1": "Arcus Dominion",
+      "a2": "Arcus Parity",
+      "a3": "Arcus Utopia",
+      "a4": "Arcus Plenum",
+      "a5": "Arcus Ultio",
+      "a6": "Arcus Ars"
+     },
+     "weapons": {
+      "1040706900": "fire",
+      "1040707000": "water",
+      "1040707100": "earth",
+      "1040707200": "wind",
+      "1040707300": "light",
+      "1040707400": "dark"
+     }
+    },
+    "harp": {
+     "names": {
+      "a1": "Musica Dominion",
+      "a2": "Musica Parity",
+      "a3": "Musica Utopia",
+      "a4": "Musica Plenum",
+      "a5": "Musica Ultio",
+      "a6": "Musica Ars"
+     },
+     "weapons": {
+      "1040807000": "fire",
+      "1040807100": "water",
+      "1040807200": "earth",
+      "1040807300": "wind",
+      "1040807400": "light",
+      "1040807500": "dark"
+     }
+    },
+    "katana": {
+     "names": {
+      "a1": "Makhaira Dominion",
+      "a2": "Makhaira Parity",
+      "a3": "Makhaira Utopia",
+      "a4": "Makhaira Plenum",
+      "a5": "Makhaira Ultio",
+      "a6": "Makhaira Ars"
+     },
+     "weapons": {
+      "1040907500": "fire",
+      "1040907600": "water",
+      "1040907700": "earth",
+      "1040907800": "wind",
+      "1040907900": "light",
+      "1040908000": "dark"
+     }
+    }
    },
    "slots": {
     "1": {
      "a1": {
-      "name": "Gladius Dominion",
       "effects": {
-       "sabre_atk": [[10, 25.0], [15, 30.0], [20, 35.0]],
-       "sabre_hp": [[10, 10.0], [15, 15.0], [20, 20.0]]
+       "specialty_atk": [[10, 25.0], [15, 30.0], [20, 35.0]],
+       "specialty_hp": [[10, 10.0], [15, 15.0], [20, 20.0]]
       }
      },
      "a2": {
-      "name": "Gladius Parity",
       "effects": {
-       "sabre_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
-       "sabre_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
+       "specialty_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "specialty_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
        "double_attack_rate": [[10, 20.0], [15, 22.5], [20, 25.0]],
        "triple_attack_rate": [[10, 20.0], [15, 22.5], [20, 25.0]]
       }
      },
      "a3": {
-      "name": "Gladius Utopia",
       "effects": {
-       "sabre_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
-       "sabre_hp": [[10, 20.0], [15, 25.0], [20, 30.0]]
+       "specialty_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "specialty_hp": [[10, 20.0], [15, 25.0], [20, 30.0]]
       }
      },
      "a4": {
-      "name": "Gladius Plenum",
       "effects": {
-       "sabre_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
-       "sabre_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
+       "specialty_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "specialty_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
        "stamina": [[10, 13.0], [15, 17.79], [20, 20.4]]
       }
      },
      "a5": {
-      "name": "Gladius Ultio",
       "effects": {
-       "sabre_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
-       "sabre_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
+       "specialty_atk": [[10, 15.0], [15, 20.0], [20, 25.0]],
+       "specialty_hp": [[10, 10.0], [15, 15.0], [20, 20.0]],
        "enmity": [[10, 30.0], [15, 37.5], [20, 40.5]]
       }
      },
      "a6": {
-      "name": "Gladius Ars",
       "effects": null
      }
     },

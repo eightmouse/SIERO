@@ -531,8 +531,9 @@ fn named(stat: &str, group: &str) -> Domain {
         ("def" | "defense", _) => Domain::Defense,
         ("debuff_resistance", _) => Domain::DebuffResistance,
         ("charge_gain", _) => Domain::ChargeBarGain,
-        ("sabre_atk", _) => Domain::SpecialtyAtk,
-        ("sabre_hp", _) => Domain::SpecialtyHp,
+        // "dagger_atk": only for users of the weapon type.
+        (s, _) if s.ends_with("_atk") => Domain::SpecialtyAtk,
+        (s, _) if s.ends_with("_hp") => Domain::SpecialtyHp,
         _ => Domain::Other,
     }
 }
@@ -669,7 +670,7 @@ fn conditions(b: &Bonus, element: Element, gate: Option<&Gate>, off: Option<Off>
             "family" => condition(K::SkillFamily, rest, state(off != Some(Off::NothingCounted))),
             "unique" => condition(K::SameSkillOnce, rest, state(off != Some(Off::Weaker))),
             "fixed" => condition(K::NotBoosted, "", ConditionState::Met),
-            "specialty" => condition(K::Specialty, rest, ConditionState::Unverified),
+            "specialty" | "users" => condition(K::Specialty, rest, ConditionState::Unverified),
             "main_weapon" => condition(K::MainWeapon, "", gate.map_or(ConditionState::Unverified, |_| state(off != Some(Off::NotMainWeapon)))),
             "race" => condition(K::Race, rest, ConditionState::Unverified),
             "battle" | "recipients" | "cost" => condition(K::Text, rest, ConditionState::Unverified),
@@ -720,11 +721,19 @@ impl Effect {
     }
 }
 
+/// ATK for some members belongs to their race or their specialty.
+fn limited(b: &Bonus) -> Domain {
+    if members_with(b, "users:").is_empty() { Domain::RaceAtk } else { Domain::SpecialtyAtk }
+}
+fn members_with<'a>(b: &'a Bonus, what: &str) -> Vec<&'a str> {
+    b.condition.as_deref().and_then(|c| c.split(';').find_map(|p| p.strip_prefix(what))).map_or(vec![], |list| list.split('|').collect())
+}
+
 /// A weapon skill or aura, with what the evaluator did with it.
 fn passive(source: Source, b: &Bonus, element: Element, gate: Option<&Gate>, what: Option<Applied>) -> Effect {
     let off = match what { Some(Applied::Off(off)) => Some(off), _ => None };
     let own = named(&b.stat, &b.group);
-    let d = match what { Some(Applied::Added(total, _)) => domain(total), Some(Applied::Limited(..)) => Domain::RaceAtk, _ => own };
+    let d = match what { Some(Applied::Added(total, _)) => domain(total), Some(Applied::Limited(..)) => limited(b), _ => own };
     let mut e = effect(source, Some(d), format!("{}:{}", b.stat, b.group));
     if d == Domain::Other || matches!(b.stat.as_str(), "stamina" | "enmity") { e.detail = detail(DetailKind::Stat, &b.stat); }
     e.stated = Some(stated(b));
@@ -1158,13 +1167,14 @@ impl Catalog {
         }
     }
 
-    /// An effect for some races, with the members it reaches in this team.
+    /// An effect for some races or one specialty, with the members it reaches in this team.
     fn reaching(&self, c: &Chosen, mut e: Effect, b: &Bonus) -> Effect {
-        let races: Vec<_> = b.condition.as_deref().unwrap_or("").split(';').find_map(|p| p.strip_prefix("race:")).unwrap_or("").split('|').collect();
-        let members: Vec<_> = self.team(c.class, &c.front).iter().enumerate().filter(|(_, who)| who.races.iter().any(|r| races.contains(&r.as_str())))
+        let (races, users) = (members_with(b, "race:"), members_with(b, "users:"));
+        let members: Vec<_> = self.team(c.class, &c.front).iter().enumerate().filter(|(_, who)|
+            (races.is_empty() || who.races.iter().any(|r| races.contains(&r.as_str()))) && (users.is_empty() || who.types.iter().any(|t| users.contains(&t.as_str()))))
             .map(|(n, _)| if n == 0 { Subject { kind: SourceKind::Class, position: None } } else { Subject { kind: SourceKind::Character, position: Some(n - 1) } }).collect();
         let met = !members.is_empty();
-        for condition in e.conditions.iter_mut().filter(|c| c.kind == ConditionKind::Race) {
+        for condition in e.conditions.iter_mut().filter(|c| matches!(c.kind, ConditionKind::Race | ConditionKind::Specialty)) {
             condition.state = if met { ConditionState::Met } else { ConditionState::NotMet };
         }
         e.recipients = Recipients { kind: RecipientKind::Named, members };
@@ -1173,20 +1183,22 @@ impl Catalog {
 
     /// Selected options of a configured copy that sit next to the grid's totals.
     fn configured_effects(&self, c: &Chosen, source: &Source, configured: &progression::Configured) -> Vec<Effect> {
-        let (mc, places) = self.sabre_users(c.class, &c.front);
+        let users = configured.dominion().map_or("", |d| d.0);
+        let (mc, places) = self.users(users, c.class, &c.front);
         let mut members: Vec<_> = places.into_iter().map(|n| Subject { kind: SourceKind::Character, position: Some(n) }).collect();
         if mc { members.insert(0, Subject { kind: SourceKind::Class, position: None }); }
-        // On a stated sword, everything in the first slot is for sabre users.
-        let first = configured.skills.get("sabre_atk");
+        // On a stated sword, everything in the first slot is for users of its type.
+        let first = configured.skills.get(&format!("{users}_atk"));
         configured.effects.iter().filter(|(stat, _)| self.personal || !progression::GRID_STATS.contains(&stat.as_str())).map(|(stat, &value)| {
             let source = Source { ability: configured.skills.get(stat).cloned(), ..source.clone() };
-            let sabre = stat.starts_with("sabre_") || (first.is_some() && source.ability.as_ref() == first);
+            let own = configured.for_users(stat);
+            let limited = own || (first.is_some() && source.ability.as_ref() == first);
             let mut e = passive(source, &bonus(stat, "other", value), self.element, None, None);
-            if !sabre { return e; }
+            if !limited { return e; }
             let met = !members.is_empty();
             e.recipients = Recipients { kind: RecipientKind::Named, members: members.clone() };
-            e.conditions = vec![condition(ConditionKind::Specialty, "sabre", if met { ConditionState::Met } else { ConditionState::NotMet })];
-            if !met { e.nothing(Reason::NoRecipient) } else if stat.starts_with("sabre_") { e.counts(value) } else { e }
+            e.conditions = vec![condition(ConditionKind::Specialty, users, if met { ConditionState::Met } else { ConditionState::NotMet })];
+            if !met { e.nothing(Reason::NoRecipient) } else if own { e.counts(value) } else { e }
         }).collect()
     }
 
@@ -1204,14 +1216,17 @@ impl Catalog {
             Domain::StartingChargeBar => gear.starting_bar = 0,
             Domain::ElementalAdvantage => gear.advantage = 0.,
             Domain::ChargeAttackDamage => gear.ca_weapon = false,
-            Domain::SpecialtyAtk => gear.dominion = gear.dominion.map(|(_, hp)| (0., hp)),
-            Domain::RaceAtk => gear.grid.limited.clear(),
-            Domain::SpecialtyHp => gear.dominion = gear.dominion.map(|(atk, _)| (atk, 0.)),
+            Domain::SpecialtyAtk => {
+                gear.dominion = gear.dominion.map(|(users, _, hp)| (users, 0., hp));
+                gear.grid.limited.retain(|b| b.types.is_empty());
+            }
+            Domain::RaceAtk => gear.grid.limited.retain(|b| b.races.is_empty()),
+            Domain::SpecialtyHp => gear.dominion = gear.dominion.map(|(users, atk, _)| (users, atk, 0.)),
             _ => if let Some(total) = log.totals.iter().map(|t| t.0).find(|t| domain(*t) == removed) {
                 changed = *kit;
                 let advantage = log.gate.as_ref().is_some_and(|g| g.fails("advantage").is_none());
                 let kept = |b: &Bonus, what: Option<&Applied>| {
-                    let own = match what { Some(Applied::Added(t, _)) => domain(*t), Some(Applied::Limited(..)) => Domain::RaceAtk, _ => named(&b.stat, &b.group) };
+                    let own = match what { Some(Applied::Added(t, _)) => domain(*t), Some(Applied::Limited(..)) => limited(b), _ => named(&b.stat, &b.group) };
                     let mut b = (own != removed).then(|| b.clone())?;
                     // The foe's element stays a fact for everything else.
                     if total == Total::Elemental && advantage {
@@ -1346,6 +1361,14 @@ impl Index {
     /// Lists reviewed skills instead of the pack's.
     pub(super) fn replace(&mut self, weapon: &str, skills: Vec<(&str, Bonus)>) {
         self.weapons.insert(weapon.into(), skills.into_iter().map(|(name, b)| (name.to_string(), Some(b))).collect());
+    }
+
+    /// Puts reviewed effects in the place of the one skill the pack couldn't read.
+    pub(super) fn fill(&mut self, weapon: &str, effects: &[Bonus]) {
+        let Some(list) = self.weapons.get_mut(weapon) else { return };
+        let Some(n) = list.iter().position(|(_, b)| b.is_none()) else { return };
+        let name = list.remove(n).0;
+        list.extend(effects.iter().map(|b| (name.clone(), Some(b.clone()))));
     }
 
     /// For the given items, or for all of them.

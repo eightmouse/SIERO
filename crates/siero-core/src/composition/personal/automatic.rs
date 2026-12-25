@@ -388,15 +388,20 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
             .zip(spread(&kinds, |t| fronts.iter().filter_map(|f| Catalog::promise(raid, *f, *t, wish.plan, route, bar)).max())).collect();
         packages.iter().map(|p| of[&p.tools]).collect()
     };
+    // One that a party takes once fits any grid as a sub weapon, so its ATK says nothing about the class.
     let hand: Vec<i64> = packages.iter().map(|p| catalog.resolved.values()
-        .filter(|w| p.weapons.contains(&w.weapon_type)).map(|w| w.atk as i64).max().unwrap_or(-1)).collect();
+        .filter(|w| p.weapons.contains(&w.weapon_type)).map(|w| if equip_limits(w).is_empty() { w.atk as i64 } else { 0 }).max().unwrap_or(-1)).collect();
+    // ATK for some members only depends on who is in front, and the package decides who is needed there.
+    let by_member = !catalog.configured.is_empty() || catalog.resolved.values().flat_map(|w| &w.bonuses)
+        .any(|b| b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p.starts_with("race:") || p.starts_with("users:"))));
     // Packages still worth a search, the most promising first. One with the same weapon types as a
     // searched one has to promise more than that. Before there is a team, all of them count.
+    // With `ties`, those that promise the same come too.
     type Hopes = Vec<Option<[i64; 9]>>;
-    let open = |hopes: &Hopes, done: &BTreeMap<usize, Option<Scout>>, least: Option<&[i64]>| -> Vec<usize> {
+    let open = |hopes: &Hopes, done: &BTreeMap<usize, Option<Scout>>, least: Option<&[i64]>, ties: bool| -> Vec<usize> {
         let mut order: Vec<_> = (0..packages.len()).filter(|i| hand[*i] >= 0 && !done.contains_key(i))
             .filter(|&i| least.is_none_or(|l| hopes[i].is_some_and(|h| h[..] > *l || (h[..] == *l
-                && !done.keys().any(|&d| packages[d].weapons == packages[i].weapons && hopes[d] >= hopes[i]))))).collect();
+                && (ties || !done.keys().any(|&d| packages[d].weapons == packages[i].weapons && hopes[d] >= hopes[i])))))).collect();
         order.sort_by_key(|&i| (Reverse(hopes[i]), Reverse(hand[i]), i));
         // Different weapon types and then different classes come before variations of one class.
         let (mut types, mut classes) = (BTreeSet::new(), BTreeSet::new());
@@ -416,10 +421,13 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
             if let Ok(front) = <[Pick; 3]>::try_from(front) { fitting = promise(&[front]); }
         }
         let least = best.map(|s| s.priority[..9].to_vec());
-        let [a, b] = [&fitting, &sampled].map(|hopes| open(hopes, &done, least.as_deref()));
-        let both = (0..a.len().max(b.len())).flat_map(|n| [a.get(n), b.get(n)]).flatten();
-        let mut seen = BTreeSet::new();
-        let mut batch: Vec<usize> = both.copied().filter(|i| seen.insert(*i)).collect();
+        let next = |ties| {
+            let [a, b] = [&fitting, &sampled].map(|hopes| open(hopes, &done, least.as_deref(), ties));
+            let mut seen = BTreeSet::new();
+            (0..a.len().max(b.len())).flat_map(|n| [a.get(n), b.get(n)]).flatten().copied().filter(|i| seen.insert(*i)).collect::<Vec<usize>>()
+        };
+        let mut batch = next(false);
+        if batch.is_empty() && by_member { batch = next(true); }
         if batch.is_empty() { break; }
         if done.len() == MOST_SEARCHES { compared.left_out = true; break; }
         batch.truncate(AT_ONCE.min(MOST_SEARCHES - done.len()));

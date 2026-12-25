@@ -227,11 +227,12 @@ pub struct LimitedBonus {
 }
 
 impl LimitedBonus {
-    /// The name of its row in Details: the weapon, the races and the ATK total it would be in. The
+    /// The name of its row in Details: the weapon, the races or specialty and the ATK total it would be in. The
     /// interface reads this form (`src/lib/stats.ts`), so it is part of the contract.
     pub fn race_label(&self, weapon: &str) -> String {
         let races: Vec<_> = self.races.iter().map(String::as_str).filter(|r| *r != crate::skill_text::MAIN_CHARACTER).collect();
-        format!("{weapon} · {} {} atk", races.join("/"), self.group)
+        let who = if races.is_empty() { self.types.join("/") } else { races.join("/") };
+        format!("{weapon} · {who} {} atk", self.group)
     }
 
     pub fn reaches(&self, specialties: &[String], races: &[String]) -> bool {
@@ -281,6 +282,8 @@ pub struct Breakdown {
     pub supplemental: f64,
     /// Final normal-attack damage amplified by, %.
     pub amplify: f64,
+    /// The part of it that amplifies normal attacks only.
+    pub normal_amplify: f64,
     /// Share of the boss's DEF ignored, %.
     pub def_ignore: f64,
     /// Critical hits: expected extra damage, %.
@@ -302,17 +305,20 @@ impl Breakdown {
     pub fn gain<'a>(&self, own: impl Iterator<Item = &'a LimitedBonus>, ex: f64) -> f64 {
         let mut all = self.clone_totals();
         all.ex += ex;
-        for b in own { if let Some(total) = attack(&b.stat, &b.group).and_then(|t| all.of(t)) { *total += b.value; } }
+        for b in own {
+            let total = if (b.stat.as_str(), b.group.as_str()) == ("atk", "elemental") { Some(Total::Elemental) } else { attack(&b.stat, &b.group) };
+            if let Some(total) = total.and_then(|t| all.of(t)) { *total += b.value; }
+        }
         all.factor() / self.clone_totals().factor()
     }
 
     fn clone_totals(&self) -> AtkTotals {
-        AtkTotals { normal: self.normal, omega: self.omega, odious: self.odious, ex: self.ex, stamina: self.stamina, enmity: self.enmity }
+        AtkTotals { normal: self.normal, omega: self.omega, odious: self.odious, ex: self.ex, elemental: self.elemental, stamina: self.stamina, enmity: self.enmity }
     }
 }
 
-/// The totals that multiply into ATK, without Elemental ATK.
-struct AtkTotals { normal: f64, omega: f64, odious: f64, ex: f64, stamina: ByType, enmity: ByType }
+/// The totals that multiply into ATK.
+struct AtkTotals { normal: f64, omega: f64, odious: f64, ex: f64, elemental: f64, stamina: ByType, enmity: ByType }
 impl AtkTotals {
     fn of(&mut self, total: Total) -> Option<&mut f64> {
         Some(match total {
@@ -320,6 +326,7 @@ impl AtkTotals {
             Total::OmegaAtk => &mut self.omega,
             Total::OdiousAtk => &mut self.odious,
             Total::ExAtk => &mut self.ex,
+            Total::Elemental => &mut self.elemental,
             Total::NormalStamina => &mut self.stamina.normal,
             Total::OmegaStamina => &mut self.stamina.omega,
             Total::ExStamina => &mut self.stamina.ex,
@@ -330,7 +337,7 @@ impl AtkTotals {
         })
     }
     fn factor(&self) -> f64 {
-        [self.normal, self.omega, self.odious, self.ex].iter().map(|p| 1.0 + p / 100.0).product::<f64>() * self.stamina.factor() * self.enmity.factor()
+        [self.normal, self.omega, self.odious, self.ex, self.elemental].iter().map(|p| 1.0 + p / 100.0).product::<f64>() * self.stamina.factor() * self.enmity.factor()
     }
 }
 
@@ -829,7 +836,7 @@ pub(crate) fn placed(b: &Bonus, place: usize) -> Option<Off> {
     if has(|p| p.starts_with("cost:")) { return Some(Off::Cost); }
     if has(|p| p.starts_with("recipients:")) { return Some(Off::Recipients); }
     // Only ATK is worked out for each member.
-    (b.stat != "atk" && has(|p| p.starts_with("race:"))).then_some(Off::Recipients)
+    (b.stat != "atk" && has(|p| p.starts_with("race:") || p.starts_with("users:"))).then_some(Off::Recipients)
 }
 
 fn list_after(b: &Bonus, name: &str) -> Vec<String> {
@@ -985,11 +992,14 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
                 ("enmity", _) => bonus.value * enmity(ctx.hp),
                 _ => bonus.value,
             } * mult;
-            let (types, races) = (list_after(bonus, "specialty:"), list_after(bonus, "race:"));
-            let whole = (!races.is_empty() && ctx.party_races.is_empty()).then_some(v);
+            // "users:" is a specialty whose members get the whole amount, like a race. Nothing is assumed about who has it.
+            let (users, races) = (list_after(bonus, "users:"), list_after(bonus, "race:"));
+            let exact = !races.is_empty() || !users.is_empty();
+            let types = if users.is_empty() { list_after(bonus, "specialty:") } else { users };
+            let whole = (exact && ctx.party_races.is_empty()).then_some(v);
             if !types.is_empty() || !races.is_empty() {
                 let one = LimitedBonus { types, races, weapon: i, stat: bonus.stat.clone(), group: bonus.group.clone(), value: v, share: 0.0 };
-                let share = ctx.share(&one);
+                let share = if whole.is_some() { 0.0 } else { ctx.share(&one) };
                 b.limited.push(LimitedBonus { share, ..one });
                 v *= share;
             }
@@ -998,6 +1008,7 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
                 report(whole.map_or(Applied::Added(total, v), |v| Applied::Limited(total, v)));
             };
             match (bonus.stat.as_str(), bonus.group.as_str()) {
+                ("atk", "elemental") if exact => add(Total::Elemental, &mut b.elemental, v),
                 (stat @ ("atk" | "stamina" | "enmity"), group) => {
                     // A Stamina number without its formula is only known at full HP.
                     let known = stat != "stamina" || bonus.formula.is_some() || ctx.hp >= 1.0;
@@ -1029,7 +1040,10 @@ pub fn trace(grid: &[&GridWeapon], ctx: &Context, t: &mut impl Trace) -> Breakdo
                 ("echo", _) => echoes.push((v, (i, j))),
                 ("damage_cap", _) => add(Total::DamageCap, &mut b.damage_cap, v),
                 ("supplemental", _) => add(Total::Supplemental, &mut b.supplemental, v),
-                ("normal_amp" | "damage_amp", _) => add(Total::Amplify, &mut amp, v),
+                (stat @ ("normal_amp" | "damage_amp"), _) => {
+                    add(Total::Amplify, &mut amp, v);
+                    if stat == "normal_amp" { b.normal_amplify += v; }
+                }
                 ("def_ignore", _) => add(Total::DefIgnore, &mut b.def_ignore, v),
                 ("atk_per_type" | "cap_per_type" | "hp_per_type" | "da_per_type" | "ta_per_type", _) => {
                     // key: what is counted ("weapon_type:sabre" or "family:ironflame's") and the stat

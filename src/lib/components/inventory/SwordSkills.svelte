@@ -7,8 +7,11 @@
   let { copy }: { copy: Copy } = $props();
   onMount(loadChoices);
   const list = $derived(choices.data?.weapon_skills[copy.item_id] ?? []);
-  const slots = $derived([...new Set(list.map((s) => s.slot))].sort((a, b) => a - b));
   const mine = $derived(skillsOf(copy));
+  /** Stated and not in doubt. Otherwise SIERO assumes the highest stars, so every slot stays. */
+  const stars = $derived(copy.unverified.includes("uncap") ? null : copy.progression.uncap);
+  /** A skill already chosen stays visible, so it can be cleared. */
+  const slots = $derived([...new Set(list.filter((s) => stars === null || stars >= s.from_uncap || mine[s.slot]).map((s) => s.slot))].sort((a, b) => a - b));
   const missing = $derived(slots.filter((s) => !mine[s]).length);
 </script>
 

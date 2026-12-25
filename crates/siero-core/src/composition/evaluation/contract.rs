@@ -76,7 +76,7 @@ fn labels() -> BTreeSet<String> {
     };
     let gear = Gear {
         hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2], grid: Default::default(), ca_weapon: false,
-        family_count: 1, starting_bar: 0, reserve_boost: 1, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], dominion: None,
+        family_count: 1, starting_bar: 0, reserve_boost: 1, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: false, dominion: None,
     };
     let mut rows = Vec::new();
     for focus in ["skill_damage", "charge_or_skill", "debuff", "normal_or_skill", "dispel"] {
@@ -112,8 +112,8 @@ pub fn contract() -> String {
             "Sub · Name · hp", "Sub · Name · damage cap", "Sub · Name · advantage",
             "Sub · Name · normal weapon skills", "Sub · Name · omega weapon skills",
             "Name #1 SL15 · atk", "Name #1 SL15 · hp", "Name #1 SL15 · double attack rate", "Name #1 SL15 · triple attack rate",
-            "Name #1 SL15 · critical rate", "Name #1 SL15 · sabre atk", "Name #1 SL15 · sabre hp", "Name #1 SL15 · chain cap",
-            "Name · primal normal atk", "Name · human/geonoid/primal/other ex atk",
+            "Name #1 SL15 · critical rate", "Name #1 SL15 · sabre atk", "Name #1 SL15 · sabre hp", "Name #1 SL15 · dagger atk", "Name #1 SL15 · dagger hp", "Name #1 SL15 · chain cap",
+            "Name · primal normal atk", "Name · human/geonoid/primal/other ex atk", "Name · dagger ex atk", "Name · dagger elemental atk",
             "Name · Skill · Listed hits",
         ],
     });

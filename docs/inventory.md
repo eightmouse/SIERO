@@ -196,6 +196,8 @@ A small Inventory still gives a team. Places SIERO can't fill stay **open**, for
 
 The game lets some weapon families into a party only once. **Your Inventory** on a team lists every usable copy such a limit keeps out, with the rule and the weapon that is already in the team. That is a rule of the game. It doesn't say that the copy would have made the team better.
 
+Some weapons let the player choose their skills in the game. SIERO asks for them per copy, and only for the slots a copy has at its stars. Without stated stars it asks for all of them, because it then assumes the highest.
+
 Transcended characters and summons count at 5★. They are listed apart from assumed progression, because the player has nothing to correct.
 
 The answers are in `user.sqlite`, see [Account answers](#account-answers). [account.svelte.ts](../src/lib/account.svelte.ts) shows them and saves each one. An answer shows at once. If it can't be saved, the saved ones come back and the screen says why.
