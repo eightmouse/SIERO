@@ -95,6 +95,7 @@ A write either happens completely or not at all. It returns the new row, or fail
 | `storage_unavailable` | The player file cannot be used in this session | `reason` |
 | `newer_database` | The player file comes from a newer SIERO | |
 | `account_not_taken_over` | An account answer came before the old answers were taken over. Nothing changed | |
+| `upgrade_failed` | An account answer, while the file is still at version 3 because its upgrade failed. Copies work, and the next start tries again | `reason` |
 
 `expected_copies` is the number of active copies the caller saw, so a double click adds one copy, not two.
 
@@ -121,7 +122,7 @@ What the player says about their account is in the same file, so every backup ho
 
 | State | Meaning |
 | --- | --- |
-| `ready` | Edits are saved |
+| `ready` | Edits are saved. Also for a healthy version 3 file whose upgrade failed: only the account answers are refused then |
 | `temporary` | Qualification mode. Edits work and are gone on close |
 | `unavailable` | The file is damaged, locked, read-only or could not be upgraded. Reason given |
 | `newer_database` | A newer SIERO upgraded the file |
@@ -215,5 +216,6 @@ The answers are in `user.sqlite`, see [Account answers](#account-answers). [acco
 - `sub_aura_slots` is `null` until the player answers. A team is then built with the slots closed, and says so.
 - Skills of a weapon the player removed are kept for an undo and not sent to the engine.
 - If the old answers can't be taken over, or a newer SIERO wrote them, no answer can be changed. The Inventory works as usual.
+- If the file couldn't be upgraded to version 4, it is the same, and the next start tries again. There is no "Try again" for it.
 
-**The second copy.** Local storage has the same record under `siero.account`, written by [account-record.ts](../src/lib/account-record.ts). It counts only while the player file has no answers: at the first start after the upgrade, and after a backup from before it was put back. A record that would be lost is kept first: under `siero.account.damaged` if it can't be read, under `siero.account.replaced` if a backup says something else. What was left out or damaged is said under Inventory until the player closes the notice.
+**The second copy.** Local storage has the same record under `siero.account`, written by [account-record.ts](../src/lib/account-record.ts). It counts only while the player file has no answers: at the first start after the upgrade, and after a backup from before it was put back. A record that would be lost is kept first: under `siero.account.damaged` if it can't be read, under `siero.account.replaced` if a backup says something else or weapon skills were left out. What was left out or damaged is said under Inventory until the player closes the notice.

@@ -116,6 +116,8 @@ export type InventoryError =
   | { code: "not_in_catalog" | "not_registerable" | "already_owned" | "newer_database" }
   /** An answer about the account before the old ones were taken over. */
   | { code: "account_not_taken_over" }
+  /** The file is still at version 3, which has no place for answers. Copies work, and the next start tries again. */
+  | { code: "upgrade_failed"; reason: string }
   | { code: "changed"; rows: Copy[] }
   | { code: "invalid"; field: "ids" | "version" | "unlocked" | "open" | "slot" | "skill" | "kind" | "entries" | "expected_copies" | "uid" | "revision" | "changes" | Field }
   | { code: "not_saved" | "storage_unavailable"; reason: string };
