@@ -10,6 +10,8 @@ use serde_json::json;
 
 use super::*;
 
+mod account;
+
 const V1: &str = include_str!("../../schema/user_v1.sql");
 
 // ---- stopping the process at a chosen place ----
@@ -60,6 +62,10 @@ fn child_process() {
             store.remove(Kind::Weapon, c.uid, c.revision).unwrap();
         }
         "restore" => drop(store.restore(Kind::Weapon, 2).unwrap()),
+        "take_over" => drop(store.take_over(&account::old()).unwrap()),
+        "have_all" => drop(store.set_unlocks(Which::Class, &["x".into(), "y".into(), "z".into()], Some(true)).unwrap()),
+        "slots" => drop(store.set_sub_aura_slots(Some(true)).unwrap()),
+        "weapon_skill" => drop(store.set_weapon_skill(2, 1, Some("ca")).unwrap()),
         // Reports the save, then waits to be killed with everything still open.
         "add_and_wait" => {
             store.add(Kind::Weapon, "w1", 0).unwrap();
@@ -219,7 +225,7 @@ fn upgrade_keeps_every_copy_and_makes_defaults_unknown() {
     assert_eq!(rows(&conn, "SELECT * FROM saved_teams ORDER BY 1"), old["saved_teams"]);
 
     // The only values that differ are the listed ones.
-    let backup = &dir.backups("user-before-v3-")[0];
+    let backup = &dir.backups("user-before-v4-")[0];
     conn.execute("ATTACH ?1 AS old", [backup.to_string_lossy()]).unwrap();
     for (table, id) in [("owned_weapons", "uid"), ("owned_summons", "uid"), ("owned_characters", "character_id")] {
         let skill = if table == "owned_weapons" { "OR n.skill_level IS NOT nullif(o.skill_level, 1)" } else { "" };
@@ -271,7 +277,7 @@ fn upgrade_killed_at_any_step_leaves_version_1() {
         assert_eq!(version_of(&dir.file()), 1, "at {n}");
         assert_eq!(dump(&dir.file()), before, "at {n}");
         assert_eq!(dir.open().storage().state, State::Ready, "at {n}");
-        assert_eq!(version_of(&dir.file()), 3);
+        assert_eq!(version_of(&dir.file()), 4);
     }
     assert!(stopped > 20, "{stopped}");
 }
@@ -424,7 +430,7 @@ fn a_version_2_file_is_upgraded_too() {
     assert_eq!(seen.copies.iter().map(|c| (c.source.as_str(), c.unverified.clone())).collect::<Vec<_>>(),
         [("v1", vec![Field::Uncap, Field::SkillLevel]), ("manual", vec![])]);
     assert_eq!(store.restore(Kind::Weapon, 2).unwrap().unverified, [Field::Uncap, Field::SkillLevel]);
-    let backup = &dir.backups("user-before-v3-")[0];
+    let backup = &dir.backups("user-before-v4-")[0];
     assert_eq!((version_of(backup), dump(backup)), (2, before));
 }
 
@@ -437,7 +443,7 @@ fn windows_starting_together_upgrade_once() {
         for mut c in starts {
             assert!(c.wait().unwrap().success());
         }
-        assert_eq!(dir.backups("user-before-v3-").len(), 1);
+        assert_eq!(dir.backups("user-before-v4-").len(), 1);
         assert_eq!(dir.open().counts().unwrap().weapons, 1500);
     }
 }
@@ -450,7 +456,7 @@ fn going_back_to_the_backup_works() {
     let mut store = dir.open();
     store.add(Kind::Character, "c1", 0).unwrap();
     drop(store);
-    let backup = dir.backups("user-before-v3-").remove(0);
+    let backup = dir.backups("user-before-v4-").remove(0);
     for end in ["", "-wal", "-shm"] {
         let _ = std::fs::remove_file(dir.0.join(format!("{USER_FILE}{end}")));
     }
@@ -464,7 +470,7 @@ fn going_back_to_the_backup_works() {
 #[test]
 fn unusable_files_are_left_alone() {
     let newer = Folder::new();
-    newer.raw().execute_batch("CREATE TABLE future (x); INSERT INTO future VALUES (1); PRAGMA user_version = 4;").unwrap();
+    newer.raw().execute_batch("CREATE TABLE future (x); INSERT INTO future VALUES (1); PRAGMA user_version = 5;").unwrap();
     let other = Folder::new();
     other.raw().execute_batch("CREATE TABLE notes (x);").unwrap();
     let garbage = Folder::new();
@@ -817,12 +823,12 @@ fn an_edit_needs_the_session_backup() {
     assert_eq!(dir.backups("user-edit-").len(), 1);
     drop(store);
 
-    // One per session, the newest three kept, each holding what was there before its first edit.
-    for n in 2..6 {
+    // One per session, the newest five kept, each holding what was there before its first edit.
+    for n in 2..8 {
         dir.open().add(Kind::Weapon, "w1", n).unwrap();
     }
     let kept = dir.backups("user-edit-");
-    assert_eq!(kept.iter().map(|p| dump(p)["owned_weapons"].len()).collect::<Vec<_>>(), [3, 4, 5]);
+    assert_eq!(kept.iter().map(|p| dump(p)["owned_weapons"].len()).collect::<Vec<_>>(), [3, 4, 5, 6, 7]);
     assert!(dir.backups("").iter().all(|p| !p.to_string_lossy().ends_with(".part")));
 }
 

@@ -67,5 +67,5 @@ The installer lands in `target/release/bundle/nsis/`.
 | File | Where | Holds |
 | --- | --- | --- |
 | `game.sqlite` | app data folder (`%APPDATA%\app.siero.desktop` on Windows) | Game data pack, replaced on update |
-| `user.sqlite` | same folder | The player's Inventory and saved teams, [upgraded in place](inventory.md#upgrades) |
+| `user.sqlite` | same folder | The player's Inventory, account answers and saved teams, [upgraded in place](inventory.md#upgrades) |
 | `backups/` | same folder | Checked copies of `user.sqlite` from before an upgrade and before a session's first edit |

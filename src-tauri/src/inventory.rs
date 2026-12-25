@@ -3,7 +3,7 @@
 //! They are async so that a slow disk never holds up the window.
 
 use serde_json::Value;
-use siero_core::inventory::{number_from, Added, CatalogItem, Change, Copy, Error, Kind, Listing, Result, Store};
+use siero_core::inventory::{number_from, slot_from, Account, Added, CatalogItem, Change, Copy, Error, Kind, Listing, Result, Store, Taken, Which};
 use tauri::State;
 
 use crate::AppState;
@@ -50,4 +50,43 @@ pub async fn inventory_remove(state: App<'_>, kind: String, uid: Value, revision
 pub async fn inventory_restore(state: App<'_>, kind: String, uid: Value) -> Result<Copy> {
     let (kind, uid) = (Kind::parse(&kind)?, number_from(&uid, "uid")?);
     with(&state, |store| store.restore(kind, uid))
+}
+
+// ---- what the player said about their account ----
+
+/// True, false, or null for not said. Anything else is a mistake, not "not said".
+fn said(value: &Value, field: &'static str) -> Result<Option<bool>> {
+    match value {
+        Value::Null => Ok(None),
+        v => v.as_bool().map(Some).ok_or(Error::Invalid { field }),
+    }
+}
+
+#[tauri::command]
+pub async fn account_read(state: App<'_>) -> Result<Account> {
+    with(&state, |store| store.account())
+}
+
+/// `record` is what the window kept before the answers were in the player file, or null.
+#[tauri::command]
+pub async fn account_take_over(state: App<'_>, record: Value) -> Result<Taken> {
+    with(&state, |store| store.take_over(&record))
+}
+
+#[tauri::command]
+pub async fn account_set_unlocks(state: App<'_>, kind: String, ids: Vec<String>, unlocked: Value) -> Result<Account> {
+    let (which, unlocked) = (Which::parse(&kind)?, said(&unlocked, "unlocked")?);
+    with(&state, |store| store.set_unlocks(which, &ids, unlocked))
+}
+
+#[tauri::command]
+pub async fn account_set_sub_aura_slots(state: App<'_>, open: Value) -> Result<Account> {
+    let open = said(&open, "open")?;
+    with(&state, |store| store.set_sub_aura_slots(open))
+}
+
+#[tauri::command]
+pub async fn account_set_weapon_skill(state: App<'_>, uid: Value, slot: String, skill: Option<String>) -> Result<Account> {
+    let (uid, slot) = (number_from(&uid, "uid")?, slot_from(&slot)?);
+    with(&state, |store| store.set_weapon_skill(uid, slot, skill.as_deref()))
 }

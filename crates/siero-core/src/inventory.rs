@@ -3,6 +3,7 @@
 //! The contract is in `docs/inventory.md`. This module does not know the team engine
 //! and never says whether an item is supported.
 
+mod account;
 mod modifiers;
 mod storage;
 #[cfg(test)]
@@ -15,6 +16,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehav
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
+pub use account::{slot_from, Account, LeftOut, Locked, Origin, Record, Taken, WeaponSkills, Which};
 pub use modifiers::Modifiers;
 pub use storage::USER_FILE;
 
@@ -450,6 +452,9 @@ pub enum Error {
     StorageUnavailable { reason: String },
     #[error("the player file comes from a newer SIERO")]
     NewerDatabase,
+    /// The answers from before file version 4 have to be taken over before a new one is saved.
+    #[error("the account answers were not taken over yet")]
+    AccountNotTakenOver,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -608,17 +613,25 @@ impl Store {
         })
     }
 
-    /// Runs one edit completely or not at all, after this session's backup.
+    /// One edit of the copies, which raises the Inventory revision.
     fn write<T>(&mut self, edit: impl FnOnce(&Self, &Transaction) -> Result<T>) -> Result<T> {
+        self.transact(|store, tx| {
+            let done = edit(store, tx)?;
+            storage::point("edit written");
+            tx.execute("UPDATE inventory_state SET revision = revision + 1", [])?;
+            storage::point("edit counted");
+            Ok(done)
+        })
+    }
+
+    /// Runs one change completely or not at all, after this session's backup.
+    fn transact<T>(&mut self, change: impl FnOnce(&Self, &Transaction) -> Result<T>) -> Result<T> {
         self.conn()?;
         self.back_up_once()?;
         let store = &*self;
         let tx = Transaction::new_unchecked(store.conn()?, TransactionBehavior::Immediate)?;
         storage::point("edit begun");
-        let done = edit(store, &tx)?;
-        storage::point("edit written");
-        tx.execute("UPDATE inventory_state SET revision = revision + 1", [])?;
-        storage::point("edit counted");
+        let done = change(store, &tx)?;
         // A failed commit rolls back when the transaction is dropped.
         tx.commit()?;
         Ok(done)

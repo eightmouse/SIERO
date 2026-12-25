@@ -94,8 +94,28 @@ A write either happens completely or not at all. It returns the new row, or fail
 | `not_saved` | This edit failed and nothing changed. It can be tried again | `reason` |
 | `storage_unavailable` | The player file cannot be used in this session | `reason` |
 | `newer_database` | The player file comes from a newer SIERO | |
+| `account_not_taken_over` | An account answer came before the old answers were taken over. Nothing changed | |
 
 `expected_copies` is the number of active copies the caller saw, so a double click adds one copy, not two.
+
+## Account answers
+
+What the player says about their account is in the same file, so every backup holds it: classes and class skills they have or don't have, the sub aura slots, and the chosen skills of single weapon copies. Why it is built this way is in [Account answers in Inventory backups](account-backup-design.md).
+
+| Command | Does |
+| --- | --- |
+| `account_read()` | Every answer, and `origin` |
+| `account_take_over(record)` | Stores the answers the window kept in local storage before file version 4, or `null` when there were none. Only while `origin` is `empty` |
+| `account_set_unlocks(kind, ids, unlocked)` | Says for all `ids` at once: `true` have it, `false` don't have it, `null` not said. `kind` is `class` or `skill` |
+| `account_set_sub_aura_slots(open)` | `true`, `false` or `null` |
+| `account_set_weapon_skill(uid, slot, skill)` | The skill in one slot of a registered weapon copy. `null` is not said |
+
+- The three `set` commands change only what they name and give back every answer as stored. That is what the window shows and writes to local storage. Two windows then can't undo each other's answers.
+- `origin` is `empty` until the old answers were taken over, then `set`, also when there were none. While it is `empty` every answer is refused, because it would lock the old ones out. Copies can be edited.
+- `account_take_over` returns `taken` and `left_out`: weapon skills whose copy isn't in the file or is another item there. A second window gets `taken: false` and the stored answers. A class or skill said to be both is stored as not said. A record of a newer version is refused with `invalid` (`version`).
+- `record` has the shape of the old local storage object. A weapon's skills also say whether the copy is `removed`. They stay for an undo, and are not sent to the team engine.
+- An answer uses the session's routine backup like an edit, but doesn't raise the Inventory revision: no copy changed, and a team's request carries the answers. Taking over uses no routine backup.
+- A `temporary` Inventory starts with `set` and no answers.
 
 ## Storage states
 
@@ -114,12 +134,14 @@ In the last two states the app still starts, the file is left as it is and is ne
 
 **From version 2.** Only private review builds wrote it. It gains `unverified`. Those builds marked a whole row as `manual` when one value was edited, so a version 1 row edited there gets `v1` back and all its values unverified. It is recognized by its missing `item_name`.
 
+**From version 3.** It gains the three account tables, empty. No copy changes.
+
 1. A read-only check comes first. A damaged or newer file is not written to.
 2. The write lock is taken and the version read again, so only one of several SIERO windows upgrades.
 3. A backup is written to `backups/` beside the player file, reopened, checked and compared.
-4. The upgrade runs in one transaction. If it is interrupted, the file is as it was.
+4. The upgrade runs in one transaction. If it is interrupted, the file is as it was. Foreign keys are off during it, because a table that another one refers to can't be rebuilt otherwise, and every reference is checked before the commit.
 
-Upgrade backups (`user-before-v3-…sqlite`) are never deleted by SIERO. Before the first edit of each session it also keeps a routine backup (`user-edit-…sqlite`), the newest three. If that backup fails, the edit is refused with `not_saved` and the next edit tries again.
+Upgrade backups (`user-before-v4-…sqlite`) are never deleted by SIERO. Before the first edit of each session it also keeps a routine backup (`user-edit-…sqlite`), the newest five. If that backup fails, the edit is refused with `not_saved` and the next edit tries again.
 
 **Going back:** close SIERO, move `user.sqlite`, `user.sqlite-wal` and `user.sqlite-shm` aside, and copy the backup in as `user.sqlite`. Edits made since the backup are not in it.
 
