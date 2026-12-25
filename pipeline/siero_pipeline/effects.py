@@ -246,7 +246,9 @@ def sentence_effects(name: str, desc: str) -> list[tuple[str, str, dict, str | N
     parts = [p for p in re.split(r"\s*/\s*|\n|(?<=\.)\s+", text) if p and "arcarum" not in p.lower()]
     for p in parts:
         low = p.lower()
-        el = next((e for e in _EL_WORD if re.search(rf"\b{e}\b", low)), None)
+        # "damage taken from Fire" names the foe, not the allies the boost is for
+        allies = re.sub(rf"taken from (?:{'|'.join(_EL_WORD)})\b", "", low)
+        el = next((e for e in _EL_WORD if re.search(rf"\b{e}\b", allies)), None)
         cond = f"element:{el}" if el else None
         m = re.search(r"(\d+(?:\.\d+)?)% boost to ([a-z' ,]+?)weapon skills", low)
         if m:
