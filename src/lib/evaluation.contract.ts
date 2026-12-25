@@ -497,6 +497,12 @@ export default {
       "not_an_option",
       "unlock_not_confirmed"
     ],
+    "Criterion": [
+      "plan_support",
+      "party",
+      "attack",
+      "hp"
+    ],
     "EquipRule": [
       "ultima",
       "celestial",
@@ -628,6 +634,13 @@ export default {
       "unsupported",
       "contradictory",
       "withheld"
+    ],
+    "Verdict": [
+      "no_team",
+      "other_strategy",
+      "weaker",
+      "same",
+      "stronger"
     ]
   },
   "values": {

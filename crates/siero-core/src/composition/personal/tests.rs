@@ -336,9 +336,10 @@ fn sub_auras_of_one_kind_do_not_stack_and_different_ones_do() {
     assert_eq!(of(&r, "b20"), [(Some(Domain::NormalSkillBoost), Status::Inactive, Some(Why::StrongerSameKind), Some(0.))]);
     let domain = r.build.evaluation.as_ref().unwrap().domains.iter().find(|d| d.domain == Domain::NormalSkillBoost).unwrap();
     assert_eq!((domain.total, domain.base, domain.before_limit), (Some(40.), Some(0.), Some(40.)));
-    // Without open slots only the four subs with the most ATK are there.
-    let closed = Request { sub_aura_slots: false, ..ask(0) };
-    assert!((normal(&run(&rules, &store, &closed).unwrap()) - 145. * 1.2).abs() < 1e-9);
+    // Without open slots b40 takes the place of a sub with more ATK, because its aura does more.
+    let closed = run(&rules, &store, &Request { sub_aura_slots: false, ..ask(0) }).unwrap();
+    assert_eq!(closed.build.selections.summons.len(), 6);
+    assert!((normal(&closed) - 145. * 1.4).abs() < 1e-9 && ids(&closed.build.selections.summons).contains(&"b40"));
     // A boost to damage against the weaker element is another kind, and works beside it.
     own(&mut store, Kind::Summon, "sun", json!({}));
     let r = run(&rules, &store, &ask(0)).unwrap();
@@ -2577,5 +2578,71 @@ fn a_celestial_gives_everyone_its_skill_and_more_to_users_of_its_type() {
         assert!(rest.iter().all(|e| (e.status, e.reason, e.counted) == (Status::Unsupported, Some(Why::RecipientsNotSupported), None)));
         let rows: BTreeSet<_> = r.build.details.iter().filter(|d| d.label.contains(" dagger ")).map(|d| (d.label.as_str(), d.value.unwrap() as i64)).collect();
         assert_eq!(rows, if reached > 0 { [("w6 · dagger elemental atk", 10), ("w6 · dagger ex atk", 20)].into() } else { BTreeSet::new() });
+    }
+}
+
+/// What a piece is worth is what the normal search finds if nothing but the changed setup is owned.
+#[test]
+fn a_judged_change_ranks_like_a_team_made_of_exactly_that() {
+    let (mut store, rules) = setup(0);
+    enough(&mut store);
+    own(&mut store, Kind::Weapon, "w6", json!({}));
+    let low = own(&mut store, Kind::Weapon, "w1", json!({"skill_level": 10})).uid;
+    let snapshot = store.snapshot().unwrap();
+    let only = |r: &Recommendation, out: Option<(Kind, i64)>, add: Option<(Kind, i64)>, request: &Request| {
+        let mut some = snapshot.clone();
+        some.copies.retain(|c| add == Some((c.kind, c.uid)) || (out != Some((c.kind, c.uid))
+            && (c.kind == Kind::Character || matches!(outcome(&r.assets, c.kind, c.uid), Outcome::Selected { .. }))));
+        recommend(&rules, &some, request).unwrap().unwrap().build.priority
+    };
+    let same = |r: &Recommendation, judged: &Judged, found: &[i64]| {
+        let (old, change) = (&r.build.priority, judged.change.as_ref().unwrap());
+        assert_eq!(change.attack, Some(super::super::worth::tenth(100. * (found[9] as f64 / old[9] as f64 - 1.))));
+        assert_eq!(change.hp, super::super::worth::tenth((found[10] - old[10]) as f64 / 100.));
+        // Less than 0.05 of what decides counts as the same.
+        let decides = (0..11).find(|n| found[*n] != old[*n]);
+        let tiny = (decides == Some(9) && change.attack == Some(0.)) || (decides == Some(10) && change.hp == 0.);
+        assert_eq!(judged.result, match found.cmp(&old[..]) { _ if tiny => Verdict::Same, std::cmp::Ordering::Less => Verdict::Weaker, std::cmp::Ordering::Equal => Verdict::Same, _ => Verdict::Stronger });
+        assert!(change.totals.iter().all(|t| t.from != t.to));
+    };
+    let at = |r: &Recommendation, kind: Kind, n: usize| r.assets.iter().find(|a| a.asset.candidate.kind == kind
+        && matches!(a.outcome, Outcome::Selected { position, .. } if position == n)).unwrap().asset.candidate.uid;
+    for progression in [Progression::Obtainable, Progression::Current] {
+        let request = Request { progression, ..ask(0) };
+        let r = recommend(&rules, &snapshot, &request).unwrap().unwrap();
+        assert_eq!((r.worth.weapons.len(), r.worth.summons.len()), (10, r.build.selections.summons.len() - 1));
+        let mut compared = 0;
+        for (n, w) in &r.worth.weapons {
+            let uid = at(&r, Kind::Weapon, *n);
+            assert_eq!(w.without.is_none(), *n == 0);
+            if let Some(j) = &w.without { same(&r, j, &only(&r, Some((Kind::Weapon, uid)), None, &request)); }
+            for a in &w.alternatives {
+                assert_ne!(a.item_id, r.build.selections.weapons[*n].id);
+                same(&r, &a.judged, &only(&r, Some((Kind::Weapon, uid)), Some((Kind::Weapon, a.uid.parse().unwrap())), &request));
+                compared += 1;
+            }
+            assert!(w.alternatives.iter().all(|a| a.judged.result != Verdict::Stronger));
+            // Only the copy with a confirmed lower skill level has another state to judge.
+            assert_eq!(w.upgrade.is_some(), uid == low);
+            if let Some(u) = &w.upgrade {
+                let counted = progression == Progression::Obtainable;
+                let other = Request { progression: if counted { Progression::Current } else { Progression::Obtainable }, ..ask(0) };
+                assert_eq!((u.from, u.to), (Stage { uncap: 4, level: Some(150), skill_level: Some(10) }, Stage { uncap: 4, level: Some(150), skill_level: Some(15) }));
+                same(&r, &Judged { result: u.result.unwrap(), strategy: None, change: u.change.clone() }, &only(&r, None, None, &other));
+                assert_eq!((u.counted, u.result.unwrap()), (counted, if counted { Verdict::Weaker } else { Verdict::Stronger }));
+            }
+        }
+        for (n, s) in &r.worth.summons {
+            let uid = at(&r, Kind::Summon, *n);
+            assert_eq!(s.without.is_none(), *n == 0);
+            if let Some(j) = &s.without { same(&r, j, &only(&r, Some((Kind::Summon, uid)), None, &request)); }
+            // With another main summon the search could still choose a better one of the rest.
+            for a in s.alternatives.iter().filter(|_| *n > 0) {
+                same(&r, &a.judged, &only(&r, Some((Kind::Summon, uid)), Some((Kind::Summon, a.uid.parse().unwrap())), &request));
+                compared += 1;
+            }
+        }
+        assert!(compared > 10);
+        assert!(progression == Progression::Current || r.worth.weapons.values().any(|w| w.upgrade.is_some()));
     }
 }

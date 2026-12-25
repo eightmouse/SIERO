@@ -474,6 +474,33 @@ These twelve weapons count at 5 stars with both catalogs, and at 4 stars where t
 - The second skills use the details `fire_damage_reduction` to `dark_damage_reduction`, `added_hp` with the unit `hp`, and `non_elemental_foe_amp`. The team doesn't show which second skill suits the encounter best, and SIERO doesn't claim that it does.
 - The values come from the `draconic` section of `step4_part2.json`. Its digest, made like that of the Opus values, is `287f3cf19dea053e184ecaa090724248155a212282981dc5f948ead0740dc566`.
 
+<a id="p54-worth"></a>
+### What one piece is worth (P5.4)
+
+Every selected weapon and own summon in `copies` has `worth`. The finished team is ranked again with one change, and everything else stays: characters, class, the friend's summon and all other equipment. It isn't a search for another team, and it says nothing about changing several pieces at once. Characters follow in P5.5, and the friend's summon has `other_supports`.
+
+| Field | Meaning |
+| --- | --- |
+| `without` | The place stays empty. Null for the main weapon and the main summon |
+| `alternatives` | Up to three owned copies that aren't in the team, the best first, each a different item. Each has `standing`, `uncap`, `level`, `skill_level`, `limits` and `weapon_skills` as it was counted, like a selected copy |
+| `compared` | How many other items could go there. All of them were compared |
+| `kept_out`, `equip_limit` | How many other items an equip limit keeps out, and the weapons of the team it is about |
+| `upgrade` | Null unless the copy has a confirmed state below the highest supported one |
+
+Each of them is judged the same way:
+
+- `result` is `no_team`, `other_strategy`, `weaker`, `same` or `stronger`, seen from the team shown. `no_team` means that no working team is left after this one change. It doesn't mean that the piece is required, because other characters or equipment could make up for it.
+- `change` is null without a team. `attack` is the change in percent of the ATK forecast that the ranking uses. It is not damage. `hp` is in percentage points of the HP boost. `totals` lists what else changes, by domain, with its unit.
+- `decided_by` names the first thing in the ranking that differs: `plan_support` (whether the equipment supports the attack plan, which comes before ATK), `attack`, or `hp` if ATK is equal. So a change can be `weaker` with more ATK. `party` is about characters, and no single piece of equipment causes it today. No piece of equipment decides a raid need either.
+- `other_strategy` has the new plan in `strategy`. ATK of two plans can't be compared, so `attack` and `decided_by` are null.
+- `attack` and `hp` are rounded to 0.1. If what decides rounds to 0, the result is `same`.
+
+`upgrade` has the states `from` and `to`. With `counted` the team already counts the upgrade, and the result says what happens with the copy as it is now: `no_team` or `weaker` means that this team depends on it. Without `counted` the player asked for current states, and the result says what the upgrade would bring. If SIERO has no values for the current state, `result` and `change` are null and `gaps` says why. A value nobody confirmed is an assumption and no upgrade. Transcendence isn't part of it, because SIERO doesn't evaluate it.
+
+`stronger` appears beside weapons the request fixed. Elsewhere none should be left: since `p5.4-1` the finished team gets the best single swap until none helps, from every owned weapon and summon, the main ones included. The searches before it only compare some of them. This step never lowers a team, and it doesn't change the characters.
+
+**Checks.** A test puts each changed setup into an Inventory of its own and compares the normal search with the judgement. A team that can't be ranked again exactly as it was found gets no `worth`. That didn't happen in 299 teams from 945 requests. It takes about 3 ms per team, and up to 61 ms with thousands of copies.
+
 ### Automatic selection
 
 It only decides what to ask. The team always comes from `personal::recommend` with one explicit request, which is part of the answer, so every automatic team can be repeated as a chosen one.
@@ -1217,7 +1244,7 @@ Black Dragon's Maw has two skills with 18% ATK. Inferno's Might counts. Inferno'
 
 ### Limits
 
-- **Required or optional upgrades:** results still say which selected copies are used above their confirmed state, and nothing about whether the team needs that. Only judging the team again without the upgrade can show it, which starts in P5.4.
+- **Required or optional upgrades:** not part of P5.3. [P5.4](#p54-worth) says it for weapons and own summons.
 - Weapons and ordinary summons have values for their highest stage only. What transcendence adds is left out.
 - Two uses of the summon evidence go beyond what its approval names, and need mine: ATK of an owned copy at an exact confirmed level, and keeping the values with the engine instead of the pack.
 - The Inventory can't record a sword's skills, so only a request can state them. The interface has no input for it.
@@ -1245,7 +1272,7 @@ Report assumptions, necessary upgrades, beneficial improvements and unresolved r
 - P5.1c — Headless personal recommendations. Accepted.
 - P5.2 — Evaluation transparency, completeness and presentation safeguards before substantial mechanical expansion. Accepted.
 - P5.3 — [Equipment correctness, progression and summon expansion](#p53-equipment-and-progression). Implemented, waiting for independent review.
-- P5.4 — Individual equipment reasoning, alternatives and upgrade requirements.
+- P5.4 — Individual equipment reasoning, alternatives and upgrade requirements. [In progress](#p54-worth).
 - P5.5 — Character, class and encounter intelligence, including [owned character alternatives](#owned-character-alternatives-p55).
 - P5.6 — Integrated desktop and personal Inventory qualification.
 - P5.7 — Progression Advisor: [unowned characters](#unowned-character-suggestions-p57) and [equipment](#equipment-suggestions-p57). Required for the first public alpha. Implementation needs its own authorization.

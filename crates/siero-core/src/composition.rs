@@ -23,6 +23,7 @@ mod interactions;
 mod progression;
 pub use progression::Confirmed;
 mod report;
+pub mod worth;
 pub use report::{Evidence, Stat};
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -894,6 +895,11 @@ struct Setup<'a> {
 }
 type Piece<'a> = (&'a CopyState, &'a GridWeapon);
 
+/// Whether a summon can lead: its main aura raises ATK for this element.
+fn leads(s: &Summon, element: Element) -> bool {
+    s.main.iter().any(|b| engine::applies_to_element(b, element) && matches!(b.stat.as_str(), "atk" | "aura_boost") && b.value > 0.)
+}
+
 impl Catalog {
     fn actor(&self, id: &str, stage: u32) -> Option<&Actor> {
         self.facts
@@ -1304,11 +1310,12 @@ impl Catalog {
     }
 
     /// Fills the slots that the search seeded by weapon ATK again, now by what each weapon does for
-    /// this team. Takes the best single swap until none ranks higher. Required weapons, the main
-    /// weapon and everything else stay, so a grid that needs two swaps at once can still be missed.
+    /// this team. Takes the best single swap until none ranks higher, so a setup that needs two at once
+    /// can still be missed. Required weapons and the characters stay. `all` also tries other main
+    /// weapons and own summons, of which the search only compared some.
     #[allow(clippy::too_many_arguments)]
     fn swap_weapons<'a>(&'a self, inv: &'a Inventory, raid: &Encounter, job: &Loadout<'a>, front: &[Pick; 3], summary: &Summary,
-        found: ([i64; 11], Strategy, Gear<'a>), ca: bool, plan: Plan) -> ([i64; 11], Strategy, Gear<'a>)
+        found: ([i64; 11], Strategy, Gear<'a>), ca: bool, plan: Plan, all: bool) -> ([i64; 11], Strategy, Gear<'a>)
     {
         let paired = self.paired(front, job.mc, ca);
         // Copies in the same state are worth the same.
@@ -1320,7 +1327,7 @@ impl Catalog {
             free.entry((&w.id, w.uncap, w.skill_level, item.atk.to_bits(), stated)).or_default().push(piece);
         }
         let mut best = found;
-        for _ in 0..10 {
+        for _ in 0..40 {
             let from = best.2.clone();
             let used: BTreeSet<_> = from.hand_and_subs.iter().map(|(w, _)| w.uid).collect();
             let spare: Vec<Piece> = free.values().filter_map(|copies| copies.iter().find(|(w, _)| !used.contains(&w.uid)).copied()).collect();
@@ -1331,10 +1338,26 @@ impl Catalog {
                 let stays = slot == 0 || inv.locked_subs.contains(&here);
                 for &piece in &spare {
                     let copy = self.real(piece.0.uid);
-                    if (stays && copy != here) || (copy != here && inv.locked_subs.contains(&copy)) { continue; }
+                    let hand = all && slot == 0 && job.class.weapons.contains(&piece.1.weapon_type) && !self.sub_only.contains(&piece.0.uid);
+                    if (stays && !hand && copy != here) || (copy != here && inv.locked_subs.contains(&copy)) { continue; }
                     let mut grid = from.hand_and_subs.clone();
                     grid[slot] = piece;
                     let Some(gear) = self.with_weapons(inv, raid, job.class, &from, grid) else { continue };
+                    let Some((strategy, rank)) = self.rank(raid, job.class, front, summary, paired, &gear, ca, plan) else { continue };
+                    if rank > best.0 {
+                        best = (rank, strategy, gear);
+                        better = true;
+                    }
+                }
+            }
+            // Only once the weapons have settled, which saves most of the work.
+            for slot in (0..if all && !better { from.summons.len() } else { 0 }).filter(|slot| *slot != 1) {
+                for (id, s) in &self.summons {
+                    let taken = from.summons.iter().enumerate().any(|(n, used)| n != 1 && used == id);
+                    if taken || (slot == 0 && !leads(s, self.element)) { continue; }
+                    let mut summons = from.summons.clone();
+                    summons[slot] = id;
+                    let Some(gear) = self.with_summons(inv, raid, job.class, &from, summons, from.hand_and_subs.clone()) else { continue };
                     let Some((strategy, rank)) = self.rank(raid, job.class, front, summary, paired, &gear, ca, plan) else { continue };
                     if rank > best.0 {
                         best = (rank, strategy, gear);
@@ -1396,13 +1419,7 @@ impl Catalog {
                 options.into_iter().map(|s| vec![s]).collect()
             })
         };
-        let valid_main = |s: &Summon| {
-            s.main.iter().any(|b| {
-                engine::applies_to_element(b, self.element)
-                    && matches!(b.stat.as_str(), "atk" | "aura_boost")
-                    && b.value > 0.
-            })
-        };
+        let valid_main = |s: &Summon| leads(s, self.element);
         let support = self.borrowed.as_ref().or_else(|| self.summons.get(&inv.support))
             .filter(|s| s.stage == inv.support_stage && valid_main(s))
             .ok_or("Missing or unsupported friend aura")?;
@@ -1696,6 +1713,11 @@ enum Strategy {
     Normal,
     Mixed,
 }
+impl Strategy {
+    fn name(self) -> &'static str {
+        match self { Self::Charge => "Charge Attack", Self::Normal => "Normal Attack", Self::Mixed => "Mixed" }
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 struct Summary {
@@ -1947,6 +1969,31 @@ impl Catalog {
         }
     }
 
+    /// The finished team with the single equipment swaps that the searches don't try: every owned main
+    /// weapon and summon, and weapons that a search had left out. Never a lower one. Characters stay.
+    fn polish(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan, build: &mut Build) {
+        let picks = &build.selections;
+        let ids = |list: &[Selection]| list.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+        let used: Vec<u32> = picks.weapons.iter().filter_map(|w| w.copy_uid).collect();
+        let team: BTreeSet<&str> = picks.characters.iter().map(|c| c.id.as_str()).collect();
+        let subs = picks.summons.get(2..).unwrap_or_default();
+        let (stat, aura) = subs.split_at(subs.len().min(4));
+        // Nothing but this team, so the search can only find it again.
+        let only = |all: &BTreeMap<String, u32>| all.iter().filter(|(id, _)| team.contains(id.as_str())).map(|(id, n)| (id.clone(), *n)).collect();
+        let start = Inventory {
+            front: only(&inv.front), reserves: only(&inv.reserves),
+            jobs: vec![Job { id: build.class_id.clone(), skills: build.skills.clone() }],
+            weapons: inv.weapons.iter().chain(&self.variants).filter(|w| w.id.is_empty() || used.contains(&w.uid)).cloned().collect(),
+            locked_subs: used.iter().skip(1).copied().collect(), mains: vec![picks.summons[0].id.clone()], ..inv.clone()
+        };
+        let small = Self {
+            subs: [(picks.summons[0].id.clone(), [ids(stat), ids(aura)])].into(), weaker_subs: BTreeMap::new(), own_subs: None, ..self.clone()
+        };
+        if let Ok((better, _)) = small.attempt_from(&start, Some(inv), raid_id, ca, Search::Bounded, plan, Some(false)) {
+            if better.priority > build.priority { *build = Build { evaluated: build.evaluated + better.evaluated, ..better }; }
+        }
+    }
+
     fn search_or_recover(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan) -> std::result::Result<(Build, Pruned), Miss> {
         let first = match self.attempt(inv, raid_id, ca, Search::Bounded, plan, None) {
             Err(miss) => miss,
@@ -2042,6 +2089,14 @@ impl Catalog {
 
     /// `again` marks the second search, and says whether it needs grids for each attack route.
     fn attempt(&self, inv: &Inventory, raid_id: &str, ca: bool, search: Search, plan: Plan, again: Option<bool>)
+        -> std::result::Result<(Build, Pruned), Miss>
+    {
+        self.attempt_from(inv, None, raid_id, ca, search, plan, again)
+    }
+
+    /// With `whole`, the search only sets the start, and then all of `whole` can be swapped in.
+    #[allow(clippy::too_many_arguments)]
+    fn attempt_from(&self, inv: &Inventory, whole: Option<&Inventory>, raid_id: &str, ca: bool, search: Search, plan: Plan, again: Option<bool>)
         -> std::result::Result<(Build, Pruned), Miss>
     {
         let raid = self.facts.raids.get(raid_id).ok_or("Unknown encounter")?;
@@ -2179,8 +2234,9 @@ impl Catalog {
             return Err(Miss { reason, why, open });
         };
         let mut found = (rank, strategy, gear.clone());
-        if self.swaps && search == Search::Bounded && (grid_limited || !self.variants.is_empty()) {
-            found = self.swap_weapons(inv, raid, job, &front, &t, found, ca, plan);
+        if self.swaps && search == Search::Bounded {
+            if grid_limited || !self.variants.is_empty() { found = self.swap_weapons(inv, raid, job, &front, &t, found, ca, plan, false); }
+            if let Some(whole) = whole { found = self.swap_weapons(whole, raid, job, &front, &t, found, ca, plan, true); }
         }
         // Open places only took part in the search.
         found.2.hand_and_subs.retain(|(_, w)| !w.id.is_empty());
@@ -2288,7 +2344,7 @@ impl Catalog {
         if contributors < 3 {
             limits.push(N::LimitedUtility, "One or more slots have limited verified utility for this approach.");
         }
-        let route = match strategy {
+        match strategy {
             Strategy::Charge => {
                 if t.bar > 0 {
                     decisions.push(Evidence::Strategy { message: format!(
@@ -2309,7 +2365,6 @@ impl Catalog {
                         .collect::<Vec<_>>();
                     decisions.push(Evidence::Strategy { message: format!("CA damage support from {}.", names.join(", ")) });
                 }
-                "Charge Attack"
             }
             Strategy::Normal => {
                 if t.echo && t.multi {
@@ -2333,14 +2388,12 @@ impl Catalog {
                 if !t.echo && !t.triple_echo && t.multi {
                     decisions.push(Evidence::Synergy { message: "The party multiattack buff supplements the individual triple attack sources.".into() });
                 }
-                "Normal Attack"
             }
             Strategy::Mixed => {
                 decisions.push(Evidence::Synergy { message: "The hit and debuff tools give stronger evidence for a mixed plan than the available attack synergies.".into() });
                 limits.push(N::NoAttackPairing, "No strong specialized attack pairing was established.");
-                "Mixed"
             }
-        };
+        }
         let mut explain = |actor_id: &str, actor: &str, skills: Vec<&Skill>| {
             for s in skills {
                 let mut parts = Vec::new();
@@ -2523,7 +2576,7 @@ impl Catalog {
             raid_id: raid_id.into(),
             class_id: job.job.id.clone(),
             encounter_digest: raid.digest.clone(),
-            strategy: route.into(),
+            strategy: strategy.name().into(),
             class: job.class.name.clone(),
             skills: job.job.skills.clone(),
             front: front.iter().map(|p| format!("{} [{}]", p.actor.name, p.id)).collect(),

@@ -589,7 +589,7 @@ impl SourceKind {
     }
 }
 
-fn unit(domain: Domain) -> Unit {
+pub(super) fn unit(domain: Domain) -> Unit {
     match domain {
         Domain::SupplementalDamage | Domain::ChargeAttackSupplemental => Unit::Damage,
         Domain::SkillHits | Domain::MultiHitAttacks => Unit::Hits,
@@ -876,7 +876,7 @@ impl Catalog {
     /// Everything that is known about how this team was evaluated.
     pub(super) fn explain(&self, c: &Chosen) -> Evaluation {
         let weapons: Vec<&GridWeapon> = c.gear.hand_and_subs.iter().map(|x| x.1).collect();
-        let (auras, places) = self.auras(c);
+        let (auras, places) = self.auras(c.raid, c.gear);
         let ctx = self.context(c.raid, c.class, self.summon_atk(&c.gear.summons), auras);
         let mut log = Log::default();
         let grid = engine::trace(&weapons, &ctx, &mut log);
@@ -970,16 +970,37 @@ impl Catalog {
         result
     }
 
+    /// What a setup's equipment adds up to, as `explain` lists it. Boosts for some members count if
+    /// they reach anyone here.
+    pub(super) fn totals(&self, raid: &Encounter, class: &Class, gear: &Gear, team: &[Who; 4]) -> Vec<(Domain, f64)> {
+        let weapons: Vec<&GridWeapon> = gear.hand_and_subs.iter().map(|x| x.1).collect();
+        let mut log = Log::default();
+        engine::trace(&weapons, &self.context(raid, class, self.summon_atk(&gear.summons), self.auras(raid, gear).0), &mut log);
+        let mut list: Vec<(Domain, f64)> = log.totals.iter().map(|&(total, _, _, value)| (domain(total), if total == Total::Hp { gear.grid.hp } else { value })).collect();
+        let (users, atk, hp) = gear.dominion.unwrap_or_default();
+        let (mut specialty, mut race) = (0., 0.);
+        for b in gear.grid.limited.iter().filter(|b| team.iter().any(|who| b.reaches(who.types, who.races))) {
+            *(if b.types.is_empty() { &mut race } else { &mut specialty }) += b.value;
+        }
+        if team.iter().any(|who| who.uses(users)) {
+            specialty += atk;
+            list.push((Domain::SpecialtyHp, hp));
+        }
+        list.extend([(Domain::SpecialtyAtk, specialty), (Domain::RaceAtk, race), (Domain::ElementalAdvantage, gear.advantage)]);
+        for t in &mut list { t.1 = super::worth::round(t.1); }
+        list
+    }
+
     /// The auras in the order the search gives them to the evaluator, and the summon each is from.
-    fn auras(&self, c: &Chosen) -> (Vec<Bonus>, Vec<Option<usize>>) {
+    fn auras(&self, raid: &Encounter, gear: &Gear) -> (Vec<Bonus>, Vec<Option<usize>>) {
         let (mut auras, mut places) = (Vec::new(), Vec::new());
         for slot in 0..2 {
-            for b in &self.slot(c.gear.summons[slot], slot).main {
+            for b in &self.slot(gear.summons[slot], slot).main {
                 auras.push(b.clone());
                 places.push(Some(slot));
             }
         }
-        auras.extend(self.shared_auras(c.raid, c.gear.sub_cap, c.gear.sub_boosts, c.gear.family_count, c.gear.reserve_boost));
+        auras.extend(self.shared_auras(raid, gear.sub_cap, gear.sub_boosts, gear.family_count, gear.reserve_boost));
         places.resize(auras.len(), None);
         (auras, places)
     }
