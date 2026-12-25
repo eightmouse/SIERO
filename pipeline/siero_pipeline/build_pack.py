@@ -104,7 +104,6 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
     index = effects.load_index(wiki)
     ws_matched, ws_total = effects.weapon_skill_effects(db, index)
     aura_rows = effects.summon_aura_effects(db)
-    summon_auras.write(db, summons)
     option_rows = effects.option_effects(db, index)
 
     skill_counts = content.characters(db, wiki)
@@ -125,6 +124,7 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
     abilities.requirements(db)
     abilities.swaps(db)
 
+    summon_auras.write(db, summons)  # last, so the effect rows before it keep their ids
     now = snapshot_time or dt.datetime.now(dt.timezone.utc)
     db.executemany(
         "INSERT INTO meta VALUES (?, ?)",
