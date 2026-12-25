@@ -1390,7 +1390,8 @@ The comparison of [Sword of Valorblaze with my Ultima Sword](#pre-alpha-contribu
   - Not stated: whether general and Special excess add up, whether penetration applies to skills and charge attacks, and how it meets the extra reduction of skill damage. The two formula pages also describe amplification differently.
 - **The engine today, checked:** `engine.rs` adds the damage cap from every source and trims the sum at 70%. It has no limit of 20% for weapon skills and no penetration, so weapons above 20% count too much. In 24 generated teams, 9 had 21 to 23% apart from sub auras.
   - The order of generated teams doesn't depend on the amount. It only asks whether there is any cap, for a mixed plan. The total shown is too high in such teams.
-  - The damage estimate that helps to order the proven teams does use the amount.
+  - Neither does the order of the 778 proven teams. Their damage estimate would use the amount, but none of them has one in either catalog. Their orders are the same with a limit of 20%.
+  - So only the damage cap totals shown in Details can be too high, for generated and proven teams.
   - Keeping general and Special apart needs a field in the pack, agreed with Data Engineering first.
 - **The engine then counts the real marginal benefit** for the composition and the encounter. It tells apart a team that
 
