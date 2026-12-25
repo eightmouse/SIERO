@@ -112,7 +112,7 @@ pub fn contract() -> String {
             "Sub · Name · hp", "Sub · Name · damage cap", "Sub · Name · advantage",
             "Sub · Name · normal weapon skills", "Sub · Name · omega weapon skills",
             "Name #1 SL15 · atk", "Name #1 SL15 · hp", "Name #1 SL15 · double attack rate", "Name #1 SL15 · triple attack rate",
-            "Name #1 SL15 · critical rate", "Name #1 SL15 · sabre atk", "Name #1 SL15 · sabre hp", "Name #1 SL15 · chain cap",
+            "Name #1 SL15 · critical rate", "Name #1 SL15 · sabre atk", "Name #1 SL15 · sabre hp", "Name #1 SL15 · dagger atk", "Name #1 SL15 · dagger hp", "Name #1 SL15 · chain cap",
             "Name · primal normal atk", "Name · human/geonoid/primal/other ex atk", "Name · dagger ex atk", "Name · dagger elemental atk",
             "Name · Skill · Listed hits",
         ],

@@ -457,6 +457,8 @@ export default {
     "Name #1 SL15 · critical rate",
     "Name #1 SL15 · sabre atk",
     "Name #1 SL15 · sabre hp",
+    "Name #1 SL15 · dagger atk",
+    "Name #1 SL15 · dagger hp",
     "Name #1 SL15 · chain cap",
     "Name · primal normal atk",
     "Name · human/geonoid/primal/other ex atk",
