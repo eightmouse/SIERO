@@ -1,7 +1,8 @@
 //! Reading screenshots with the recognizer beside the executable. See `docs/screenshot-import.md`.
 //!
 //! The recognizer is a separate program. Pictures and answers pass through its standard input and
-//! output, so nothing is written to disk and nothing leaves the computer.
+//! output, so nothing here is written to disk and nothing leaves the computer. Only the cut-outs of
+//! items the player identified are kept, by `feedback.rs`.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
