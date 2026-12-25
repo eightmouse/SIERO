@@ -3,7 +3,7 @@
 Uncap 0 is the value at level 1; 3 to 6 are the maximum at that many stars, 6 being the transcended
 maximum. A blank or zero source value stays NULL. Nothing is estimated.
 
-The rows of the `equipment_stats` table. Not written into a pack until the schema holds that table.
+These are the rows of the `equipment_stats` table (schema 9).
 """
 
 from __future__ import annotations
@@ -27,6 +27,16 @@ def stat_rows(kind: str, item_id: str, row: dict, max_uncap: int | None) -> list
     wanted = uncaps(max_uncap)
     return [(kind, item_id, uncap, integer(row.get(f"atk{n}")) or None, integer(row.get(f"hp{n}")) or None)
             for uncap, n in _COLUMNS if uncap in wanted]
+
+
+def write(db: sqlite3.Connection, sources: dict[str, list[dict]]) -> None:
+    """Rows for every SSR item of the pack, from the catalog rows it was built from."""
+    for kind, rows in sources.items():
+        by_id: dict[str, dict] = {}
+        for row in rows:
+            by_id.setdefault((row.get("id") or "").strip(), row)  # the first, as the item itself was
+        for item, top in db.execute(f"SELECT id, max_uncap FROM {kind}s WHERE rarity = 'SSR' ORDER BY id").fetchall():
+            db.executemany("INSERT INTO equipment_stats VALUES (?,?,?,?,?)", stat_rows(kind, item, by_id[item], top))
 
 
 def violations(db: sqlite3.Connection) -> list[str]:
