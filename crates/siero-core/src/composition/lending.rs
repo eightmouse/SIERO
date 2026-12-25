@@ -29,7 +29,7 @@ pub(super) const NEVER: [(&str, &str); 9] = [
     ("2040458000", "The Supreme Conqueror"),
 ];
 
-pub(super) const CHECKED: [(&str, &str); 53] = [
+pub(super) const CHECKED: [(&str, &str); 57] = [
     ("2040003000", "Bahamut"),
     ("2040020000", "Tiamat Omega"),
     ("2040027000", "Yggdrasil Omega"),
@@ -50,10 +50,14 @@ pub(super) const CHECKED: [(&str, &str); 53] = [
     ("2040158000", "Qilin"),
     ("2040160000", "Ca Ong"),
     ("2040199000", "Seraphim Cradle"),
+    ("2040203000", "Uriel"),
+    ("2040205000", "Godsworn Alexiel"),
+    ("2040237000", "The Hanged Man"),
     ("2040244000", "The Sun"),
     ("2040261000", "Grimnir"),
     ("2040274000", "Demi Hades"),
     ("2040293000", "Macula Marius"),
+    ("2040323000", "Marduk, Battlefield Reaper"),
     ("2040330000", "Metatron"),
     ("2040333000", "Yggdrasil (Summer)"),
     ("2040335000", "Satyr"),
