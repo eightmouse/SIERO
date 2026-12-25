@@ -216,6 +216,23 @@ impl Opus {
     }
 }
 
+/// The second skill of a Celestial weapon at level 200, which the pack doesn't read. All ten have the same
+/// numbers. Everyone gets the first part, and users of the weapon's type the rest up to their own number.
+///
+/// From the `second_skill` section of the values with the digest
+/// 18de75bb035b108b29068e8d7e6ca2774daacd9d8812d85d6deb673451e92ae1. The pages don't say which weapon level
+/// their numbers belong to. They include Elemental ATK, which only the text for level 200 has.
+pub(super) fn celestial(weapon_type: &str) -> Vec<Bonus> {
+    [
+        // Stat, group, everyone's, a user's.
+        ("atk", "ex", 20., 40.), ("atk", "elemental", 0., 10.), ("double_attack_rate", "other", 10., 15.), ("triple_attack_rate", "other", 5., 10.),
+        ("ougi_damage", "other", 10., 20.), ("ougi_damage_cap", "other", 5., 15.), ("damage_cap", "other", 5., 10.),
+    ].into_iter().flat_map(|(stat, group, all, own)| {
+        let more = Bonus { condition: Some(format!("users:{weapon_type}")), ..bonus(stat, group, own - all) };
+        (all > 0.).then(|| bonus(stat, group, all)).into_iter().chain([more])
+    }).collect()
+}
+
 pub(super) fn load() -> (BTreeMap<String, Grand>, BTreeMap<String, Sword>) {
     let file: File = serde_json::from_str(include_str!("../../data/weapon_stages.json")).expect("a valid data file");
     assert!(file.format == 1 && file.evidence_sha256 == EVIDENCE, "another version of the weapon data");

@@ -460,6 +460,8 @@ export default {
     "Name #1 SL15 · chain cap",
     "Name · primal normal atk",
     "Name · human/geonoid/primal/other ex atk",
+    "Name · dagger ex atk",
+    "Name · dagger elemental atk",
     "Name · Skill · Listed hits"
   ],
   "personal": {

@@ -20,7 +20,7 @@ fn game() -> Connection {
             ('t','skill',1,'','One','Lvl 95');
         INSERT INTO weapons(id,name,rarity,element,weapon_type,max_uncap,atk_max,series) VALUES
             ('w','W','SSR','fire','sabre',4,2000,NULL),('v','V','SSR','fire','sabre',4,2000,'omega'),
-            ('k','K','SSR','fire','sabre',4,2000,NULL),('o','O','SSR','fire','sabre',4,2000,'celestial'),
+            ('k','K','SSR','fire','sabre',4,2000,NULL),('o','O','SSR','fire','sabre',4,2000,'bahamut'),
             ('x','X','SSR','fire','sabre',6,4000,NULL),('n','N','SSR','any','sabre',4,2000,NULL),
             ('u','U','SSR','fire','sabre',4,2000,NULL);
         INSERT INTO weapon_skills(weapon_id,slot,unlock_level,name,icon) VALUES
@@ -318,7 +318,7 @@ fn selectable_skills_and_unsupported_items_stay_explicit() {
     assert_eq!(listed, [("a2", 120), ("a10", 0)]);
     assert!(rules.choices("w").is_empty());
     for (id, why) in [
-        ("o", Unsupported::Series("celestial".into())), ("n", Unsupported::Element), ("u", Unsupported::UnreadSkills),
+        ("o", Unsupported::Series("bahamut".into())), ("n", Unsupported::Element), ("u", Unsupported::UnreadSkills),
     ] {
         let State::Unsupported(found) = state(Kind::Weapon, id, json!({}), &[]) else { panic!("{id}") };
         assert_eq!(found[0], why);
