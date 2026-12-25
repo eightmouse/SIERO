@@ -154,7 +154,7 @@ fn registered(rules: &Rules, copy: Reviewed, progression: Progression) -> Regist
     // Skills are only worth asking for when nothing else keeps the sword out.
     let about_skills = match (&state, &candidate.disposition) {
         (State::Unsupported(why), _) => matches!(why[..], [Unsupported::StatedSkills(_)]),
-        (State::Withheld, Disposition::Withheld(blockers)) => matches!(blockers[..], [Blocker::UnresolvedWeaponOptions(_)]),
+        (State::Withheld, _) => rules.skills_missing(&candidate),
         _ => false,
     };
     let (state, outcome) = match outcome {
@@ -165,6 +165,7 @@ fn registered(rules: &Rules, copy: Reviewed, progression: Progression) -> Regist
         },
         _ => (state, outcome),
     };
+    let to_state = rules.selectable(&candidate.item_id) && rules.skills_missing(&candidate);
     let fate = match outcome {
         Outcome::Selected { position, standing } => {
             let (profile, _) = usable(&state, progression).expect("a selected copy has a profile");
@@ -182,7 +183,7 @@ fn registered(rules: &Rules, copy: Reviewed, progression: Progression) -> Regist
             State::Contradictory(fields) => Unusable::Contradictory(fields),
             State::Withheld | State::Resolved { .. } => Unusable::Withheld(match candidate.disposition {
                 // Nothing is wrong with the record. SIERO has to know the skills, or can't use them yet.
-                Disposition::Withheld(blockers) if matches!(blockers[..], [Blocker::UnresolvedWeaponOptions(_)]) =>
+                Disposition::Withheld(blockers) if to_state || matches!(blockers[..], [Blocker::UnresolvedWeaponOptions(_)]) =>
                     return Registered {
                         kind: candidate.kind, uid: candidate.uid.to_string(),
                         fate: Fate::Unusable { why: if rules.selectable(&candidate.item_id) { Unusable::SkillsNotStated }

@@ -8,7 +8,7 @@ use super::*;
 const PAGE: &str = "be96805991b72be7be62fa08a9642312d3dd1a922789d72ce6d17b59b5818a0d";
 const EVIDENCE: &str = "cd8f9224361ef56f079f104e6337749dbcb84308929bd0dd75b5a5064464f25f";
 
-/// Stands for a slot nobody used a Gauph Key on.
+/// Stands for a slot nobody used a Gauph Key, pendulum, chain or teluma on.
 pub(super) const NO_KEY: &str = "none";
 
 /// The skills a player chose for a copy, by slot, as the catalog's keys.
@@ -170,8 +170,8 @@ impl Sword {
 #[derive(Debug, Clone)]
 pub(super) struct Opus {
     pub element: Element,
-    /// By stars, from the pack. The options are still open.
-    stages: BTreeMap<u32, GridWeapon>,
+    /// By stars and skill level, from the pack. The options are still open.
+    stages: BTreeMap<(u32, u32), GridWeapon>,
     /// The highest stars of the weapon, if a stage is for those.
     top: Option<u32>,
 }
@@ -207,9 +207,29 @@ fn draconic_extra(slot: u32, key: &str, skill_level: u32) -> Vec<(&'static str, 
     }
 }
 
-/// The options whose text the engine covers completely, by slot. The others wait for rules: Progression
-/// (a4) has no published value at the start of a battle, and a8 to a11 have costs that nothing evaluates yet.
-const OPUS_OPTIONS: [(u32, &[&str]); 2] = [(2, &["a1", "a2", "a3", "a4"]), (3, &["a1", "a2", "a3", "a5", "a6", "a7"])];
+/// The options the engine can work with, by slot. What it can't count of one is listed with the reason, and a cost keeps
+/// its skill from counting. Wicked Conduct (a10) is left: nothing says what its damage every turn does to a team.
+const OPUS_OPTIONS: [(u32, &[&str]); 2] = [(2, &["a1", "a2", "a3", "a4"]), (3, &["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a11", "a12", "a13", "a14"])];
+
+/// The third skills that only a transcended Dark Opus can have.
+pub(super) const TRANSCENDED_OPUS: [&str; 3] = ["a12", "a13", "a14"];
+
+/// Temptation, Progression and Forbidden Fruit, of which the pack has no values: "tbe_gaps.json" of Data Engineering,
+/// digest e260d03b86a4d30f05833834626473f4dfcc3e0c7c0bed9dcbe1501cdfbdfca2, and the catalog's own texts.
+fn opus_unread(key: &str, skill_level: u32) -> Vec<Bonus> {
+    let limited = |stat: &str, group: &str, value: f64, limit: &str| Bonus { condition: Some(limit.into()), ..bonus(stat, group, value) };
+    let turns = "battle:based on turns passed";
+    match (key, skill_level) {
+        ("a4", 15) => vec![limited("atk", "elemental", 1.2, turns)],
+        ("a4", 20) => vec![limited("atk", "elemental", 1.5, turns)],
+        // The buffs last four turns, and the cut to max HP stays.
+        ("a8", _) => [("atk", "normal", 50.), ("damage_cap", "other", 10.), ("double_attack_rate", "other", 35.), ("triple_attack_rate", "other", 25.)]
+            .map(|(stat, group, v)| limited(stat, group, v, "battle:for the first 4 turns")).into_iter().chain([bonus("hp", "other", -30.)]).collect(),
+        ("a9", _) => [("ougi_damage", 100.), ("ougi_damage_cap", 30.)]
+            .map(|(stat, v)| limited(stat, "other", v, "cost:Take 10,000 Plain DMG upon charge attack")).into(),
+        _ => vec![],
+    }
+}
 
 /// What the pack leaves out of these options, by skill level. From the `opus` section of the values with the digest
 /// 1c3401e4082682b576739b55289a7268c2a549b308dc78856f59b5a47f67b731.
@@ -226,13 +246,14 @@ impl Opus {
     pub fn new(element: Element) -> Self { Self { element, stages: BTreeMap::new(), top: None } }
 
     /// Adds the weapon at its highest uncap.
-    pub fn add_top(&mut self, stars: u32, item: GridWeapon) {
-        self.add(stars, item);
+    pub fn add_top(&mut self, stars: u32, item: GridWeapon, unused: &BTreeMap<u32, String>) {
+        self.add(stars, item, unused);
         self.top = Some(stars);
     }
 
     /// Adds the weapon at one uncap, completing the options the engine knows and dropping the others.
-    pub fn add(&mut self, stars: u32, mut item: GridWeapon) {
+    /// `unused` names the skill of each slot before the player chose one.
+    pub fn add(&mut self, stars: u32, mut item: GridWeapon, unused: &BTreeMap<u32, String>) {
         let draconic = item.series.as_deref().is_some_and(|s| DRACONIC.contains(&s));
         for (slot, options) in &mut item.key_slots {
             let known = if draconic { DRACONIC_OPTIONS } else { OPUS_OPTIONS }.iter().find(|(s, _)| s == slot).map_or(&[][..], |(_, keys)| keys);
@@ -245,12 +266,25 @@ impl Opus {
                     o.bonuses.push(Bonus { condition: condition.clone(), ..bonus(stat, &group, value) });
                 }
             }
+            if !draconic && *slot == 3 {
+                for o in options.iter_mut().filter(|o| o.bonuses.is_empty()) { o.bonuses = opus_unread(&o.key, item.skill_level); }
+            }
             options.retain(|o| !o.bonuses.is_empty());
+            // Nothing says that a player used a pendulum, a chain or a teluma at all.
+            options.extend(unused.get(slot).map(|name| engine::KeyOption { key: NO_KEY.into(), name: name.clone(), bonuses: vec![] }));
         }
-        self.stages.insert(stars, item);
+        self.stages.insert((stars, item.skill_level), item);
     }
 
-    pub fn has(&self, stars: u32) -> bool { self.stages.contains_key(&stars) }
+    pub fn has(&self, stars: u32) -> bool { self.stages.keys().any(|k| k.0 == stars) }
+
+    /// The highest skill level with values that isn't above this one.
+    pub fn skill_level(&self, stars: u32, most: u32) -> Option<u32> {
+        self.stages.range((stars, 0)..=(stars, most)).next_back().map(|(k, _)| k.1)
+    }
+
+    /// The stage of these stars with the highest skill level. All have the same slots.
+    fn best(&self, stars: u32) -> Option<&GridWeapon> { self.stages.range((stars, 0)..=(stars, u32::MAX)).next_back().map(|(_, w)| w) }
 
     /// Whether there are values for these stars and the weapon goes further.
     pub fn has_below_top(&self, stars: u32) -> bool { self.has(stars) && self.top != Some(stars) }
@@ -259,7 +293,7 @@ impl Opus {
     pub fn opens(&self, slot: u32) -> Option<u32> {
         // From level 150, also where the pack has no values for 4 stars.
         if slot == 2 && self.stages.values().any(|w| w.series.as_deref() == Some(DRACONIC[0])) { return Some(4); }
-        self.stages.iter().find(|(_, w)| w.key_slots.iter().any(|(s, _)| *s == slot)).map(|(stars, _)| *stars)
+        self.stages.iter().find(|(_, w)| w.key_slots.iter().any(|(s, _)| *s == slot)).map(|(k, _)| k.0)
     }
 
     /// Whether the engine can use this option once its slot is open.
@@ -274,7 +308,7 @@ impl Opus {
 
     /// Skills of slots that aren't open yet at these stars don't matter.
     pub fn gaps(&self, stars: u32, skills: &Skills) -> Vec<SkillGap> {
-        self.stages.get(&stars).into_iter().flat_map(|w| &w.key_slots).filter_map(|(slot, options)| match skills.get(slot) {
+        self.best(stars).into_iter().flat_map(|w| &w.key_slots).filter_map(|(slot, options)| match skills.get(slot) {
             None => Some(SkillGap::NotStated(*slot)),
             Some(key) => (!options.iter().any(|o| o.key == *key)).then_some(SkillGap::NoValues(*slot)),
         }).collect()
@@ -282,10 +316,12 @@ impl Opus {
 
     /// The weapon with the stated skills. It keeps only those options, so that each effect has its name.
     pub fn at(&self, stars: u32, skills: &Skills, skill_level: u32) -> Option<GridWeapon> {
-        let mut item = self.stages.get(&stars).filter(|w| w.skill_level == skill_level && self.gaps(stars, skills).is_empty())?.clone();
+        let mut item = self.stages.get(&(stars, skill_level)).filter(|_| self.gaps(stars, skills).is_empty())?.clone();
         item.bonuses = item.fixed.clone();
         for (slot, options) in &mut item.key_slots {
             options.retain(|o| skills.get(slot) == Some(&o.key));
+            // Known for these stars, but without a value at this skill level.
+            if options.is_empty() { return None; }
             item.bonuses.extend(options.iter().flat_map(|o| o.bonuses.iter().cloned()));
         }
         item.chosen = vec![0; item.key_slots.len()];

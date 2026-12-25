@@ -2411,6 +2411,27 @@ fn equip_limits_hold_in_every_slot_and_never_cost_the_player_a_team() {
     assert!(ids(&one.build.selections.weapons).contains(&"w2") && !ids(&one.build.selections.weapons).contains(&"w1"));
 }
 
+/// Deceitful Fallacy: no charge bar rises, so a charge attack team can't have it, however much ATK it has.
+#[test]
+fn a_weapon_that_stops_the_charge_bar_never_joins_a_charge_attack_team() {
+    let two = [("c1", json!({"instant": true, "bar": 20, "protect": true})), ("c2", json!({"instant": true}))];
+    let (mut store, mut rules) = setup_with(0, &two, "");
+    enough(&mut store);
+    let has = |r: &Recommendation| ids(&r.build.selections.weapons).contains(&"w1");
+    let charge = Request { plan: Plan::Charge, ..ask(0) };
+    let before = run(&rules, &store, &charge).unwrap();
+    assert!(has(&before));
+    rules.add_bonus("w1", Bonus { stat: "echo".into(), group: "other".into(), value: 20., formula: None, cap: None,
+        condition: Some("cost:100% hit to charge bar gain".into()) });
+    let after = run(&rules, &store, &charge).unwrap();
+    assert!(!has(&after) && after.build.strategy == before.build.strategy);
+    // The player's own choice stands, and then there is no such team.
+    let uid = store.snapshot().unwrap().copies.iter().find(|c| c.item_id == "w1").unwrap().uid as u32;
+    refused(&rules, &store, &Request { required_weapons: vec![uid], ..charge.clone() });
+    // Only charge attacks work here, so without a chosen strategy the team is the same.
+    assert_eq!(run(&rules, &store, &ask(0)).unwrap().build.selections, after.build.selections);
+}
+
 /// The screens tell the slots apart by position: 2 to 5 are ordinary subs, 6 and 7 sub aura slots.
 #[test]
 fn a_sub_aura_slot_is_only_filled_when_no_sub_place_is_open() {

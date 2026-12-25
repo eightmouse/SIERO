@@ -265,7 +265,8 @@ fn usable(state: &State, progression: Progression) -> Option<(&Profile, Standing
         return Some((p, if raised { Standing::Upgrade } else if lowered { Standing::Lowered } else { Standing::Unresolved }));
     }
     let p = current.as_ref().ok()?;
-    if p.limits.contains(&Limit::TranscendenceLeftOut) { return Some((p, Standing::Lowered)); }
+    let lowered = p.skill_level.is_some_and(|s| matches!(s.basis, Basis::Lowered { .. }));
+    if lowered || p.limits.contains(&Limit::TranscendenceLeftOut) { return Some((p, Standing::Lowered)); }
     let confirmed = [Some(p.uncap), p.level, p.skill_level].into_iter().flatten()
         .all(|s| s.basis == Basis::Confirmed) && !p.limits.contains(&Limit::TranscendenceUnknown);
     Some((p, if confirmed { Standing::Confirmed } else { Standing::Assumed }))
@@ -538,7 +539,7 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request, 
     let (reserves, reserves_pruned) = bench(&facts.actors, element);
     // An open place is a weapon without anything. The search takes one where no other weapon is left,
     // or where each of them would take away more than it gives.
-    let costly = pool.weapons.values().filter(|(_, w)| !penalties(w).is_empty()).count();
+    let costly = pool.weapons.values().filter(|(_, w)| !penalties(w).is_empty() || stops_bar(w)).count();
     let open = (10usize.saturating_sub(weapons) + costly).min(9);
     let open: Vec<u32> = (0..=u32::MAX).rev().filter(|uid| !pool.weapons.contains_key(uid)).take(open).collect();
     for uid in open {

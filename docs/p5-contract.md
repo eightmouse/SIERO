@@ -422,9 +422,16 @@ The player states the other skills per copy in `weapon_skills`, like those of a 
 | 4 | The second (α, β, γ or Δ Revelation) |
 | 5 | The second and the third |
 
-- A missing skill gives `skills_not_stated`, or `stated_skills` with `not_stated` if the other one is stated. A 5-star copy never counts as a 4-star one.
+- A missing skill gives `skills_not_stated`, transcended or not, or `stated_skills` with `not_stated` if the other one is stated. A 5-star copy never counts as a 4-star one.
+- A slot nobody used a pendulum or chain on has the key `none`, as with Atma and Ultima weapons. Draconic weapons have it too. It has no effect.
 - **Third skills that work:** Stamina, Enmity, Trium, Celere, Majesty and Glory.
-- **Third skills that don't, `no_values`:** Progression has no published value at the start of a battle. Cunning Temptation, Forbidden Fruit, Wicked Conduct and Deceitful Fallacy have costs that nothing evaluates yet. A copy with one of them can't be used.
+- **Ruination, Honing and Fathoms (`a12` to `a14`):** `unlock_level` is 210, so only a transcended copy has them. A copy recorded as not transcended gives `stated_skills` with `unknown`. They count only with a boost to weapon skills of 280% or more. Their amplified damage isn't in the pack and isn't counted.
+- **Third skills that count in part:** the copy can be used, and the effects say what is missing.
+  - Progression: 1.2% (skill level 15) or 1.5% (20) Elemental ATK per turn is listed, but depends on the battle.
+  - Cunning Temptation: the 30% cut to max HP counts. The buffs of the first 4 turns don't.
+  - Forbidden Fruit and Deceitful Fallacy: `cost_not_evaluated`, so their effects don't count. With Fallacy in the grid no charge bar rises, so there is no Charge Attack team with it. The weapons without it get a search of their own.
+- **Third skill that doesn't, `no_values`:** Wicked Conduct. Nothing says what its damage every turn does to a team, so a copy with it can't be used.
+- **Skill level:** a copy counts at the highest of 10, 15 and 20 that isn't above its own, with the basis and the standing `lowered`. A level below the highest of its stars is still a gap.
 - The caps for charge attacks, chain bursts and skills, and chain burst damage, are listed as `unsupported` with `no_rule`. They don't change the ranking, so SIERO can't tell β, γ and Δ apart by worth.
 - The pack leaves out the caps of γ and Δ and the chain burst part of Glory. They come from the values Data Engineering prepared from saved pages. The digest is that of the `opus` section of `opus_celestial.json`, as JSON with sorted keys and no spaces: `1c3401e4082682b576739b55289a7268c2a549b308dc78856f59b5a47f67b731`.
 - A transcended copy counts as it was at 5 stars, level 200 and skill level 20. Its standing is `lowered`, with `transcendence_left_out`. A higher skill level gets the basis `lowered` too. Its skills still have to be stated.

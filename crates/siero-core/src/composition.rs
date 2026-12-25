@@ -668,6 +668,8 @@ struct Gear<'a> {
     reserve_names: [&'a str; 2],
     grid: engine::Breakdown,
     ca_weapon: bool,
+    /// A weapon keeps the charge bar from rising.
+    no_bar: bool,
     family_count: usize,
     starting_bar: u16,
     reserve_boost: u16,
@@ -846,6 +848,12 @@ fn at_best(w: &GridWeapon, certain: bool) -> Cow<'_, GridWeapon> {
 fn penalties(w: &GridWeapon) -> Vec<(&str, u64)> {
     w.bonuses.iter().filter(|b| b.value < 0.).map(|b| (b.stat.as_str(), b.value.to_bits())).collect()
 }
+/// Whether nobody's charge bar rises with this weapon, as with Deceitful Fallacy. Nothing evaluates
+/// a smaller cut, which is only named.
+fn stops_bar(w: &GridWeapon) -> bool {
+    w.bonuses.iter().any(|b| b.condition.as_deref().is_some_and(|c| c.contains("cost:100% hit to charge bar gain")))
+}
+
 /// Whether boosts to weapon skills can decide if a grid with this weapon has double attack. That takes
 /// a penalty, or a skill that needs a certain boost: others only give more of what they already give.
 fn boosts_can_decide(w: &GridWeapon) -> bool {
@@ -1168,7 +1176,7 @@ impl Catalog {
     fn feasible(&self, inv: &Inventory, raid: &Encounter, ca: bool, plan: Plan) -> bool {
         let mut gear = Gear {
             hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2], grid: Default::default(),
-            ca_weapon: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: self.personal, dominion: None,
+            ca_weapon: false, no_bar: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: self.personal, dominion: None,
         };
         let pool = self.candidates(inv, raid, ca, Some(3));
         let weapons = |locked: bool| inv.weapons.iter().filter(move |c| inv.locked_subs.contains(&c.uid) == locked)
@@ -1222,7 +1230,7 @@ impl Catalog {
     fn promise(raid: &Encounter, front: [Pick; 3], mc: Tools, plan: Plan, open: Route, starting_bar: u16) -> Option<[i64; 9]> {
         let mut gear = Gear {
             hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2], grid: Default::default(),
-            ca_weapon: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: false, dominion: None,
+            ca_weapon: false, no_bar: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: false, dominion: None,
         };
         gear.starting_bar = starting_bar;
         let summary = Summary::new(front, mc);
@@ -1282,7 +1290,8 @@ impl Catalog {
         g.hp += self.extra_hp(&ctx.auras, gear.sub_hp);
         if !g.raw_per_hit.is_finite() || !has_attack(&g) { return None; }
         let ca_weapon = self.any_supports_ca(&weapons);
-        Some(Gear { hand_and_subs: grid, grid: g, ca_weapon, family_count, reserve_boost, dominion, ..gear.clone() })
+        let no_bar = weapons.iter().any(|w| stops_bar(w));
+        Some(Gear { hand_and_subs: grid, grid: g, ca_weapon, no_bar, family_count, reserve_boost, dominion, ..gear.clone() })
     }
 
     /// Fills the slots that the search seeded by weapon ATK again, now by what each weapon does for
@@ -1564,6 +1573,7 @@ impl Catalog {
                     let dominion = self.dominion(&grid);
                     let family_count = self.family_count(raid, &weapons);
                     let ca_weapon = self.any_supports_ca(&weapons);
+                    let no_bar = weapons.iter().any(|w| stops_bar(w));
                     let mains = if self.personal && search != Search::Exhaustive {
                         let (mains, hidden) = self.mains(inv, raid, class, &weapons, &setups);
                         grid_limited |= hidden;
@@ -1615,6 +1625,7 @@ impl Catalog {
                                     reserve_names,
                                     grid: g,
                                     ca_weapon,
+                                    no_bar,
                                     family_count,
                                     starting_bar: start,
                                     reserve_boost: boost,
@@ -1770,6 +1781,7 @@ impl Summary {
         // A resource source and a payoff must both be present. The alternative
         // NA route needs multiple compatible tools, not three unrelated attackers.
         let charge = ca
+            && !gear.no_bar
             && self.front_charge
             && (self.charge_buff || self.front_payoff)
             && (self.bar > 0 || self.instant > 0)
@@ -1906,6 +1918,22 @@ impl Catalog {
     /// so searches once more with every character and, if grids were left out, with grids for
     /// each attack route. `open` is set only if one could exist and something was left out.
     fn build_or_recover(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan) -> std::result::Result<(Build, Pruned), Miss> {
+        // A weapon that stops the charge bar rules charge attacks out for the whole grid. The search favors ATK and
+        // wouldn't see that in time, so the rest of the weapons get a search of their own.
+        let stops: BTreeSet<_> = inv.weapons.iter().filter(|w| ca && !inv.locked_subs.contains(&w.uid) && self.piece(w).is_some_and(|p| stops_bar(p.1))).map(|w| w.uid).collect();
+        if stops.is_empty() { return self.search_or_recover(inv, raid_id, ca, plan); }
+        let mut rest = inv.clone();
+        rest.weapons.retain(|w| !stops.contains(&w.uid));
+        let without = self.search_or_recover(&rest, raid_id, ca, plan);
+        if plan == Plan::Charge { return without; }
+        match (self.search_or_recover(inv, raid_id, ca, plan), without) {
+            (Ok(with), Ok(without)) => Ok(if without.0.priority > with.0.priority { without } else { with }),
+            (Err(_), Ok(found)) => Ok(found),
+            (found, _) => found,
+        }
+    }
+
+    fn search_or_recover(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan) -> std::result::Result<(Build, Pruned), Miss> {
         let first = match self.attempt(inv, raid_id, ca, Search::Bounded, plan, None) {
             Err(miss) => miss,
             Ok(found) => return Ok(self.without_limited(inv, raid_id, ca, plan, found)),
@@ -2520,6 +2548,7 @@ mod tests {
             reserve_names: ["first", "second"],
             grid: Default::default(),
             ca_weapon: true,
+            no_bar: false,
             family_count: 0,
             starting_bar: 5,
             reserve_boost: 0,
