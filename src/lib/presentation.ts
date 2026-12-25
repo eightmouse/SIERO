@@ -197,8 +197,10 @@ export const NAMED_LABELS: [RegExp, Disposition][] = [
   [/^Sub · .+ · advantage$/, { stat: "elemental" }],
   [/^Sub · .+ · (normal|omega) weapon skills$/, { planned: "details" }],
   [/^Sub · .+ · (hp|damage cap)$/, IN_TOTAL],
-  [/ #\d+ SL\d+ · sabre atk$/, { stat: "atk" }],
-  [/ #\d+ SL\d+ · sabre hp$/, { stat: "hp" }],
+  [/ · (?:sabre|dagger|spear|axe|staff|gun|melee|bow|harp|katana) atk$/, { stat: "atk" }],
+  [/ · (?:sabre|dagger|spear|axe|staff|gun|melee|bow|harp|katana) ex atk$/, { stat: "ex" }],
+  [/ · (?:sabre|dagger|spear|axe|staff|gun|melee|bow|harp|katana) hp$/, { stat: "hp" }],
+  [/ · (?:sabre|dagger|spear|axe|staff|gun|melee|bow|harp|katana) elemental atk$/, { stat: "elemental" }],
   [/ #\d+ SL\d+ · chain cap$/, { stat: "cap" }],
   [/^.+ · (?:human|geonoid|erune|levleath|draph|grokkle|harvin|wolvir|primal|other)(?:\/[a-z]+)* (?:normal|omega|ex|odious) atk$/, { stat: "atk" }],
   // Shown for the chosen weapon, in Grid & summons.

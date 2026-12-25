@@ -47,12 +47,10 @@ export const STAT_KINDS: StatKind[] = [
 
 /**
  * Modifiers reported per piece that no grid total includes, so they would otherwise be
- * lost: bonuses for one weapon specialty, the chain burst cap and a sub aura's bonus with elemental superiority.
+ * lost: the chain burst cap and a sub aura's bonus with elemental superiority.
  * Their conditions say who receives them.
  */
 const SEPARATE: [RegExp, StatKind][] = [
-  [/ · sabre atk$/, { id: "atk", short: "Sabre ATK", family: "atk", labels: [] }],
-  [/ · sabre hp$/, { id: "hp", short: "Sabre HP", family: "hp", labels: [] }],
   [/ · chain cap$/, { id: "cap", short: "Chain burst DMG cap", family: "cap", labels: [] }],
   [/^Sub · .+ · advantage$/, { id: "elemental", short: "Superior element DMG", family: "atk", labels: [] }],
 ];
@@ -67,11 +65,21 @@ function raceKind(label: string): StatKind | undefined {
   return { id: "atk", short: `${names} ${TYPE[type]} ATK`, family: "atk", wide: true, labels: [] };
 }
 
+/** What only users of one weapon type get, "Cosmic Sword #1 SL15 · sabre atk". No grid total has it. */
+const SPECIALTY = /^.+ · (sabre|dagger|spear|axe|staff|gun|melee|bow|harp|katana) (atk|hp|ex atk|elemental atk)$/;
+const GAINS: Record<string, [string, string, "atk" | "hp"]> = { atk: ["atk", "ATK", "atk"], hp: ["hp", "HP", "hp"], "ex atk": ["ex", "EX ATK", "atk"], "elemental atk": ["elemental", "Elemental ATK", "atk"] };
+function specialtyKind(label: string): StatKind | undefined {
+  const [, type, gain] = label.match(SPECIALTY) ?? [];
+  if (!type) return undefined;
+  const [id, words, family] = GAINS[gain];
+  return { id, short: `${type[0].toUpperCase()}${type.slice(1)} ${words}`, family, wide: gain.includes(" "), labels: [] };
+}
+
 const byLabel = new Map(STAT_KINDS.flatMap((k) => k.labels.map((l) => [l, k] as const)));
 
 /** The registered kind for an engine or Proven label, if the meanings agree. */
 export const kindOf = (label: string): StatKind | undefined =>
-  byLabel.get(label) ?? SEPARATE.find(([pattern]) => pattern.test(label))?.[1] ?? raceKind(label);
+  byLabel.get(label) ?? SEPARATE.find(([pattern]) => pattern.test(label))?.[1] ?? raceKind(label) ?? specialtyKind(label);
 
 /**
  * Whether this modifier counts for the build. Zero (or a bare base rate) means nothing was
