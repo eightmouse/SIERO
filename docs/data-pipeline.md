@@ -128,3 +128,42 @@ Before changing the shared data structures, coordinate the following with the Te
 - How the engine distinguishes missing, ambiguous, estimated, partial and unsupported mechanics.
 
 Preserve the underlying source snapshots when a mechanic cannot be represented. The [data-to-engine handoff](data-engineering-handoff.md) provides the measured gaps, source conflict cases, shared contract decisions and verification gates for the Team Build Engineer. Keep changes to the composition evaluator and rollout list coordinated with its owner.
+
+### Recorded gaps (2026-12-26)
+
+None of these is represented or evaluated yet.
+
+- **Transcended Lucifer.** The catalog stops at 5★, Light only. Transcendence gives all elements
+  ATK; later stages add a debuff clear and Wings of Pure White after a foe's special attack, then
+  max HP. Which other summons lack their transcendence stages is unchecked.
+- **Odious summon auras.** The six have aura text and no effect rows, so Odious boost is never
+  counted, including toward the threshold below.
+- **Evoker mechanics.** Switch-in effects are in a support skill slot that isn't parsed, and "When
+  Sub Ally" effects are kept unevaluated.
+- **Intentional frontline replacement.** Unsupported until evidence establishes how it works and
+  when it applies. That the research on Hexachromatic Hierarch is unfinished is not evidence that
+  such strategies don't exist.
+
+**The 280% threshold.** Omega, Optimus and Odious boosts each count on their own: one of them has to
+reach 280%, and they are never added together. Athos and Swashbuckler skills name only Omega and
+Optimus.
+
+## Weapon skill boost passives
+
+Character passives that boost weapon skill kinds are compiled into the `composition` facts as
+`{"family_passive": 20, "families": ["fire's", "hellfire's", "inferno's", "ironflame's"]}`; a
+one-kind passive has a one-item list. `stacks_with` lists the character IDs whose passive the
+source says adds to this one, and is absent where no page says so. Light Sandalphon's passive is
+worded "skill effects"; its page calls it a weapon skill boost and it is read as one. Facts version
+stays 2. An engine that does not know these fields refuses the pack, so the reader and the pack
+have to arrive together.
+
+
+## Support effects from the back row
+
+A support skill's text after a "When Sub Ally" heading works only from the back row, and after "When
+Switching to Main Ally" only once the character has moved up. Nothing reads either condition yet, so
+those effects are stored as `status` (read, not evaluated), with `while` (`sub_ally` or
+`switched_in`), `as` and `as_group` in `value_json` keeping what they would do. No reader may treat
+them as active for a character who started in front. Support skills beyond the third slot, where the
+Evokers keep their switch-in effects, are not parsed.

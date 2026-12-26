@@ -1,0 +1,15 @@
+[
+ {"character_id": "3040134000", "plain": "ougi2", "conditional": "ougi3", "label": "Servant's Oath", "requires": "battle:200% charge bar and Servant's Oath"},
+ {"character_id": "3040475000", "plain": "ougi2", "conditional": "ougi3", "label": "Maidmentum lvl is 3", "requires": "battle:Maidmentum level 3"},
+ {"character_id": "3040263000", "plain": "ougi", "conditional": "ougi2", "label": "Ready... Aim...", "requires": "battle:Ready... Aim..."},
+ {"character_id": "3040442000", "plain": "ougi", "conditional": "ougi2", "label": "On Fridays", "requires": "day:Friday"},
+ {"character_id": "3030271000", "plain": "ougi", "conditional": "ougi2", "label": "On Fridays", "requires": "day:Friday"},
+ {"character_id": "3040267000", "plain": "ougi", "conditional": "ougi2", "label": "Rampage mode", "requires": "battle:Rampage mode"},
+ {"character_id": "3040133000", "plain": "ougi", "conditional": "ougi2", "label": "Dragon form", "requires": "battle:Dragon form"},
+ {"character_id": "3040534000", "plain": "ougi", "conditional": "ougi2", "label": "200% Charge Bar", "requires": "battle:200% charge bar"},
+ {"character_id": "3040315000", "plain": "ougi", "conditional": "ougi2", "label": "Grand God Kaiser mode", "requires": "battle:Grand God Kaiser mode"},
+ {"character_id": "3040182000", "plain": null, "conditional": "ougi2", "label": "Dark Mutation mode", "requires": "battle:Dark Mutation mode"},
+ {"character_id": "3040051000", "plain": "ougi", "conditional": "ougi2", "label": "Half-God Half-Demon mode", "requires": "battle:Half-God Half-Demon mode",
+  "plain_multiplier": 450, "conditional_multiplier": 500, "conditional_note": "Light hit only; the second, Dark hit is left out"},
+ {"character_id": "3040088000", "plain": "ougi2", "conditional": "ougi4", "label": "Tough Guy mode", "requires": "battle:Tough Guy mode"}
+]

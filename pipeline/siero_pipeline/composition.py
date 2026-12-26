@@ -73,6 +73,18 @@ def encounter(texts: list[str]) -> dict:
     return result
 
 
+# Weapon skill boost passives that add up. gbf.wiki Advanced Grids (rev 1038451), "Additional Aura
+# Boost Sources": all of them stack with each other within the same element. One pair per element.
+STACKING_PASSIVES = {one: other for pair in (
+    ("3040440000", "3040525000"),  # Michael, Chichiri
+    ("3040492000", "3040526000"),  # Gabriel, Uruki
+    ("3040501000", "3040527000"),  # Uriel, Shushuku
+    ("3040568000", "3040528000"),  # Raphael, Ami
+    ("3040515000", "3040587000"),  # Sandalphon, Pijiu
+    ("3040611000", "3040571000"),  # Sariel, Koku
+) for one, other in (pair, pair[::-1])}
+
+
 # Facts are evidence of tools, never guaranteed casts, uptime or landed statuses.
 def facts(description: str | None, kind: str, element: str) -> dict:
     text = (description or "").lower().strip()
@@ -83,9 +95,10 @@ def facts(description: str | None, kind: str, element: str) -> dict:
             m = re.match(r"(\d+)% boost to all allies' charge bars at battle start", text)
             if m:
                 return {"starting_bar": int(m[1])}
-            m = re.match(r"(\d+)% boost to ([a-z', ]+?) weapon skills\.", text)
-            if m and len(re.findall(r"[a-z]+'s", m[2])) == 1:
-                return {"family_passive": int(m[1]), "family": m[2]}
+            # Light Sandalphon's wording is "skill effects"; their page calls it a weapon skill boost.
+            m = re.match(r"(\d+)% boost to ((?:[a-z]+'s,? (?:and )?)*[a-z]+'s) (?:weapon skills|skill effects)\.", text)
+            if m:
+                return {"family_passive": int(m[1]), "families": re.findall(r"[a-z]+'s", m[2])}
         if re.match(r"guaranteed triple attacks[.,]", text):
             hits = re.search(r"normal attacks deal (\d+)-hit damage", text)
             return {"triple": True, "split": int(hits[1]) if hits else 1,
@@ -168,6 +181,8 @@ def compile_facts(db, raw: dict) -> dict:
                 actor["delayed"] = actor.get("delayed", 0) + 1
                 continue
             effects = facts(desc, kind, actor["element"])
+            if "family_passive" in effects and cid in STACKING_PASSIVES:
+                effects["stacks_with"] = [STACKING_PASSIVES[cid]]
             if effects:
                 actor["skills"].append(dict(source=f"{cid}:{kind}:{ix}", name=name, **effects))
     for cid, name, weapons in db.execute("SELECT id,name,weapons FROM classes ORDER BY id"):

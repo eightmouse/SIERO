@@ -19,12 +19,12 @@ from pathlib import Path
 
 from .wiki import Wiki
 from .build_util import ELEMENTS, clean, element, integer, last, text, insert_record  # noqa: F401 (re-exported for tests)
-from . import abilities, roles, strategy, character_effects, class_effects, content, effects, raid_threats, references, sources
-from . import art_aliases, coverage, guards, raid_info_validate
+from . import abilities, roles, strategy, character_effects, class_effects, content, effects, raid_threats, references, sources, summon_auras
+from . import art_aliases, coverage, equipment_stats, guards, raid_info_validate
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "crates" / "siero-core" / "schema" / "game.sql"
-SCHEMA_VERSION = 8  # keep in step with GAME_SCHEMA_VERSION in db.rs
+SCHEMA_VERSION = 9  # keep in step with GAME_SCHEMA_VERSION in db.rs
 OUT_DIR = ROOT / "pipeline" / "out"
 CACHE_DIR = ROOT / "pipeline" / ".cache"
 
@@ -95,6 +95,8 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
             ),
         )
 
+    equipment_stats.write(db, {"weapon": weapons, "summon": summons})
+
     # Player-chosen skills (Ultima keys, Opus pendulums/chains, ...): every option.
     effects.weapon_options(db, wiki)
 
@@ -122,6 +124,7 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
     abilities.requirements(db)
     abilities.swaps(db)
 
+    summon_auras.write(db, summons)  # last, so the effect rows before it keep their ids
     now = snapshot_time or dt.datetime.now(dt.timezone.utc)
     db.executemany(
         "INSERT INTO meta VALUES (?, ?)",
@@ -155,9 +158,9 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
     counts["raid values from pages"] = f"{raid_report['updated']} ({len(raid_report['conflicts'])} conflicts kept)"
     db.execute("VACUUM")
     coverage.validate(db)
-    if problems := guards.violations(db):
+    if problems := guards.violations(db) + equipment_stats.violations(db) + summon_auras.violations(db):
         db.close()
-        raise ValueError(f"Pack refused, {len(problems)} effects must not be in it:\n" + "\n".join(problems))
+        raise ValueError(f"Pack refused, {len(problems)} rows break its rules:\n" + "\n".join(problems))
     report = {"built_at": now.isoformat(timespec="seconds"), "catalogs": coverage.reconcile(db, wiki),
               "source_scope": "cached acquisition snapshots; live source completeness unverified" if wiki.offline else "API acquisition snapshots",
               "network_permission": network_permission,

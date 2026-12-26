@@ -130,6 +130,23 @@ class NameAndIconLimitsTest(unittest.TestCase):
         from pipeline.siero_pipeline.effects import sentence_effects
         self.assertEqual(sentence_effects("Excess Voltage", "Chance to gain DA Up upon one-foe attacks."), [])
 
+    def test_the_foe_element_is_not_the_allies_element(self):
+        from pipeline.siero_pipeline.effects import sentence_effects
+        read = sentence_effects("Strife's Godstrike II", "10% boost to Water allies' normal attack damage cap, "
+                                "amplify superior elemental damage by 30%, and 30% reduced damage taken from Fire.")
+        self.assertEqual([(stat, cond) for stat, _, _, cond in read if stat == "damage_cap"],
+                         [("damage_cap", "element:water")])
+
+    def test_the_wording_names_the_allies_element(self):
+        from pipeline.siero_pipeline.effects import _on_allies
+        fire = "25% boost to Fire allies' ATK. \n15% Bonus DMG effect."
+        self.assertEqual(_on_allies(fire, [("echo", "other", {}, None)]), [("echo", "other", {}, "element:fire")])
+        # an icon numbered for the wrong element loses to the wording
+        self.assertEqual(_on_allies("Big boost to water allies' ATK", [("atk", "normal", {}, "element:earth;fixed")]),
+                         [("atk", "normal", {}, "element:water;fixed")])
+        both = "Boost to Fire allies' ATK / 10% boost to all allies' healing cap"
+        self.assertEqual(_on_allies(both, [("healing_cap", "other", {}, None)]), [("healing_cap", "other", {}, None)])
+
     def test_normal_atk_and_hp_are_two_rows(self):
         self.assertEqual(_aura_effects("25% boost to Water allies' Normal ATK and HP."),
                          [("atk", "normal", 25.0, "element:water"), ("hp", "normal", 25.0, "element:water")])

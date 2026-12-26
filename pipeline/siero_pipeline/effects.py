@@ -246,7 +246,9 @@ def sentence_effects(name: str, desc: str) -> list[tuple[str, str, dict, str | N
     parts = [p for p in re.split(r"\s*/\s*|\n|(?<=\.)\s+", text) if p and "arcarum" not in p.lower()]
     for p in parts:
         low = p.lower()
-        el = next((e for e in _EL_WORD if re.search(rf"\b{e}\b", low)), None)
+        # "damage taken from Fire" names the foe, not the allies the boost is for
+        allies = re.sub(rf"taken from (?:{'|'.join(_EL_WORD)})\b", "", low)
+        el = next((e for e in _EL_WORD if re.search(rf"\b{e}\b", allies)), None)
         cond = f"element:{el}" if el else None
         m = re.search(r"(\d+(?:\.\d+)?)% boost to ([a-z' ,]+?)weapon skills", low)
         if m:
@@ -341,8 +343,32 @@ def _with(cond: str | None, extra: str | None) -> str | None:
     return ";".join(x for x in (cond, extra) if x) or None
 
 
+def _on_allies(desc: str, found: list) -> list:
+    """Hold each effect to the one element of allies the wording names. A wording that
+    also speaks of all allies only corrects an element it contradicts."""
+    low = (desc or "").lower()
+    named = set(re.findall(rf"\b({'|'.join(_ELEMENTS)})[ -](?:all(?:y|ies)|element(?!al| foe)|mc\b)", low))
+    if len(named) != 1:
+        return found
+    tag = f"element:{named.pop()}"
+    out = []
+    for stat, group, value, cond in found:
+        parts = cond.split(";") if cond else []
+        if any(p.startswith("element:") for p in parts):
+            parts = [tag if p.startswith("element:") else p for p in parts]
+        elif stat != "aura_boost" and "all allies" not in low:
+            parts.insert(0, tag)
+        out.append((stat, group, value, ";".join(parts) or None))
+    return out
+
+
 def _read_skill(index: SkillIndex, icon: str, skill_name: str, desc: str):
     """(effects as (stat, group, value_json, condition), note) for one skill, or None."""
+    read = _read_wording(index, icon, skill_name, desc)
+    return read and (_on_allies(desc, read[0]), read[1])
+
+
+def _read_wording(index: SkillIndex, icon: str, skill_name: str, desc: str):
     def usable(r):
         if r is None:
             return False
@@ -468,15 +494,22 @@ def _aura_effects(text: str) -> list[tuple[str, str, float, str | None]]:
     return out
 
 
+def aura_effects(db, source_kind: str, source_id: str, role: str, text: str | None) -> int:
+    """The effects read from one aura text, `role` being main or sub."""
+    n = 0
+    for stat, group, val, cond in _aura_effects(text):
+        db.execute(
+            "INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition, certainty, note)"
+            " VALUES (?, ?, ?, ?, ?, ?, 'documented', ?)",
+            (source_kind, source_id, stat, group, json.dumps({"value": val, "unit": "%"}), cond, role),
+        )
+        n += 1
+    return n
+
+
 def summon_aura_effects(db) -> int:
     n = 0
     for sid, aura, sub in db.execute("SELECT id, aura, sub_aura FROM summons").fetchall():
-        for kind, text in (("main", aura), ("sub", sub)):
-            for stat, group, val, cond in _aura_effects(text):
-                db.execute(
-                    "INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition, certainty, note)"
-                    " VALUES ('summon_aura', ?, ?, ?, ?, ?, 'documented', ?)",
-                    (f"{sid}:{kind}", stat, group, json.dumps({"value": val, "unit": "%"}), cond, kind),
-                )
-                n += 1
+        for role, text in (("main", aura), ("sub", sub)):
+            n += aura_effects(db, "summon_aura", f"{sid}:{role}", role, text)
     return n
