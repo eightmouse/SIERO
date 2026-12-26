@@ -1,7 +1,8 @@
 """Buff removals the composition facts read, and the immunities of the raids that ask for debuffs."""
+import sqlite3
 import unittest
 
-from pipeline.siero_pipeline.composition import facts
+from pipeline.siero_pipeline.composition import UNLOCKS, facts, unlock_requirements
 from pipeline.siero_pipeline.raid_immunities import asks_for_debuffs, bosses, summary
 
 
@@ -39,6 +40,46 @@ class DispelWordingTests(unittest.TestCase):
                      "30% chance to remove 1 buff.", "Spear: Remove 1 buff.",
                      "End cooldown for Abraxas, which will damage a foe and remove 1 buff."):
             self.assertFalse(dispel(text), text)
+
+
+class FateEpisodeTests(unittest.TestCase):
+    def read(self, text):
+        return facts(text, "skill", "wind")
+
+    def test_zhurong(self):
+        found = self.read("Inflict Gravity on a foe.\nAfter clearing 6th Fate Episode at Zhurong's Yupei level 10:\n"
+                          "Also inflict Petrified.")
+        self.assertNotIn("debuffs", found)
+
+    def test_goumang(self):
+        found = self.read("4-hit, 200% Wind damage to a foe.\nInflict 10% Wind DEF Down.\n"
+                          "After clearing 4th Fate Episode at Goumang's Yupei level 7:\nAlso inflict DA Down and TA Down.")
+        self.assertEqual((found["hits"], found["debuffs"]), (4, ["def down"]))
+
+    def test_longxin(self):
+        found = self.read("4-hit, 150% Dark damage to a foe.\nInflict ATK Down and DEF Down.\n"
+                          "After clearing 5th Fate Episode at Obsidian Longxin level 9:\nAlso inflict Debuff Res. Down.")
+        self.assertEqual((found["hits"], found["debuffs"]), (4, ["atk down", "def down"]))
+
+    def test_a_level_upgrade_is_read_as_before(self):
+        self.assertEqual(self.read("Inflict DEF Down.\nAt level 90:\nAlso inflict Blind.")["debuffs"], ["def down"])
+
+    def test_requirement_row(self):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE character_skills (character_id, kind, ix, variant, description)")
+        for source in UNLOCKS:
+            cid, kind, ix = source.split(":")
+            db.execute("INSERT INTO character_skills VALUES (?,?,?,0,?)",
+                       (cid, kind, int(ix), "Inflict Gravity.\nAfter clearing 6th Fate Episode at Zhurong's Yupei "
+                                            "level 10:\nAlso inflict Petrified."))
+        row = unlock_requirements(db, "now")
+        self.assertEqual(list(row["skills"]), list(UNLOCKS))
+        self.assertEqual(row["skills"][UNLOCKS[0]], [{
+            "debuffs": ["petrified"], "fate_episode": 6, "item": "Zhurong's Yupei", "level": 10,
+            "text": "After clearing 6th Fate Episode at Zhurong's Yupei level 10"}])
+        db.execute("UPDATE character_skills SET description='Inflict Gravity.'")
+        with self.assertRaises(ValueError):
+            unlock_requirements(db, "now")
 
 
 def icon(name, state):

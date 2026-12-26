@@ -141,11 +141,13 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
     raid_report = raid_info_validate.embed(db, wiki.cache_dir, raid_pages or wiki.cache_dir / "raid-pages",
                                            now.isoformat(timespec="seconds"))
     art_aliases.write(db)
-    from .composition import compile_facts
+    from .composition import compile_facts, unlock_requirements
     facts = compile_facts(db, raid_raw)
     db.execute("INSERT INTO meta VALUES (?, ?)",
                ("composition", json.dumps(facts, ensure_ascii=False, sort_keys=True)))
     raid_immunities.embed(db, raid_pages or wiki.cache_dir / "raid-pages", facts["raids"], facts["built_at"])
+    db.execute("INSERT INTO meta VALUES (?, ?)", ("unlock_requirements", json.dumps(
+        unlock_requirements(db, facts["built_at"]), ensure_ascii=False, sort_keys=True)))
     db.commit()
 
     counts = {
