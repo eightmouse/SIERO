@@ -191,7 +191,7 @@ pub(crate) fn ex_atk(text: &str) -> Option<f64> {
 }
 
 /// What a skill takes away that nothing here evaluates, in its own words.
-fn cost(text: &str) -> Option<String> {
+pub(crate) fn cost(text: &str) -> Option<String> {
     let everywhere = !penalties(text).is_empty();
     clauses(text).into_iter().find(|clause| {
         let low = clause.to_ascii_lowercase();

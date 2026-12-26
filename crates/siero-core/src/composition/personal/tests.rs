@@ -2744,3 +2744,69 @@ fn a_judged_change_ranks_like_a_team_made_of_exactly_that() {
         assert!(progression == Progression::Current || r.worth.weapons.values().any(|w| w.upgrade.is_some()));
     }
 }
+
+/// Reproduces the finding of an independent review: a required copy was listed with replacements.
+#[test]
+fn a_required_copy_has_no_alternatives_that_can_be_used() {
+    let (mut store, rules) = setup(1);
+    enough(&mut store);
+    let free = run(&rules, &store, &ask(1)).unwrap();
+    assert!(free.worth.weapons.values().all(|w| !w.required && w.if_not_required.is_empty()));
+    let mut shown = 0;
+    for uid in 1..=10 {
+        let r = run(&rules, &store, &Request { required_weapons: vec![uid], ..ask(1) }).unwrap();
+        for (n, pick) in r.build.selections.weapons.iter().enumerate() {
+            let w = &r.worth.weapons[&n];
+            assert_eq!(w.required, pick.copy_uid == Some(uid), "{uid}: place {n}");
+            assert!(if w.required { w.alternatives.is_empty() } else { w.if_not_required.is_empty() }, "{uid}: place {n}");
+            // Nobody may take the required copy away from its place to use it elsewhere either.
+            assert!(w.alternatives.iter().chain(&w.if_not_required).all(|a| a.uid != uid.to_string()));
+            shown += w.if_not_required.len();
+        }
+        assert!(r.worth.summons.values().all(|s| !s.required && s.if_not_required.is_empty()));
+    }
+    // More weapons than places, so there is something to replace it with.
+    own(&mut store, Kind::Weapon, "w5", json!({}));
+    for _ in 0..2 { own(&mut store, Kind::Weapon, "w1", json!({})); }
+    let uid = free.build.selections.weapons[9].copy_uid.unwrap();
+    let r = run(&rules, &store, &Request { required_weapons: vec![uid], ..ask(1) }).unwrap();
+    shown += r.worth.weapons.values().map(|w| w.if_not_required.len()).sum::<usize>();
+    assert!(shown > 0, "no case has a hypothetical replacement");
+}
+
+#[test]
+fn a_drawback_nobody_stated_is_said_everywhere_and_changes_no_choice() {
+    use crate::composition::evaluation::{AssetGap, Coverage, NoticeCode};
+    use crate::composition::worth::Drawback;
+    let team = |series: &str, required: bool| {
+        let db = game(1);
+        db.execute("UPDATE weapons SET series=?1 WHERE id IN ('w1','w2')", [series]).unwrap();
+        let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+        enough(&mut store);
+        for _ in 0..4 { own(&mut store, Kind::Weapon, "w3", json!({})); }
+        run(&rules, &store, &Request { required_weapons: if required { vec![1, 3] } else { vec![] }, ..ask(1) }).unwrap()
+    };
+    for required in [false, true] {
+        let (plain, odious) = (team("grand", required), team("odious", required));
+        assert_eq!((&plain.build.priority, ids(&plain.build.selections.weapons)), (&odious.build.priority, ids(&odious.build.selections.weapons)));
+        let affected: Vec<usize> = ids(&odious.build.selections.weapons).iter().enumerate().filter(|(_, id)| ["w1", "w2"].contains(id)).map(|(n, _)| n).collect();
+        let notices = |r: &Recommendation| r.build.evaluation.as_ref().unwrap().notices.iter().filter(|n| n.code == NoticeCode::CopyDrawbackNotStated)
+            .map(|n| n.subjects.iter().filter_map(|s| s.position).collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert!(notices(&plain).is_empty());
+        assert_eq!(notices(&odious), if affected.is_empty() { vec![] } else { vec![affected.clone()] }, "one notice for all of them");
+        let v = odious.build.evaluation.as_ref().unwrap();
+        let mut alternatives = 0;
+        for (n, w) in &odious.worth.weapons {
+            let piece = v.assets.iter().find(|a| a.kind == SourceKind::Weapon && a.position == Some(*n)).unwrap();
+            let has = affected.contains(n);
+            assert_eq!((w.drawbacks.as_slice(), piece.gaps.contains(&AssetGap::CopyDrawbackNotStated)), (if has { &[Drawback::CopyDrawbackNotStated][..] } else { &[] }, has));
+            if has { assert_ne!(piece.coverage, Coverage::NoKnownGaps); }
+            for a in w.alternatives.iter().chain(&w.if_not_required) {
+                let has = ["w1", "w2"].contains(&a.item_id.as_str());
+                assert_eq!(!a.drawbacks.is_empty(), has, "{}", a.item_id);
+                alternatives += usize::from(has);
+            }
+        }
+        if required { assert!(!affected.is_empty()); } else { assert!(alternatives > 0 || !affected.is_empty()); }
+    }
+}

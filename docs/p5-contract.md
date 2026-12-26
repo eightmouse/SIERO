@@ -13,6 +13,8 @@ These controls are permanent. A later change has to keep them, or explain and ag
 - The P4.0 to P4.3 replays and [P4.4.1](p441-search.md), against the pinned inputs.
 - A p95 of at most 100 ms for mixed Inventories and 250 ms with every SSR item.
 
+**Not met at the moment, found on 2026-12-26.** With one run per case and four processes side by side, p95 is 9.1 s with every SSR item and 2.5 s with mixed Inventories. One case with every SSR item took 0.1 s before the work on Inventory teams of 25 December, and its time grew with almost every step since: amplified damage, Draconic and Dark Opus skills, P5.4 and P5.5. Nobody agreed to that. `check_p51c` and `check_p53` also still expect rules that changed on purpose, such as equipment of the raid's element only, so they fail as committed. A copy that counts violations found no other broken rule. Both need correcting before the next step of P5.5.
+
 The search is bounded, and that is accepted as documented: what each stage leaves out is under [What a refusal guarantees](#what-a-refusal-guarantees), and what never reaches the ranking under [Bounds](#bounds). `SearchLimited` says nothing about the Inventory, and a found team isn't proven to be the best one.
 
 ## P5.1a runtime boundary
@@ -44,7 +46,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-12`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.5-2`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -381,6 +383,27 @@ They have no equip limit and pass the same rules as ordinary weapons: at their h
 | Supplemental and bonus damage, ignored DEF | Shown as totals. The ranking doesn't use them |
 
 The catalog has no effect for the supplemental skill damage of Tempering or the chain burst part of Glory, on any weapon. Both only understate a weapon.
+
+<a id="b-drawbacks"></a>
+### Drawbacks that SIERO can't rate
+
+Three cases stay apart, for generated teams, their alternatives and Proven teams:
+
+| Case | What SIERO does |
+| --- | --- |
+| A drawback with a rule: less max HP or double attack | It counts, like any other effect |
+| A drawback of the copy that nobody stated: `copy_drawback_not_stated` | The weapon counts without it, so its benefit is overstated. SIERO says so |
+| A consequence without a rule, such as damage every turn: `cost_not_evaluated` | The boost that comes with it doesn't count. SIERO says so |
+
+Every copy of an Odious weapon has a rolled drawback (befoulment): which one and how strong differ from copy to copy. Source: gbf.wiki, Befoulments, revision 1050630. The catalog can't hold it. `ROLLED_DRAWBACK` in [worth.rs](../crates/siero-core/src/composition/worth.rs) lists the series. Agreed with UI/UX and approved by the owner on 2026-12-26. All of it only adds to version 4:
+
+- `evaluation.notices` has one `copy_drawback_not_stated` per team, with every affected copy as a subject.
+- `evaluation.assets[].gaps` has the same code on each of them, so its coverage is never complete.
+- `drawbacks` on `worth` of a weapon is about the piece in the team, and on each alternative about that one. With an entry on either side the comparison is incomplete, and its result isn't settled.
+- A Proven team has `drawbacks`: per code, the item IDs of affected weapons, in the team or among `weapon_options`. It doesn't depend on whether the team gets totals. The full notice for everything left out of a Proven total stays a requirement of its own.
+- The search and the ranking are unchanged. No weapon is preferred or avoided for it.
+
+**Later:** players state the drawback of their copies, and SIERO weighs it. That belongs to the Inventory and equipment evaluation before or after the alpha, with recognition from screenshots where practical. Nothing of it is built.
 
 <a id="b-left-out-skills"></a>
 ### Skills without values that only add something
@@ -1291,7 +1314,7 @@ Report assumptions, necessary upgrades, beneficial improvements and unresolved r
 - P5.6 — Integrated desktop and personal Inventory qualification.
 - P5.7 — Progression Advisor: [unowned characters](#unowned-character-suggestions-p57) and [equipment](#equipment-suggestions-p57). Required for the first public alpha. Implementation needs its own authorization.
 
-Also required before the first public alpha: [Dark Opus and artwork](#pre-alpha-opus-artwork). [Archangels, off-element summons and Ultima](#pre-alpha-contributions) are in the same backlog, and so are [community recognition feedback](#pre-alpha-feedback) and the [fresh start](#alpha-reset). It doesn't hold up P5.4.
+Also required before the first public alpha: [Dark Opus and artwork](#pre-alpha-opus-artwork). [Archangels, off-element summons and Ultima](#pre-alpha-contributions) and [my feedback of 2026-12-26](#owner-feedback-1226) are in the same backlog, and so are [community recognition feedback](#pre-alpha-feedback) and the [fresh start](#alpha-reset). It doesn't hold up P5.4.
 
 <a id="pre-alpha-opus-artwork"></a>
 ## Dark Opus and artwork before the public alpha
@@ -1424,6 +1447,41 @@ The comparison of [Sword of Valorblaze with my Ultima Sword](#pre-alpha-contribu
 
 No comparison is hardcoded, no equipment is preferred, and no usual order of progression is enforced.
 
+<a id="owner-feedback-1226"></a>
+## Owner feedback of 2026-12-26
+
+From my test of the review build `238f13b`. These points go into the existing milestones and the pre-alpha backlog. No finished milestone is reopened, the alpha scope doesn't grow, and none of it asks for a preference or for community teams to be copied. Data Engineering verifies the mechanics first.
+
+**Summon configurations as a whole** (engine, after the verification)
+
+- Double Omega, double Primal and one boosted aura with another summon are compared for the composition, its weapon skills and the encounter. None of them is the default, and neither is a popular support summon.
+- Reaching a threshold can make another summon worth more than more amplification. Being above it doesn't make more amplification useless.
+- **Today:** skills with a threshold, such as 280%, already switch on by the boost the team reaches, and every compared pair of main and support summon is judged with it. The boost is the larger of Normal and Omega. It adds the summons, sub auras, weapons up to their limits, passives of characters and the encounter's own boost.
+- **To verify:** whether the encounter's boost counts toward such a threshold, whether Odious boosts do, which weapon families have other thresholds, and what fully transcended Lucifer is chosen for.
+- **Limit today:** a grid keeps two main summons, and what a summon does besides ATK, HP and weapon skills is mostly not compared.
+
+**Sub allies (P5.5 and later)** kept apart as
+
+| Kind | Today |
+| --- | --- |
+| Support that works from the back | Boosts to weapon skills and charge bar at battle start. Nothing else |
+| A benefit when the character moves to the front, such as Evokers | Not evaluated |
+| A replacement strategy for one encounter | Not evaluated |
+| Another sub ally with more marginal value than more amplification | Can only be found once its support is evaluated |
+
+- The 20% and 10% characters get no priority, and Evokers don't replace them automatically.
+- Sacrificing a character on purpose is an advanced strategy for one encounter. SIERO never presents it as generally good or certain without evidence for the mechanic and the encounter.
+- The alpha needs neither a full turn simulator nor complete support for the hardest encounters.
+
+**Character suggestions** stay in three groups: owned ones that are available now, [unowned ones](#unowned-character-suggestions-p57) that would be a real improvement (P5.7), and situational ones with another use instead of more damage. The first group exists since P5.5. It already lists alternatives that are weaker in one thing and better in another, but doesn't label them as situational. Unowned ones never replace what the Inventory allows. No tier lists, and nothing that encourages spending.
+
+**Drawbacks** (Odious weapons first, then all equipment and characters)
+
+- Odious weapons are considered if the player owns them. Their strength alone is no reason. Survivability, pressure of the encounter, negative modifiers and mitigation count too, and whether the team can bear the drawback.
+- If SIERO can't evaluate a material downside, it says so and doesn't present the recommendation as clearly better.
+- **Today:** cuts to max HP and to double attack count. A boost that comes with another downside isn't counted, and a notice names the weapon. **Gaps:** HP comes last in the ranking, so more ATK always wins over it, whatever the encounter does. Odious Exalto, Stamina and Enmity aren't supported. [Drawbacks of single copies](#b-drawbacks) are said, not rated.
+- How much HP or safety an encounter asks for needs evidence and a decision on the ranking. That is a proposal for me to approve, not something to change on the side.
+
 <a id="pre-alpha-feedback"></a>
 ## Optional community recognition feedback before the public alpha
 
@@ -1459,8 +1517,10 @@ Required before the first public alpha. None of it is part of P5.3.
 
 1. **Owned character alternatives.** Engine and interface, no catalog change. Each front character is replaced by every other owned one, and the finished team is ranked again as in P5.4: class, equipment, summons and the other characters stay. The proposed fields are below.
 2. **Passives of the Archangel characters.** Implemented, with the results below. The candidate with the values is built aside, and promotion stays a separate decision.
-3. **Yngwie's mode** and conditions on charge attack values in `party.rs`. The engine part is done, see below. The corrected ability data isn't integrated yet.
+3. **Yngwie's mode** and conditions on charge attack values in `party.rs`. The engine part is done, and a candidate has the corrected charge attacks, see below. The new ability tables aren't integrated.
 4. **Encounter needs with timing**, as far as the ability data supports them. Assessed below, not started.
+
+**Required copies.** `worth.required` is true for a weapon that `required_weapons` names. Nothing may take its place, so its `alternatives` are empty, and `if_not_required` has what would be possible without the requirement. `without` is hypothetical then as well. `upgrade` keeps the copy and still applies. An independent review found that such replacements were listed as usable ones. `a_required_copy_has_no_alternatives_that_can_be_used` keeps the case. The other counterfactuals need no such rule: a request can't require a character or an own summon, the friend's summon isn't judged, and a class is never replaced.
 
 **What the engine reports (step 1).** Agreed with UI/UX on 2026-12-26. The contract stays at version 4.
 
@@ -1501,9 +1561,11 @@ The last round of the automatic selection is part of this step. Without it, the 
 
 - A multiplier or cap with any condition besides its target isn't taken as the character's usual charge attack. Nothing there follows modes, so without an unconditional value the character keeps the common SSR values and counts as incomplete. The rule reads the condition in the data and names no character.
 - No charge attack in the approved catalog or the candidates has such a condition, so nothing changes with them. With the corrected ability data (`609c8c8`) it applies to Yngwie, whose stored 900% needs Tough Guy mode.
-- Data Engineering checked the saved pages on 2026-12-26. Besides Yngwie, 11 characters have numbers of a mode or condition stored as their usual charge attack, such as 1250% instead of 450% for Dorothy and Claudia. The ten Eternals have the numbers of transcendence stage 5. No catalog or candidate marks any of these yet, a498b765 included.
+- Data Engineering checked the saved pages on 2026-12-26. Besides Yngwie, 11 characters have numbers of a mode or condition stored as their usual charge attack, such as 1250% instead of 450% for Dorothy and Claudia. Nine of the ten Eternals, all but Threo, have the numbers of transcendence stage 5. The approved catalog and a498b765 mark none of these.
 - 56 of the 183 documented caps are under 600,000. Some of them belong to a secondary hit and not to the charge attack, as for Yuisis. They aren't checked one by one.
-- Both are corrected in a later candidate. Until then the Proven teams calculation uses the wrong numbers for these characters. Recommendations from the Inventory aren't affected.
+- Candidate efaa9e52 (`78c4853` on `engineering/equipment-stats`) is a498b765 with both corrected. Such values now have their condition, 23 characters in all, and the second styles of Yngwie, Lecia and Cidala are marked too. No documented cap is under 600,000 anymore. Only charge attack rows differ.
+- **Nothing the app shows changes.** The 778 Proven teams keep their pieces, order, totals and notes with either file. None has a damage number, because in none of them everything is readable, and only that number would use charge attacks. 36 generated teams are identical as well. The numbers matter for the developers' comparison tool and for the later damage cap work.
+- **The estimated caps have no good basis.** They take the median cap per 1% of the documented ones, most of which belong to attacks of 1250% and more. For 500% that gives 1,160,000, while the 17 documented caps are 1,685,000 to 2,020,000. No estimated cap may influence a ranking. The damage cap work needs a source for the usual charge attack first.
 
 **Encounter needs with timing (step 4): assessment.** Checked on 2026-12-26 with 5eee9205 and the saved raid pages. Nothing is implemented.
 
