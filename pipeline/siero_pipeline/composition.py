@@ -121,6 +121,32 @@ def dispels(text: str) -> bool:
     return False
 
 
+DEBUFFS = re.compile(r"\b(?:atk down|def down|da down|ta down|debuff res\. down|blind|foxflame|petrified)")
+
+# Skills whose debuffs a Fate Episode of the character's own weapon adds. Reviewed one by one.
+UNLOCKS = ("3040525000:skill:3", "3040528000:skill:1", "3040571000:skill:2")
+UNLOCK = re.compile(r"(after clearing (\d+)(?:st|nd|rd|th) fate episode at (.+?) level (\d+)):", re.I)
+
+
+def unlock_requirements(db, built_at: str) -> dict:
+    """What each of those skills adds, and what it asks for. A row of its own in `meta`, outside the
+    facts, so that older apps still read the catalog. The engine reports it and doesn't count it."""
+    skills = {}
+    for source in UNLOCKS:
+        cid, kind, ix = source.split(":")
+        row = db.execute("SELECT description FROM character_skills WHERE character_id=? AND kind=? AND ix=? "
+                         "ORDER BY variant LIMIT 1", (cid, kind, int(ix))).fetchone()
+        if row is None:
+            continue
+        found = UNLOCK.search(row[0])
+        added = sorted(set(DEBUFFS.findall(row[0][found.end():].lower()))) if found else []
+        if not added:
+            raise ValueError(f"{source}: the reviewed Fate Episode text is no longer there")
+        skills[source] = [{"debuffs": added, "fate_episode": int(found[2]), "item": found[3],
+                           "level": int(found[4]), "text": found[1]}]
+    return {"version": 1, "built_at": built_at, "skills": skills}
+
+
 # Facts are evidence of tools, never guaranteed casts, uptime or landed statuses.
 def facts(description: str | None, kind: str, element: str) -> dict:
     text = (description or "").lower().strip()
@@ -157,9 +183,11 @@ def facts(description: str | None, kind: str, element: str) -> dict:
         out["hits"] = int(hit[1])
     if "inflict " in base:
         part = base.split("inflict ", 1)[1].split("\ngain ", 1)[0]
+        # What a weapon's Fate Episode adds isn't counted: nothing the pack or the Inventory holds
+        # can confirm it.
+        part = part.split("after clearing ", 1)[0]
         if not part.startswith(("a random", "random")) and "self-inflict" not in base:
-            debuffs = sorted(set(re.findall(
-                r"\b(?:atk down|def down|da down|ta down|debuff res\. down|blind|foxflame|petrified)", part)))
+            debuffs = sorted(set(DEBUFFS.findall(part)))
             if debuffs:
                 out["debuffs"] = debuffs
     party = re.search(r"(?:^|\n)all (?:" + re.escape(element) + r" )?allies gain ", base)
@@ -223,7 +251,8 @@ def compile_facts(db, raw: dict) -> dict:
                 effects["debuffs"] = applied
             if "family_passive" in effects and cid in STACKING_PASSIVES:
                 effects["stacks_with"] = [STACKING_PASSIVES[cid]]
-            if effects:
+            # An entry with nothing counted stays, so the engine can still show what is withheld.
+            if effects or f"{cid}:{kind}:{ix}" in UNLOCKS:
                 actor["skills"].append(dict(source=f"{cid}:{kind}:{ix}", name=name, **effects))
     for cid, name, weapons in db.execute("SELECT id,name,weapons FROM classes ORDER BY id"):
         data["classes"][cid] = dict(name=name, weapons=[s.strip().lower() for s in (weapons or "").split(",")],
