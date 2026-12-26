@@ -6,7 +6,7 @@
 The evidence root holds d21-final and d23-checkpoint. Seven encounters, three strategies and
 several Inventories run without an app or a player's file. Teams are checked here again from the
 pack and the D2.1 and D2.3 evidence, not from what the engine says about itself. This covers
-legality, evidence and the time limits of P5.1, which need a quiet computer. It doesn't measure
+legality, evidence and the time limits, which need a quiet computer. It doesn't measure
 how good a team is.
 """
 import argparse
@@ -30,9 +30,14 @@ RAIDS = [("fire", "tiamat-aura-omega-impossible"), ("water", "atum-impossible"),
          ("earth", "leviathan-mare-omega-impossible"), ("wind", "yggdrasil-arbos-omega-impossible"),
          ("light", "celeste-ater-omega-impossible"), ("dark", "luminiera-credo-omega-impossible")]
 JOBS = {"100301_sw": ["Armor Break II", "Rage IV", "Dispel"], "150301_sw": ["Unpredictable", "Bleak Disorder", "Dispel"]}
-# The p95 that P5.1 accepted, in ms. The last is no requirement. It guards what the app does, which also picks the
-# class and the support summon: 0.9 s on 2026-12-26, after 15 s had gone unnoticed.
-LIMITS = {"everything": 250, "mixed": 100, "everything, class and support picked": 1500}
+# The accepted p95 in ms: P5.1 for the first two, and since 2026-12-26 for a team as the app asks for it, with the
+# class and the support summon picked too. Every answer counts, Celeste on Charge Attack included.
+PICKED = "everything, class and support picked"
+LIMITS = {"everything": 250, "mixed": 100, PICKED: 1000}
+# That case is an accepted, temporary exception at 1.5 to 1.6 s. A p95 hardly shows it, so its median is held here.
+# The number is a guard, about a tenth above the slowest answer measured, and no requirement.
+SLOW_CASE, SLOW_LIMIT = ("celeste-ater-omega-impossible", "charge"), 1800
+STRATEGIES = {"auto": {"Charge Attack", "Normal Attack"}, "charge": {"Charge Attack"}, "normal": {"Normal Attack"}}
 KINDS = {"character": "characters", "weapon": "weapons", "summon": "summons"}
 
 
@@ -41,6 +46,29 @@ def run(binary, pack, cases, runs=1):
     if out.returncode:
         raise SystemExit(out.stderr[-2000:])
     return [json.loads(line) for line in out.stdout.splitlines()]
+
+
+def teamless(asked, answer, elements):
+    """Why this answer to (encounter, strategy, copies) is no complete team for that request, or None. A refusal is
+    quick, so its time says nothing about generating a team."""
+    raid, plan, copies = asked
+    team, request = answer["team"], answer["personal"]["request"]
+    if team is None or answer["refusal"] is not None:
+        return "refused"
+    if (team["raid_id"], request["raid"]) != (raid, raid) or team["element"] != dict((r, e) for e, r in RAIDS)[raid]:
+        return "another encounter"
+    if request["plan"] != plan or team["strategy"] not in STRATEGIES[plan]:
+        return "another strategy"
+    chosen, owned = team["selections"], {k: Counter(c["id"] for c in copies if c["kind"] == k) for k in KINDS}
+    support = answer["personal"]["support"]
+    # With every item owned nothing may stay open except the sub aura slots.
+    if len(chosen["characters"]) != 5 or len(chosen["weapons"]) != 10 or len(chosen["summons"]) < 6 or not team["evaluated"]:
+        return "an incomplete team"
+    if not support or chosen["summons"][1]["id"] != support["id"] or answer["personal"]["package"]["class"]["id"] != team["class_id"]:
+        return "no class or support summon picked"
+    used = dict(character=chosen["characters"], weapon=chosen["weapons"], summon=chosen["summons"][:1] + chosen["summons"][2:])
+    if any(Counter(p["id"] for p in used[k]) - owned[k] for k in KINDS) or any(elements[p["id"]] != team["element"] for p in used["character"]):
+        return "items that can't be used"
 
 
 def stats(db, table, i, uncap):
@@ -161,9 +189,25 @@ def main():
                         raid=raid, plan=plan, progression=progression, unlocked=unlocked, sub_aura_slots=True, support=friend[el],
                         jobs=[dict(id=j, skills=s) for j, s in JOBS.items()])))
     answers = run(args.folder / "recommend", args.pack, cases, args.runs)
-    picked_too = run(args.folder / "recommend", args.pack, [
-        dict(copies=copies, wish=dict(raid=raid, plan=plan, progression=progression, sub_aura_slots=True, available={}))
-        for _, raid, style, plan, progression, copies in labels if (style, plan) == ("everything", "auto")], args.runs)
+    app_cases = [(raid, plan, copies) for _, raid, style, plan, _, copies in labels if style == "everything"]
+    ask = lambda asked, runs: run(args.folder / "recommend", args.pack, [
+        dict(copies=copies, wish=dict(raid=raid, plan=plan, progression="obtainable", sub_aura_slots=True, available={}))
+        for raid, plan, copies in asked], runs)
+    app_answers = ask(app_cases, args.runs)
+    app_times = [found["times"] for found in app_answers]
+    elements = dict(db.execute("SELECT id,element FROM characters"))
+    check = lambda asked, found: [teamless(a, f["answer"], elements) for a, f in zip(asked, found, strict=True)]
+    wrong = [f"{raid} {plan}: {why}" for (raid, plan, _), why in zip(app_cases, check(app_cases, app_answers)) if why]
+    if wrong or any(len(times) != args.runs for times in app_times):
+        raise SystemExit(f"The app's request gave no complete team, so its times don't count: {wrong}")
+    # The other way round: refusals, and teams for another encounter or strategy, must never count as answers.
+    no_weapons = [(raid, plan, [c for c in copies if c["kind"] != "weapon"]) for raid, plan, copies in app_cases]
+    refused = ask(no_weapons, 1)
+    assert check(no_weapons, refused) == ["refused"] * len(app_cases)
+    assert check(app_cases[3:] + app_cases[:3], app_answers) == ["another encounter"] * len(app_cases)
+    assert set(check([(r, {"auto": "charge", "charge": "normal", "normal": "auto"}[p], c) for r, p, c in app_cases], app_answers)) == {"another strategy"}
+    print(f"The app's request gave a complete team in all {len(app_cases)} cases. Without weapons it was refused in all of them, "
+          f"in at most {max(f['times'][0] for f in refused) / 1000:.0f} ms, and none of those would count")
 
     # Community teams must not matter. Remove them and ask again.
     with tempfile.TemporaryDirectory() as tmp:
@@ -270,16 +314,22 @@ def main():
         print(f"  refused, {style}: {n} x {why}")
     print("Standing of the selected copies:", {" ".join(k): n for k, n in sorted(standing.items())})
     print(f"Same answers without the {removed} recorded teams, and in a second process.")
-    slow["everything, class and support picked"] = [t for found in picked_too for t in found["times"]]
+    slow[PICKED] = [t for times in app_times for t in times]
     late = []
     for style, times in slow.items():
         times.sort()
-        if style in LIMITS and times[int(len(times) * .95)] > LIMITS[style] * 1000:
-            late.append(style)
-        print(f"{style}: median {times[len(times) // 2] / 1000:.1f} ms, p95 {times[int(len(times) * .95)] / 1000:.1f} ms, "
-              f"worst {times[-1] / 1000:.1f} ms over {len(times)} answers")
+        p95 = times[int(len(times) * .95)] / 1000
+        if p95 > LIMITS.get(style, p95):
+            late.append(f"p95 of {p95:.0f} ms, limit {LIMITS[style]} ({style})")
+        print(f"{style}: median {times[len(times) // 2] / 1000:.1f} ms, p95 {p95:.1f} ms, worst {times[-1] / 1000:.1f} ms over {len(times)} answers")
+    by_case = {(raid, plan): sorted(times) for (raid, plan, _), times in zip(app_cases, app_times, strict=True)}
+    slowest = by_case[SLOW_CASE][len(by_case[SLOW_CASE]) // 2] / 1000
+    print(f"Of those, {' '.join(SLOW_CASE)}: {', '.join(f'{t / 1000:.0f}' for t in by_case[SLOW_CASE])} ms. The other cases took at most "
+          f"{max(times[-1] for case, times in by_case.items() if case != SLOW_CASE) / 1000:.0f} ms")
+    if slowest > SLOW_LIMIT:
+        late.append(f"median of {slowest:.0f} ms, limit {SLOW_LIMIT} ({' '.join(SLOW_CASE)})")
     if late:
-        raise SystemExit(f"p95 is over its limit of {', '.join(f'{LIMITS[s]} ms ({s})' for s in late)}")
+        raise SystemExit("Too slow: " + "; ".join(late))
 
 
 if __name__ == "__main__":

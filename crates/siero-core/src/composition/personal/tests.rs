@@ -2864,3 +2864,45 @@ fn a_drawback_nobody_stated_is_said_everywhere_and_changes_no_choice() {
         if required { assert!(!affected.is_empty()); } else { assert!(alternatives > 0 || !affected.is_empty()); }
     }
 }
+
+/// The request of the independent review of 26 December, in its original order: nine required copies and
+/// a free dagger, #11, that beats spear #1. With the catalog `efaa9e52`, `238f13b` offered it for exchange:
+/// 11,758,503 to 12,119,881 ATK (+3.1%) and 201% to 215% HP. A corrected catalog may change the numbers.
+/// The recovered text lists seven spears. Only eight make dagger #11 exist, and give those numbers.
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn the_reviewed_required_spears_are_never_offered_for_exchange() {
+    let db = pack();
+    let rules = Rules::load(&db).unwrap();
+    let mut store = Store::temporary(Items::load(&db).unwrap()).unwrap();
+    for id in ["3040107000", "3040340000", "3040009000", "3040025000", "3040074000"] { own(&mut store, Kind::Character, id, json!({})); }
+    for id in ["1040203800"; 8].into_iter().chain(["1040101400", "1040610900"]) { own(&mut store, Kind::Weapon, id, json!({})); }
+    for id in ["2040043000", "2040072000", "2040168000", "2040219000", "2040035000"] { own(&mut store, Kind::Summon, id, json!({})); }
+    own(&mut store, Kind::Weapon, "1040101400", json!({}));
+    let with = |required: &[u32]| run(&rules, &store, &serde_json::from_value(json!({
+        "raid": "leviathan-mare-omega-impossible", "plan": "normal", "progression": "current",
+        "jobs": [{"id": "130301_wa", "skills": []}], "unlocked": ["130301_wa:Aether Blast III"],
+        "support": {"id": "2040013000", "uncap": 4}, "sub_aura_slots": false, "required_weapons": required,
+    })).unwrap()).unwrap();
+    let grid = |r: &Recommendation| r.build.selections.weapons.iter().map(|w| w.copy_uid.unwrap()).collect::<Vec<_>>();
+    let required = [1, 2, 3, 4, 5, 6, 7, 8, 10];
+    let r = with(&required);
+    assert_eq!(grid(&r)[0], 9, "the free dagger leads");
+    let mut rest = grid(&r)[1..].to_vec();
+    rest.sort();
+    assert_eq!(rest, required);
+    let mut hypothetical = None;
+    for (n, uid) in grid(&r).into_iter().enumerate() {
+        let w = &r.worth.weapons[&n];
+        assert_eq!(w.required, uid != 9, "{uid}");
+        if w.required { assert!(w.alternatives.is_empty(), "{uid}"); }
+        if uid == 1 { hypothetical = w.if_not_required.iter().find(|a| a.uid == "11"); }
+    }
+    // What it would gain is still true, and is said as something the request rules out.
+    let gain = &hypothetical.expect("the dagger is named as ruled out").judged.change.as_ref().unwrap();
+    let other = with(&[11, 2, 3, 4, 5, 6, 7, 8, 10]);
+    assert!(!grid(&other).contains(&1));
+    let (before, after) = (&r.build.priority, &other.build.priority);
+    assert!((gain.attack.unwrap() - (after[9] as f64 / before[9] as f64 - 1.) * 100.).abs() < 0.06);
+    assert!((gain.hp - (after[10] - before[10]) as f64 / 100.).abs() < 0.06);
+}
