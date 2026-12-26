@@ -131,7 +131,8 @@ def bosses(markup: str) -> list[dict]:
             elif len(cells) in (5, 6):
                 if len(cells) == 6:
                     label = cells[0].text()
-                phase = re.fullmatch(r"Phase (\d+)", label)
+                # Some pages name the phase too: "Phase 1: Analysis".
+                phase = re.match(r"Phase (\d+)\b", label)
                 boss = (label or "?") not in seen and (label == "Boss" or bool(phase))
                 seen.add(label or "?")
                 pending = {"phase": int(phase[1]) if phase else None, "name": cells[-5].text()} if boss else None

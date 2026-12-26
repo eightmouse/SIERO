@@ -61,6 +61,10 @@ class ImmunityTests(unittest.TestCase):
         self.assertEqual(found["phases"][1], {"phase": 2, "name": "Boss2",
                                               "states": {"blind": "not_immune", "debuff res. down": "immune"}})
 
+    def test_a_named_phase_is_read(self):
+        table = phase(1, icon("Petrified", "immune")).replace("<b>Phase 1</b>", "<b>Phase 1: Analysis</b>")
+        self.assertEqual(summary(bosses(f"<table><tr><th>Special Attacks</th></tr>{table}</table>"))["immune"], ["petrified"])
+
     def test_unknown_is_never_immune(self):
         found = summary([{"phase": 1, "name": "a", "states": {"blind": "unknown"}}])
         self.assertEqual((found["immune"], found["varies"]), ([], []))
