@@ -2243,6 +2243,7 @@ fn penalize(element: &str, raid: &str) {
     let assets = rules.resolve(rules.catalog.resolve(&owned.snapshot().unwrap())).unwrap();
     let weapons = collect(&rules, &assets, rules.encounter(raid).unwrap(), &Request { progression: Progression::Current, ..ask(0) }).weapons;
     let weapons: Vec<&GridWeapon> = weapons.values().map(|(_, w)| w).collect();
+    let weapons_known = weapons.clone();
     let kind = |f: &dyn Fn(&GridWeapon) -> bool| weapons.iter().filter(|w| f(w)).map(|w| (w.id.as_str(), &w.weapon_type)).collect::<Vec<_>>();
     let has = |w: &GridWeapon, stat: &str, less: bool| w.bonuses.iter().any(|b| b.stat == stat && (b.value < 0.) == less);
     let double = |w: &GridWeapon| has(w, "double_attack_rate", false) || has(w, "da_per_type", false);
@@ -2295,8 +2296,14 @@ fn penalize(element: &str, raid: &str) {
             for weapons in [grid.clone(), [&grid[..], &more].concat()] {
                 let store = stock(&db, &party, &weapons, &summons);
                 let place = || format!("{raid} {class} {plan:?} {locks} {party:?} {weapons:?}");
-                let truth = exact(&rules, &store, &request);
                 let answer = run(&rules, &store, &request);
+                // The random locks can hold a weapon that may be equipped once two times. No search can place those.
+                if let Err(Reason::RequiredWeapon(uid)) = answer.as_ref().map_err(|e| &e.reason) {
+                    let locked: Vec<_> = grid[..locks].iter().filter_map(|id| weapons_known.iter().find(|w| w.id == *id)).filter(|w| !equip_limits(w).is_empty()).collect();
+                    assert!((1..=locks as u32).contains(uid) && most_together(locked.iter().map(|w| **w)) < locked.len(), "{}", place());
+                    break;
+                }
+                let truth = exact(&rules, &store, &request);
                 match &answer {
                     Ok(r) => { check(r, &store.snapshot().unwrap()); assert!(truth, "{}", place()); teams += 1; }
                     Err(e) => match &e.reason {
@@ -2905,4 +2912,29 @@ fn the_reviewed_required_spears_are_never_offered_for_exchange() {
     let (before, after) = (&r.build.priority, &other.build.priority);
     assert!((gain.attack.unwrap() - (after[9] as f64 / before[9] as f64 - 1.) * 100.).abs() < 0.06);
     assert!((gain.hp - (after[10] - before[10]) as f64 / 100.).abs() < 0.06);
+}
+
+/// The three ranking corrections in a catalog that has them. See docs/ranking-corrections.md.
+#[test]
+#[ignore = "needs a game pack with the ranking corrections in SIERO_CORRECTED_PACK"]
+fn the_corrected_catalog_counts_what_the_sources_say() {
+    let db = Connection::open_with_flags(std::env::var_os("SIERO_CORRECTED_PACK").unwrap(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let facts = real_facts(&db);
+    let skill = |source: &str| facts.actors[source.split(':').next().unwrap()].skills.iter().find(|s| s.source == source).unwrap();
+    // "and remove 1 buff", "Remove 1 buff." and "Remove all buffs from all foes."
+    for source in ["3040026000:skill:1", "3040024000:skill:2", "3040414000:skill:3"] { assert!(skill(source).dispel, "{source}"); }
+    // Only from a later cast, at a level, from a foe with a status, and one that strips the allies too.
+    for (id, ix) in [("3040541000", 1), ("3040002000", 1), ("3040241000", 1), ("3040048000", 2)] {
+        assert!(facts.actors[id].skills.iter().all(|s| s.source != format!("{id}:skill:{ix}") || !s.dispel), "{id}");
+    }
+    // Confirmed on the pages of these raids, and nothing is said about the ones without debuff checks.
+    for id in ["atum-impossible", "yggdrasil-arbos-omega-impossible"] {
+        assert!(facts.raids[id].is_immune("petrified") && !facts.raids[id].is_immune("blind") && !facts.raids[id].is_immune("def down"), "{id}");
+    }
+    assert!(facts.raids.iter().all(|(id, r)| r.immune == 0 || r.debuffs.is_some() || r.window.is_some() || panic!("{id}")));
+    // Chichiri, Ami and Koku keep what they have without the Fate Episode.
+    for (source, debuffs, later) in [("3040525000:skill:3", vec![], vec!["petrified"]), ("3040528000:skill:1", vec!["def down"], vec!["da down", "ta down"]),
+        ("3040571000:skill:2", vec!["atk down", "def down"], vec!["debuff res. down"])] {
+        assert_eq!((&skill(source).debuffs[..], &skill(source).unproven[..]), (&debuffs.iter().map(|d: &&str| d.to_string()).collect::<Vec<_>>()[..], &later.iter().map(|d| d.to_string()).collect::<Vec<_>>()[..]), "{source}");
+    }
 }
