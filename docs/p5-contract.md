@@ -707,6 +707,7 @@ Several reasons say why something else counts instead. Only the first is a rule 
 | `stacking_not_evaluated` | SIERO counts only the strongest skill that counts weapons of one kind, such as Vivification or the HP of Wrath. The source doesn't say whether copies add up, so the total can be too low |
 | `stacking_not_established` | SIERO counts the strongest. Whether they add up in game isn't settled, such as two sub auras of a kind with different recipients |
 | `same_status_counted_once` | Each status counts once for the raid's requirement |
+| `foe_immune` | The raid's page confirms that the foe is immune to this debuff, see [ranking-corrections.md](ranking-corrections.md). Never used for an unknown immunity |
 
 ### Completeness
 

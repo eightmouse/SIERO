@@ -2,6 +2,8 @@
 
 **State: prepared on 2026-12-26 for my separate approval. Nothing is integrated.** It is about `engineering/ability-normalization` (`d17014d`), described there in `docs/ability-variants.md`.
 
+The candidate on the current catalog, its measured effect on Proven Teams and the decision are in [combined-integration.md](combined-integration.md).
+
 ## What it brings
 
 Five more tables. They keep 1,175 rows of alternate sets, masteries and special passives. 1,059 of them are in `character_skills` today as well, and 116 are not. They also separate the two styles of Yngwie, Lecia and Cidala. None of the 1,175 rows adds to `effects`, tags or the facts the ranking uses. For 1,131 of them the source doesn't settle when they apply, and 1,157 have no effects read.
