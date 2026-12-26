@@ -86,6 +86,41 @@ STACKING_PASSIVES = {one: other for pair in (
 ) for one, other in (pair, pair[::-1])}
 
 
+# A buff removal the skill does itself: a sentence of its own, or "... and remove 1 buff".
+DISPEL = re.compile(r"(?:^|\. |\band |, )removes? (\d+|one|a|all) buffs?(?! and debuffs)"
+                    r"(?P<from> from (?:a foe|the foe|foe|all foes)\b)?")
+
+
+def dispels(text: str) -> bool:
+    """Whether the base part of a skill's text removes a foe's buff with nothing asked for first.
+    Lines of a status the skill grants, of one weapon type or in brackets are not the skill's own.
+
+    It cuts its own base part: a status's help text says "if the foe ..." in passing, which is no
+    condition of the skill."""
+    text = text.replace("\xa0", " ")
+    # Stripping the allies' own buffs too is no dispel to plan with.
+    if re.search(r"removes? all buffs(?: and debuffs)? from all (?:other )?(?:\w+ )?allies", text):
+        return False
+    base = re.split(r"\bat level \d+|\blvl \d+:|\bfrom \d+(?:st|nd|rd|th) (?:turn|cast) onward|after clearing"
+                    r"|\n\(? *(?:if |when |upon |based on |caster gains )", text)[0]
+    for line in base.split("\n"):
+        line = line.strip()
+        if (line.startswith("(") or " / " in line or "can't be removed" in line or "end cooldown" in line
+                or re.match(r"(?:sabre|sword|dagger|spear|lance|axe|staff|gun|melee|bow|harp|katana)\b[^.]*:", line)):
+            continue
+        for found in DISPEL.finditer(line):
+            before, after = line[:found.start()], line[found.end():]
+            if re.search(r"\b(?:when|upon|if|while|chance)\b", before):
+                continue
+            # "all buffs" without a foe named may strip the allies' own as well.
+            if found[1] == "all" and not found["from"]:
+                continue
+            if after.startswith(" based on") or after.startswith(" from ") or (found["from"] and after.startswith(" with")):
+                continue
+            return True
+    return False
+
+
 # Facts are evidence of tools, never guaranteed casts, uptime or landed statuses.
 def facts(description: str | None, kind: str, element: str) -> dict:
     text = (description or "").lower().strip()
@@ -115,7 +150,7 @@ def facts(description: str | None, kind: str, element: str) -> dict:
                     r"|\n\(? *(?:if |when |upon |based on |caster gains )", text)[0]
     base = re.split(r" \(?(?:if |when |upon )", base)[0]
     out = {}
-    if re.search(r"(?:^|\n)removes? (?:1|one|a) buff from (?:a foe|all foes)\.", base):
+    if dispels(text):
         out["dispel"] = True
     hit = re.match(r"(\d+)-hit,?\s+(?:[\d%.-]+\s+)?(?:\w+ )?(?:damage|dmg) to ", base)
     if hit:
