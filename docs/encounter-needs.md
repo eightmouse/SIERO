@@ -32,7 +32,8 @@ One row in `meta` with the key `encounter_timing`, so the schema version stays. 
 | `goals`, `combine` **+** | All goals of one condition, and whether `any` or `all` of them are needed, or `not_stated`. About 29 specials have several lines without saying which. Different kinds are never added together |
 | `within` **+** | `before_next_action`, `one_turn` or `not_stated` |
 | `standing` **+** | Conditions that are always open, such as those of an Essentia, in the same form as `cancel` |
-| `immunities` | For each enemy and phase: `immune`, `not_immune`, `varies` or `unknown` |
+| `immunities` | For each enemy and phase: `immune`, `not_immune`, `varies` or `unknown`. An empty list means that the page states none for this phase. For a need of several phases, an immunity stated in one of them holds, and a status that isn't stated for all of them is unknown |
+| `gives`, limit | Only what the skill's own text does. A dispel that comes through a status the skill grants isn't listed (about a dozen skills), so a missing ability is no proof that a character can't. `other_ways_not_counted` covers it |
 | `cooldown.steps` **+** | Turns by the level from which they hold, because some skills improve twice. `initial_wait` is the wait at the start of the battle, `once` that there is no second use, `linked` that it shares its cooldown. A cooldown that depends on another state, or has a cast and a recast value, is left out |
 | `gives` **+** | What the skill does towards one of the goals, read like the composition facts. It also covers skills that the facts leave out because of a requirement |
 | `conditions` | Each with `kind` (`resource`, `charge_bar`, `hp`, `status`, `form`, `turn`, `position`, `chance`, `text`), its `text`, and `amount` where the text plainly states one. An empty list with `present` means that the text has none of the wordings for a condition that Data Engineering looks for. That is less than a full reading. In doubt the state is `not_calculated` |
@@ -54,27 +55,29 @@ Two additions to `evaluation`, so the contract stays at version 4. `checks` keep
 | `key`, `within`, `answers_to`, `clause` | From the evidence |
 | `triggers` | Each has `kind` as in the evidence, or `standing` for a condition that is always open. `value` is the HP percentage, `from` and `to` are the ends of an `hp_range`, `phase` is given where known, and `other` has its `text`. Several are separate occasions, never conditions that must hold together. An empty list means that SIERO doesn't know when it comes |
 | `combine` | From the evidence |
-| `goals` | Each goal with `kind`, `amount` and `unit`, the `status` of a `specific_debuff`, and also `listed`, what the abilities that count have together, and `reached` (true, false or null). Both are null if they can't be compared |
+| `goals` | Each goal with `kind`, `amount` and `unit`, the `status` of a `specific_debuff`, the type of `skill` of a `skill_use`, the `times` of a `one_hit_damage`, and also `listed`, what the abilities that count have together, and `reached` (true, false or null). Both are null if they can't be compared |
 | `check` | The index in `checks` of the same requirement, or null. Several needs may link to one check |
 | `fit` | See below |
-| `with_conditions` | Only for `short` and `only_with_conditions`: whether the goal would be reached if the abilities with conditions counted too. Null if that can't be said |
+| `with_conditions` | Only for `short` and `only_with_conditions`: whether the goal would be reached if the abilities with conditions counted too. Null if no ability has a condition, or if that can't be said |
 | `spare` | True if `fit` stays `enough_listed` without any single one of the abilities, false if it doesn't, null if `fit` is something else. This is what "more than one way" means |
 | `answers` | The abilities of the MC and the front row |
 | `limits` | What holds for the whole need |
 
 An ability **counts** for a need if its text was understood and names no condition. One with a condition, or one whose text wasn't understood, never counts. It is listed as a further possibility.
 
+Conditions that weren't read mostly belong to an extra part, such as "activates twice when the foe has 5 debuffs". If the composition facts, which decide the ranking, already read a base part without a condition, the ability counts with that part and no more. It then has `counts` true and still `conditions_not_read`, with the wordings that were found in `conditions`. The need is `some_listed` instead of `short` if the unread parts could close the gap.
+
 | `fit` | When |
 | --- | --- |
 | `enough_listed` | The goals are reached if each ability that counts is used once and works: one of them with `any`, all with `all` and with `not_stated` |
 | `short` | Some count, and the goals aren't reached |
-| `some_listed` | There are abilities, but it can't be said whether they are enough. Also if `combine` is `not_stated` and only some goals are reached |
+| `some_listed` | There are abilities, but it can't be said whether they are enough. This goes before `only_with_conditions` if any of them wasn't understood. Also if `combine` is `not_stated` and only some goals are reached |
 | `only_with_conditions` | None counts, and at least one has a known condition |
 | `none_listed` | No ability that could help, although abilities can meet this kind of goal. Answers whose statuses the foe is all immune to may still be listed |
 | `not_calculated` | No goal is of a kind that SIERO compares with abilities. Those are `hit_count`, `skill_hits`, `debuffs_landed`, `specific_debuff`, `dispel` and `skill_use`. The kinds of the goals say why, such as damage |
 | `not_read` | The condition has no structured goal, only its `clause` |
 
-**Immunity.** A status the foe is `immune` to never counts. `amount` is what counts, and the answer names the rest in `immune_statuses`. If nothing is left, the ability has `foe_immune`, doesn't count and stands last. With `varies` and `unknown` the status counts, and the answer has `immunity_not_known`. If phases of one need differ, that is `varies`.
+**Immunity.** A status the foe is `immune` to never counts. `amount` is what counts, and the answer names the rest in `immune_statuses`. If nothing is left, the ability has `foe_immune`, doesn't count and stands last. With `varies` and `unknown` the status counts, and the answer has `immunity_not_known`. If phases of one need state different things, that is `varies`.
 
 Each answer has `source`, `amount` with its unit, `cooldown`, `ready_in`, `once`, `linked`, `conditions`, `counts`, `essential`, `also_for`, `immune_statuses` and `limits`.
 
