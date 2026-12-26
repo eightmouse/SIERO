@@ -13,6 +13,7 @@ from pathlib import Path
 
 from . import content
 from .build_pack import CACHE_DIR, OUT_DIR, SCHEMA
+from .character_effects import NAMED_NOT_APPLIED
 from .wiki import Wiki
 
 
@@ -181,6 +182,10 @@ def compile_facts(db, raw: dict) -> dict:
                 actor["delayed"] = actor.get("delayed", 0) + 1
                 continue
             effects = facts(desc, kind, actor["element"])
+            applied = [d for d in effects.pop("debuffs", [])
+                       if (f"{cid}:{kind}:{ix}", d) not in NAMED_NOT_APPLIED]
+            if applied:
+                effects["debuffs"] = applied
             if "family_passive" in effects and cid in STACKING_PASSIVES:
                 effects["stacks_with"] = [STACKING_PASSIVES[cid]]
             if effects:
