@@ -161,6 +161,24 @@ impl Encounter {
         t
     }
 
+    /// Only what the ranking reads for this raid and strategy, to compare who could stand in for whom.
+    /// `Summary::new(..).route(..)` has to give the same for both, which a test holds.
+    fn useful(&self, mut t: Tools, plan: Plan) -> Tools {
+        let focus = self.window.as_ref().map(|w| w.focus);
+        // More than the raid asks for counts as much as enough.
+        let target = self.window.as_ref().and_then(|w| w.target).unwrap_or(0);
+        t.dispels = if focus == Some(Focus::Dispel) { t.dispels.min(target.max(1)) } else { 0 };
+        let hits = self.hits.is_some() || !matches!(focus, None | Some(Focus::Debuff | Focus::Dispel));
+        t.hits = if hits { t.hits.min(self.hits.unwrap_or(0).max(target).max(1)) } else { 0 };
+        // Whether there is a debuff always matters, which one only for a raid that asks for them.
+        if self.debuffs.is_none() && focus != Some(Focus::Debuff) { t.debuffs = t.debuffs.min(1); }
+        if plan == Plan::Normal { t = Tools { bar: 0, ca_up: false, instant: false, ca_self: false, ..t }; }
+        if plan == Plan::Charge {
+            t = Tools { split: 0, echo: false, multi: false, triple: false, personal_echo: false, triple_echo: false, ..t };
+        }
+        t
+    }
+
     fn is_immune(&self, debuff: &str) -> bool { debuff_bit(debuff) & self.immune != 0 }
 
     fn coverage(&self, hits: u16, dispels: u16, debuffs: usize, normal: bool) -> [i64; 3] {
@@ -733,6 +751,19 @@ impl Tools {
             || (!normal_only && ((ca && self.bar > 0) || raid.hits.is_some()));
         let support = if interactions { 2 * assisted as i64 + 1 } else { assisted as i64 };
         [routes, hits, checks, support, 3, channel as i64, (self.protect && self.heal) as i64]
+    }
+
+    /// What the depth of a strategy reads, the eighth coordinate: who has it for charge attacks and for normal attacks,
+    /// and three effects that count once for the party.
+    fn depth(self) -> [bool; 5] { [self.instant || self.ca_self, self.triple, self.ca_up, self.multi, self.triple_echo] }
+
+    /// An upper bound on the depth that these members reach together, before binding.
+    fn depth_bound(group: [[bool; 5]; 4], ca: bool, plan: Plan) -> i64 {
+        let count = |n: usize| group.iter().filter(|d| d[n]).count() as i64;
+        let once = |n: usize| i64::from(group.iter().any(|d| d[n]));
+        let charge = if ca && plan != Plan::Normal { count(0) + once(2) } else { 0 };
+        let normal = if plan != Plan::Charge { count(1) + once(3) + once(4) } else { 0 };
+        charge.max(normal)
     }
 
     fn bound_tools(self, other: Self) -> Self {
@@ -1990,7 +2021,7 @@ impl Strategy {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Summary {
     hits: u16,
     dispels: u16,
@@ -2036,6 +2067,14 @@ impl Summary {
             personal_echo: all.iter().any(|t| t.triple && t.personal_echo),
             triple_echo: all.iter().any(|t| t.triple_echo),
         }
+    }
+
+    /// All that `route` reads about the front. Two fronts with the same get the same rank with any class.
+    /// The debuffs come by name, because the class can have the same ones.
+    fn kind(front: [Pick; 3], raid: &Encounter) -> (Self, u16, [usize; 3]) {
+        let all = Self::new(front, Tools::default());
+        let contributors = [Strategy::Charge, Strategy::Normal, Strategy::Mixed].map(|s| all.contributors(raid, s));
+        (Self { front_tools: Default::default(), ..all }, front.iter().fold(0, |mask, p| mask | p.tools.debuffs), contributors)
     }
 
     fn contributors(&self, raid: &Encounter, strategy: Strategy) -> usize {
@@ -2305,6 +2344,7 @@ impl Catalog {
         }
         match again {
             Err(again) => {
+                if let Some(found) = self.with_other_skills(inv, raid_id, ca, plan) { return Ok(found); }
                 // Only the first way to fill the open skills had a full search.
                 let open = first.open || again.open || !self.variants.is_empty();
                 let mut reason = again.reason;
@@ -2313,6 +2353,23 @@ impl Catalog {
             }
             found => found,
         }
+    }
+
+    /// The search takes each weapon with one choice of its open skills. If that gives no team, another choice can
+    /// still open an attack route: one that supports charge attacks, or one with double attack.
+    fn with_other_skills(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan) -> Option<(Build, Pruned)> {
+        let doubles = |w: &GridWeapon| w.bonuses.iter().any(|b| b.stat == "double_attack_rate" && b.value > 0.);
+        let opens: [&dyn Fn(&GridWeapon) -> bool; 2] = [&|w| ca && self.supports_ca(w, true), &doubles];
+        opens.into_iter().filter_map(|opens| {
+            let mut other = inv.clone();
+            let mut changed = false;
+            for w in other.weapons.iter_mut().filter(|w| !inv.locked_subs.contains(&w.uid)) {
+                if self.piece(w).is_none_or(|p| opens(p.1)) { continue; }
+                let Some(v) = self.variants.iter().find(|v| self.real(v.uid) == w.uid && self.piece(v).is_some_and(|p| opens(p.1))) else { continue };
+                (*w, changed) = (v.clone(), true);
+            }
+            changed.then(|| self.attempt(&other, raid_id, ca, Search::Bounded, plan, Some(true)).ok()).flatten()
+        }).max_by(|a, b| a.0.priority.cmp(&b.0.priority))
     }
 
     /// A search that left grids out improves one setup only. A weapon that a party takes once can win the
@@ -2440,6 +2497,9 @@ impl Catalog {
         let mut evaluated = 0;
         let mut best = None;
         let mut floor = [0; 7];
+        // The depth of the best team, compared only between teams that reach the rest of the floor.
+        let mut deepest = 0;
+        let depths: Vec<_> = pool.iter().map(|p| p.tools.depth()).collect();
         // Only specialist Normal can attain the optimistic window point here.
         // All other strategies lose on coverage before assistance or gear matters.
         let normal_only = raid.window.as_ref().is_some_and(|w| w.focus == Focus::NormalOrSkill)
@@ -2475,9 +2535,11 @@ impl Catalog {
                         }
                         if prune {
                             let tools = pair_tools.bound_tools(third.tools);
-                            if (raid.party_pressure && !tools.protect && !tools.heal)
-                                || tools.ceiling(raid, normal_only, ca, self.facts.interactions, channel) < floor
-                            {
+                            let ceiling = tools.ceiling(raid, normal_only, ca, self.facts.interactions, channel);
+                            // Many fronts tie before the depth. A grant can add to it, so those are always compared.
+                            let shallow = || self.personal && ceiling == floor && !(grants[i] || grants[j] || grants[k])
+                                && Tools::depth_bound([job.mc.depth(), depths[i], depths[j], depths[k]], ca, plan) < deepest;
+                            if (raid.party_pressure && !tools.protect && !tools.heal) || ceiling < floor || shallow() {
                                 continue;
                             }
                         }
@@ -2513,6 +2575,7 @@ impl Catalog {
                                 .map_or(true, |(old, ..): &([i64; 11], _, _, _, _, _)| rank > *old)
                             {
                                 floor.copy_from_slice(&rank[..7]);
+                                deepest = rank[7];
                                 best = Some((rank, strategy, front, job, *gear, summary));
                             }
                         }

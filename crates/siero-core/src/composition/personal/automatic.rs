@@ -12,8 +12,6 @@ const MOST_SEARCHES: usize = 12;
 const MOST_SUPPORTS: usize = 40;
 /// Other support summons to name.
 const MOST_OTHERS: usize = 5;
-/// Characters the packages are first compared with.
-const SAMPLE: usize = 20;
 
 /// What the player said about classes or class skills. Whatever is in neither list is unknown: it is
 /// considered, and the answer says that nobody confirmed it.
@@ -361,17 +359,23 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
     // Rank the packages by what they could reach with some characters, then let full searches
     // decide. Each found team shows which packages would suit it better, which are searched next.
     let mut sample = catalog.candidates(&inventory, raid, wish.plan != Plan::Normal, Some(3));
+    // What this raid and strategy don't ask for mustn't decide who is compared.
+    for p in &mut sample { p.tools = raid.useful(p.tools, wish.plan); }
     sample.sort_by_key(|p| (Reverse(p.tools.breadth()), p.id));
     // A front has two others at most, so a fourth character with no more than three others adds nothing.
+    // Everyone else stays: leaving more out would hide the packages that suit them.
     let mut kept: Vec<Pick> = Vec::new();
     for p in sample {
         let over: BTreeSet<_> = kept.iter().filter(|k| k.tools.covers(&p.tools)).map(|k| k.actor.name.as_str()).collect();
-        if over.len() < 3 && kept.len() < SAMPLE { kept.push(p); }
+        if over.len() < 3 { kept.push(p); }
     }
     let sample = kept;
     let count = sample.len();
+    // One front of each kind is enough for the forecast.
+    let mut seen = BTreeSet::new();
     let fronts: Vec<[Pick; 3]> = (0..count).flat_map(|i| (i + 1..count).flat_map(move |j| (j + 1..count).map(move |k| [i, j, k])))
-        .map(|at| at.map(|i| sample[i])).filter(|f| distinct(f.iter().map(|p| p.actor.name.as_str()))).collect();
+        .map(|at| at.map(|i| sample[i])).filter(|f| distinct(f.iter().map(|p| p.actor.name.as_str())))
+        .filter(|f| seen.insert(Summary::kind(*f, raid))).collect();
     // What all owned weapons together could open, for some class.
     let class = &rules.facts.classes[&first.job.id];
     let weapons: Vec<_> = catalog.resolved.values().map(|w| at_best(w, false)).collect();
@@ -381,12 +385,22 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
         charge: weapons.iter().any(|w| catalog.supports_ca(w, true)),
         double: catalog.routes(&inventory, raid, class, &weapons).iter().any(|r| r.double),
     };
+    let asked: Vec<Tools> = packages.iter().map(|p| raid.useful(p.tools, wish.plan)).collect();
     let bar = catalog.facts.actors.values().flat_map(|a| &a.skills).map(|s| s.starting_bar).max().unwrap_or(0);
-    let kinds: Vec<Tools> = packages.iter().map(|p| p.tools).collect::<BTreeSet<_>>().into_iter().collect();
+    let kinds: Vec<Tools> = asked.iter().copied().collect::<BTreeSet<_>>().into_iter().collect();
     let promise = |fronts: &[[Pick; 3]]| -> Vec<Option<[i64; 9]>> {
         let of: BTreeMap<Tools, _> = kinds.iter().copied()
-            .zip(spread(&kinds, |t| fronts.iter().filter_map(|f| Catalog::promise(raid, *f, *t, wish.plan, route, bar)).max())).collect();
-        packages.iter().map(|p| of[&p.tools]).collect()
+            .zip(spread(&kinds, |t| {
+                let mut best: Option<[i64; 9]> = None;
+                for f in fronts {
+                    // Most fronts can't reach the best one so far, which the bound of the search tells sooner.
+                    let bound = f.iter().fold(*t, |all, p| all.bound_tools(p.tools)).ceiling(raid, false, wish.plan != Plan::Normal, false, true);
+                    if best.is_some_and(|b| bound[..] < b[..7]) { continue; }
+                    best = best.max(Catalog::promise(raid, *f, *t, wish.plan, route, bar));
+                }
+                best
+            })).collect();
+        asked.iter().map(|a| of[a]).collect()
     };
     // One that a party takes once fits any grid as a sub weapon, so its ATK says nothing about the class.
     let hand: Vec<i64> = packages.iter().map(|p| catalog.resolved.values()

@@ -1,4 +1,4 @@
-use super::super::tests::{armory, ask, enough, own, run, setup, ELEMENTS};
+use super::super::tests::{armory, ask, enough, own, pack, real, run, setup, ELEMENTS};
 use super::*;
 use crate::composition::personal::reply::Reply;
 use crate::inventory::{Items, Store};
@@ -353,4 +353,93 @@ fn a_weapon_kept_out_by_an_equip_limit_names_the_one_in_the_team() {
     let out: Vec<_> = r["personal"]["copies"].as_array().unwrap().iter().filter_map(|c| c.get("equip_limit")).collect();
     assert_eq!(out.len(), 1);
     assert_eq!((out[0].as_array().unwrap().len(), &out[0][0]["rule"]), (1, &json!("opus_draconic")));
+}
+
+/// Who is compared may only depend on what the raid and the strategy ask for. The rank has to be the same without the rest.
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn leaving_out_unused_tools_or_equal_fronts_never_changes_a_rank() {
+    let rules = Rules::load(&pack()).unwrap();
+    let mut seed = 5usize;
+    let mut next = |n: usize| { seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) & 0x7fff_ffff; (seed >> 8) % n };
+    let (mut ranked, mut shorter, mut merged) = (0, 0, 0);
+    for raid in rules.facts.raids.values() {
+        let actors: Vec<_> = rules.facts.actors.iter().filter(|(_, a)| a.element.advantage() == Some(raid.foe)).collect();
+        if actors.is_empty() { continue; }
+        for plan in [Plan::Auto, Plan::Charge, Plan::Normal] {
+            // Fronts of one kind rank the same with this class.
+            let class = rules.facts.classes.values().nth(next(rules.facts.classes.len())).unwrap();
+            let own = raid.useful(raid.tools(class.own.iter().chain(class.options.values().filter(|_| next(9) == 0))), plan);
+            let mut kinds = BTreeMap::new();
+            for _ in 0..400 {
+                let front: [Pick; 3] = std::array::from_fn(|_| {
+                    let (id, actor) = actors[next(actors.len())];
+                    Pick { id, actor, tools: raid.tools(actor.skills.iter()) }
+                });
+                let class = rules.facts.classes.values().nth(next(rules.facts.classes.len())).unwrap();
+                let mc = raid.tools(class.own.iter().chain(class.options.values().filter(|_| next(9) == 0)));
+                let less = front.map(|p| Pick { tools: raid.useful(p.tools, plan), ..p });
+                shorter += usize::from(front.iter().zip(&less).any(|(a, b)| a.tools != b.tools));
+                for (charge, double) in [(true, true), (true, false), (false, true), (false, false)] {
+                    let open = Route { attack: true, charge, double };
+                    let rank = Catalog::promise(raid, front, mc, plan, open, 0);
+                    let bound = front.iter().fold(mc, |all, p| all.bound_tools(p.tools)).ceiling(raid, false, plan != Plan::Normal, false, true);
+                    assert!(rank.is_none_or(|r| r[..7] <= bound[..]), "{rank:?} {bound:?}");
+                    let deepest = Tools::depth_bound([mc, front[0].tools, front[1].tools, front[2].tools].map(Tools::depth), plan != Plan::Normal, plan);
+                    assert!(rank.is_none_or(|r| r[7] <= deepest), "{rank:?} {deepest}");
+                    assert_eq!(rank, Catalog::promise(raid, less, raid.useful(mc, plan), plan, open, 0), "{:?} {plan:?}", raid.digest);
+                    ranked += usize::from(rank.is_some());
+                    let rank = Catalog::promise(raid, less, own, plan, open, 0);
+                    match kinds.entry((Summary::kind(less, raid), charge, double)) {
+                        std::collections::btree_map::Entry::Vacant(e) => { e.insert(rank); }
+                        std::collections::btree_map::Entry::Occupied(e) => { assert_eq!(*e.get(), rank); merged += 1; }
+                    }
+                }
+            }
+        }
+    }
+    println!("{ranked} ranks agree, {shorter} fronts had something the raid doesn't ask for, {merged} were of a known kind");
+    assert!(ranked > 10_000 && shorter > 1_000 && merged > 1_000);
+}
+
+/// Found on the review app: with more known dispels, Tiamat Aura Omega got a lower ranked team, although it doesn't ask
+/// for any. Only 20 characters were compared, chosen by how many kinds of tools they have.
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn no_class_gives_a_better_rank_than_the_automatic_one() {
+    let db = pack();
+    let rules = Rules::load(&db).unwrap();
+    let ids = |sql: &str, el: &str| -> Vec<String> { db.prepare(sql).unwrap().query_map([el], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap() };
+    for (raid, element) in [("tiamat-aura-omega-impossible", "fire"), ("leviathan-mare-omega-impossible", "earth")] {
+        let characters = ids("SELECT id FROM characters WHERE rarity='SSR' AND element=? ORDER BY id", element);
+        let weapons = ids("SELECT id FROM weapons WHERE rarity='SSR' AND element=? ORDER BY id", element);
+        let store = real(&db, element, &characters.iter().map(String::as_str).collect::<Vec<_>>(), &weapons.iter().map(String::as_str).collect::<Vec<_>>());
+        let ask = |class: Option<String>| answer(&rules, &store, &Wish {
+            raid: raid.into(), plan: Plan::Auto, progression: Progression::Current, available: Available::default(), sub_aura_slots: None,
+            class, skills: None, support: None, required_weapons: vec![], weapon_skills: BTreeMap::new(),
+        }).result.ok().map(|r| r.build.priority[..9].to_vec());
+        let picked = ask(None).unwrap();
+        for (id, _) in rules.facts.classes.iter().filter(|(_, c)| !c.own.is_empty()) {
+            assert!(ask(Some(id.clone())).is_none_or(|p| p <= picked), "{raid} {id}");
+        }
+    }
+}
+
+/// This Inventory only supports charge attacks with another skill on Katana of Repudiation than the search takes first.
+/// The forecast knew that, the search didn't, and every search went to classes that then had no team.
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn another_weapon_skill_is_tried_before_a_class_has_no_team() {
+    let db = pack();
+    let rules = Rules::load(&db).unwrap();
+    let store = real(&db, "dark", &["3040120000", "3040423000", "3040316000", "3040070000", "3040520000", "3040430000", "3040495000", "3040412000", "3040571000", "3040035000"],
+        &["1040907400", "1040220100", "1040026600", "1040028100", "1040911000", "1040423600", "1040423500", "1040201900", "1040022100", "1040903400", "1040910800"]);
+    for class in [None, Some("130501_wa".to_string())] {
+        let a = answer(&rules, &store, &Wish {
+            raid: "luminiera-credo-omega-impossible".into(), plan: Plan::Charge, progression: Progression::Current, available: Available::default(),
+            sub_aura_slots: None, class: class.clone(), skills: None, support: None, required_weapons: vec![], weapon_skills: BTreeMap::new(),
+        });
+        let build = a.result.unwrap_or_else(|r| panic!("{class:?} {:?}", r.reason)).build;
+        assert!(build.selections.weapons.iter().any(|w| w.id == "1040911000"));
+    }
 }
