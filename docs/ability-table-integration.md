@@ -4,7 +4,7 @@
 
 ## What it brings
 
-Five more tables. They keep 1,175 rows of alternate sets, masteries and special passives, most of which are missing or mixed up today, and separate the two styles of Yngwie, Lecia and Cidala. None of the 1,175 rows adds to `effects`, tags or the facts the ranking uses. For 1,131 of them the source doesn't settle when they apply, and 1,157 have no effects read.
+Five more tables. They keep 1,175 rows of alternate sets, masteries and special passives. 1,059 of them are in `character_skills` today as well, and 116 are not. They also separate the two styles of Yngwie, Lecia and Cidala. None of the 1,175 rows adds to `effects`, tags or the facts the ranking uses. For 1,131 of them the source doesn't settle when they apply, and 1,157 have no effects read.
 
 So this is a more complete record. By itself it makes no team better.
 
