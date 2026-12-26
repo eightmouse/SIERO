@@ -20,7 +20,7 @@ from pathlib import Path
 from .wiki import Wiki
 from .build_util import ELEMENTS, clean, element, integer, last, text, insert_record  # noqa: F401 (re-exported for tests)
 from . import abilities, roles, strategy, character_effects, class_effects, content, effects, raid_threats, references, sources, summon_auras
-from . import art_aliases, coverage, equipment_stats, guards, raid_info_validate
+from . import art_aliases, coverage, raid_immunities, equipment_stats, guards, raid_info_validate
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "crates" / "siero-core" / "schema" / "game.sql"
@@ -142,8 +142,10 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
                                            now.isoformat(timespec="seconds"))
     art_aliases.write(db)
     from .composition import compile_facts
+    facts = compile_facts(db, raid_raw)
     db.execute("INSERT INTO meta VALUES (?, ?)",
-               ("composition", json.dumps(compile_facts(db, raid_raw), ensure_ascii=False, sort_keys=True)))
+               ("composition", json.dumps(facts, ensure_ascii=False, sort_keys=True)))
+    raid_immunities.embed(db, raid_pages or wiki.cache_dir / "raid-pages", facts["raids"], facts["built_at"])
     db.commit()
 
     counts = {
