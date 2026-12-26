@@ -95,7 +95,10 @@ def gives(effdesc: str, colour: str | None) -> list[dict]:
     words = plain(text)
     for sentence in sentences(words):
         removed = re.search(r"\bremoves? (\d+|a|an|one|all) (?:[a-z']+ )?buffs?\b", sentence, re.I)
-        if removed and not re.search(r"\b(?:ally|allies|caster|self|own|party)\b", sentence[removed.start():], re.I):
+        if not removed or re.search(r"\bwhen(?:ever)?\b.*\b(?:ally|allies)\b", sentence[:removed.start()], re.I):
+            continue  # Another ally's dispel that sets this skill off is not one of its own.
+        tail = sentence[removed.start():]
+        if re.search(r"\bfoes?\b", tail, re.I) or not re.search(r"\b(?:ally|allies|caster|self|own|party)\b", tail, re.I):
             amount = int(removed[1]) if removed[1].isdigit() else 1 if removed[1].lower() in ("a", "an", "one") else None
             out.append({"kind": "dispel", **({"amount": amount} if amount else {})})
             break

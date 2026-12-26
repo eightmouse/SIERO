@@ -86,3 +86,8 @@ def test_a_text_followed_by_a_reference_keeps_its_condition():
     text = '{{InfoDes|num=0|des=Can only be used on turn 3. Remove 1 buff from a foe.}}<ref name="x" />'
     assert conditions(text)["list"][0]["kind"] == "turn"
     assert gives(text, None) == [{"kind": "dispel", "amount": 1}]
+
+
+def test_a_dispel_reaching_foes_counts_and_one_that_only_sets_a_skill_off_does_not():
+    assert gives("Remove all buffs from all other allies and foes.", None) == [{"kind": "dispel"}]
+    assert gives("Auto-activates when a Fire ally removes a foe's buff.", None) == []
