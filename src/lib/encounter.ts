@@ -10,7 +10,7 @@ import { CODES } from "./presentation";
 type Codes = (typeof contract)["codes"];
 type Code<K extends keyof Codes> = Codes[K][number];
 
-export interface Goal { kind: Code<"GoalKind">; amount: number | null; times: number | null; status: string | null; listed: number | null; reached: boolean | null }
+export interface Goal { kind: Code<"GoalKind">; amount: number | null; times: number | null; status: string | null; /** The type of skill to use. */ skill?: string | null; listed: number | null; reached: boolean | null }
 export interface Trigger { kind: Code<"TriggerKind">; value: number | null; from: number | null; to: number | null; phase: number | null; text: string | null }
 export interface Answer {
   source: { kind: string; id: string; name: string | null; ability: string | null; position: number | null };
@@ -54,7 +54,7 @@ const count = (text: string, n: number | null) => (n === 1 ? text.replace(/s( in
 
 function goal(g: Goal, clause: string | null) {
   if (g.kind === "other" && clause) return clause;
-  const text = words(CODES.GoalKind[g.kind]).replace("{status}", g.status ?? "A certain debuff");
+  const text = words(CODES.GoalKind[g.kind]).replace("{status}", g.status ?? "A certain debuff").replace(/skills$/, g.skill ? `${g.skill} skills` : "skills");
   const filled = g.amount === null ? upper(text.replace("{amount} ", "")) : count(text.replace("{amount}", number(g.amount)), g.amount);
   return g.times && g.times > 1 ? `${filled}, ${g.times} times` : filled;
 }
@@ -62,36 +62,56 @@ function goal(g: Goal, clause: string | null) {
 export const asks = (n: Need) => upper(n.goals.map((g) => goal(g, n.clause)).join(words(CODES.Combine[n.combine])) || n.clause || "Raid condition");
 
 const once = (t: Trigger) => words(CODES.TriggerKind[t.kind]).replace(/\{(value|from|to|text)\}/g, (_, k: "value" | "from" | "to" | "text") => String(t[k] ?? "?"));
+const lower = (s: string) => s.replace(/^./, (c) => c.toLowerCase());
+/** "At 70% and 20% HP, at full charge diamonds" */
+function occasions(all: Trigger[]) {
+  const hp = [...new Set(all.filter((t) => t.kind === "hp_pct" && t.value !== null).map((t) => `${t.value}%`))];
+  const rest = all.filter((t) => t.kind !== "hp_pct").map(once).filter((t) => !t.includes("?"));
+  return [...(hp.length ? [`At ${hp.join(" and ")} HP`] : []), ...new Set(rest)].map((t, i) => (i ? lower(t) : t)).join(", ");
+}
 /** Every occasion. Null if SIERO doesn't know when it comes. */
-export function comes(n: Need, phases = false): string | null {
-  const all = n.triggers.map((t) => once(t) + (phases && t.phase ? ` (phase ${t.phase})` : "")).filter((t) => !t.includes("?"));
-  return all.length ? [...new Set(all)].map((t, i) => (i ? t.replace(/^./, (c) => c.toLowerCase()) : t)).join(", ") : null;
+export const comes = (n: Need) => occasions(n.triggers) || null;
+/** For a tile. The icon and the window say the rest. */
+export function briefly(n: Need): string | null {
+  const hp = n.triggers.filter((t) => t.kind === "hp_pct");
+  if (n.triggers.every((t) => t.kind === "standing")) return null;
+  return hp.length ? occasions(hp) + (hp.length < n.triggers.length ? ", …" : "") : comes(n);
+}
+/** The same, phase by phase. Null if there is only one. */
+export function phases(n: Need): string | null {
+  const all = [...new Set(n.triggers.map((t) => t.phase))];
+  return all.length < 2 ? null : all.map((p) => `${p === null ? "Phase not known" : `Phase ${p}`}: ${lower(occasions(n.triggers.filter((t) => t.phase === p)))}`).join(" · ");
 }
 export const window = (n: Need) => words(CODES.Within[n.within]);
 export const fits = (n: Need) => words(CODES.NeedFit[n.fit]);
 export const lacking = (n: Need) => n.fit === "short" || n.fit === "none_listed";
+/** A known condition on the whole skill, not on a part of it. */
+const conditional = (n: Need) => n.answers.some((a) => a.limits.includes("has_condition"));
 /** What the skills that count have together, for each goal. */
-export const listed = (n: Need) => n.goals.map((g) => `${goal(g, n.clause)}: ${g.listed === null ? "SIERO can't compare this" : `the team lists ${number(g.listed)}${n.answers.some((a) => a.conditions.length) ? " without a condition" : ""}`}`);
+export const listed = (n: Need) => n.goals.map((g) => `${goal(g, n.clause)}: ${g.listed === null ? "SIERO can't compare this" : `the team lists ${number(g.listed)}${conditional(n) ? " without a condition" : ""}`}`);
 
 /** The team can do something about it, or clearly can't. The others stay behind "more". */
 const comparable = (n: Need) => n.fit !== "not_calculated" && n.fit !== "not_read";
-/** The needs to show first, in the order of the raid. If there are too many, those the team lacks stay. */
+/** The needs with a tile of their own, in the order of the raid. If there are too many, those the team lacks stay.
+ *  One that a check already shows keeps its tile. */
 export function front(needs: Need[], most = 3): Need[] {
   const kept = needs.filter(comparable);
   const chosen = new Set([...kept.filter(lacking), ...kept.filter((n) => !lacking(n))].slice(0, most));
-  return kept.filter((n) => chosen.has(n));
+  const shown = needs.filter((n) => chosen.has(n) || n.check !== null), rest = needs.filter((n) => !shown.includes(n));
+  // A single one left says more by itself.
+  return rest.length === 1 ? needs : shown;
 }
-/** The checks a need stands in for. A damage check keeps its own tile. */
-export const replaced = (needs: Need[]) => new Set(needs.filter(comparable).flatMap((n) => (n.check === null ? [] : [n.check])));
+/** The checks these needs stand in for. */
+export const replaced = (needs: Need[]) => new Set(needs.flatMap((n) => (n.check === null ? [] : [n.check])));
 /** The tile for everything that isn't in front. */
 export function more(needs: Need[], shown: Need[]) {
   const rest = needs.filter((n) => !shown.includes(n));
   if (!rest.length) return null;
-  const damage = rest.every((n) => n.fit === "not_calculated" && n.goals.every((g) => g.kind.includes("damage")));
+  const damage = rest.every((n) => n.fit === "not_calculated" && n.goals.some((g) => g.kind.includes("damage")));
   const what = damage ? "damage goal" : "raid condition";
   return {
     first: needs.indexOf(rest[0]),
-    label: `${rest.length}${shown.length ? " more" : ""} ${what}${rest.length === 1 ? "" : "s"}`,
+    label: `${rest.length}${shown.length ? " more" : ""} ${what}s`,
     status: damage ? "SIERO doesn't calculate damage" : rest.some(lacking) ? words(CODES.NeedFit.short) : rest.some(comparable) ? "Open to see them" : "Not checked",
   };
 }
@@ -105,17 +125,26 @@ export function gives(a: Answer, n: Need) {
   return what && count(`${number(a.amount)} ${what}`, a.amount);
 }
 
+const tidy = (s: string) => s.replace(/[.:\s]+$/, "");
+/** The part SIERO can't evaluate. If the skill counts, the rest of it does. */
+function unread(a: Answer): string[] {
+  if (!a.limits.includes("conditions_not_read")) return [];
+  const texts = a.conditions.flatMap((c) => c.text ?? []);
+  const what = texts.length ? `“${tidy(texts[0])}”${texts.length > 1 ? ` and ${texts.length - 1} more` : ""}` : a.counts ? "a part of it" : "it";
+  return [`${a.counts ? "SIERO leaves out" : "Not counted: SIERO can't evaluate"} ${what}`];
+}
+
 /** What a player has to know about one skill, the most useful first. */
 export function facts(a: Answer, needs: Need[]): string[] {
   const has = (l: Answer["limits"][number]) => a.limits.includes(l), say = (l: Answer["limits"][number]) => has(l) ? [words(CODES.AnswerLimit[l])] : [];
-  const also = a.also_for.flatMap((key) => needs.filter((n) => n.key === key)).map((n) => [asks(n), comes(n)?.replace(/^./, (c) => c.toLowerCase())].filter(Boolean).join(" "));
+  const also = a.also_for.flatMap((key) => needs.filter((n) => n.key === key)).map((n) => [asks(n), lower(comes(n) ?? "")].filter(Boolean).join(" "));
   return [
     ...(has("foe_immune") || a.immune_statuses.length ? [`The foe is immune to ${a.immune_statuses.join(", ") || "it"}`] : []),
-    ...(a.cooldown === null ? say("cooldown_not_known") : has("one_use") ? [] : [`Comes back after ${a.cooldown} turn${a.cooldown === 1 ? "" : "s"}`]),
+    ...(has("one_use") ? [] : a.cooldown === null ? say("cooldown_not_known") : [`Comes back after ${a.cooldown} turn${a.cooldown === 1 ? "" : "s"}`]),
     ...say("one_use"),
     ...(a.ready_in ? [`First ready after ${a.ready_in} turn${a.ready_in === 1 ? "" : "s"}`] : say("delayed_at_start")),
-    ...a.conditions.map((c) => (c.text ? `Condition: ${c.text}` : words(CODES.NeedConditionKind[c.kind]))),
-    ...say("conditions_not_read"),
+    ...unread(a),
+    ...(has("conditions_not_read") ? [] : a.conditions.map((c) => (c.text ? `Condition: ${tidy(c.text)}` : words(CODES.NeedConditionKind[c.kind])))),
     ...(has("linked_cooldown") ? [words(CODES.AnswerLimit.linked_cooldown) + (a.counts ? "" : ", so SIERO counts only one of them")] : []),
     ...say("unlock_not_confirmed"),
     ...(also.length ? [`Also fits: ${also.join("; ")}`] : []),
@@ -131,10 +160,11 @@ const IMMUNITY = "SIERO doesn't know whether the foe is immune to some of these 
 /** Whether there is another way. */
 export function backup(n: Need): string | null {
   const needed = n.answers.filter((a) => a.essential).map((a) => `${who(a)}'s ${skill(a)}`);
-  if (needed.length) return `Without ${needed.join(" or ")}, the rest isn't enough.`;
+  if (needed.length === 1) return `Without ${needed[0]}, the rest isn't enough.`;
+  if (needed.length) return `Without any one of these, the rest isn't enough: ${needed.join(", ")}.`;
   if (n.spare) return "If any one of these skills isn't ready, the others are still enough.";
   if (n.fit === "none_listed") return "SIERO found no skill for this in the team. That doesn't mean the raid can't be cleared.";
-  if (!n.answers.some((a) => a.conditions.length)) return null;
+  if (n.fit === "some_listed") return "SIERO can't say whether this is enough.";
   if (n.with_conditions === true) return "It would be enough if the skills with a condition work too.";
   if (n.with_conditions === false) return "Even with the skills that have a condition it wouldn't be enough.";
   return null;
@@ -143,6 +173,7 @@ export function backup(n: Need): string | null {
 export function unknowns(n: Need): string[] {
   const has = (l: Need["limits"][number]) => n.limits.includes(l);
   return [
+    ...(n.answers.some((a) => a.counts && a.limits.includes("conditions_not_read")) ? ["SIERO counts only the part of a skill it can evaluate."] : []),
     ...(has("combination_not_stated") ? [words(CODES.NeedLimit.combination_not_stated)] : []),
     ...(has("counting_not_stated") ? n.goals.flatMap((g) => COUNTING[g.kind] ?? []) : []),
     ...(n.answers.length && has("landing_not_verified") ? [words(CODES.NeedLimit.landing_not_verified)] : []),
@@ -161,7 +192,7 @@ export function general(needs: Need[], coverage: NeedsCoverage | undefined): str
 /** One need in one or two sentences, for the hint and the overview. */
 export function brief(n: Need): string {
   const head = [comes(n) ?? "", asks(n)].filter(Boolean).join(": ");
-  const time = window(n) && ` ${window(n).replace(/^./, (c) => c.toLowerCase())}`;
+  const time = window(n) && ` ${lower(window(n))}`;
   const from = [...new Set(n.answers.filter((a) => a.counts).slice(0, 3).map(who))];
   const body = n.fit === "not_calculated" ? "SIERO doesn't calculate this." : n.fit === "not_read" ? "SIERO can't check this."
     : [`${fits(n)}${from.length ? `: ${from.join(", ")}` : ""}.`, backup(n)].filter(Boolean).join(" ");

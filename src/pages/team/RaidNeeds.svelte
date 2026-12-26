@@ -2,13 +2,12 @@
   /** What the raid asks for, one need at a time, with the skills of the team that fit. */
   import { art } from "../../lib/art";
   import { portrait } from "../../lib/fit";
-  import { asks, backup, comes, facts, fits, general, gives, lacking, listed, skill, unknowns, window, type Answer, type Need, type NeedsCoverage } from "../../lib/encounter";
+  import { asks, backup, comes, facts, fits, general, gives, lacking, listed, phases, skill, unknowns, window, type Answer, type Need, type NeedsCoverage } from "../../lib/encounter";
   let { needs, coverage, entry = 0 }: { needs: Need[]; coverage?: NeedsCoverage; /** The one to show open. */ entry?: number } = $props();
   const picture = (a: Answer) => (a.source.kind === "class" ? `class_${(a.source.name ?? "").toLowerCase().replace(/ /g, "_")}.png` : `npc_t_${a.source.id}.png`);
-  /** The heading has the occasion already. Only a phase, or that SIERO doesn't know it, adds something. */
+  /** The heading has the occasion already. Only the phases, or that SIERO doesn't know it, add something. */
   const when = (n: Need) => {
-    const full = comes(n, true);
-    return [full === null ? "SIERO doesn't know when this comes" : full !== comes(n) && full, window(n), n.answers_to && `Against ${n.answers_to}`].filter(Boolean).join(" · ");
+    return [comes(n) === null ? "SIERO doesn't know when this comes" : phases(n), window(n), n.answers_to && `Against ${n.answers_to}`].filter(Boolean).join(" · ");
   };
 </script>
 
@@ -39,7 +38,7 @@
     </div>
   </details>
 {/each}
-<div class="all">{#each general(needs, coverage) as text}<p class="quiet">{text}</p>{/each}</div>
+{#if general(needs, coverage).length}<div class="all">{#each general(needs, coverage) as text}<p class="quiet">{text}</p>{/each}</div>{/if}
 
 <style>
   details + details { border-top: 1px dashed var(--edge); }

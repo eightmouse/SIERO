@@ -1,5 +1,5 @@
 import type { Evidence, Generated } from "../../lib/api";
-import { brief as inShort, asks, comes, fits, front, lacking, more, replaced } from "../../lib/encounter";
+import { brief as inShort, asks, briefly, fits, front, lacking, more, replaced, type Need } from "../../lib/encounter";
 import { CODES } from "../../lib/presentation";
 import { aura, effect, say, skillBoost, tool } from "../../lib/words";
 
@@ -160,10 +160,13 @@ export function appraisal(build: Generated) {
   }
   // What the engine knows with its timing comes first and stands in for the check it links to.
   const known = build.evaluation?.needs ?? [], shown = front(known), rest = more(known, shown);
-  const covered = new Set([...replaced(known)].map((i) => build.evaluation!.checks[i]?.kind));
+  const covered = new Set([...replaced(shown)].map((i) => build.evaluation!.checks[i]?.kind));
+  // A strategy without charge attacks can't do it at all. The check knows that, the need doesn't.
+  const off = (n: Need) => n.check !== null && build.evaluation!.checks[n.check]?.state === "unavailable";
   const timed: Tile[] = shown.map((n) => ({
-    label: asks(n), status: [comes(n), fits(n)].filter(Boolean).join(" · "), message: inShort(n), need: known.indexOf(n),
-    mark: lacking(n) ? "missing" : n.fit === "enough_listed" ? undefined : "warn",
+    label: asks(n), status: [briefly(n), off(n) ? "Charge attacks off" : fits(n)].filter(Boolean).join(" · "),
+    message: [inShort(n), off(n) && "Charge attacks are off in this strategy."].filter(Boolean).join(" "), need: known.indexOf(n),
+    mark: lacking(n) || off(n) ? "missing" : n.fit === "enough_listed" ? undefined : "warn",
   }));
   const others = needs.filter((t) => !t.checks?.some((c) => covered.has(c)));
   if (rest) others.push({ label: rest.label, status: rest.status, message: "Open it to see what SIERO knows about them.", need: rest.first, mark: "warn", rest: true });
