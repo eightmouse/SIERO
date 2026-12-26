@@ -10,6 +10,7 @@ import json
 import re
 
 from .character_effects import _field
+from .build_util import clean
 from .encounter_pages import status_name
 
 STATUS = re.compile(r"\{\{status\|([^|}]+)(?:\|[^{}]*)?\}\}", re.I)
@@ -241,22 +242,39 @@ def cooldown(shown: str | None, description: str) -> dict:
     return out
 
 
+def page_of(texts: list[str], n: int, name: str) -> str:
+    """A character with two styles has two pages under one ID. Read the one whose skill the catalog
+    shows, so that what a skill gives and its cooldown are the same style's."""
+    named = [t for t in texts if clean(_field(t, f"a{n}_name")) == name]
+    named.sort(key=lambda t: (_field(t, "style_id") or "").strip() not in ("", "1"))
+    return (named or texts[-1:])[0]
+
+
 def character_skills(db, wiki) -> dict[str, dict]:
     """`<character>:skill:<n>` for every SSR and SR skill that reaches towards a goal."""
     rows = wiki.cargo("characters", ["_pageName=page", "id", "rarity"])
     pages = sorted({r["page"] for r in rows if (r.get("rarity") or "").upper() in {"SSR", "SR"} and r.get("page")})
     texts = wiki.wikitext(pages)
-    shown = {}
-    for cid, ix, value in db.execute("SELECT character_id,ix,cooldown FROM character_skills "
-                                     "WHERE kind IN ('skill','options') AND ix>0 ORDER BY character_id,ix,variant"):
+    shown, names = {}, {}
+    for cid, ix, name, value in db.execute("SELECT character_id,ix,name,cooldown FROM character_skills "
+                                           "WHERE kind IN ('skill','options') AND ix>0 "
+                                           "ORDER BY character_id,ix,variant"):
         shown.setdefault((cid, ix), value)
-    out = {}
+        names.setdefault((cid, ix), name)
+    by_id: dict[str, list[str]] = {}
     for page in pages:
         text = texts.get(page)
         cid = (_field(text or "", "id") or "").strip()
+        if cid:
+            by_id.setdefault(cid, []).append(text)
+    out = {}
+    for cid, found in by_id.items():
         for n in range(1, 6):
-            effdesc = _field(text or "", f"a{n}_effdesc")
-            if not effdesc or (cid, n) not in shown:
+            if (cid, n) not in shown:
+                continue
+            text = page_of(found, n, names[cid, n])
+            effdesc = _field(text, f"a{n}_effdesc")
+            if not effdesc:
                 continue
             colour = (_field(text, f"a{n}_color") or "").strip().lower()
             reach = gives(effdesc, colour)
