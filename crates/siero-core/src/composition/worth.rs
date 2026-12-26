@@ -242,12 +242,7 @@ impl Catalog {
         let raid = self.facts.raids.get(team.raid)?;
         let (class, mc) = self.package(&team.job, raid)?;
         let picks = &team.build.selections;
-        let pick = |n: usize| {
-            let (id, stage) = inv.front.get_key_value(&picks.characters.get(n)?.id)?;
-            let actor = self.actor(id, *stage)?;
-            Some(Pick { id: id.as_str(), actor, tools: Tools::read(actor.skills.iter(), raid.foe) })
-        };
-        let front = [pick(0)?, pick(1)?, pick(2)?];
+        let front = self.front(inv, raid, team.build)?;
         let copies: BTreeMap<u32, &CopyState> = inv.weapons.iter().chain(&self.variants).map(|c| (c.uid, c)).collect();
         let grid: Vec<Piece> = team.weapons.iter().map(|uid| self.piece(copies.get(uid)?)).collect::<Option<_>>()?;
         let summons: Vec<&str> = picks.summons.iter().map(|s| s.id.as_str()).collect();
@@ -260,18 +255,57 @@ impl Catalog {
         let bench: Vec<&str> = picks.characters[3..].iter().map(|s| s.id.as_str()).collect();
         let at = |n: usize| bench.get(n).copied().unwrap_or("");
         let (strategy, gear) = [[at(0), at(1)], [at(0), ""], [at(1), ""], ["", ""]].into_iter().find_map(|reserve| {
-            let starting_bar = reserve.iter().filter_map(|id| self.facts.actors.get(*id)).flat_map(|a| &a.skills).map(|s| s.starting_bar).max().unwrap_or(0);
-            let gear = Gear {
-                hand_and_subs: vec![], summons: summons.clone(), reserve, reserve_names: [""; 2], grid: Default::default(), ca_weapon: false,
-                no_bar: false, family_count: 0, starting_bar, passives: [0; 2], front: if self.personal { front.map(|p| p.id) } else { [""; 3] }, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2],
-                amplified: true, dominion: None,
-            };
-            let gear = self.with_summons(inv, raid, class, &gear, summons.clone(), grid.clone())?;
+            let gear = self.assembled(inv, raid, class, team.build, reserve, front.map(|p| p.id), grid.clone())?;
             let (strategy, rank) = self.ranked(&fixed, &gear)?;
             (rank == fixed.rank).then_some((strategy, gear))
         })?;
         let fixed = Fixed { strategy, totals: self.totals(raid, class, &gear, &self.team(class, &front)), ..fixed };
         Some(Seated { fixed, gear, grid, summons, copies, bench, mc })
+    }
+
+    /// How a finished team was evaluated. Searching leaves that out, because only one team is shown.
+    pub(super) fn explain_build(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan, build: &Build) -> Option<evaluation::Evaluation> {
+        let raid = self.facts.raids.get(raid_id)?;
+        let job = Job { id: build.class_id.clone(), skills: build.skills.clone() };
+        let (class, mc) = self.package(&job, raid)?;
+        let ranked = &build.ranked;
+        let mut front = self.front(inv, raid, build)?;
+        let rank: [i64; 11] = build.priority.clone().try_into().ok()?;
+        let copies: BTreeMap<u32, &CopyState> = inv.weapons.iter().chain(&self.variants).map(|c| (c.uid, c)).collect();
+        let grid: Vec<Piece> = ranked.weapons.iter().map(|uid| self.piece(copies.get(uid)?)).collect::<Option<_>>()?;
+        let mut gear = self.assembled(inv, raid, class, build, ranked.asked.each_ref().map(String::as_str), front.map(|p| p.id), grid)?;
+        gear.hand_and_subs.retain(|(_, w)| !w.id.is_empty());
+        if self.facts.interactions { interactions::bind(&mut front); }
+        let strategy = [Strategy::Charge, Strategy::Normal, Strategy::Mixed].into_iter().find(|s| s.name() == build.strategy)?;
+        let bench: Vec<&str> = build.selections.characters[3..].iter().map(|s| s.id.as_str()).collect();
+        // An open place stays where the search left it.
+        let mut fills = bench.iter().copied().filter(|id| !ranked.asked.iter().any(|a| a == id));
+        let reserve = ranked.asked.each_ref().map(|id| if id.is_empty() { fills.next().unwrap_or("") } else { id.as_str() });
+        Some(self.explain(&evaluation::Chosen {
+            raid, job: &job, class, mc, front, reserve, gear: &gear, ca, plan, strategy, rank, notices: ranked.notices.clone(),
+        }))
+    }
+
+    fn front<'a>(&'a self, inv: &'a Inventory, raid: &Encounter, build: &Build) -> Option<[Pick<'a>; 3]> {
+        let pick = |n: usize| {
+            let (id, stage) = inv.front.get_key_value(&build.selections.characters.get(n)?.id)?;
+            let actor = self.actor(id, *stage)?;
+            Some(Pick { id: id.as_str(), actor, tools: Tools::read(actor.skills.iter(), raid.foe) })
+        };
+        Some([pick(0)?, pick(1)?, pick(2)?])
+    }
+
+    /// The equipment of a finished team, as these characters use it.
+    #[allow(clippy::too_many_arguments)]
+    fn assembled<'a>(&'a self, inv: &'a Inventory, raid: &Encounter, class: &Class, build: &'a Build, reserve: [&'a str; 2], front: [&'a str; 3], grid: Vec<Piece<'a>>) -> Option<Gear<'a>> {
+        let summons: Vec<&str> = build.selections.summons.iter().map(|s| s.id.as_str()).collect();
+        let starting_bar = reserve.iter().filter_map(|id| self.facts.actors.get(*id)).flat_map(|a| &a.skills).map(|s| s.starting_bar).max().unwrap_or(0);
+        let gear = Gear {
+            hand_and_subs: vec![], summons: summons.clone(), reserve, reserve_names: [""; 2], grid: Default::default(), ca_weapon: false,
+            no_bar: false, family_count: 0, starting_bar, passives: [0; 2], front: if self.personal { front } else { [""; 3] }, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2],
+            amplified: self.personal, dominion: None,
+        };
+        self.with_summons(inv, raid, class, &gear, summons, grid)
     }
 
     /// The team with every other owned character in one front place, and how many are kept out because
@@ -299,40 +333,75 @@ impl Catalog {
         self.with_weapons(inv, f.raid, f.class, &Gear { front: f.front.map(|p| p.id), ..gear.clone() }, seated.grid.clone())
     }
 
+    /// How each of these front rows ranks with the team's equipment. Most have no passive that changes it.
+    fn orders<'a>(&'a self, inv: &'a Inventory, seated: &Seated<'a>, teams: &[Fixed<'a>]) -> Vec<Option<Order>> {
+        let weapons: Vec<_> = seated.grid.iter().map(|x| x.1).collect();
+        let mut known: Vec<([u16; 2], Option<Gear>)> = vec![(seated.gear.passives, Some(seated.gear.clone()))];
+        teams.iter().map(|f| {
+            let ids = f.front.map(|p| p.id);
+            let added = if self.personal { self.passives(seated.gear.reserve.into_iter().chain(ids), &weapons) } else { seated.gear.passives };
+            let at = known.iter().position(|k| k.0 == added).unwrap_or_else(|| {
+                known.push((added, self.with_their_passives(inv, seated, f)));
+                known.len() - 1
+            });
+            self.order(f, known[at].1.as_ref()?)
+        }).collect()
+    }
+
     /// The front row after the best single change of a character, if one ranks higher with the same plan.
     pub(super) fn better_front(&self, inv: &Inventory, team: &Finished) -> Option<[String; 3]> {
         let seated = self.seated(inv, team)?;
         let now = (true, seated.fixed.rank);
-        (0..3).flat_map(|slot| self.others(inv, &seated, slot).0)
-            .filter_map(|f| Some((self.order(&f, &self.with_their_passives(inv, &seated, &f)?).filter(|o| *o > now)?, Reverse(f.front.map(|p| p.id.to_string())))))
+        (0..3).flat_map(|slot| {
+            let found = self.others(inv, &seated, slot).0;
+            let orders = self.orders(inv, &seated, &found);
+            found.into_iter().zip(orders).filter_map(|(f, order)| Some((order.filter(|o| *o > now)?, Reverse(f.front.map(|p| p.id.to_string()))))).collect::<Vec<_>>()
+        })
             .max().map(|(_, front)| front.0)
     }
 
-    fn judge_pieces<'a>(&'a self, inv: &'a Inventory, team: &'a Finished, states: &'a BTreeMap<usize, CopyState>)
+    fn judge_pieces<'a>(&'a self, inv: &'a Inventory, finished: &'a Finished, states: &'a BTreeMap<usize, CopyState>)
         -> Option<TeamWorth>
     {
-        let seated = self.seated(inv, team)?;
+        let seated = self.seated(inv, finished)?;
         let Seated { fixed, gear, grid, summons, copies, .. } = &seated;
         let (raid, class) = (fixed.raid, fixed.class);
-        let judged = |gear: Option<&Gear>| self.compare(&fixed, &fixed, gear);
+        let judged = |gear: Option<&Gear>| self.compare(fixed, fixed, gear);
+
+        let support = self.borrowed.as_ref().or_else(|| self.summons.get(&inv.support))?;
+        let mut grids = Grids::new(self, raid);
+        let mut routes = Routes::new(&fixed.summary, fixed.paired, self.facts.interactions, fixed.ca, fixed.plan);
+        let team = self.team(class, &fixed.front);
+        let mut passives = grids.passives(gear.reserve.into_iter().chain(gear.front));
+        let sat: Vec<Known> = grid.iter().map(|p| grids.know(*p)).collect();
+        let sat: Vec<&Known> = sat.iter().collect();
+        // Only the order of every option is worked out here. The few that are listed get their totals after that.
+        let mut order = |grid: &[&Known<'a>], setting: &mut Setting| {
+            let offer = grids.offer(grid, setting, &mut passives)?;
+            grids.rank(grid, &offer, &mut routes, &team).map(|(strategy, rank)| (strategy == fixed.strategy, rank))
+        };
+        let reader = Grids::new(self, raid);
+        let mut setting = reader.setting(&self.summons[summons[0]], self.summon_atk(summons), gear.sub_cap, gear.sub_hp, gear.advantage, gear.sub_boosts, gear.starting_bar, support);
 
         // Weapons. Copies in the same state are worth the same.
         let used: BTreeSet<u32> = grid.iter().map(|(c, _)| self.real(c.uid)).collect();
-        let mut spare: BTreeMap<_, Piece> = BTreeMap::new();
-        let owned = |uid: u32| inv.weapons.iter().any(|w| w.uid == uid);
-        for piece in copies.values().filter(|c| owned(self.real(c.uid)) && !used.contains(&self.real(c.uid))).filter_map(|c| self.piece(c)) {
+        let mut spare: BTreeMap<_, Known> = BTreeMap::new();
+        let owned: BTreeSet<u32> = inv.weapons.iter().map(|w| w.uid).collect();
+        for piece in copies.values().filter(|c| owned.contains(&self.real(c.uid)) && !used.contains(&self.real(c.uid))).filter_map(|c| self.piece(c)) {
             let (c, w) = piece;
             if w.id.is_empty() { continue; }
-            spare.entry((&c.id, c.uncap, c.skill_level, w.atk.to_bits(), self.stated(piece).then_some(c.uid))).or_insert(piece);
+            spare.entry((&c.id, c.uncap, c.skill_level, w.atk.to_bits(), self.stated(piece).then_some(c.uid))).or_insert_with(|| reader.know(piece));
         }
-        let with = |grid| self.with_weapons(inv, raid, class, &gear, grid);
+        let with = |grid| self.with_weapons(inv, raid, class, gear, grid);
         let weapons = (0..grid.len()).map(|slot| {
-            let mut best: BTreeMap<&str, (Option<Order>, u32, Option<Gear>)> = BTreeMap::new();
+            let mut best: BTreeMap<&str, (Option<Order>, u32, Piece)> = BTreeMap::new();
             let (mut out, mut rules) = (BTreeSet::new(), Vec::new());
-            for &piece in spare.values() {
+            let rest = replaced(grid, slot, None);
+            let mut now = sat.clone();
+            for known in spare.values() {
+                let piece = known.piece;
                 let (c, w) = piece;
                 if c.id == grid[slot].0.id || (slot == 0 && (!class.weapons.contains(&w.weapon_type) || self.sub_only.contains(&c.uid))) { continue; }
-                let rest = replaced(&grid, slot, None);
                 if clashes(&rest, piece) {
                     out.insert(c.id.as_str());
                     for (rule, uid) in rest.iter().filter_map(|(c, other)| Some((exclusion(w, other)?, self.real(c.uid)))) {
@@ -340,50 +409,52 @@ impl Catalog {
                     }
                     continue;
                 }
-                let gear = with(replaced(&grid, slot, Some(piece)));
-                let order = gear.as_ref().and_then(|g| self.order(&fixed, g));
-                let entry = best.entry(&c.id).or_insert((None, c.uid, None));
-                if order > entry.0 { *entry = (order, c.uid, gear); }
+                now[slot] = known;
+                let order = order(&now, &mut setting);
+                let entry = best.entry(&c.id).or_insert((None, c.uid, piece));
+                if order > entry.0 { *entry = (order, c.uid, piece); }
             }
             out.retain(|id| !best.contains_key(id));
-            let (compared, alternatives) = top(best, judged);
+            let (compared, alternatives) = top(best, |piece| judged(with(replaced(grid, slot, Some(*piece))).as_ref()));
             Worth {
                 kept_out: (out.len(), rules),
-                without: (slot > 0).then(|| judged(with(replaced(&grid, slot, None)).as_ref())), alternatives, compared,
-                other_state: states.get(&slot).map(|c| judged(self.piece(c).and_then(|p| with(replaced(&grid, slot, Some(p)))).as_ref())),
+                without: (slot > 0).then(|| judged(with(rest).as_ref())), alternatives, compared,
+                other_state: states.get(&slot).map(|c| judged(self.piece(c).and_then(|p| with(replaced(grid, slot, Some(p)))).as_ref())),
             }
         }).collect();
 
         // Summons. The second place is the friend's.
-        let with = |slot: usize, id: &str| {
+        let other = |slot: usize, id: &str| {
             let mut other = summons.clone();
             other[slot] = self.summons.get_key_value(id)?.0.as_str();
-            self.with_summons(inv, raid, class, &gear, other, grid.clone())
+            Some(other)
         };
+        let with = |slot: usize, id: &str| self.with_summons(inv, raid, class, gear, other(slot, id)?, grid.clone());
         let summons = (0..summons.len()).filter(|slot| *slot != 1).map(|slot| {
             let mut best = BTreeMap::new();
             for id in self.summons.keys().filter(|id| !id.is_empty() && !id.ends_with(OTHER_STATE)) {
                 let taken = summons.iter().enumerate().any(|(n, s)| n != 1 && s == id);
                 if taken || (slot == 0 && !leads(&self.summons[id], self.element)) { continue; }
-                let gear = with(slot, id);
-                best.insert(id.as_str(), (gear.as_ref().and_then(|g| self.order(&fixed, g)), id.clone(), gear));
+                let now = other(slot, id).expect("the summon was listed");
+                let subs = now.iter().skip(2).copied();
+                let [sub_cap, sub_hp, advantage] = self.strongest_subs(subs.clone());
+                let mut setting = reader.setting(&self.summons[now[0]], self.summon_atk(&now), sub_cap, sub_hp, advantage, self.sub_boosts(subs), gear.starting_bar, support);
+                best.insert(id.as_str(), (order(&sat, &mut setting), id.clone(), id));
             }
-            let (compared, alternatives) = top(best, judged);
+            let (compared, alternatives) = top(best, |id| judged(with(slot, id).as_ref()));
             let other = format!("{}{OTHER_STATE}", summons[slot]);
             (slot, Worth {
                 kept_out: (0, vec![]),
                 without: (slot > 0).then(|| judged(with(slot, NOTHING).as_ref())), alternatives, compared,
-                other_state: team.summon_states.contains_key(&slot).then(|| judged(with(slot, &other).as_ref())),
+                other_state: finished.summon_states.contains_key(&slot).then(|| judged(with(slot, &other).as_ref())),
             })
         }).collect();
 
         let front = (0..3).map(|slot| {
             let (found, kept_out) = self.others(inv, &seated, slot);
-            let best = found.into_iter().map(|now| {
-                let with = self.with_their_passives(inv, &seated, &now);
-                (now.front[slot].id, (with.as_ref().and_then(|g| self.order(&now, g)), now.front[slot].id.to_string(), with.map(|g| (now, g))))
-            }).collect();
-            let (compared, list) = top(best, |now: Option<&(Fixed, Gear)>| self.compare(&fixed, now.map_or(&fixed, |n| &n.0), now.map(|n| &n.1)));
+            let orders = self.orders(inv, &seated, &found);
+            let best = found.iter().zip(orders).map(|(now, order)| (now.front[slot].id, (order, now.front[slot].id.to_string(), now))).collect();
+            let (compared, list) = top(best, |now| self.compare(fixed, now, self.with_their_passives(inv, &seated, now).as_ref()));
             let best = list.into_iter().filter_map(|(id, judged)| {
                 let actor = self.actor(inv.front.get_key_value(&id)?.0, inv.front[&id])?;
                 let tools = tool_change(&fixed.front[slot].tools, &Tools::read(actor.skills.iter(), raid.foe));
@@ -458,10 +529,10 @@ pub(super) fn tenth(value: f64) -> f64 { (value * 10.).round() / 10. + 0. }
 pub(super) fn round(value: f64) -> f64 { (value * 100.).round() / 100. + 0. }
 
 /// How many could go there, and the best of those that leave a team.
-fn top<Id: Clone, G>(best: BTreeMap<&str, (Option<Order>, Id, Option<G>)>, judged: impl Fn(Option<&G>) -> Judged) -> (usize, Vec<(Id, Judged)>) {
+fn top<Id: Clone, G>(best: BTreeMap<&str, (Option<Order>, Id, G)>, judged: impl Fn(&G) -> Judged) -> (usize, Vec<(Id, Judged)>) {
     let compared = best.len();
     let mut list: Vec<_> = best.into_values().filter(|b| b.0.is_some()).collect();
     list.sort_by(|a, b| b.0.cmp(&a.0));
     list.truncate(LISTED);
-    (compared, list.into_iter().map(|(_, id, gear)| (id, judged(gear.as_ref()))).collect())
+    (compared, list.into_iter().map(|(_, id, option)| (id, judged(&option))).collect())
 }

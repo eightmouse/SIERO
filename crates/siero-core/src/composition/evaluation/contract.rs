@@ -42,6 +42,7 @@ fn sample() -> desktop::Recommendation {
         element: Element::Water,
         inventory_label: Some("label"),
         build: Build {
+            ranked: Default::default(),
             selections: Selections { characters: selection(), weapons: selection(), summons: selection() },
             details: vec![Stat { group: "group", label: text(), value: amount, unit: "%", condition: Some(text()) }],
             evidence: vec![
