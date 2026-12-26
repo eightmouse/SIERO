@@ -20,7 +20,7 @@ from pathlib import Path
 from .wiki import Wiki
 from .build_util import ELEMENTS, clean, element, integer, last, text, insert_record  # noqa: F401 (re-exported for tests)
 from . import abilities, roles, strategy, character_effects, class_effects, content, effects, raid_threats, references, sources, summon_auras
-from . import art_aliases, coverage, raid_immunities, equipment_stats, guards, raid_info_validate
+from . import art_aliases, coverage, encounter_timing, equipment_stats, guards, raid_immunities, raid_info_validate
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "crates" / "siero-core" / "schema" / "game.sql"
@@ -140,6 +140,8 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
     # The reviewed raid pages: fill what the templates lack and keep the evidence for every value.
     raid_report = raid_info_validate.embed(db, wiki.cache_dir, raid_pages or wiki.cache_dir / "raid-pages",
                                            now.isoformat(timespec="seconds"))
+    encounter_report = encounter_timing.embed(db, wiki, raid_pages or wiki.cache_dir / "raid-pages",
+                                              now.isoformat(timespec="seconds"))
     art_aliases.write(db)
     from .composition import compile_facts, unlock_requirements
     facts = compile_facts(db, raid_raw)
@@ -170,7 +172,7 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
               "network_permission": network_permission,
               "conflicts": db.conflicts, "extraction": coverage.extraction(db),
               "artwork": coverage.primary_art(db, art_dir) if art_dir is not None else None,
-              "raid_info": raid_report, "integrity": "ok", "source_manifest": wiki.manifest}
+              "raid_info": raid_report, "encounter_timing": encounter_report, "integrity": "ok", "source_manifest": wiki.manifest}
     db.close()
     tmp.replace(out)
     report["build_seconds"] = round(time.monotonic() - started, 3)
