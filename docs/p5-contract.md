@@ -12,6 +12,7 @@ These controls are permanent. A later change has to keep them, or explain and ag
 - [check_p51](../pipeline/tools/check_p51.py) for progression and [check_p51c](../pipeline/tools/check_p51c.py) for personal recommendations.
 - The P4.0 to P4.3 replays and [P4.4.1](p441-search.md), against the pinned inputs.
 - A p95 of at most 100 ms for mixed Inventories and 250 ms with every SSR item.
+- Since 2026-12-26, a p95 of at most 1,000 ms for [a team as the app asks for it](#b-app-path), with every SSR item.
 
 **Met again since 2026-12-26.** The work on Inventory teams of 25 December had broken the time limit without anyone noticing. [What it was and how it is guarded](#b-speed) is recorded with the P5.1 checks. `check_p51c` and `check_p53` follow the rules that changed on purpose that day and pass on the approved catalog and on `f06e2705`.
 
@@ -236,7 +237,7 @@ With class and support summon picked by SIERO, as the app does, over seven encou
 | 60% | 294, 390, 440 | 326, 445, 560 |
 | All | 587, 894, 1,488 | 662, 926, 1,645 |
 
-- No limit is agreed for this path. I proposed a p95 of about one second, and it isn't adopted yet. `check_p51c` fails above 1.5 s, on Automatic only. `238f13b` had a median of 9.2 s and a worst of 16 s there.
+- `238f13b` had a median of 9.2 s and a worst of 16 s there, with every SSR item on Automatic.
 - **Exception:** Celeste on Charge Attack with every SSR item takes 235 to 295 ms, and 1.5 to 1.6 s with class and support picked. Very many front lines are equal in everything but ATK there. A p95 leaves this one case of 21 out, so it has to be named.
 - Figures from four processes side by side, such as 9.1 s and 2.5 s for `238f13b`, showed the problem first. They say nothing about one request and don't count here.
 - **Cause.** One answer needs about 30 whole searches, because P5.3 and P5.4 added searches per kind of main aura, for the element alone and without each equip limit. Each compared about 13,000 grids and read the text conditions of every weapon skill again for each. Trying single weapons took about 70% of the time and comparing front lines 25%. Comparing single pieces for the reasoning, which I suspected first, took 2%.
@@ -245,6 +246,24 @@ With class and support summon picked by SIERO, as the app does, over seven encou
 - **Guard.** `check_p51c` fails when a limit is exceeded. It has to run on a quiet computer before each milestone, and its times belong in the milestone's record.
 
 What one answer with every SSR item spends, on one thread each, in ms: reading and resolving 14, preparing 1, building grids 54 to 93, front lines 45 to 60, trying weapons 180 to 200, a last round with everything 18, comparing pieces and characters for the reasoning 12, the explanation 1.
+
+<a id="b-app-path"></a>
+**Requirement for a team as the app asks for it, approved on 2026-12-26.** With every SSR item, p95 is at most 1,000 ms over the seven encounters and three strategies, with class, support summon and team picked by SIERO. The other two limits stay as they are.
+
+| Result of `check_p51c`, 14:47 to 14:51 | Median | p95 | Slowest | Celeste, Charge Attack |
+| --- | --- | --- | --- | --- |
+| Approved catalog | 621 ms | 924 ms | 1,529 ms | 1,500, 1,515 and 1,529 ms |
+| `f06e2705` | 685 ms | 942 ms | 1,598 ms | 1,564, 1,581 and 1,598 ms |
+
+A run five minutes earlier gave a p95 of 935 and 957 ms, and 1,541 and 1,615 ms at most.
+
+- **Celeste on Charge Attack** is accepted for now at 1.5 to 1.6 s, and it counts like every other case. Its three answers are the slowest of 63 and p95 is the fourth slowest, so p95 is in effect the slowest answer of all other cases. The check therefore prints this case and fails when its median exceeds 1,800 ms. That number is my guard, about a tenth above the slowest answer so far, and no requirement.
+- **Samples:** 7 encounters × 3 strategies × 3 runs, 63 answers per catalog. The runs of one case follow each other.
+- **Inventory:** every SSR character once, every SSR weapon and summon once or twice, drawn with a fixed seed per encounter. No progression, class, skill or support summon is stated.
+- **Timed:** from the Inventory snapshot to the finished reply, in a release build. Starting the process, loading the catalog and drawing the screen aren't included.
+- **Warm-up:** none, and no run is discarded. The catalog is loaded once before the first case. Nothing is kept between requests.
+- **Conditions:** one request at a time on the reference computer, an Intel i5-11400H with 6 cores and 12 threads and Windows 11, with no other SIERO, build, encoder or test running. One request uses several threads itself.
+- **Purpose:** it guards against getting slower. It isn't a reason to optimize now, and never one to compare fewer teams or mechanics. SIERO supports more raids than these seven, so the coverage has to be looked at again as encounters and mechanics are added.
 
 **A required copy is never offered for exchange.** An independent review found that `238f13b` did: with nine required weapons on Leviathan Mare Omega it offered free dagger #11 for required spear #1. Its original request is now `the_reviewed_required_spears_are_never_offered_for_exchange`. The copied request lists seven spears by mistake. With seven there is no weapon #11 and no team, while with eight `238f13b` gives the recorded numbers exactly: 11,758,503 and 12,119,881 ATK, 201% and 215% HP. The numbers are the same now, but the dagger stands under `if_not_required`.
 

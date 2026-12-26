@@ -6,7 +6,7 @@
 The evidence root holds d21-final and d23-checkpoint. Seven encounters, three strategies and
 several Inventories run without an app or a player's file. Teams are checked here again from the
 pack and the D2.1 and D2.3 evidence, not from what the engine says about itself. This covers
-legality, evidence and the time limits of P5.1, which need a quiet computer. It doesn't measure
+legality, evidence and the time limits, which need a quiet computer. It doesn't measure
 how good a team is.
 """
 import argparse
@@ -30,9 +30,13 @@ RAIDS = [("fire", "tiamat-aura-omega-impossible"), ("water", "atum-impossible"),
          ("earth", "leviathan-mare-omega-impossible"), ("wind", "yggdrasil-arbos-omega-impossible"),
          ("light", "celeste-ater-omega-impossible"), ("dark", "luminiera-credo-omega-impossible")]
 JOBS = {"100301_sw": ["Armor Break II", "Rage IV", "Dispel"], "150301_sw": ["Unpredictable", "Bleak Disorder", "Dispel"]}
-# The p95 that P5.1 accepted, in ms. The last is no requirement. It guards what the app does, which also picks the
-# class and the support summon: 0.9 s on 2026-12-26, after 15 s had gone unnoticed.
-LIMITS = {"everything": 250, "mixed": 100, "everything, class and support picked": 1500}
+# The accepted p95 in ms: P5.1 for the first two, and since 2026-12-26 for a team as the app asks for it, with the
+# class and the support summon picked too. Every answer counts, Celeste on Charge Attack included.
+PICKED = "everything, class and support picked"
+LIMITS = {"everything": 250, "mixed": 100, PICKED: 1000}
+# That case is an accepted, temporary exception at 1.5 to 1.6 s. A p95 hardly shows it, so its median is held here.
+# The number is a guard, about a tenth above the slowest answer measured, and no requirement.
+SLOW_CASE, SLOW_LIMIT = ("celeste-ater-omega-impossible", "charge"), 1800
 KINDS = {"character": "characters", "weapon": "weapons", "summon": "summons"}
 
 
@@ -161,9 +165,10 @@ def main():
                         raid=raid, plan=plan, progression=progression, unlocked=unlocked, sub_aura_slots=True, support=friend[el],
                         jobs=[dict(id=j, skills=s) for j, s in JOBS.items()])))
     answers = run(args.folder / "recommend", args.pack, cases, args.runs)
-    picked_too = run(args.folder / "recommend", args.pack, [
-        dict(copies=copies, wish=dict(raid=raid, plan=plan, progression=progression, sub_aura_slots=True, available={}))
-        for _, raid, style, plan, progression, copies in labels if (style, plan) == ("everything", "auto")], args.runs)
+    app_cases = [(raid, plan, copies) for _, raid, style, plan, _, copies in labels if style == "everything"]
+    app_times = [found["times"] for found in run(args.folder / "recommend", args.pack, [
+        dict(copies=copies, wish=dict(raid=raid, plan=plan, progression="obtainable", sub_aura_slots=True, available={}))
+        for raid, plan, copies in app_cases], args.runs)]
 
     # Community teams must not matter. Remove them and ask again.
     with tempfile.TemporaryDirectory() as tmp:
@@ -270,16 +275,22 @@ def main():
         print(f"  refused, {style}: {n} x {why}")
     print("Standing of the selected copies:", {" ".join(k): n for k, n in sorted(standing.items())})
     print(f"Same answers without the {removed} recorded teams, and in a second process.")
-    slow["everything, class and support picked"] = [t for found in picked_too for t in found["times"]]
+    slow[PICKED] = [t for times in app_times for t in times]
     late = []
     for style, times in slow.items():
         times.sort()
-        if style in LIMITS and times[int(len(times) * .95)] > LIMITS[style] * 1000:
-            late.append(style)
-        print(f"{style}: median {times[len(times) // 2] / 1000:.1f} ms, p95 {times[int(len(times) * .95)] / 1000:.1f} ms, "
-              f"worst {times[-1] / 1000:.1f} ms over {len(times)} answers")
+        p95 = times[int(len(times) * .95)] / 1000
+        if p95 > LIMITS.get(style, p95):
+            late.append(f"p95 of {p95:.0f} ms, limit {LIMITS[style]} ({style})")
+        print(f"{style}: median {times[len(times) // 2] / 1000:.1f} ms, p95 {p95:.1f} ms, worst {times[-1] / 1000:.1f} ms over {len(times)} answers")
+    by_case = {(raid, plan): sorted(times) for (raid, plan, _), times in zip(app_cases, app_times, strict=True)}
+    slowest = by_case[SLOW_CASE][len(by_case[SLOW_CASE]) // 2] / 1000
+    print(f"Of those, {' '.join(SLOW_CASE)}: {', '.join(f'{t / 1000:.0f}' for t in by_case[SLOW_CASE])} ms. The other cases took at most "
+          f"{max(times[-1] for case, times in by_case.items() if case != SLOW_CASE) / 1000:.0f} ms")
+    if slowest > SLOW_LIMIT:
+        late.append(f"median of {slowest:.0f} ms, limit {SLOW_LIMIT} ({' '.join(SLOW_CASE)})")
     if late:
-        raise SystemExit(f"p95 is over its limit of {', '.join(f'{LIMITS[s]} ms ({s})' for s in late)}")
+        raise SystemExit("Too slow: " + "; ".join(late))
 
 
 if __name__ == "__main__":
