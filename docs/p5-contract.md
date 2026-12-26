@@ -44,7 +44,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-12`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.5-2`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -1291,7 +1291,7 @@ Report assumptions, necessary upgrades, beneficial improvements and unresolved r
 - P5.6 — Integrated desktop and personal Inventory qualification.
 - P5.7 — Progression Advisor: [unowned characters](#unowned-character-suggestions-p57) and [equipment](#equipment-suggestions-p57). Required for the first public alpha. Implementation needs its own authorization.
 
-Also required before the first public alpha: [Dark Opus and artwork](#pre-alpha-opus-artwork). [Archangels, off-element summons and Ultima](#pre-alpha-contributions) are in the same backlog, and so are [community recognition feedback](#pre-alpha-feedback) and the [fresh start](#alpha-reset). It doesn't hold up P5.4.
+Also required before the first public alpha: [Dark Opus and artwork](#pre-alpha-opus-artwork). [Archangels, off-element summons and Ultima](#pre-alpha-contributions) and [my feedback of 2026-12-26](#owner-feedback-1226) are in the same backlog, and so are [community recognition feedback](#pre-alpha-feedback) and the [fresh start](#alpha-reset). It doesn't hold up P5.4.
 
 <a id="pre-alpha-opus-artwork"></a>
 ## Dark Opus and artwork before the public alpha
@@ -1423,6 +1423,41 @@ The comparison of [Sword of Valorblaze with my Ultima Sword](#pre-alpha-contribu
 - A damage cap is neither undervalued nor a priority in every case.
 
 No comparison is hardcoded, no equipment is preferred, and no usual order of progression is enforced.
+
+<a id="owner-feedback-1226"></a>
+## Owner feedback of 2026-12-26
+
+From my test of the review build `238f13b`. These points go into the existing milestones and the pre-alpha backlog. No finished milestone is reopened, the alpha scope doesn't grow, and none of it asks for a preference or for community teams to be copied. Data Engineering verifies the mechanics first.
+
+**Summon configurations as a whole** (engine, after the verification)
+
+- Double Omega, double Primal and one boosted aura with another summon are compared for the composition, its weapon skills and the encounter. None of them is the default, and neither is a popular support summon.
+- Reaching a threshold can make another summon worth more than more amplification. Being above it doesn't make more amplification useless.
+- **Today:** skills with a threshold, such as 280%, already switch on by the boost the team reaches, and every compared pair of main and support summon is judged with it. The boost is the larger of Normal and Omega. It adds the summons, sub auras, weapons up to their limits, passives of characters and the encounter's own boost.
+- **To verify:** whether the encounter's boost counts toward such a threshold, whether Odious boosts do, which weapon families have other thresholds, and what fully transcended Lucifer is chosen for.
+- **Limit today:** a grid keeps two main summons, and what a summon does besides ATK, HP and weapon skills is mostly not compared.
+
+**Sub allies (P5.5 and later)** kept apart as
+
+| Kind | Today |
+| --- | --- |
+| Support that works from the back | Boosts to weapon skills and charge bar at battle start. Nothing else |
+| A benefit when the character moves to the front, such as Evokers | Not evaluated |
+| A replacement strategy for one encounter | Not evaluated |
+| Another sub ally with more marginal value than more amplification | Can only be found once its support is evaluated |
+
+- The 20% and 10% characters get no priority, and Evokers don't replace them automatically.
+- Sacrificing a character on purpose is an advanced strategy for one encounter. SIERO never presents it as generally good or certain without evidence for the mechanic and the encounter.
+- The alpha needs neither a full turn simulator nor complete support for the hardest encounters.
+
+**Character suggestions** stay in three groups: owned ones that are available now, [unowned ones](#unowned-character-suggestions-p57) that would be a real improvement (P5.7), and situational ones with another use instead of more damage. The first group exists since P5.5. It already lists alternatives that are weaker in one thing and better in another, but doesn't label them as situational. Unowned ones never replace what the Inventory allows. No tier lists, and nothing that encourages spending.
+
+**Drawbacks** (Odious weapons first, then all equipment and characters)
+
+- Odious weapons are considered if the player owns them. Their strength alone is no reason. Survivability, pressure of the encounter, negative modifiers and mitigation count too, and whether the team can bear the drawback.
+- If SIERO can't evaluate a material downside, it says so and doesn't present the recommendation as clearly better.
+- **Today:** cuts to max HP and to double attack count. A boost that comes with another downside isn't counted, and a notice names the weapon. **Gaps:** HP comes last in the ranking, so more ATK always wins over it, whatever the encounter does. Odious Exalto, Stamina and Enmity aren't supported.
+- How much HP or safety an encounter asks for needs evidence and a decision on the ranking. That is a proposal for me to approve, not something to change on the side.
 
 <a id="pre-alpha-feedback"></a>
 ## Optional community recognition feedback before the public alpha
