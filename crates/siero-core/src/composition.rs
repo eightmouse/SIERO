@@ -143,9 +143,22 @@ struct Encounter {
     /// Reviewed as a raid without a special check. See `desktop::REVIEWED`.
     #[serde(skip)]
     no_check: bool,
+    /// The debuffs the foe is confirmed immune to, as bits of `DEBUFFS`. Only for a raid that asks for
+    /// debuffs, see `immunities`.
+    #[serde(skip)]
+    immune: u16,
 }
 
 impl Encounter {
+    /// What these skills bring in this raid. A debuff the foe is immune to is no tool here.
+    fn tools<'a>(&self, skills: impl Iterator<Item = &'a Skill>) -> Tools {
+        let mut t = Tools::read(skills, self.foe);
+        t.debuffs &= !self.immune;
+        t
+    }
+
+    fn is_immune(&self, debuff: &str) -> bool { debuff_bit(debuff) & self.immune != 0 }
+
     fn coverage(&self, hits: u16, dispels: u16, debuffs: usize, normal: bool) -> [i64; 3] {
         let hit_goal = self.hits.unwrap_or(0);
         let window_depth = match &self.window {
@@ -492,6 +505,7 @@ impl Catalog {
         if facts.version != 2 || facts.built_at != built {
             return Err("Mechanics snapshot mismatch. Recompile the offline facts for this pack.".into());
         }
+        immunities(game, &mut facts)?;
         Ok(facts)
     }
 
@@ -593,6 +607,32 @@ impl Who<'_> {
 /// The debuffs that count, each once.
 const DEBUFFS: [&str; 8] = ["atk down", "def down", "da down", "ta down", "debuff res. down", "blind", "foxflame", "petrified"];
 
+/// Its bit in `Tools::debuffs`, 0 for one that doesn't count.
+fn debuff_bit(name: &str) -> u16 { DEBUFFS.iter().position(|&n| n == name).map_or(0, |i| 1 << i) }
+
+/// The `meta` row with the immunities the raid pages state. It isn't part of the facts, because a
+/// version of SIERO that doesn't know it has to read the catalog too.
+const IMMUNITIES: &str = "raid_immunities";
+
+/// Marks what the foes of raids that ask for debuffs are confirmed immune to. A status that varies
+/// or isn't stated stays a possible tool. Without a readable row of this build nothing changes.
+fn immunities(game: &Connection, facts: &mut Facts) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Row { version: u32, built_at: String, raids: BTreeMap<String, Stated> }
+    #[derive(Deserialize)]
+    struct Stated { immune: Vec<String> }
+    let json: Option<String> = rusqlite::OptionalExtension::optional(game.query_row("SELECT value FROM meta WHERE key=?1", [IMMUNITIES], |r| r.get(0)))
+        .map_err(|e| e.to_string())?;
+    let Some(row) = json.and_then(|j| serde_json::from_str::<Row>(&j).ok()).filter(|r| r.version == 1 && r.built_at == facts.built_at) else { return Ok(()) };
+    for (id, raid) in &mut facts.raids {
+        let asks = raid.debuffs.is_some() || raid.window.as_ref().is_some_and(|w| w.focus == Focus::Debuff);
+        if let Some(stated) = row.raids.get(id).filter(|_| asks) {
+            raid.immune = stated.immune.iter().fold(0, |mask, name| mask | debuff_bit(name));
+        }
+    }
+    Ok(())
+}
+
 // These are available tools, not simultaneous casts. Count a status family
 // only once and take the strongest single charge source, never sum durations.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -620,10 +660,7 @@ impl Tools {
             t.hits = t.hits.saturating_add(s.hits);
             t.dispels = t.dispels.saturating_add(u16::from(s.dispel));
             for name in &s.debuffs {
-                if let Some(i) = DEBUFFS.iter().position(|&n| n == name)
-                {
-                    t.debuffs |= 1 << i;
-                }
+                t.debuffs |= debuff_bit(name);
             }
             t.bar = t.bar.max(s.bar);
             t.ca_up |= s.ca_up;
@@ -1298,7 +1335,7 @@ impl Catalog {
         let mut names = BTreeSet::new();
         inv.front.iter().filter_map(|(id, &stage)| {
             let actor = self.actor(id, stage)?;
-            let tools = Tools::read(actor.skills.iter(), raid.foe);
+            let tools = raid.tools(actor.skills.iter());
             let directed = self.facts.interactions && actor.skills.iter().any(|s| s.grant.is_some());
             (tools.relevant(ca) || directed || (dispel_check && tools.dispels > 0)
                 || anyone.is_some_and(|most| names.len() < most && names.insert(actor.name.as_str())))
@@ -1315,7 +1352,7 @@ impl Catalog {
         {
             return None;
         }
-        Some((class, Tools::read(class.own.iter().chain(job.skills.iter().map(|s| &class.options[s])), raid.foe)))
+        Some((class, raid.tools(class.own.iter().chain(job.skills.iter().map(|s| &class.options[s])))))
     }
 
     /// Whether some three characters would work with support that a grid of this Inventory may
@@ -2660,8 +2697,9 @@ impl Catalog {
                 if s.hits > 0 {
                     parts.push(format!("{} skill hits", s.hits));
                 }
-                if !s.debuffs.is_empty() {
-                    parts.push(s.debuffs.join(", "));
+                let landing: Vec<&str> = s.debuffs.iter().map(String::as_str).filter(|name| !raid.is_immune(name)).collect();
+                if !landing.is_empty() {
+                    parts.push(landing.join(", "));
                 }
                 if s.triple_echo {
                     parts.push("party bonus damage on triple attacks".into());
@@ -3049,6 +3087,47 @@ mod tests {
         assert!(t.evaluate(&raid, &gear(), true).is_none());
         t.front_tools[1].debuffs = 3;
         assert_eq!(t.evaluate(&raid, &gear(), true).unwrap().0, Strategy::Charge);
+    }
+
+    /// The row `raid_immunities` of a pack, read the way `read_facts` reads it.
+    fn with_immunities(row: Option<&str>) -> BTreeMap<String, Encounter> {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE meta(key TEXT, value TEXT); INSERT INTO meta VALUES('built_at','now')").unwrap();
+        if let Some(row) = row { db.execute("INSERT INTO meta VALUES('raid_immunities',?1)", [row]).unwrap(); }
+        let facts = r#"{"version":2,"built_at":"now","actors":{},"classes":{},"raids":{
+            "count":{"digest":"x","foe":"fire","party_pressure":false,"debuffs":2},
+            "turn":{"digest":"x","foe":"fire","party_pressure":false,"window":{"focus":"debuff","clause":"","target":2}},
+            "other":{"digest":"x","foe":"fire","party_pressure":false,"hits":5}}}"#;
+        Catalog::read_facts(&db, facts).unwrap().raids
+    }
+
+    #[test]
+    fn a_debuff_the_foe_is_confirmed_immune_to_is_no_tool() {
+        let stated = r#"{"immune":["petrified"],"varies":["blind"],"phases":[{"phase":1,"name":"Foe","states":{"da down":"unknown"}}]}"#;
+        let row = format!(r#"{{"version":1,"built_at":"now","raids":{{"count":{stated},"turn":{stated},"other":{stated}}}}}"#);
+        let raids = with_immunities(Some(&row));
+        let skills: Vec<Skill> = serde_json::from_str(
+            r#"[{"debuffs":["petrified","blind"],"hits":3,"dispel":true},{"debuffs":["petrified"]},{"debuffs":["blind","da down"]}]"#).unwrap();
+        for id in ["count", "turn"] {
+            let raid = &raids[id];
+            // One that varies or isn't stated still counts, and each status counts once.
+            let tools = raid.tools(skills.iter());
+            assert_eq!((tools.debuffs.count_ones(), tools.hits, tools.dispels), (2, 3, 1), "{id}");
+            assert!(!raid.tools(skills[1..2].iter()).relevant(true));
+            assert_eq!(raid.coverage(0, 0, raid.tools(skills[..1].iter()).debuffs.count_ones() as usize, false)[2], 1);
+            assert!(raid.is_immune("petrified") && !raid.is_immune("blind") && !raid.is_immune("da down") && !raid.is_immune("poisoned"));
+        }
+        // This raid asks for no debuffs, so nothing changes in it.
+        assert_eq!(raids["other"].tools(skills.iter()).debuffs.count_ones(), 3);
+    }
+
+    #[test]
+    fn without_a_readable_row_of_this_build_no_foe_is_immune() {
+        let row = |version: u32, built: &str| format!(r#"{{"version":{version},"built_at":"{built}","raids":{{"count":{{"immune":["petrified"]}}}}}}"#);
+        assert_eq!(with_immunities(Some(&row(1, "now")))["count"].immune, debuff_bit("petrified"));
+        for row in [None, Some(row(2, "now")), Some(row(1, "before")), Some("no json".into())] {
+            assert!(with_immunities(row.as_deref()).values().all(|raid| raid.immune == 0));
+        }
     }
 
     #[test]

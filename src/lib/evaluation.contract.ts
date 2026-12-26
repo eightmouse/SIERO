@@ -224,6 +224,7 @@ export default {
       "main_character_only",
       "depends_on_battle",
       "same_status_counted_once",
+      "foe_immune",
       "unclear_text",
       "nothing_read",
       "cost_not_evaluated",

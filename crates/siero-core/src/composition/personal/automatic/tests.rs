@@ -257,7 +257,7 @@ fn an_unlocked_twin_wins_and_a_locked_class_takes_its_skills_along() {
     let offer = |available| {
         let w = Wish { available, ..wish(0) };
         let considered = Considered::new(&rules, &w);
-        let mut list = offers(&rules, &w, Element::Wind, &considered);
+        let mut list = offers(&rules, &w, &rules.facts.raids[&w.raid], &considered);
         list.retain(|p| !p.job.skills.is_empty());
         (list[0].job.id.clone(), list[0].others.clone(), considered.unlocked)
     };

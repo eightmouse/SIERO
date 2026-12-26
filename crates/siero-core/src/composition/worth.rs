@@ -290,7 +290,7 @@ impl Catalog {
         let pick = |n: usize| {
             let (id, stage) = inv.front.get_key_value(&build.selections.characters.get(n)?.id)?;
             let actor = self.actor(id, *stage)?;
-            Some(Pick { id: id.as_str(), actor, tools: Tools::read(actor.skills.iter(), raid.foe) })
+            Some(Pick { id: id.as_str(), actor, tools: raid.tools(actor.skills.iter()) })
         };
         Some([pick(0)?, pick(1)?, pick(2)?])
     }
@@ -457,7 +457,7 @@ impl Catalog {
             let (compared, list) = top(best, |now| self.compare(fixed, now, self.with_their_passives(inv, &seated, now).as_ref()));
             let best = list.into_iter().filter_map(|(id, judged)| {
                 let actor = self.actor(inv.front.get_key_value(&id)?.0, inv.front[&id])?;
-                let tools = tool_change(&fixed.front[slot].tools, &Tools::read(actor.skills.iter(), raid.foe));
+                let tools = tool_change(&fixed.front[slot].tools, &raid.tools(actor.skills.iter()));
                 Some(Member { id, judged, tools })
             }).collect();
             Others { best, compared, kept_out }

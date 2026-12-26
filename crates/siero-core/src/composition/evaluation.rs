@@ -85,6 +85,8 @@ codes! {
         DependsOnBattle,
         /// Another member brings the same status, and each status is counted once.
         SameStatusCountedOnce,
+        /// The foe of this raid is confirmed immune to it.
+        FoeImmune,
         /// The source names a number, but not clearly enough who or what it applies to.
         UnclearText,
         /// There is a text, and nothing was read from it.
@@ -1145,7 +1147,7 @@ impl Catalog {
             e.credit = Some(if amount.is_some() { Credit::Amount } else { Credit::Presence });
             e.set(if support { Status::Active } else { Status::Conditional }, None)
         };
-        let read = Tools::read(std::iter::once(s), c.raid.foe);
+        let read = c.raid.tools(std::iter::once(s));
         for tool in tools(&read).into_iter().filter(|t| t.found) {
             let mut e = usable(new(tool.domain, tool.to), tool.amount);
             let most = match tool.domain {
@@ -1182,6 +1184,7 @@ impl Catalog {
             let mut e = new(Domain::Debuffs, RecipientKind::Foe);
             e.detail = detail(DetailKind::Status, name);
             effects.push(if !DEBUFFS.contains(&name.as_str()) { e.set(Status::Unsupported, Some(Reason::NoRule)) }
+                else if c.raid.is_immune(name) { e.nothing(Reason::FoeImmune) }
                 else if taken.insert(format!("debuff {name}")) { usable(e, Some(1.)) }
                 else { e.set(Status::Unevaluated, Some(Reason::SameStatusCountedOnce)) });
         }

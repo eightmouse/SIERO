@@ -199,7 +199,7 @@ struct Package {
 fn row(id: &str) -> Reverse<u32> { Reverse(id.get(2..4).and_then(|n| n.parse().ok()).unwrap_or(0)) }
 
 /// Every available package that no other one covers.
-fn offers(rules: &Rules, wish: &Wish, foe: Element, considered: &Considered) -> Vec<Package> {
+fn offers(rules: &Rules, wish: &Wish, raid: &Encounter, considered: &Considered) -> Vec<Package> {
     let unlocked = &considered.unlocked;
     let mut ids: Vec<_> = considered.classes.iter().filter(|id| wish.class.as_ref().is_none_or(|c| c == *id)).collect();
     ids.sort_by_key(|id| (considered.confirmed.class(id) == Unlock::NotConfirmed, row(id), *id));
@@ -213,7 +213,7 @@ fn offers(rules: &Rules, wish: &Wish, foe: Element, considered: &Considered) -> 
             },
             None => {
                 let useful: Vec<_> = class.options.iter()
-                    .filter(|(_, s)| unlocked.contains(&s.source) && Tools::read(std::iter::once(*s), foe) != Tools::default())
+                    .filter(|(_, s)| unlocked.contains(&s.source) && raid.tools(std::iter::once(*s)) != Tools::default())
                     .map(|(name, _)| name).collect();
                 let mut lists = vec![vec![]];
                 let mut last = vec![(0, vec![])];
@@ -228,7 +228,7 @@ fn offers(rules: &Rules, wish: &Wish, foe: Element, considered: &Considered) -> 
         };
         let mut kept: Vec<(Tools, Vec<&String>)> = Vec::new();
         for list in lists {
-            let tools = Tools::read(class.own.iter().chain(list.iter().map(|s| &class.options[*s])), foe);
+            let tools = raid.tools(class.own.iter().chain(list.iter().map(|s| &class.options[*s])));
             if kept.iter().any(|(t, _)| t.covers(&tools)) { continue; }
             kept.retain(|(t, _)| !tools.covers(t));
             kept.push((tools, list));
@@ -335,7 +335,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
     let first_support = || wish.support.clone().or_else(|| considered.supports.first().cloned());
     let Some(element) = rules.encounter(&wish.raid) else { return answer(ask(named(), first_support()), Compared::default(), vec![], vec![]) };
     let raid = &rules.facts.raids[&wish.raid];
-    let packages = offers(rules, wish, raid.foe, &considered);
+    let packages = offers(rules, wish, raid, &considered);
     let supports = match lenders(rules, wish, &considered.supports, element) {
         Ok(list) => list,
         Err(refused) => return answer(ask(named(), Some(refused)), Compared::default(), vec![], vec![]),
