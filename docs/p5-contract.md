@@ -217,25 +217,49 @@ It also compares all 222 credited summon effects with the clauses D2.3 separated
 With every SSR item owned (5,088 copies) and two classes, p95 was 55 to 99 ms per encounter, from snapshot to team. The build before main summons were judged per grid measured 52 to 71 ms in turn on the same machine. With nine locked weapons on top, p95 was 25 to 64 ms. Searches that fail took at most 49 ms. The ceiling for expanded Inventories is 250 ms. Mixed Inventories had a p95 of 49 ms, with a ceiling of 100 ms.
 
 <a id="b-speed"></a>
-**Speed, corrected on 2026-12-26.** Measured with the workload of `check_p51c`, one process, release build, approved catalog, Intel i5-11400H with 12 threads:
+**Speed, corrected on 2026-12-26.** Measured from 14:16 to 14:33 with nothing else running, one process at a time, release build, Intel i5-11400H with 12 threads. The workload is that of `check_p51c`. p95 in ms:
 
-| p95 | `238f13b` | Now | Limit |
-| --- | --- | --- | --- |
-| Every SSR item | 4,691 ms | 171 to 209 ms | 250 ms |
-| Half | 1,256 ms | 58 to 83 ms | |
-| Mixed | 1,290 ms | 57 to 76 ms | 100 ms |
-| Every SSR item, class and support summon picked by SIERO | 15.5 s | 0.88 to 1.17 s | None agreed. `check_p51c` fails above 1.5 s |
+| Inventory | `238f13b`, approved | `238f13b`, `efaa9e52` | Now, approved | Now, `f06e2705` | Limit |
+| --- | --- | --- | --- | --- | --- |
+| Every SSR item | 4,695 | 6,746 | 164 and 174 | 209 and 175 | 250 |
+| Half | 1,266 | 1,276 | 57 and 52 | 68 and 58 | |
+| Mixed | 1,302 | 1,374 | 56 and 56 | 71 and 61 | 100 |
 
-`238f13b` had one run per case, and its last row seven encounters on Automatic. The rest had three runs. One case, Celeste on Charge Attack with every SSR item, takes about 270 to 310 ms each time: very many front lines are equal in everything but ATK there.
+`238f13b` had one run per case. The rest had three, and the whole set was run twice.
 
-With 8%, 25%, 60% and all of the SSR items, over all seven encounters and three strategies, medians are 3, 25, 61 and 134 ms, and 91, 171, 300 and 634 ms with class and support summon picked.
+With class and support summon picked by SIERO, as the app does, over seven encounters and three strategies with three runs each:
 
+| SSR items owned | Approved: median, p95, worst | `f06e2705`: median, p95, worst |
+| --- | --- | --- |
+| 8% | 89, 143, 247 | 86, 154, 256 |
+| 25% | 158, 181, 197 | 166, 196, 210 |
+| 60% | 294, 390, 440 | 326, 445, 560 |
+| All | 587, 894, 1,488 | 662, 926, 1,645 |
+
+- No limit is agreed for this path. I proposed a p95 of about one second, and it isn't adopted yet. `check_p51c` fails above 1.5 s, on Automatic only. `238f13b` had a median of 9.2 s and a worst of 16 s there.
+- **Exception:** Celeste on Charge Attack with every SSR item takes 235 to 295 ms, and 1.5 to 1.6 s with class and support picked. Very many front lines are equal in everything but ATK there. A p95 leaves this one case of 21 out, so it has to be named.
+- Figures from four processes side by side, such as 9.1 s and 2.5 s for `238f13b`, showed the problem first. They say nothing about one request and don't count here.
 - **Cause.** One answer needs about 30 whole searches, because P5.3 and P5.4 added searches per kind of main aura, for the element alone and without each equip limit. Each compared about 13,000 grids and read the text conditions of every weapon skill again for each. Trying single weapons took about 70% of the time and comparing front lines 25%. Comparing single pieces for the reasoning, which I suspected first, took 2%.
 - **Correction.** Conditions are read once per weapon and fight. A grid with one open place is added up once, and most weapons for it are ruled out from that. The explanation is written only for the team that is shown. Independent searches share up to four threads per class. No candidate, comparison or bound was removed.
 - **Same answers.** 126 requests on the approved catalog and on `f06e2705`, and 56 more on the approved one of which half let SIERO pick class and support, are equal to those of `967c3c5` in every field, the number of evaluated teams included.
 - **Guard.** `check_p51c` fails when a limit is exceeded. It has to run on a quiet computer before each milestone, and its times belong in the milestone's record.
 
 What one answer with every SSR item spends, on one thread each, in ms: reading and resolving 14, preparing 1, building grids 54 to 93, front lines 45 to 60, trying weapons 180 to 200, a last round with everything 18, comparing pieces and characters for the reasoning 12, the explanation 1.
+
+**A required copy is never offered for exchange.** An independent review found that `238f13b` did: with nine required weapons on Leviathan Mare Omega it offered free dagger #11 for required spear #1. Its original request is now `the_reviewed_required_spears_are_never_offered_for_exchange`. The copied request lists seven spears by mistake. With seven there is no weapon #11 and no team, while with eight `238f13b` gives the recorded numbers exactly: 11,758,503 and 12,119,881 ATK, 201% and 215% HP. The numbers are the same now, but the dagger stands under `if_not_required`.
+
+<a id="changed-expectations"></a>
+**Expectations changed on 2026-12-26.** Both checks were written before the rules of 25 December. Each change below follows a rule that already had its own section and tests. Everything else they assert is as it was: ownership, one use per copy, the character's element, abilities per stage, class weapons, evidence and the forecast's arithmetic.
+
+| Expected before | Rule that changed | Why the new expectation is right |
+| --- | --- | --- |
+| Every item has the raid's element | [Equipment of another element](#equipment-of-another-element), `e3dcce4` | My instruction was to judge eligibility and effects separately. Characters still need the element |
+| Exactly 5 characters, 10 weapons and 8 summons | [Open places](#open-places), `56dfe37`, in `main` | An incomplete Inventory may leave places open. The check now demands that the result names each one, and with enough items only sub aura slots may be open |
+| No transcended copy is used | [Transcended copies](#transcended-copies), in `main`, and [Dark Opus](#dark-opus-below-transcendence), `71a5dc0` | It counts as it was at 5 stars. The check demands exactly 5, the limit that says so, and a standing of `lowered`, or `assumed` for a Dark Opus |
+| A weapon or summon below its highest stars is never used | `2e8baac` and `660e625` | It counts at 3 or 4 stars with the values of those stars. The check demands the registered stars, and that the catalog has values for them |
+| Equipment ATK and HP add up the highest values | The same two | They add up the values at the stars used. The check reads those from the catalog itself. All 28 teams of `check_p53` add up |
+| Amplified damage is `unsupported` | [Seraphic weapons and amplified damage](#seraphic-weapons-and-amplified-damage), `9ef0d78` | It has counted in the ranking since then. The check demands `active` and the exact 25% |
+| A sword whose skills nobody stated is never used | [Skills nobody stated](#skills-nobody-stated), `049a24c` | I decided that an owned weapon isn't excluded only because of that, and accepted the behavior. At most one sword still holds |
 
 Tests compare answers with an exact search on small Inventories with eight or nine locked weapons. The exact search tries every hand, grid, character and owned main summon:
 
