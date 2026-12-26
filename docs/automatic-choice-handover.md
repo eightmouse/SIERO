@@ -7,7 +7,7 @@
 | Branch | `engineering/automatic-choice`, one commit on `af56b2c` |
 | Clean baseline | `af56b2c`, the head of `engineering/combined-candidate`. The review app is built from it and has none of these changes |
 | Catalogs | Candidate `1755d3e8` ("new") and approved `e92f3ae9` ("approved") |
-| Evidence | `pipeline/out/automatic-choice` in this worktree. Private, ignored by Git, 115 MB, with `SHA256SUMS`. The only copy |
+| Evidence | `pipeline/out/automatic-choice` in this worktree. Private, ignored by Git, 115 MB, with `SHA256SUMS`. A verified second copy, with this file, is in the private archive folder `siero-automatic-choice-2026-12-27` on the same disk |
 
 ## The question
 
