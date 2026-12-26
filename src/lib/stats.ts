@@ -23,7 +23,11 @@ export interface StatKind {
   wide?: boolean;
   /** Rates that include a base every character has: at the base, the build adds nothing. */
   base?: number;
+  /** The engine's total leaves out rules of the game, so it isn't shown as an established value. */
+  incomplete?: { generated: string; proven: string };
 }
+
+const capNote = (also: string) => `SIERO adds up weapon skills and summon auras, but doesn't apply the game's limit on DMG cap from weapon skills. It leaves out ${also}character skills, overskills and penetration, so the real value can be lower or higher.`;
 
 export const STAT_KINDS: StatKind[] = [
   { id: "atk", short: "Normal ATK", family: "atk", labels: ["Normal ATK"] },
@@ -38,23 +42,22 @@ export const STAT_KINDS: StatKind[] = [
   { id: "ta", short: "TA rate", family: "hits", labels: ["Triple attack rate incl. base", "Triple attack"], base: 3 },
   { id: "hp", short: "HP", family: "hp", labels: ["Max HP modifier", "HP"] },
   { id: "defign", short: "DEF ignored", family: "def", labels: ["DEF ignored"] },
-  { id: "cap", short: "DMG cap", family: "cap", labels: ["Damage cap (estimate)", "DMG cap"], qualifier: "≈" },
+  { id: "cap", short: "DMG cap", family: "cap", labels: ["Damage cap (estimate)", "DMG cap"], qualifier: "≈",
+    incomplete: { generated: capNote(""), proven: capNote("sub summons, ") } },
   { id: "amplify", short: "DMG amplified", family: "cap", labels: ["Amplification", "Amplify"] },
   { id: "echo", short: "Bonus DMG", family: "cap", labels: ["Bonus damage (upper bound)", "Echo"], qualifier: "≤" },
-  { id: "supp", short: "Supplemental DMG", family: "cap", labels: ["Supplemental damage", "Supplemental"] },
+  { id: "supp", short: "Supplemental DMG", family: "cap", wide: true, labels: ["Supplemental damage", "Supplemental"] },
   { id: "equip", short: "Equip. ATK", family: "other", labels: ["Equipment ATK"] },
 ];
 
 /**
  * Modifiers reported per piece that no grid total includes, so they would otherwise be
- * lost: bonuses for one weapon specialty, the chain burst cap and a sub aura's bonus with elemental superiority.
+ * lost: the chain burst cap and a sub aura's bonus with elemental superiority.
  * Their conditions say who receives them.
  */
 const SEPARATE: [RegExp, StatKind][] = [
-  [/ · sabre atk$/, { id: "atk", short: "Sabre ATK", family: "atk", labels: [] }],
-  [/ · sabre hp$/, { id: "hp", short: "Sabre HP", family: "hp", labels: [] }],
   [/ · chain cap$/, { id: "cap", short: "Chain burst DMG cap", family: "cap", labels: [] }],
-  [/^Sub · .+ · advantage$/, { id: "elemental", short: "Superior element DMG", family: "atk", labels: [] }],
+  [/^Sub · .+ · advantage$/, { id: "elemental", short: "Superior element DMG", family: "atk", wide: true, labels: [] }],
 ];
 
 /** ATK for characters of some races, "Medusiana Floatie · primal normal atk". No grid total has it. */
@@ -67,11 +70,21 @@ function raceKind(label: string): StatKind | undefined {
   return { id: "atk", short: `${names} ${TYPE[type]} ATK`, family: "atk", wide: true, labels: [] };
 }
 
+/** What only users of one weapon type get, "Cosmic Sword #1 SL15 · sabre atk". No grid total has it. */
+const SPECIALTY = /^.+ · (sabre|dagger|spear|axe|staff|gun|melee|bow|harp|katana) (atk|hp|ex atk|elemental atk)$/;
+const GAINS: Record<string, [string, string, "atk" | "hp"]> = { atk: ["atk", "ATK", "atk"], hp: ["hp", "HP", "hp"], "ex atk": ["ex", "EX ATK", "atk"], "elemental atk": ["elemental", "Elemental ATK", "atk"] };
+function specialtyKind(label: string): StatKind | undefined {
+  const [, type, gain] = label.match(SPECIALTY) ?? [];
+  if (!type) return undefined;
+  const [id, words, family] = GAINS[gain];
+  return { id, short: `${type[0].toUpperCase()}${type.slice(1)} ${words}`, family, wide: gain.includes(" "), labels: [] };
+}
+
 const byLabel = new Map(STAT_KINDS.flatMap((k) => k.labels.map((l) => [l, k] as const)));
 
 /** The registered kind for an engine or Proven label, if the meanings agree. */
 export const kindOf = (label: string): StatKind | undefined =>
-  byLabel.get(label) ?? SEPARATE.find(([pattern]) => pattern.test(label))?.[1] ?? raceKind(label);
+  byLabel.get(label) ?? SEPARATE.find(([pattern]) => pattern.test(label))?.[1] ?? raceKind(label) ?? specialtyKind(label);
 
 /**
  * Whether this modifier counts for the build. Zero (or a bare base rate) means nothing was
@@ -88,19 +101,25 @@ export function isActive(value: number | string | null, kind?: StatKind): boolea
 }
 
 /** A reported contributor to an element's weapon skill enhancement. */
-export interface Contributor { group: "normal" | "omega"; from: string; value: number; condition: string }
+export interface Contributor { group: "normal" | "omega"; from: string; value: number; condition: string;
+  /** Reaches only some of the group's weapon skills, such as one series. */ limited: boolean }
 
-/** Main and support auras, weapons, the raid's weapon skill boost and sub ally passives. Listed as
- *  reported, never added up: the engine does not report the total. */
+/** The order sources are listed in. */
+export const SOURCES = ["Main summon", "Support summon", "Sub summon", "Weapons", "Characters", "Sub ally", "Raid"];
+
+/** Auras of summons, weapons, the raid's weapon skill boost and passives of characters, as reported.
+ *  They are never added up here: the total comes from the engine. */
 export function contributor(row: { label: string; value: number | string | null; condition?: string | null }): Contributor | undefined {
   if (typeof row.value !== "number" || !isActive(row.value)) return undefined;
   const condition = row.condition ?? "", value = row.value;
-  const weapon = row.label.match(/^(Normal|Omega) skill boost from weapons$/);
-  if (weapon) return { group: weapon[1].toLowerCase() as Contributor["group"], from: "Weapons", value, condition };
+  const weapon = row.label.match(/^(Normal|Omega) (?:skill )?boost from (weapons|characters)$/);
+  if (weapon) return { group: weapon[1].toLowerCase() as Contributor["group"], from: weapon[2] === "weapons" ? "Weapons" : "Characters", value, condition, limited: weapon[2] === "characters" };
   const aura = row.label.match(/^(Main|Support) · .+ · (normal|omega) weapon skill boost$/);
-  if (aura) return { group: aura[2] as Contributor["group"], from: aura[1] === "Main" ? "Main" : "Friend", value, condition };
-  if (row.label === "Encounter boost") return { group: "omega", from: "Raid", value, condition };
-  if (row.label === "Reserve boost") return { group: "omega", from: "Sub ally", value, condition };
+  if (aura) return { group: aura[2] as Contributor["group"], from: aura[1] === "Main" ? "Main summon" : "Support summon", value, condition, limited: false };
+  const sub = row.label.match(/^Sub · .+ · (normal|omega) weapon skills$/);
+  if (sub) return { group: sub[1] as Contributor["group"], from: "Sub summon", value, condition, limited: false };
+  if (row.label === "Encounter boost") return { group: "omega", from: "Raid", value, condition, limited: true };
+  if (row.label === "Reserve boost") return { group: "omega", from: "Sub ally", value, condition, limited: true };
   return undefined;
 }
 

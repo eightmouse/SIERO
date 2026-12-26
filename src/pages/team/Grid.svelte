@@ -8,17 +8,23 @@
   import { ui, toast } from "../../lib/state.svelte";
   import { MAIN_WEAPON, GRID, GRID_ADDS, SUMMON_GROUPS, weaponArt, summonArt, type Weapon } from "../../lib/sample";
   import { weaponOrder } from "./weaponOrder";
-  import { because, builder, team, current, generated } from "../../lib/current.svelte";
+  import { because, builder, team, current, generated, openSkills } from "../../lib/current.svelte";
   const build = $derived(generated());
   import { tick, untrack } from "svelte";
   import { itemInfo, type DisplaySlot } from "../../lib/api";
-  import { assumption } from "../../lib/personal";
+  import { assumption, below, restsOnProgress, SKILL_BASIS, type Registered } from "../../lib/personal";
+
+  import Worth from "./Worth.svelte";
+  import { ofBuild } from "../../lib/drawbacks";
 
   const real = $derived(team());
   import { isAssumed, openOf } from "./basis";
   let { more }: { /** Opens what the team rests on. */ more: () => void } = $props();
   /** An Inventory piece only gets a tag when its progression was assumed. */
   const assumed = (kind: "weapon" | "summon", at: number) => !!build && isAssumed(builder.personal, kind, at);
+  /** Weapons whose skills SIERO picked and the player hasn't confirmed. */
+  const picks = $derived(build ? openSkills() : []);
+  const toCheck = (at: number) => picks.some((w) => w.position === at);
   const tagOf = (s: DisplaySlot) => (build ? (builder.personal ? "" : "Test") : s.how === "Kept" ? "Kept" : s.how === "Swapped" ? "Swap" : "Open");
   const idOf = (s: DisplaySlot) => (s.how === "Open" ? "" : s.id);
   const nameOf = (s: DisplaySlot) => (s.how === "Open" ? s.wiki : s.name);
@@ -30,10 +36,10 @@
   } : { ...MAIN_WEAPON, img: undefined as string | undefined });
   const order = $derived(weaponOrder(real?.weapons.map(idOf) ?? []));
   /** Places nobody fills. They come after the filled ones and aren't pieces, so nothing can be selected there. */
-  const vacant = $derived({ weapon: build ? openOf(builder.personal, "weapon") : 0, summon: build ? openOf(builder.personal, "summon") : 0 });
+  const vacant = $derived({ weapon: build ? openOf(builder.personal, "weapon") : 0, summon: build ? openOf(builder.personal, "summon") : 0, sub_aura: build ? openOf(builder.personal, "sub_aura") : 0 });
   const grid: W[] = $derived(real ? [...order.slice(1).map(slot => {
     const s = real!.weapons[slot];
-    return { id: idOf(s), name: nameOf(s), tag: assumed("weapon", slot) ? "Assumed" : tagOf(s), assumed: assumed("weapon", slot), img: `weapon_b_${idOf(s)}.png`,
+    return { id: idOf(s), name: nameOf(s), tag: toCheck(slot) ? "Check skills" : assumed("weapon", slot) ? "Assumed" : tagOf(s), assumed: assumed("weapon", slot) || toCheck(slot), img: `weapon_b_${idOf(s)}.png`,
       open: s.how === "Open", swap: s.how === "Swapped" };
   }), ...Array.from({ length: vacant.weapon }, (): W => ({ name: "Open", open: true, vacant: true }) as W)] : GRID);
   /** Where the summons start among the pieces. */
@@ -41,7 +47,7 @@
   const summons = $derived(real ? [
     { label: "Main & support", size: "big" as const, items: real.summons.slice(0, 2).map((s, i) => ({ id: idOf(s), role: i ? "SUPPORT" : "MAIN", name: nameOf(s).replace(" (friend summon)", ""), note: i ? "a friend's summon" : assumed("summon", 0) ? "assumed" : tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })) },
     { label: "Sub summons", size: "" as const, items: [...real.summons.slice(2, 6).map((s, i) => ({ id: idOf(s), role: "SUB", name: nameOf(s), note: assumed("summon", i + 2) ? "assumed" : tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })), ...Array.from({ length: vacant.summon }, () => ({ id: "", role: "SUB", name: "Open", note: "your choice" }))] },
-    { label: "Extra subs", size: "ex" as const, items: real.summons.slice(6).map((s, i) => ({ id: idOf(s), role: "EXTRA", name: nameOf(s), note: assumed("summon", i + 6) ? "assumed" : "" })) },
+    { label: "Extra subs", size: "ex" as const, items: [...real.summons.slice(6).map((s, i) => ({ id: idOf(s), role: "EXTRA", name: nameOf(s), note: assumed("summon", i + 6) ? "assumed" : "" })), ...Array.from({ length: vacant.sub_aura }, () => ({ id: "", role: "EXTRA", name: "Open", note: "your choice" }))] },
   ].filter((g) => g.items.length) : SUMMON_GROUPS);
   // for a real team: every piece that differs from the recorded one, and why
   const changes = $derived(real?.reference ? [...real.weapons, ...real.summons].filter((s) => s.how !== "Kept") : []);
@@ -53,6 +59,8 @@
   let popEl = $state<HTMLDivElement>();
   let pop = $state<number | null>(null);
   let popAt = $state({ x: 0, y: 0, above: false });
+  /** How far down it can reach. Opened details scroll inside it. */
+  let room = $state(0);
   let opener: HTMLElement | null = null;
   $effect(() => { if (ui.teamTab !== 1 || ui.screen !== "team") pop = null; });
   async function openFor(index: number, button: HTMLElement) {
@@ -63,9 +71,16 @@
     const s = ui.scale || 1, r = button.getBoundingClientRect(), p = root.getBoundingClientRect();
     const x = Math.min(Math.max((r.left - p.left) / s, 40), 1280 - 40 - 330);
     popAt = { x, y: (r.bottom - p.top) / s + 6, above: false };
+    // Measured at its full height first.
+    room = Infinity;
     await tick();
     const h = popEl?.offsetHeight ?? 0;
-    if (popAt.y + h > p.height / s - 8) popAt = { x, y: (r.top - p.top) / s - 6, above: true };
+    room = p.height / s - 8;
+    if (popAt.y + h <= room) return;
+    const top = (r.top - p.top) / s - 6;
+    // Without room on either side it stands beside the list, so the entry stays in sight.
+    const list = (button.closest(".ap")?.getBoundingClientRect().left ?? r.left) - p.left;
+    popAt = top - h >= 0 ? { x, y: top, above: true } : { x: Math.max(40, list / s - 330 - 8), y: Math.max(0, room - h), above: false };
   }
   function closePop(refocus = false) {
     if (pop === null) return;
@@ -81,16 +96,17 @@
   ] : []);
   const chosen = $derived(items[selection]);
 
-  // Each weapon's own element, never the party's: the proven team's map, else the item record.
+  // Each piece's own element, never the party's: the proven team's map, else the item record.
   const looked = $state<Record<string, string | null>>({});
   $effect(() => {
-    const ids = [main.id, ...grid.map((w) => w.id)].filter((id): id is string => !!id);
+    const ids = [...[main.id, ...grid.map((w) => w.id)].map((id) => ["weapon", id] as const),
+      ...(real ? summons.flatMap((g) => g.items.map((s) => ["summon", s.id] as const)) : [])].filter((x): x is readonly ["weapon" | "summon", string] => !!x[1]);
     const known = real?.reference?.elements ?? {};
     untrack(() => {
-      for (const id of ids) {
+      for (const [kind, id] of ids) {
         if (id in looked || known[id]) continue;
         looked[id] = null;
-        itemInfo("weapon", id).then((info) => { looked[id] = info?.element ?? null; });
+        itemInfo(kind, id).then((info) => { looked[id] = info?.element ?? null; });
       }
     });
   });
@@ -137,10 +153,41 @@
     });
     return { shared, copies: configured };
   });
+  /** A summon in one of the four ordinary sub places without a sub aura that counts. The engine lists each one that does. */
+  const statsOnly = $derived(!!build && chosen?.kind === "summon" && chosen.slot >= 2 && chosen.slot <= 5 && !explanation.shared.length);
   /** Which of the player's copies fill the chosen entry, and what was assumed about them. */
   const used = $derived((builder.personal?.copies ?? []).flatMap((c) =>
-    c.outcome === "selected" && c.kind === chosen?.kind && chosenGroup.some((m) => m.slot === c.position) && c.standing !== "confirmed" ? [c.standing === "lowered" ? "Counts at 5★. What transcendence adds isn't included." : `Assumed: ${assumption(c) || "progression not confirmed"}. You haven't confirmed this copy.`] : [])
+    c.outcome === "selected" && c.kind === chosen?.kind && chosenGroup.some((m) => m.slot === c.position)
+      ? [below(c) && `Counts at ${below(c)}.${c.limits.includes("transcendence_left_out") ? " What transcendence adds isn't included." : ""}`,
+        // One counted with an upgrade says so where the upgrade is explained. What it has now is known.
+        restsOnProgress(c) && !c.worth?.upgrade?.counted && `Assumed: ${assumption(c) || "progression not confirmed"}. You haven't confirmed this copy.`].filter((line) => !!line) : [])
     .filter((line, i, all) => all.indexOf(line) === i));
+  /** The skills the player chooses in the game, for each copy of the chosen entry: theirs, or picked by SIERO. */
+  const chosenSkills = $derived((builder.personal?.copies ?? []).flatMap((c) => {
+    if (!build || c.outcome !== "selected" || c.kind !== "weapon" || chosen?.kind !== "weapon" || !c.weapon_skills?.length || !chosenGroup.some((m) => m.slot === c.position)) return [];
+    const open = picks.find((w) => w.position === c.position)?.skills ?? [];
+    return [{ uid: c.uid, open: open.length > 0, skills: c.weapon_skills.map((s) => ({ slot: s.slot, name: s.name ?? "Not specified",
+      // One the player confirmed since the team was built is theirs now.
+      is: SKILL_BASIS[s.basis === "assumed" && !open.some((o) => o.slot === s.slot) ? "confirmed" : s.basis] })) }];
+  }));
+  /** What SIERO found about the copies of the chosen entry. Copies with the same answer share one. */
+  const worths = $derived.by(() => {
+    if (!build || !chosen) return [];
+    const by = new Map<string, { worth: NonNullable<Extract<Registered, { outcome: "selected" }>["worth"]>; members: Item[] }>();
+    for (const c of builder.personal?.copies ?? []) {
+      if (c.outcome !== "selected" || c.kind !== chosen.kind || !c.worth) continue;
+      const member = chosenGroup.find((m) => m.slot === c.position);
+      if (!member) continue;
+      const key = JSON.stringify(c.worth), row = by.get(key);
+      if (row) row.members.push(member); else by.set(key, { worth: c.worth, members: [member] });
+    }
+    return [...by.values()];
+  });
+  /** Weapons whose drawback the numbers leave out. */
+  const costly = $derived(new Set(build ? ofBuild(build).filter((d) => d.code === "copy_drawback_not_stated").flatMap((d) => d.names) : []));
+  /** Whether another piece of the player's would do better in this entry's place. */
+  const beaten = (members: Item[]) => (builder.personal?.copies ?? []).some((c) =>
+    c.outcome === "selected" && members.some((m) => m.kind === c.kind && m.slot === c.position) && !!c.worth?.alternatives.some((a) => a.result === "stronger"));
   const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 </script>
 
@@ -155,12 +202,12 @@
     <p class="nosample">{#if current.error}<b>Couldn't build this raid's team:</b> {current.error}. Showing the sample.{:else}<b>No recorded clears for this raid yet.</b> Showing the sample team; building from damage maths comes next.{/if}</p>
   {/if}
   <div class="panel gp" class:extra={ADDITIONAL} class:wide={grid.length > 9}>
-    <div class="pnh"><b>Weapon grid</b><span>{#if vacant.weapon + vacant.summon}<button class="whyopen" aria-haspopup="dialog" onclick={more}>Why are places open?</button>{/if}{build ? build.strategy : real ? "based on a recorded team" : "Omega · katana"}</span></div>
+    <div class="pnh"><b>Weapon grid</b><span>{#if vacant.weapon + vacant.summon + vacant.sub_aura}<button class="whyopen" aria-haspopup="dialog" onclick={more}>Why are places open?</button>{/if}{build ? build.strategy : real ? "based on a recorded team" : "Omega · katana"}</span></div>
     <div class="gbody">
       <div class="tl wt main" class:chosen={isChosen(0)} class:marked={!!(real ? elementOf(main.id) : main.element)} data-tip={main.id ? `weapon:${main.id}` : undefined}><div class="fc"><div class="in">
         {@render inspect(0)}
         {#if main.id && main.img}<img class="wflat main" src={art(main.img)} alt="" />{:else if main.id}<img class="wf" src={art(weaponArt(main.id))} alt="" use:blade={{ angle: 64, inset: 22 }} />{/if}
-        <span class="tg">MAIN</span><b class="nm">{main.name}<small>{main.note}{build && assumed("weapon", 0) ? " · assumed" : ""}</small></b>
+        <span class="tg">MAIN</span><b class="nm">{main.name}<small>{main.note}{build && toCheck(order[0]) ? " · check skills" : build && assumed("weapon", 0) ? " · assumed" : ""}</small></b>
         {#if main.maxUncap}<span class="stars">{#each Array(main.maxUncap) as _, k}<i class:on={k < main.uncap}>★</i>{/each}</span>{/if}
         <span class="el"><ElementMark el={real ? elementOf(main.id) : main.element} size={18} /></span>
         {#if main.sl}<span class="sl">SL {main.sl}</span>{/if}
@@ -204,6 +251,8 @@
               onclick={(e) => { e.stopPropagation(); openFor(g.index, e.currentTarget); }}>
               {#if elementOf(g.item.id)}<ElementMark el={elementOf(g.item.id)} size={15} />{:else}<i class="noel"></i>{/if}
               <b>{g.item.name}</b>{#if g.members.length > 1}<em>×{g.members.length}</em>{/if}
+              {#if beaten(g.members)}<i class="better" title="One of your other weapons would do better here">↑</i>{/if}
+              {#if costly.has(g.item.name)}<i class="cost" title="Its drawback isn't counted">!</i>{/if}
               {#if g.members.some((m) => m.role === "Main hand")}<small title="Main hand">M</small>{/if}
             </button>
           {/each}
@@ -218,7 +267,7 @@
             </button>
           {/each}
         </div>
-        <p class="hint">Select an entry to see what it contributes to this team.</p>
+        <p class="hint" class:costly={costly.size}>{#if costly.size}<i class="cost">!</i> Its drawback isn't counted.{" "}{/if}Select an entry to see what it contributes to this team.</p>
       </div>
     {:else if real}
       <div class="pnh"><b>What changed from the recorded grid</b><span>{changes.length ? `${changes.length} piece${changes.length === 1 ? "" : "s"}` : "nothing"}</span></div>
@@ -248,7 +297,7 @@
             <div class="tl sm {g.size}" class:chosen={!!s.id && isChosen(index)} class:vacant={build && !s.id} class:main={s.role === "MAIN"} data-tip={s.id ? `summon:${s.id}` : undefined}><div class="fc"><div class="in">
               {#if s.id || !build}{@render inspect(index)}{/if}
               {#if s.id}<img src={art(summonArt(s.id))} alt="" />{/if}<span class="shd"></span><span class="sheen"></span>
-              <span class="sel" hidden={!s.id}><ElementMark el={(real && s.id && real.reference?.elements[s.id]) || real?.element || "fire"} size={g.size === "ex" ? 15 : 17} /></span>
+              <span class="sel" hidden={!s.id || !!real && !elementOf(s.id)}><ElementMark el={real ? elementOf(s.id) : "fire"} size={g.size === "ex" ? 15 : 17} /></span>
               <span class="lab"><small>{s.role}</small><b>{s.name}</b><span class:guess={s.note === "assumed"}>{s.note}</span></span>
             </div></div></div>
           {/each}
@@ -259,9 +308,15 @@
   {#if build && pop !== null && chosen}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div id="equip-pop" class="epop" class:above={popAt.above} role="dialog" tabindex="-1" aria-label="{chosen.name}: contribution" bind:this={popEl}
-      style:left="{popAt.x}px" style:top="{popAt.y}px" onclick={(e) => e.stopPropagation()}>
+      style:left="{popAt.x}px" style:top="{popAt.y}px" style:max-height="{Math.min(430, popAt.above ? popAt.y : room - popAt.y)}px" onclick={(e) => e.stopPropagation()}>
       <strong>{chosen.name}{chosenGroup.length > 1 ? ` ×${chosenGroup.length}` : ""}<span>{chosen.kind === "weapon" ? positions(chosenGroup) : chosen.role === "Support" ? "Friend support" : chosen.role}</span></strong>
       {#each used as line}<p class="quiet">{line}</p>{/each}
+      {#each chosenSkills as c (c.uid)}
+        <b class="lbl">Its skills</b>
+        {#each c.skills as s (s.slot)}<p class="copy"><b>Skill {s.slot}</b> {s.name}<span>{" · " + s.is}</span></p>{/each}
+        {#if c.open}<p class="quiet">Your weapon may have other skills. <button class="check" onclick={more}>Check them</button></p>{/if}
+      {/each}
+      {#each worths as w}<Worth worth={w.worth} kind={chosen.kind === "weapon" ? "weapon" : "summon"} label={worths.length > 1 ? positions(w.members) : ""} />{/each}
       <b class="lbl">Counted in this build</b>
       {#each explanation.shared as message}<p>{message}</p>{/each}
       {#each explanation.copies as copy}
@@ -271,9 +326,9 @@
         <p class="quiet">The other {chosenGroup.length - explanation.copies.length === 1 ? "copy has" : "copies have"} no skill details yet.</p>
       {/if}
       {#if !explanation.shared.length && !explanation.copies.length}
-        <p class="quiet">{chosen.kind === "weapon" ? "Nothing listed for this weapon on its own. The totals of the grid are in Details." : "Nothing listed for this summon yet."}</p>
+        <p class="quiet">{chosen.kind === "weapon" ? "Nothing listed for this weapon on its own. The totals of the grid are in Details." : statsOnly ? "SIERO counts only its ATK and HP here, whatever its element. Its main aura doesn't work as a sub summon." : "Nothing listed for this summon yet."}</p>
       {/if}
-      <p class="why">SIERO compares whole teams. Why this piece was chosen isn't reported yet.</p>
+      <p class="why">{worths.length ? "SIERO changed one piece at a time and kept the rest. It didn't check changing several at once." : chosen.role === "Support" ? "SIERO compares whole teams. It doesn't say yet what this summon adds on its own." : "SIERO compares whole teams. Why this piece was chosen isn't reported yet."}</p>
     </div>
   {/if}
 </div>
@@ -294,6 +349,9 @@
   .wlist em { flex: none; font-style: normal; font-weight: 850; color: var(--accent-text); font-variant-numeric: tabular-nums; }
   .wlist small { flex: none; margin-left: auto; min-width: 17px; padding: 1px 4px; border-radius: 4px; text-align: center; font-size: 9px; font-weight: 850;
     color: #382919; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
+  .cost { flex: none; width: 13px; font-style: normal; font-weight: 900; text-align: center; color: var(--gold-ink); }
+  :global(:root[data-style$="dark"]) .cost { color: var(--gold-2); }
+  .better { flex: none; margin-left: auto; font-style: normal; font-weight: 900; color: var(--accent-text); } .better + small { margin-left: 0; }
   .noel { flex: none; width: 15px; height: 15px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--edge-2); }
   .slist button { gap: 7px; padding: 0 8px 0 5px; font-size: 12px; }
   .slist small { flex: none; min-width: 19px; padding: 2px 3px; border-radius: 4px; text-align: center; font-size: 9px; font-weight: 850; letter-spacing: .02em;
@@ -305,13 +363,13 @@
   .dense .wlist { grid-auto-rows: 25px; gap: 4px 8px; }
   .dense .slist { grid-auto-rows: 24px; gap: 4px 6px; }
   .dense .wlist button { font-size: 12px; }
-  .dense .hint { display: none; }
+  .dense .hint:not(.costly) { display: none; }
   .wlist button:hover, .slist button:hover, .wlist button[aria-pressed="true"], .slist button[aria-pressed="true"] { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold); }
   .wlist button[aria-pressed="true"], .slist button[aria-pressed="true"] { background: color-mix(in srgb, var(--gold) 16%, var(--card-2)); }
   .wlist button:focus-visible, .slist button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
   /* the contribution popover: the Details window's navy header line, on the overlay surface */
   .epop { position: absolute; z-index: 45; width: 330px; padding: 10px 13px 11px; border-radius: 12px; background: var(--overlay); border: 1px solid var(--gold);
-    box-shadow: 0 18px 44px #0006, inset 0 3px 0 #2a3d68; line-height: 1.42; font-size: 12px; overflow-wrap: anywhere; animation: epop .18s var(--ease); }
+    box-shadow: 0 18px 44px #0006, inset 0 3px 0 #2a3d68; line-height: 1.42; font-size: 12px; overflow-wrap: anywhere; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--gold) transparent; animation: epop .18s var(--ease); }
   .epop.above { transform: translateY(-100%); animation-name: epopup; }
   @keyframes epop { from { opacity: 0; transform: translateY(-4px); } }
   @keyframes epopup { from { opacity: 0; transform: translateY(calc(-100% + 4px)); } }
@@ -321,6 +379,7 @@
   .epop p + p { margin-top: 3px; }
   .epop .copy b { color: var(--accent-text); font-weight: 850; }
   .epop .copy span { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .epop .check { font: inherit; font-weight: 750; color: var(--ink); text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; }
   .epop .quiet { color: var(--ink-2); }
   .epop .why { margin-top: 7px; padding-top: 6px; border-top: 1px dashed color-mix(in srgb, var(--gold) 40%, transparent); font-size: 10.5px; color: var(--ink-3); }
   .inspect { position: absolute; inset: 0; z-index: 4; width: 100%; }

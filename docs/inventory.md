@@ -15,7 +15,7 @@ SIERO builds teams. It is not an account tracker, so the ordinary Inventory asks
 | Characters | Ownership. Nothing else |
 | Weapons, summons | Each physical copy and, for a copy that needs it, its uncap and transcendence |
 
-Level, skill level, SP and plus marks have no input. The fields stay, for values recorded earlier and for later recognition.
+Level, skill level, SP and plus marks have no input. The fields stay, for values recorded earlier and for those read from a screenshot.
 
 Five things are kept apart:
 
@@ -94,14 +94,35 @@ A write either happens completely or not at all. It returns the new row, or fail
 | `not_saved` | This edit failed and nothing changed. It can be tried again | `reason` |
 | `storage_unavailable` | The player file cannot be used in this session | `reason` |
 | `newer_database` | The player file comes from a newer SIERO | |
+| `account_not_taken_over` | An account answer came before the old answers were taken over. Nothing changed | |
+| `upgrade_failed` | An account answer, while the file is still at version 3 because its upgrade failed. Copies work, and the next start tries again | `reason` |
 
 `expected_copies` is the number of active copies the caller saw, so a double click adds one copy, not two.
+
+## Account answers
+
+What the player says about their account is in the same file, so every backup holds it: classes and class skills they have or don't have, the sub aura slots, and the chosen skills of single weapon copies. Why it is built this way is in [Account answers in Inventory backups](account-backup-design.md).
+
+| Command | Does |
+| --- | --- |
+| `account_read()` | Every answer, and `origin` |
+| `account_take_over(record)` | Stores the answers the window kept in local storage before file version 4, or `null` when there were none. Only while `origin` is `empty` |
+| `account_set_unlocks(kind, ids, unlocked)` | Says for all `ids` at once: `true` have it, `false` don't have it, `null` not said. `kind` is `class` or `skill` |
+| `account_set_sub_aura_slots(open)` | `true`, `false` or `null` |
+| `account_set_weapon_skill(uid, slot, skill)` | The skill in one slot of a registered weapon copy. `null` is not said |
+
+- The three `set` commands change only what they name and give back every answer as stored. That is what the window shows and writes to local storage. Two windows then can't undo each other's answers.
+- `origin` is `empty` until the old answers were taken over, then `set`, also when there were none. While it is `empty` every answer is refused, because it would lock the old ones out. Copies can be edited.
+- `account_take_over` returns `taken` and `left_out`: weapon skills whose copy isn't in the file or is another item there. A second window gets `taken: false` and the stored answers. A class or skill said to be both is stored as not said. A record of a newer version is refused with `invalid` (`version`).
+- `record` has the shape of the old local storage object. A weapon's skills also say whether the copy is `removed`. They stay for an undo, and are not sent to the team engine.
+- An answer uses the session's routine backup like an edit, but doesn't raise the Inventory revision: no copy changed, and a team's request carries the answers. Taking over uses no routine backup.
+- A `temporary` Inventory starts with `set` and no answers.
 
 ## Storage states
 
 | State | Meaning |
 | --- | --- |
-| `ready` | Edits are saved |
+| `ready` | Edits are saved. Also for a healthy version 3 file whose upgrade failed: only the account answers are refused then |
 | `temporary` | Qualification mode. Edits work and are gone on close |
 | `unavailable` | The file is damaged, locked, read-only or could not be upgraded. Reason given |
 | `newer_database` | A newer SIERO upgraded the file |
@@ -114,12 +135,24 @@ In the last two states the app still starts, the file is left as it is and is ne
 
 **From version 2.** Only private review builds wrote it. It gains `unverified`. Those builds marked a whole row as `manual` when one value was edited, so a version 1 row edited there gets `v1` back and all its values unverified. It is recognized by its missing `item_name`.
 
+**From version 3.** It gains the three account tables, empty. No copy changes.
+
 1. A read-only check comes first. A damaged or newer file is not written to.
 2. The write lock is taken and the version read again, so only one of several SIERO windows upgrades.
 3. A backup is written to `backups/` beside the player file, reopened, checked and compared.
-4. The upgrade runs in one transaction. If it is interrupted, the file is as it was.
+4. The upgrade runs in one transaction. If it is interrupted, the file is as it was. Foreign keys are off during it, because a table that another one refers to can't be rebuilt otherwise, and every reference is checked before the commit.
 
-Upgrade backups (`user-before-v3-…sqlite`) are never deleted by SIERO. Before the first edit of each session it also keeps a routine backup (`user-edit-…sqlite`), the newest three. If that backup fails, the edit is refused with `not_saved` and the next edit tries again.
+Upgrade backups (`user-before-v4-…sqlite`) are never deleted by SIERO. Before the first edit of each session it also keeps a routine backup (`user-edit-…sqlite`), the newest five. If that backup fails, the edit is refused with `not_saved` and the next edit tries again.
+
+### Going back to an older SIERO
+
+A player file only goes forward. A SIERO that knows version 3 can't open version 4: it reports `newer_database`, leaves the file as it is, and shows no Inventory. The desktop check tests this refusal with a made-up later version, not yet with a real version 4 file. Nothing converts a file back.
+
+- **Before an upgrade:** keep the last executable for the old version. My own player file is upgraded only after I approve it, and not by a build I just want to look at.
+- **Going back:** close SIERO, keep the current `user.sqlite` with its `-wal` and `-shm` files somewhere else, and put a copy of `user-before-v4-…sqlite` in its place as `user.sqlite`. Everything changed in the Inventory since the upgrade is missing then.
+- **Account answers:** the window's second copy in local storage keeps the shape older versions read. It holds the latest answers, not those from the time of the backup. I haven't tested an older SIERO with it.
+- **Builds that share a data folder** have to know the same file version. All review builds share one folder, so after a build with version 4 the earlier ones can't open that Inventory.
+- **Future versions** need the same: a checked backup before the upgrade, a refusal by older versions that leaves the file alone, and these steps in the release notes.
 
 **Going back:** close SIERO, move `user.sqlite`, `user.sqlite-wal` and `user.sqlite-shm` aside, and copy the backup in as `user.sqlite`. Edits made since the backup are not in it.
 
@@ -141,9 +174,18 @@ The team engine reads the snapshot through `composition::runtime`, which checks 
 - `in_catalog` means that the item exists, not that it is supported. Check the ID and maximum again in the pack the engine uses.
 - `awakening` and `extras_json` are always unverified.
 
-## Screenshot import later
+## Screenshot import
 
-An import will use the same add and update rules, as one batch, after the player confirms it. `expected_copies` and `revision` keep an old review from overwriting newer edits. Nothing in the Inventory depends on it.
+An import uses the same add and update rules, as one all-or-nothing edit (`inventory_import`), after the player confirms it. `expected_copies` and `revision` keep an old review from overwriting newer edits. Nothing in the Inventory depends on it. It is in development: [Screenshot import](screenshot-import.md).
+
+## Later: drawbacks of Odious weapons
+
+Not built, decided on 26 December 2026. An Odious weapon can have a drawback that belongs to the single copy. The Inventory has no field for it, so SIERO can only say that it left the drawback out.
+
+- A copy gets a field for its drawback, with "not stated" as a state of its own. Not stated never means that the copy has none.
+- The engine then weighs the drawback of that copy against what the weapon gives, by encounter and strategy. That is part of the [equipment evaluation](p5-contract.md).
+- Reading it from a screenshot is to be examined first, because the recognizer is frozen and doesn't read it.
+- It needs a new version of the player file, which needs my approval of its own.
 
 ## Acceptance
 
@@ -159,7 +201,9 @@ An import will use the same add and update rules, as one batch, after the player
 ## Checks
 
 - `cargo test -p siero-core inventory` covers storage: upgrades of empty, populated and odd files, large numbers, unverified values, stops at every step, full disk, locked and damaged files, copies, undo and refusals. With `SIERO_PACK` set to a game pack, `cargo test -p siero-core real_catalog -- --ignored` registers every item in it.
-- `node scripts/check-inventory.mjs "standalone/review/SIERO Review.exe"` runs a private review build with a populated file: restarts, a kill, a second window, unusable files, and teams built, refused and corrected through the real buttons. It needs Node.js 24 and uses the review build's own data folder.
+- `node scripts/check-inventory.mjs "standalone/review/SIERO Review.exe"` runs a private review build with a populated file: restarts, a kill, a second window, unusable files, and teams built, refused and corrected through the real buttons. It needs Node.js 24. All desktop checks run on a new data folder in the system's folder for temporary files: they pass it in `SIERO_CHECK_DATA`, which only a review build reads, and refuse a build that doesn't know it. So they never open a real Inventory.
+- `node scripts/check-account.mjs "standalone/review/SIERO Review.exe"` does the same for the account answers: taking old ones over, two windows, a failed save, a backup put back, and damaged and newer answers.
+- `node scripts/check-weapon-skills.mjs "standalone/review/SIERO Review.exe" [folder for pictures] [raids...]` registers Dark Opus weapons without their skills, builds a team with the real engine, reads why the pieces are there, confirms the skills SIERO picked and builds again.
 
 ## Account
 
@@ -169,14 +213,19 @@ A class or skill the player hasn't mentioned may be used, and the team then says
 
 The friend's summon is a recommendation for what to pick in the game. It is never shown as owned, or as certain to be in the support list. SIERO only picks summons the game lets friends set as support.
 
-A small Inventory still gives a team. Places SIERO can't fill stay **open**, for the player's own choice. The team says how many copies wait for something from the player, how many SIERO can't evaluate yet, and that its numbers only count the filled places. It never says that no better piece exists.
+A small Inventory still gives a team. Places SIERO can't fill stay **open**, for the player's own choice. The team says how many copies wait for something from the player, how many SIERO can't evaluate yet, how many an equip limit keeps out, and that its numbers only count the filled places. It never says that no better piece exists.
+
+The game lets some weapon families into a party only once. **Your Inventory** on a team lists every usable copy such a limit keeps out, with the rule and the weapon that is already in the team. That is a rule of the game. It doesn't say that the copy would have made the team better.
+
+Some weapons let the player choose their skills in the game. SIERO asks for them per copy, and only for the slots a copy has at its stars. Without stated stars it asks for all of them, because it then assumes the highest. Until they are chosen, a team can use the weapon with skills SIERO picks. The team marks them, and asks the player to check them. The Inventory names how many such weapons there are and can show only those. An import leads there too.
 
 Transcended characters and summons count at 5★. They are listed apart from assumed progression, because the player has nothing to correct.
 
-The answers are not in `user.sqlite`. They are one versioned JSON object, `siero.account`, in the app's local storage, written by [account.svelte.ts](../src/lib/account.svelte.ts). It holds classes and class skills the player has or doesn't have, whether the sub aura slots are open, and the skills of weapons that have a choice.
+The answers are in `user.sqlite`, see [Account answers](#account-answers). [account.svelte.ts](../src/lib/account.svelte.ts) shows them and saves each one. An answer shows at once. If it can't be saved, the saved ones come back and the screen says why.
 
 - `sub_aura_slots` is `null` until the player answers. A team is then built with the slots closed, and says so.
-- Weapon skills are kept with the copy's `uid` and `item_id`. A restored Inventory can give a `uid` to another item. The engine then leaves the skills out, and the team says so.
-- A record from a newer version is never read or overwritten.
+- Skills of a weapon the player removed are kept for an undo and not sent to the engine.
+- If the old answers can't be taken over, or a newer SIERO wrote them, no answer can be changed. The Inventory works as usual.
+- If the file couldn't be upgraded to version 4, it is the same, and the next start tries again. There is no "Try again" for it.
 
-**Backup.** An Inventory backup doesn't contain this record yet. The backup and restore workflow has to include it, and restoring an Inventory without it has to leave it alone.
+**The second copy.** Local storage has the same record under `siero.account`, written by [account-record.ts](../src/lib/account-record.ts). It counts only while the player file has no answers: at the first start after the upgrade, and after a backup from before it was put back. A record that would be lost is kept first: under `siero.account.damaged` if it can't be read, under `siero.account.replaced` if a backup says something else or weapon skills were left out. What was left out or damaged is said under Inventory until the player closes the notice.

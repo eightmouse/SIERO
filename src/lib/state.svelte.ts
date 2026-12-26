@@ -43,6 +43,8 @@ export const ui = $state({
   account: false,
   /** Its page. */
   accountPage: "classes" as "classes" | "skills",
+  /** The Inventory shows only the weapons whose skills the player still has to choose. */
+  lacking: false,
   /** Current stage scale, for converting screen pixels to stage pixels. */
   scale: 1,
   toast: "",
@@ -62,6 +64,13 @@ export function go(screen: Screen) {
 export function openAccount(page: typeof ui.accountPage = "classes") {
   ui.account = true;
   ui.accountPage = page;
+  go("collection");
+}
+
+/** Opens the Inventory at the weapons whose skills are missing. */
+export function openLacking() {
+  ui.account = false;
+  ui.lacking = true;
   go("collection");
 }
 

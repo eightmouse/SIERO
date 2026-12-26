@@ -18,3 +18,7 @@ lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
+
+# The search runs while the player waits. For everything else size matters more.
+[profile.release.package.siero-core]
+opt-level = 3

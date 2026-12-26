@@ -16,11 +16,14 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../schema/user_v1.sql"),
     include_str!("../../schema/user_v2.sql"),
     include_str!("../../schema/user_v3.sql"),
+    include_str!("../../schema/user_v4.sql"),
 ];
 const CURRENT: i64 = MIGRATIONS.len() as i64;
+/// The version that only lacks the account answers. Its copies are stored as in version 4.
+const WITHOUT_ACCOUNT: i64 = 3;
 
 /// Routine backups kept. Upgrade backups are never deleted.
-const KEEP: usize = 3;
+const KEEP: usize = 5;
 
 #[derive(Debug)]
 pub(super) enum Refused {
@@ -69,12 +72,12 @@ impl Store {
     /// Opens the player file in `dir`, creating or upgrading it if needed. Always gives a
     /// store: one that cannot be used says why in `storage()`.
     pub fn open(dir: &Path, items: Items) -> Self {
-        let (conn, state, reason) = match open_file(dir) {
-            Ok(conn) => (Some(conn), State::Ready, None),
-            Err(Refused::Newer) => (None, State::NewerDatabase, None),
-            Err(Refused::Other(reason)) => (None, State::Unavailable, Some(reason)),
+        let (conn, state, reason, not_upgraded) = match open_file(dir) {
+            Ok((conn, not_upgraded)) => (Some(conn), State::Ready, None, not_upgraded),
+            Err(Refused::Newer) => (None, State::NewerDatabase, None, None),
+            Err(Refused::Other(reason)) => (None, State::Unavailable, Some(reason), None),
         };
-        Store { items, conn, storage: Storage { state, reason }, dir: Some(dir.to_path_buf()), backed_up: false }
+        Store { items, conn, storage: Storage { state, reason }, dir: Some(dir.to_path_buf()), backed_up: false, not_upgraded }
     }
 
     /// An empty Inventory in memory, for qualification and tests.
@@ -83,8 +86,10 @@ impl Store {
         for sql in MIGRATIONS {
             conn.execute_batch(sql)?;
         }
+        // Nothing to take over: it starts without answers.
+        conn.execute("UPDATE account_state SET origin = 'set'", [])?;
         let storage = Storage { state: State::Temporary, reason: None };
-        Ok(Store { items, conn: Some(conn), storage, dir: None, backed_up: true })
+        Ok(Store { items, conn: Some(conn), storage, dir: None, backed_up: true, not_upgraded: None })
     }
 
     /// The routine backup before a session's first edit. If it fails, so does the edit.
@@ -108,7 +113,8 @@ impl Store {
     }
 }
 
-fn open_file(dir: &Path) -> Opened<Connection> {
+/// Also says why a file stayed at the version without account answers.
+fn open_file(dir: &Path) -> Opened<(Connection, Option<String>)> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(USER_FILE);
     if path.exists() {
@@ -118,14 +124,33 @@ fn open_file(dir: &Path) -> Opened<Connection> {
     conn.busy_timeout(Duration::from_secs(5))?;
     use_wal(&conn)?;
     conn.pragma_update(None, "synchronous", "FULL")?;
-    conn.pragma_update(None, "foreign_keys", "ON")?;
+    // Rebuilding a table that another one refers to fails while they are on, and they can't be
+    // switched inside the transaction. The upgrade checks the references itself.
+    conn.pragma_update(None, "foreign_keys", "OFF")?;
+    let mut not_upgraded = None;
     if version(&conn)? != CURRENT {
         // Dropping the connection on an error rolls everything back.
         conn.execute_batch("BEGIN IMMEDIATE")?;
-        upgrade(&conn, &path, &dir.join("backups"))?;
-        conn.execute_batch("COMMIT")?;
+        let done = upgrade(&conn, &path, &dir.join("backups")).and_then(|()| Ok(conn.execute_batch("COMMIT")?));
+        if let Err(e) = done {
+            // Some errors have rolled back already.
+            if !conn.is_autocommit() {
+                conn.execute_batch("ROLLBACK")?;
+            }
+            match e {
+                Refused::Other(reason) if usable_without_account(&conn)? => not_upgraded = Some(reason),
+                e => return Err(e),
+            }
+        }
     }
-    Ok(conn)
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    Ok((conn, not_upgraded))
+}
+
+/// Whether the copies can be used although the upgrade failed. The next start tries it again.
+fn usable_without_account(conn: &Connection) -> rusqlite::Result<bool> {
+    let health: String = conn.query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))?;
+    Ok(version(conn)? == WITHOUT_ACCOUNT && health == "ok" && references_hold(conn)?)
 }
 
 fn version(conn: &Connection) -> rusqlite::Result<i64> {
@@ -197,6 +222,9 @@ pub(super) fn upgrade(conn: &Connection, path: &Path, backups: &Path) -> Opened<
     if found > 0 && identities(conn)? != before {
         return Err(Refused::Other("Upgrading the file did not keep every copy.".into()));
     }
+    if !references_hold(conn)? {
+        return Err(Refused::Other("Upgrading the file broke a reference.".into()));
+    }
     conn.pragma_update(None, "user_version", CURRENT)?;
     point("upgrade");
     Ok(())
@@ -210,6 +238,11 @@ fn identities(conn: &Connection) -> rusqlite::Result<Vec<(String, i64, String)>>
     )?;
     let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     rows.collect()
+}
+
+/// Whether every reference finds its row. `integrity_check` doesn't look at that.
+fn references_hold(conn: &Connection) -> rusqlite::Result<bool> {
+    Ok(!conn.prepare("PRAGMA foreign_key_check")?.exists([])?)
 }
 
 /// Rows in every table, to compare a backup with its source.
@@ -237,7 +270,7 @@ fn back_up(conn: &Connection, dir: &Path, prefix: &str) -> Opened<()> {
         std::fs::OpenOptions::new().write(true).open(&part)?.sync_all()?;
         let copy = read_only(&part)?;
         let health: String = copy.query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))?;
-        if health != "ok" || contents(&copy)? != contents(conn)? {
+        if health != "ok" || !references_hold(&copy)? || contents(&copy)? != contents(conn)? {
             return Err(Refused::Other("The backup differs from the original.".into()));
         }
         Ok(())

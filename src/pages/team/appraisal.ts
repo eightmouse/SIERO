@@ -1,6 +1,30 @@
 import type { Evidence, Generated } from "../../lib/api";
 import { CODES } from "../../lib/presentation";
-import { aura, effect, say, tool } from "../../lib/words";
+import { aura, effect, say, skillBoost, tool } from "../../lib/words";
+
+/** What a piece brings. The note says why something isn't counted. */
+export type Contribution = Evidence & { note?: string };
+
+/** Passives for weapon skills that the engine's sentences leave out: those of front characters, and
+ *  any that isn't counted because another one may not add up with it. */
+function passives(build: Generated, id: string, name: string, position: number): Contribution[] {
+  const front = position < 3;
+  const found = (build.evaluation?.effects ?? []).filter((e) => (e.domain === "normal_skill_boost" || e.domain === "omega_skill_boost")
+    && e.source.kind === (front ? "character" : "reserve") && e.source.position === position && e.stated);
+  return ([["active", null], ["unevaluated", "stacking_not_established"]] as const).flatMap(([status, reason]) => {
+    if (status === "active" && !front) return [];
+    const own = found.filter((e) => e.status === status && (!reason || e.reason === reason));
+    return [...new Set(own.map((e) => e.source.ability))].map((ability): Contribution => {
+      const same = own.filter((e) => e.source.ability === ability);
+      const families = same.flatMap((e) => e.conditions ?? []).filter((c) => c.kind === "skill_family").flatMap((c) => c.subject?.split("|") ?? []);
+      const text = skillBoost(`${same[0].stated!.value}%`, [...new Set(families)]);
+      return { kind: "skill", actor_id: id, actor: name, source: "Passive", skill: ability ?? "", effects: [reason ? `Not counted: ${text}` : text],
+        note: reason ? "Another ally's passive raises the same weapon skills. SIERO counts the stronger one, because it isn't confirmed that they add up." : undefined };
+    });
+  });
+}
+/** The families don't fit on a narrow line. The full text opens below it. */
+const short = (text: string) => text.replace(/^(Not counted: )?(\d+%) boost to .+ weapon skills$/, (_, not, n) => `${n} weapon skill boost${not ? ", not counted" : ""}`);
 
 export function preview(item: Evidence) {
   if (item.kind !== "skill") {
@@ -23,7 +47,8 @@ export function preview(item: Evidence) {
 
 /** Preserve engine order. The complete label and source are available on activation. */
 export function brief(item: Evidence) {
-  const [badge, label] = preview(item);
+  const [badge, full] = preview(item);
+  const label = short(full);
   if (label.length <= 38) return [badge, label];
   const parts = label.split(/ · |, /);
   if (parts.length > 1 && parts[0].length <= 23) {
@@ -78,7 +103,7 @@ export function limitations(build: Generated) {
     const notice = build.evaluation?.notices[i];
     const entry = notice && CODES.NoticeCode[notice.code];
     if (!notice || !entry || entry === "pending" || !("words" in entry)) return say(sentence);
-    const names = notice.subjects.map(nameOf).filter(Boolean).join(", ");
+    const names = [...new Set(notice.subjects.map(nameOf).filter(Boolean))].join(", ");
     const text = entry.words.replace("{name}", names || "{name}").replace("{value}", String(notice.value ?? "{value}"));
     return text.includes("{") ? say(sentence) : text;
   });
@@ -90,14 +115,16 @@ export function appraisal(build: Generated) {
   const actors = [{ id: build.class_id, name: build.class }, ...build.selections.characters];
   const rows = actors.map(({ id, name }, index) => {
     const key = index === 0 ? "mc" : index <= 3 ? "c" + (index - 1) : "s" + (index - 1);
-    const evidence = skills.filter(e => e.actor_id === id);
-    const full = evidence[0]?.effects[0] ? effect(evidence[0].effects[0]) : index > 3 ? "Sub ally" : "No skill counted";
+    const evidence: Contribution[] = skills.filter(e => e.actor_id === id);
+    if (index) evidence.push(...passives(build, id, name, index - 1));
+    const first = evidence[0]?.kind === "skill" ? evidence[0].effects[0] : undefined;
+    const full = first ? effect(first) : index > 3 ? "Sub ally" : "No skill counted";
     return {
       heading: "What " + name + " brings",
       alternatives: index === 0 ? "Other classes you could use" : "Others you could use for " + name,
       id: key, name, k: index === 0 ? "CLASS " + name : name.toUpperCase(),
       // The line and the piece are narrow. "Self" stays, and the full text opens below the line.
-      v: full.replace(/, all allies$/, ""), full,
+      v: short(full).replace(/, all allies$/, ""), full,
       target: index <= 3 ? key : "", na: false, evidence,
     };
   });
@@ -108,8 +135,14 @@ export function appraisal(build: Generated) {
     evidence: messages.filter(e => e.kind === (id === "grid" ? "equipment" : "summon")),
   });
   const needs = messages.filter(e => e.kind === "encounter").map(e => requirement(e.message, build));
+  // What the raid does and SIERO doesn't evaluate. A raid without a check has nothing else to show here.
+  for (const c of build.evaluation?.checks ?? []) if (c.kind === "other_raid_effect" && c.clause) {
+    const clause = c.clause[0].toUpperCase() + c.clause.slice(1);
+    needs.push({ label: clause, status: "Not checked", message: `${clause}. SIERO doesn't check whether this team can handle it.` });
+  }
   const warnings: string[] = [];
-  for (const limit of build.limits) {
+  for (const [i, limit] of build.limits.entries()) {
+    if (build.evaluation?.notices[i]?.code === "copy_drawback_not_stated") { warnings.unshift("A drawback isn't counted"); continue; }
     const delayed = limit.match(/^(.+) has (\d+) initially unavailable skill/);
     if (delayed) warnings.push(delayed[1] + " · " + delayed[2] + (delayed[2] === "1" ? " skill not counted" : " skills not counted"));
     else if (limit.startsWith("CA check ") || limit.startsWith("CA disabled.")) {

@@ -1,12 +1,14 @@
-"""Write the runtime values of the reviewed Grand weapons and of the Atma and Ultima Swords.
+"""Write the runtime values of the reviewed Grand weapons and of the Atma and Ultima weapons.
 
     python -m pipeline.tools.weapon_stages EVIDENCE.json GAME.sqlite crates/siero-core/data/weapon_stages.json [--check]
 
 EVIDENCE is the D2.2 file, pinned by digest. A Grand weapon is taken only if D2.2 resolved every
 skill it has at 4 stars and level 150, and the pack agrees on its element, stars, ATK and HP.
-D2.2 reviewed the Fire swords. The others are taken when the pack lists the same skills for them,
-with the same texts and values. A value the evidence disputes is written as null and a missing one
-isn't written. Nothing is interpolated. --check compares instead of writing.
+D2.2 reviewed the Fire swords. The other elements and weapon types are taken when the pack lists the
+same skills for them, with the same texts and values. Only the names of the first skill and the
+specialty in its text differ by type. A value the evidence disputes is written as null and a missing one
+isn't written. The first skill without a key and Ars come from a saved wiki page instead, written
+out below. Nothing is interpolated. --check compares instead of writing.
 """
 import argparse
 import hashlib
@@ -17,12 +19,20 @@ from pathlib import Path
 
 EVIDENCE = "cd8f9224361ef56f079f104e6337749dbcb84308929bd0dd75b5a5064464f25f"
 GRID = {"Might": "atk", "HP": "hp", "DA Rate": "double_attack_rate", "TA Rate": "triple_attack_rate", "Critical": "critical_rate"}
-SABRE = {"EX Might": "sabre_atk", "HP": "sabre_hp", "DA Rate": "double_attack_rate", "TA Rate": "triple_attack_rate",
+SPECIALTY = {"EX Might": "specialty_atk", "HP": "specialty_hp", "DA Rate": "double_attack_rate", "TA Rate": "triple_attack_rate",
          "Stamina": "stamina", "Enmity": "enmity"}
 CAPS = {"N.A. DMG Cap": "damage_cap", "Skill DMG Cap": "skill_damage_cap", "C.A. DMG Cap": "ougi_damage_cap",
         "C.B. DMG Cap": "chain_cap", "DMG Cap": "damage_cap", "Heal Cap": "healing", "Elem. Amplify": "damage_amp",
         "Charge Gain": "charge_gain"}
 SWORDS = {"atma": ("1040011300", 3, 1), "ultima": ("1040011900", 5, 3)}
+# The first skill's own values and those of Ars, which D2.2 didn't have. From gbf.wiki "Ultima Weapons",
+# revision 1049806, by its saved page's digest.
+PAGE = "be96805991b72be7be62fa08a9642312d3dd1a922789d72ce6d17b59b5818a0d"
+BASE = {"specialty_atk": [[10, 15.0], [15, 20.0], [20, 25.0]], "specialty_hp": [[10, 10.0], [15, 15.0], [20, 20.0]]}
+ARS = {**BASE, "critical_rate": [[10, 15.0], [15, 17.5], [20, 20.0]]}
+# What the catalog lists for a slot nobody used a key on. Only the first skill does something without one.
+NO_KEY = "none"
+TYPES = ("sabre", "dagger", "spear", "axe", "staff", "gun", "melee", "bow", "harp", "katana")
 ELEMENTS = ("fire", "water", "earth", "wind", "light", "dark")
 
 
@@ -73,7 +83,7 @@ def option(r):
             values = points(r, c)
             if not values:
                 return None
-            effects[SABRE[c["label"]]] = values
+            effects[SPECIALTY[c["label"]]] = values
         else:
             assert c["recipient"]["kind"] == "all_allies" and c["unit"] == "%"
             assert (c["value"] is None) == (c["status"] == "ambiguous")
@@ -109,6 +119,13 @@ def build(raw: bytes, pack: Path) -> dict:
                              " WHERE source_kind='weapon_option' AND source_id LIKE weapon.id||':%' ORDER BY 1,2", (i,)).fetchall()
         return rows, effects
 
+    def general(listing, specialty):
+        """What the pack lists, without the parts that name the weapon type. The names of the first skill are apart."""
+        rows, effects = listing
+        text = f"{specialty}-specialty"
+        assert all(text in r[5] for r in rows if r[0] == 1), specialty
+        return ([(*r[:4], None if r[0] == 1 else r[4], r[5].replace(text, "*-specialty")) for r in rows], effects), {r[1]: r[4] for r in rows if r[0] == 1}
+
     swords = {}
     for kind, (first, stars, slots) in SWORDS.items():
         rows, _ = reference = listed(first)
@@ -119,18 +136,37 @@ def build(raw: bytes, pack: Path) -> dict:
             r = records[ix, key, upgrade]
             assert (upgrade, unlock) == (0, 0) and r["name"] == name
             effects = option(r)
-            options.setdefault(str(ix), {})[key] = {"name": name, "effects": effects}
+            options.setdefault(str(ix), {})[key] = {"name": name, "effects": effects} if ix > 1 else {"effects": effects}
         assert len(options) == slots
-        ids = {}
-        for n, element in enumerate(ELEMENTS):
-            i = str(int(first) + 100 * n)
-            assert listed(i) == reference, f"{i} lists other skills than {first}"
-            state = db.execute("SELECT series,element,weapon_type,max_uncap,atk_max,hp_max FROM weapons WHERE id=?", (i,)).fetchone()
-            top = evidence[first]["progression"]
-            assert state[:4] == ("ultima", element, "sabre", stars) and str(state[4]) == top[f"atk{stars - 1}"]["raw"]
-            ids[i] = element
-        swords[kind] = {"stars": stars, "weapons": ids, "slots": options}
-    return {"format": 1, "evidence_sha256": EVIDENCE, "grand": grands, "swords": swords}
+        assert options["1"]["a6"] == {"effects": None} and all(options["1"][k]["effects"].items() >= BASE.items() for k in ("a4", "a5"))
+        options["1"]["a6"] = {"effects": ARS}
+
+        def without_key(i):
+            return dict(db.execute("SELECT slot,name FROM weapon_skills WHERE weapon_id=?", (i,)))
+        own = without_key(first)
+        assert len(own) == slots
+        for ix in options:
+            options[ix][NO_KEY] = {"effects": BASE} if ix == "1" else {"name": own[int(ix)], "effects": {}}
+        top = db.execute("SELECT atk_max FROM weapons WHERE id=?", (first,)).fetchone()[0]
+        assert str(top) == evidence[first]["progression"][f"atk{stars - 1}"]["raw"]
+        types = {}
+        for specialty in TYPES:
+            rows = db.execute("SELECT id,element,atk_max,hp_max FROM weapons WHERE series='ultima' AND weapon_type=? AND max_uncap=? ORDER BY id",
+                              (specialty, stars)).fetchall()
+            assert sorted(r[1] for r in rows) == sorted(ELEMENTS) and len({r[2:] for r in rows}) == 1, (kind, specialty)
+            names = None
+            for i, *_ in rows:
+                got, of_type = general(listed(i), specialty)
+                assert got == general(reference, "sabre")[0], f"{i} lists other skills than {first}"
+                of_type[NO_KEY] = without_key(i).pop(1)
+                assert {n: s for n, s in without_key(i).items() if n > 1} == {n: s for n, s in own.items() if n > 1}
+                assert names in (None, of_type), f"{i} names its skills differently"
+                names = of_type
+            types[specialty] = {"names": names, "weapons": {r[0]: r[1] for r in rows}}
+        assert first in types["sabre"]["weapons"]
+        swords[kind] = {"stars": stars, "types": types, "slots": options}
+    assert sum(len(t["weapons"]) for s in swords.values() for t in s["types"].values()) == db.execute("SELECT count(*) FROM weapons WHERE series='ultima'").fetchone()[0]
+    return {"format": 3, "evidence_sha256": EVIDENCE, "page_sha256": PAGE, "grand": grands, "swords": swords}
 
 
 def main():
@@ -149,7 +185,7 @@ def main():
         assert args.out.read_text(encoding="utf-8") == text, "the runtime values differ from the evidence"
     else:
         args.out.write_text(text, encoding="utf-8", newline="\n")
-    print(len(data["grand"]), "Grand weapons and", sum(len(s["weapons"]) for s in data["swords"].values()), "swords from", EVIDENCE[:16])
+    print(len(data["grand"]), "Grand weapons and", sum(len(t["weapons"]) for s in data["swords"].values() for t in s["types"].values()), "Atma and Ultima weapons from", EVIDENCE[:16])
 
 
 if __name__ == "__main__":

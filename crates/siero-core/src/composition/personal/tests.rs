@@ -1,4 +1,5 @@
 use super::*;
+use super::super::assumptions::SkillBasis;
 use crate::composition::assumptions::{Gap, POLICY};
 use crate::inventory::{Change, Copy as Owned, Items, Store};
 use serde_json::{json, Value};
@@ -148,7 +149,9 @@ fn an_owned_team_is_built_for_each_element_and_marked_as_assumed() {
         let snapshot = store.snapshot().unwrap();
         let r = run(&rules, &store, &ask(n)).unwrap();
         check(&r, &snapshot);
-        assert_eq!(r.build.selections.summons.len(), 8);
+        // Two of the seven are left over, and neither has a sub aura.
+        assert_eq!(r.build.selections.summons.len(), 6);
+        assert_eq!(r.open_places, [OpenPlaces { kind: Place::SubAura, count: 2, why: Open::NoneHelps }]);
         assert_eq!(serde_json::to_value(r.element).unwrap(), ELEMENTS[n].0);
         assert!(r.assets.iter().all(|a| !matches!(a.outcome, Outcome::Selected { standing, .. } if standing != Standing::Assumed)));
         assert_eq!(store.snapshot().unwrap(), snapshot);
@@ -260,10 +263,11 @@ fn closed_or_empty_aura_slots_stay_empty() {
     check(&r, &store.snapshot().unwrap());
     assert_eq!(r.build.selections.summons.len(), 6);
     assert!(r.build.limits.iter().any(|l| l == "2 sub aura slots are empty."));
-    // Open slots, but only one summon left for them.
-    let last = store.snapshot().unwrap().copies.into_iter().rfind(|c| c.kind == Kind::Summon).unwrap();
-    store.remove(last.kind, last.uid, last.revision).unwrap();
-    assert_eq!(run(&rules, &store, &ask(3)).unwrap().build.selections.summons.len(), 7);
+    // Nobody said that they are open, so they aren't places the player could fill.
+    assert_eq!(r.open_places, []);
+    // Open slots, and a summon that adds nothing doesn't fill them.
+    let r = run(&rules, &store, &ask(3)).unwrap();
+    assert_eq!((r.build.selections.summons.len(), &r.open_places[..]), (6, &[OpenPlaces { kind: Place::SubAura, count: 2, why: Open::NoneHelps }][..]));
 }
 
 /// Weapons with boostable normal skills, Agni, and sub auras of several kinds.
@@ -332,9 +336,10 @@ fn sub_auras_of_one_kind_do_not_stack_and_different_ones_do() {
     assert_eq!(of(&r, "b20"), [(Some(Domain::NormalSkillBoost), Status::Inactive, Some(Why::StrongerSameKind), Some(0.))]);
     let domain = r.build.evaluation.as_ref().unwrap().domains.iter().find(|d| d.domain == Domain::NormalSkillBoost).unwrap();
     assert_eq!((domain.total, domain.base, domain.before_limit), (Some(40.), Some(0.), Some(40.)));
-    // Without open slots only the four subs with the most ATK are there.
-    let closed = Request { sub_aura_slots: false, ..ask(0) };
-    assert!((normal(&run(&rules, &store, &closed).unwrap()) - 145. * 1.2).abs() < 1e-9);
+    // Without open slots b40 takes the place of a sub with more ATK, because its aura does more.
+    let closed = run(&rules, &store, &Request { sub_aura_slots: false, ..ask(0) }).unwrap();
+    assert_eq!(closed.build.selections.summons.len(), 6);
+    assert!((normal(&closed) - 145. * 1.4).abs() < 1e-9 && ids(&closed.build.selections.summons).contains(&"b40"));
     // A boost to damage against the weaker element is another kind, and works beside it.
     own(&mut store, Kind::Summon, "sun", json!({}));
     let r = run(&rules, &store, &ask(0)).unwrap();
@@ -410,7 +415,7 @@ fn selectable_weapons_never_fill_a_gap_and_a_new_copy_does() {
     let k = own(&mut store, Kind::Weapon, "k", json!({"uncap": 4, "level": 150, "skill_level": 15}));
     let no = run(&rules, &store, &ask(0)).unwrap();
     assert_eq!((no.build.selections.weapons.len(), outcome(&no.assets, Kind::Weapon, k.uid)), (9, Outcome::Unusable));
-    assert_eq!(no.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NothingLeft }]);
+    assert_eq!(no.open_places, [OpenPlaces { kind: Place::Weapon, count: 1, why: Open::NothingLeft }, OpenPlaces { kind: Place::SubAura, count: 2, why: Open::NoneHelps }]);
     // An unusable copy can't be required either.
     let mut request = ask(0);
     request.required_weapons = vec![u32::try_from(k.uid).unwrap()];
@@ -642,6 +647,110 @@ fn reserve_passives_are_used_when_free_and_reported_when_left_out() {
     let r = run(&rules, &store, &ask(1)).unwrap();
     assert!(!r.pruned.reserves && ids(&r.build.selections.characters[3..]).contains(&"c4"));
     assert!(r.build.reasons.iter().any(|l| l.contains("5% starting charge from reserve")));
+}
+
+/// A passive for several kinds of weapon skill counts once for each kind, from the front row too, and
+/// adds to another one only where that is documented.
+#[test]
+fn passives_of_characters_raise_normal_and_omega_skills_wherever_they_stand() {
+    use crate::composition::evaluation::{Domain, Reason as Why};
+    let element: Element = serde_json::from_value(json!(ELEMENTS[1].0)).unwrap();
+    let (normal, omega) = (engine::normal_families(element), engine::omega_family(element).unwrap());
+    let all: Vec<&str> = normal.iter().copied().chain([omega]).collect();
+    let names = format!("UPDATE weapon_skills SET name='{} Might' WHERE weapon_id IN ('w1','w2');
+        UPDATE effects SET modifier_group='omega' WHERE source_id IN ('w1:1:0','w2:1:0');
+        UPDATE weapon_skills SET name='{} Might' WHERE weapon_id IN ('w3','w4','w5');", omega.replace('\'', "''"), normal[1].replace('\'', "''"));
+    // What the team counts, and the reasons for passives that don't.
+    let team = |passives: &[(&str, Value)]| {
+        // The front three are the only ones who can attack together.
+        let mut skills: Vec<_> = ["c1", "c2", "c3"].map(|id| (id, json!({"triple": true, "echo": true, "debuffs": ["atk down"]}))).into();
+        for (id, passive) in passives {
+            let mut skill = skills.iter().find(|s| s.0 == *id).map_or(json!({}), |s| s.1.clone());
+            skill.as_object_mut().unwrap().extend(passive.as_object().unwrap().clone());
+            skills.retain(|s| s.0 != *id);
+            skills.push((*id, skill));
+        }
+        let (mut store, rules) = setup_with(1, &skills, &names);
+        enough(&mut store);
+        let r = run(&rules, &store, &ask(1)).unwrap();
+        let row = |label: &str| r.build.details.iter().find(|d| d.label == label).and_then(|d| d.value).unwrap_or(0.);
+        let at = |id: &str| r.build.selections.characters.iter().position(|c| c.id == id);
+        let unclear = r.build.evaluation.as_ref().unwrap().effects.iter().filter(|e| e.domain == Some(Domain::OmegaSkillBoost) && e.reason == Some(Why::StackingNotEstablished)).count();
+        ([row("Normal boost from characters"), row("Omega boost from characters")], [at("c1"), at("c4"), at("c5")], unclear, r.build.priority[9])
+    };
+    let wide = json!({"family_passive": 20, "families": all});
+    let mut both = wide.clone();
+    both["stacks_with"] = json!(["c5"]);
+    let narrow = json!({"family_passive": 10, "family": omega});
+    let none = team(&[]);
+    assert_eq!((none.0, none.2), ([0., 0.], 0));
+    // Sub allies.
+    let one = team(&[("c4", wide.clone())]);
+    assert_eq!((one.0, one.1[1].is_some_and(|n| n > 2)), ([20., 20.], true));
+    assert!(one.3 > none.3);
+    let documented = team(&[("c4", both), ("c5", narrow.clone())]);
+    assert_eq!((documented.0, documented.2), ([20., 30.], 0));
+    let unknown = team(&[("c4", wide.clone()), ("c5", narrow)]);
+    assert_eq!(unknown.0, [20., 20.]);
+    assert_eq!(unknown.2, usize::from(unknown.1[2].is_some()));
+    // The front row.
+    let front = team(&[("c1", wide)]);
+    assert_eq!((front.0, front.1[0].is_some_and(|n| n < 3)), ([20., 20.], true));
+    assert_eq!(front.3, one.3);
+}
+
+/// A skill that needs a boost of 280% looks at each kind of weapon skill alone. The encounter's 60% count for
+/// its own family only, as gbf.wiki says of the Omega III raids. Character passives count too.
+#[test]
+fn a_skill_that_needs_280_percent_counts_from_exactly_there() {
+    use crate::composition::evaluation::{Domain, Reason as Why, Status};
+    let element: Element = serde_json::from_value(json!(ELEMENTS[1].0)).unwrap();
+    let omega = engine::omega_family(element).unwrap();
+    // Boosts from auras, the passive, the family that the encounter boosts, and whether the skill counts.
+    for (boosts, passive, family, counts) in [
+        ([0, 219], 0, Some(omega), false),
+        ([0, 220], 0, Some(omega), true),
+        ([200, 200], 0, Some(omega), false),
+        ([220, 0], 0, Some(omega), false),
+        ([0, 200], 20, Some(omega), true),
+        ([0, 200], 0, Some(omega), false),
+        ([0, 220], 0, None, false),
+        ([280, 0], 0, Some(omega), true),
+        ([279, 0], 0, Some(omega), false),
+    ] {
+        let mut skills: Vec<_> = ["c1", "c2", "c3"].map(|id| (id, json!({"triple": true, "echo": true, "debuffs": ["atk down"]}))).into();
+        if passive > 0 { skills[0].1.as_object_mut().unwrap().extend(json!({"family_passive": passive, "family": omega}).as_object().unwrap().clone()); }
+        let aura = |id: &str, group: &str, value: i32, names: &str| if value == 0 { String::new() } else {
+            format!("DELETE FROM effects WHERE source_id='{id}:main';
+                UPDATE summons SET aura='{value}% boost to {names} weapon skills.' WHERE id='{id}';
+                INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,certainty)
+                VALUES ('summon_aura','{id}:main','aura_boost','{group}','{{\"value\":{value}}}','documented');")
+        };
+        let raid = family.map_or(String::new(), |f| format!("UPDATE meta SET value=json_set(value,'$.raids.{0}.family','{1}','$.raids.{0}.boost',60) WHERE key='composition';",
+            format_args!("\"{}\"", ELEMENTS[1].2), f.replace('\'', "''")));
+        // Only s7 can lead, and s8 is lent.
+        let sql = [
+            format!("UPDATE weapon_skills SET name='{} Might'; UPDATE effects SET modifier_group='omega' WHERE source_kind='weapon_skill';
+                DELETE FROM effects WHERE source_id IN ('s1:main','s2:main','s3:main','s4:main','s5:main','s6:main');", omega.replace('\'', "''")),
+            aura("s7", "normal", boosts[0], "Water''s, Tsunami''s, and Hoarfrost''s"), aura("s8", "omega", boosts[1], "Oceansoul''s"), raid,
+            second("w1", &[("damage_amp", json!({"value": 5}), Some("boost_at_least:280"))]),
+        ].concat();
+        let (mut store, rules) = setup_with(1, &skills, &sql);
+        enough(&mut store);
+        let r = run(&rules, &store, &ask(1)).unwrap();
+        let row = |label: &str| r.build.details.iter().find(|d| d.label == label).and_then(|d| d.value).unwrap_or(0.);
+        assert_eq!(row("Omega boost from characters"), f64::from(passive));
+        let effects = &r.build.evaluation.as_ref().unwrap().effects;
+        let found: Vec<_> = effects.iter().filter(|e| e.domain == Some(Domain::DamageAmplified)).map(|e| (e.status, e.reason)).collect();
+        let expected = if counts { (Status::Active, None) } else { (Status::Inactive, Some(Why::SkillBoostTooLow)) };
+        assert_eq!(found, vec![expected; 2], "{boosts:?} {passive} {family:?}");
+    }
+    // The boost of a raid for another element never gets that far.
+    let raid = format!("$.raids.{}", ELEMENTS[1].2);
+    let (mut store, rules) = setup_with(1, &ECHO(), &format!("UPDATE meta SET value=json_set(value,'{raid}.family','{}','{raid}.boost',60)
+        WHERE key='composition';", engine::omega_family(Element::Fire).unwrap().replace('\'', "''")));
+    enough(&mut store);
+    assert_eq!(refused(&rules, &store, &ask(1)), Reason::UnsupportedEncounter);
 }
 
 /// Nine locked copies, and five hands of which w6 has the least ATK.
@@ -1197,8 +1306,9 @@ fn more_main_hands_never_hide_shade_and_suffering() {
     }
     // With open slots, stronger spare weapons crowd it out of the compared grids too.
     let spare: Vec<String> = db.prepare("SELECT id FROM weapons WHERE rarity='SSR' AND element='earth' AND max_uncap<6 AND atk_max>2617
-        AND weapon_type NOT IN ('staff','boost') ORDER BY atk_max DESC,id").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
-    // Only weapons without double attack of their own, so that everything depends on this one.
+        AND weapon_type NOT IN ('staff','boost') AND COALESCE(series,'')<>'celestial' ORDER BY atk_max DESC,id").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+    // Only weapons without double attack of their own, so that everything depends on this one. The pack
+    // doesn't list that of a Celestial.
     let plain: Vec<&str> = spare.iter().map(String::as_str).filter(|id| {
         let n: i64 = db.query_row("SELECT count(*) FROM effects WHERE source_kind='weapon_skill' AND source_id LIKE ?1||':%'
             AND stat IN ('double_attack_rate','da_per_type')", [id], |r| r.get(0)).unwrap();
@@ -1449,7 +1559,9 @@ fn expand(element: &str, raid: &str) {
     let weapons = collect(&rules, &assets, rules.encounter(raid).unwrap(), &Request { progression: Progression::Current, ..ask(0) }).weapons;
     let weapons: Vec<&GridWeapon> = weapons.values().map(|(_, w)| w).collect();
     let atk = |w: &GridWeapon| w.bonuses.iter().any(|b| matches!(b.stat.as_str(), "atk" | "atk_per_type" | "stamina" | "enmity"));
-    let kinds = [weapons.iter().filter(|w| !atk(w)).collect::<Vec<_>>(), weapons.iter().filter(|w| atk(w)).collect()];
+    // Nine copies of one weapon are required, so none that a party takes once.
+    let many = |w: &&&GridWeapon| equip_limits(w).is_empty();
+    let kinds = [weapons.iter().filter(many).filter(|w| !atk(w)).collect::<Vec<_>>(), weapons.iter().filter(many).filter(|w| atk(w)).collect()];
     let people: Vec<(&str, bool)> = facts.actors.iter().filter(|(_, a)| serde_json::to_value(a.element).unwrap() == element)
         .map(|(id, a)| (id.as_str(), a.skills.is_empty())).collect();
     let classes: Vec<_> = facts.classes.iter().filter(|(_, c)| !c.own.is_empty()).collect();
@@ -1586,7 +1698,26 @@ fn a_sword_counts_only_with_the_skills_the_player_states() {
     let atma = own(&mut store, Kind::Weapon, "1040011300", json!({})).uid as u32;
     let ultima = own(&mut store, Kind::Weapon, "1040011900", json!({})).uid as u32;
     let r = run(&rules, &store, &fire()).unwrap();
-    for uid in [atma, ultima] { assert_eq!(outcome(&r.assets, Kind::Weapon, uid.into()), Outcome::Unusable); }
+    // Without a statement supported skills stand in for them, and the answer says so. Only one of the two fits.
+    let of = |r: &Recommendation, uid: u32| outcome(&r.assets, Kind::Weapon, uid.into());
+    assert_eq!((of(&r, atma), matches!(of(&r, ultima), Outcome::Selected { standing: Standing::Assumed, .. })), (Outcome::NotChosen, true));
+    let assumed = &r.weapon_skills[&ultima];
+    let seen: Vec<_> = assumed.iter().map(|s| (s.slot, s.name.as_deref(), s.basis)).collect();
+    assert_eq!(seen, [(1, Some("Gladius Dominion"), SkillBasis::Assumed), (2, None, SkillBasis::LeftOut), (3, Some("Fulgor Impetus"), SkillBasis::Assumed)]);
+    // The player has exactly these: the same team, now confirmed.
+    let same: Vec<_> = assumed.iter().map(|s| (s.slot, s.key.as_deref().unwrap_or("none"))).collect();
+    let confirmed = run(&rules, &store, &Request { weapon_skills: stated(&[(ultima, &same)]), ..fire() }).unwrap();
+    assert_eq!((&confirmed.build.priority, &confirmed.build.selections), (&r.build.priority, &r.build.selections));
+    assert!(confirmed.weapon_skills[&ultima].iter().all(|s| s.basis == SkillBasis::Confirmed));
+    // A part of the statement stays, and a disputed skill is left out by name.
+    let part = run(&rules, &store, &Request { required_weapons: vec![ultima], weapon_skills: stated(&[(ultima, &[(1, "a3"), (2, "a3")])]), ..fire() }).unwrap();
+    let seen: Vec<_> = part.weapon_skills[&ultima].iter().map(|s| (s.slot, s.key.as_deref(), s.basis)).collect();
+    assert_eq!(seen, [(1, Some("a3"), SkillBasis::Confirmed), (2, Some("a3"), SkillBasis::LeftOut), (3, Some("a3"), SkillBasis::Assumed)]);
+    // A copy that is known to have the skills comes before one that may have them.
+    let mut two = store.snapshot().unwrap();
+    two.copies.push({ let mut c = two.copies.iter().find(|c| c.uid == i64::from(ultima)).unwrap().clone(); c.uid = 900; c });
+    let r2 = recommend(&rules, &two, &Request { weapon_skills: stated(&[(900, &same)]), ..fire() }).unwrap().unwrap();
+    assert!(matches!(of(&r2, 900), Outcome::Selected { .. }) && of(&r2, ultima) == Outcome::NotChosen);
     assert!(!r.identity.request.contains("weapon_skills"), "requests without stated skills keep their identity");
 
     let with = |uid, skills: &[(u32, &str)]| Request { required_weapons: vec![uid], weapon_skills: stated(&[(uid, skills)]), ..fire() };
@@ -1611,6 +1742,285 @@ fn a_sword_counts_only_with_the_skills_the_player_states() {
     assert_eq!(rate(&plain), rate(&parity));
     assert!(parity.build.evaluation.as_ref().unwrap().effects.iter().any(|e| e.source.ability.as_deref() == Some("Gladius Parity")
         && e.key == "double_attack_rate:other" && e.status == Unsupported && e.stated.unwrap().value == 20. && e.counted.is_none()));
+
+    // Without a Gauph Key the first skill still has its own ATK and HP, and the other two do nothing.
+    let own = |weapon: &str, slot: i64| rules.choices(weapon).iter().filter(|c| c.slot == slot && c.key == "none").map(|c| c.name.clone()).collect::<Vec<_>>();
+    assert_eq!([own("1040011300", 1), own("1040011300", 2), own("1040011900", 2), own("1040011900", 3)],
+        [vec!["Gladius Rubell".to_string()], vec![], vec!["Soulless Passage".into()], vec!["Gate of Omnipotence".into()]]);
+    let effects = |r: &Recommendation, name: &str| r.build.evaluation.as_ref().unwrap().effects.iter().filter(|e| e.source.ability.as_deref() == Some(name))
+        .map(|e| (e.key.clone(), e.status, e.stated.unwrap().value)).collect::<Vec<_>>();
+    let bare = run(&rules, &store, &with(ultima, &[(1, "none"), (2, "none"), (3, "none")])).unwrap();
+    assert_eq!(effects(&bare, "Gladius Rubell"), [("sabre_atk:other".to_string(), Active, 25.), ("sabre_hp:other".to_string(), Active, 20.)]);
+    // Ars adds a critical rate that only works against the weaker element, and nothing ranks it.
+    let ars = run(&rules, &store, &with(ultima, &[(1, "a6"), (2, "none"), (3, "none")])).unwrap();
+    assert_eq!(effects(&ars, "Gladius Ars")[0], ("critical_rate:other".to_string(), Unsupported, 20.));
+    assert_eq!(ars.build.priority, bare.build.priority);
+}
+
+/// The skills of the other nine types have their own names and users, with the values of the swords.
+#[test]
+fn an_ultima_of_another_type_counts_for_users_of_that_type() {
+    let team = |specialties: [&str; 6]| {
+        let db = game(ELEMENTS.iter().position(|e| e.0 == "fire").unwrap());
+        db.execute_batch("INSERT INTO weapons(id,name,series,rarity,element,weapon_type,max_uncap,atk_max) VALUES ('1040109700','Ultima Dagger','ultima','SSR','fire','dagger',5,3525);
+            INSERT INTO weapon_skills(weapon_id,slot,name,icon) VALUES ('1040109700',1,'Rubell','i');").unwrap();
+        for (i, s) in specialties.iter().enumerate() {
+            db.execute("UPDATE characters SET specialty=?1 WHERE id=?2", [s.to_string(), format!("c{}", i + 1)]).unwrap();
+        }
+        let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+        enough(&mut store);
+        let uid = own(&mut store, Kind::Weapon, "1040109700", json!({})).uid as u32;
+        run(&rules, &store, &Request { required_weapons: vec![uid], weapon_skills: stated(&[(uid, &[(1, "a1"), (2, "a2"), (3, "a4")])]), ..fire() }).unwrap()
+    };
+    // The class uses sabres, so it gets nothing.
+    let nobody = team(["Sabre"; 6]);
+    let ex = nobody.build.details.iter().find(|d| d.label == "EX ATK").map_or(0., |d| d.value.unwrap());
+    for (specialties, reached) in [(["Sabre"; 6], 0), (["Dagger"; 6], 3), (["Sabre,Dagger"; 6], 3)] {
+        let r = team(specialties);
+        let factor = 1. + 0.35 / (1. + ex / 100.) * reached as f64 / 4.;
+        assert!((r.build.priority[9] as f64 / nobody.build.priority[9] as f64 - factor).abs() < 1e-3);
+        assert_eq!(r.build.priority[10] - nobody.build.priority[10], 500 * reached as i64);
+        let effects: Vec<_> = r.build.evaluation.as_ref().unwrap().effects.iter().filter(|e| e.source.ability.as_deref() == Some("Sica Dominion")).collect();
+        assert_eq!(effects.iter().map(|e| (e.key.as_str(), e.conditions[0].subject.as_deref().unwrap(), e.recipients.members.len(), e.counted)).collect::<Vec<_>>(),
+            [("dagger_atk:other", "dagger", reached, Some(if reached > 0 { 35. } else { 0. })), ("dagger_hp:other", "dagger", reached, Some(if reached > 0 { 20. } else { 0. }))]);
+        let rows: Vec<_> = r.build.details.iter().filter(|d| d.label.contains(" · dagger ")).map(|d| (d.label.rsplit(" · ").next().unwrap(), d.value)).collect();
+        assert_eq!(rows, if reached > 0 { vec![("dagger atk", Some(35.)), ("dagger hp", Some(20.))] } else { vec![] });
+    }
+}
+
+/// The owner's example: an Earth Ultima in grids of other elements. What a weapon does is up to each of its
+/// effects, and only the main weapon has to match the team.
+#[test]
+fn a_weapon_of_another_element_gives_what_reaches_the_team() {
+    let team = |ultima: &str, element: &str| {
+        let db = game(ELEMENTS.iter().position(|e| e.0 == "fire").unwrap());
+        db.execute_batch(&format!("INSERT INTO weapons(id,name,series,rarity,element,weapon_type,max_uncap,atk_max) VALUES
+                ('{ultima}','Ultima Sword','ultima','SSR','{element}','sabre',5,3807),
+                ('other','Other',NULL,'SSR','earth','sabre',4,3900);
+            INSERT INTO weapon_skills(weapon_id,slot,name,icon,description) VALUES ('{ultima}',1,'Rubell','i',''),
+                ('other',1,'Might','i','Big boost to earth allies'' ATK');
+            INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,certainty) VALUES
+                ('weapon_skill','other:1:0','atk','normal','{{\"unit\":\"%\",\"levels\":[1,10,15],\"values\":[3,12,15]}}','documented');")).unwrap();
+        let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+        enough(&mut store);
+        let uid = own(&mut store, Kind::Weapon, ultima, json!({})).uid;
+        let other = own(&mut store, Kind::Weapon, "other", json!({})).uid;
+        let request = Request { weapon_skills: stated(&[(uid as u32, &[(1, "a1"), (2, "a2"), (3, "a4")])]), ..fire() };
+        (run(&rules, &store, &request).unwrap(), uid, other, rules, store)
+    };
+    let (same, ..) = team("1040011900", "fire");
+    let (r, uid, other, rules, store) = team("1040012100", "earth");
+    check(&r, &store.snapshot().unwrap());
+    // The search picks it without being asked, never as the main weapon, although it has the most ATK.
+    assert!(matches!(outcome(&r.assets, Kind::Weapon, uid), Outcome::Selected { position: 1.., .. }));
+    assert_eq!(rules.catalog_element(Kind::Weapon, &r.build.selections.weapons[0].id), Some(Element::Fire));
+    // The pack has no element for this skill, but its text does.
+    assert_eq!(outcome(&r.assets, Kind::Weapon, other), Outcome::OtherElement);
+    // It gives the same as the one of the team's element.
+    let ex = |r: &Recommendation| r.build.evaluation.as_ref().unwrap().effects.iter().filter(|e| e.source.ability.as_deref() == Some("Gladius Dominion"))
+        .map(|e| (e.key.clone(), e.status, e.counted)).collect::<Vec<_>>();
+    assert_eq!(ex(&r), ex(&same));
+    assert_eq!(ex(&r)[0], ("sabre_atk:other".into(), evaluation::Status::Active, Some(35.)));
+    // Weapons of another element alone make no team: nobody would be Fire.
+    let mut alone = store;
+    for c in alone.snapshot().unwrap().copies { if c.kind == Kind::Weapon && c.item_id != "1040012100" { alone.remove(c.kind, c.uid, c.revision).unwrap(); } }
+    let request = Request { weapon_skills: stated(&[(uid as u32, &[(1, "a1"), (2, "a2"), (3, "a4")])]), ..fire() };
+    assert_eq!(refused(&rules, &alone, &request), Reason::TooFew { kind: Kind::Weapon, usable: 0, needed: 1 });
+}
+
+/// Why these series count in a grid of any element.
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn no_skill_text_of_these_series_names_an_element() {
+    let db = pack();
+    let mut query = db.prepare("SELECT s.description FROM weapon_skills s JOIN weapons w ON w.id=s.weapon_id WHERE w.series IN ('ultima','celestial')
+        UNION SELECT o.description FROM weapon_skill_options o JOIN weapons w ON w.id=o.weapon_id WHERE w.series IN ('ultima','celestial')").unwrap();
+    let texts: Vec<String> = query.query_map([], |r| Ok(r.get::<_, Option<String>>(0)?.unwrap_or_default().to_lowercase())).unwrap().map(|t| t.unwrap()).collect();
+    assert!(texts.len() > 50);
+    for text in texts {
+        assert!(!text.split(|c: char| !c.is_alphanumeric()).any(|word| ELEMENTS.iter().any(|e| e.0 == word)), "{text}");
+    }
+}
+
+/// A skill without values that only adds something doesn't keep the weapon out. The answer names it.
+#[test]
+fn a_weapon_counts_without_a_skill_that_only_adds() {
+    let team = |text: &str| {
+        let db = game(ELEMENTS.iter().position(|e| e.0 == "fire").unwrap());
+        db.execute_batch("INSERT INTO weapons(id,name,series,rarity,element,weapon_type,max_uncap,atk_max) VALUES ('g','Edge','grand','SSR','fire','sabre',5,9000);
+            INSERT INTO weapon_skills(weapon_id,slot,unlock_level,name,icon) VALUES ('g',1,0,'Inferno''s Might','i');
+            INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,condition,certainty) VALUES
+                ('weapon_skill','g:1:0','atk','normal','{\"unit\":\"%\",\"levels\":[1,10,15,20],\"values\":[6,15,18,20]}','element:fire','documented');").unwrap();
+        db.execute("INSERT INTO weapon_skills(weapon_id,slot,unlock_level,name,icon,description) VALUES ('g',2,0,'Blaze''s Pact','i',?1)", [text]).unwrap();
+        let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+        enough(&mut store);
+        let uid = own(&mut store, Kind::Weapon, "g", json!({})).uid;
+        (run(&rules, &store, &fire()).unwrap(), uid)
+    };
+    let (adds, uid) = team("Supplement fire allies' DMG");
+    assert!(matches!(outcome(&adds.assets, Kind::Weapon, uid), Outcome::Selected { .. }));
+    let result = serde_json::to_value(adds.build.evaluation.as_ref().unwrap()).unwrap();
+    let piece = result["assets"].as_array().unwrap().iter().find(|a| a["copy_uid"] == json!(uid.to_string())).unwrap();
+    assert!(piece["gaps"].as_array().unwrap().contains(&json!("skill_left_out")), "{piece}");
+    assert!(result["effects"].as_array().unwrap().iter().any(|e| e["source"]["ability"] == "Blaze's Pact" && e["reason"] == "nothing_read"));
+    for text in ["", "Supplement fire allies' DMG. 10% cut to fire allies' DEF"] {
+        let (without, uid) = team(text);
+        assert_eq!(outcome(&without.assets, Kind::Weapon, uid), Outcome::Unusable, "{text}");
+    }
+}
+
+/// A Draconic weapon counts with its stated skills. What it does for defense is shown and changes no rank.
+#[test]
+fn a_draconic_weapon_counts_with_its_stated_skills() {
+    use evaluation::{Domain, Reason as Why, Status};
+    let db = game(ELEMENTS.iter().position(|e| e.0 == "fire").unwrap());
+    db.execute_batch("INSERT INTO weapons(id,name,series,rarity,element,weapon_type,max_uncap,atk_max) VALUES ('d','Harp','draconic','SSR','fire','harp',5,3240);
+        INSERT INTO weapon_skills(weapon_id,slot,unlock_level,name,icon,description) VALUES
+            ('d',1,0,'Firestorm','i','Boost to Fire allies'' ATK'),('d',2,150,'Judgment','i','Empowered by a chosen teluma.'),('d',3,200,'Radiance','i','Empowered by a chosen teluma.');
+        INSERT INTO weapon_skill_options(weapon_id,ix,key,name) VALUES ('d',2,'a1','True Dragon Barrier'),('d',2,'a5','Emerald Barrier'),('d',3,'a1','Inferno''s Majesty');
+        INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,condition,certainty) VALUES
+            ('weapon_option','d:3:a1:0','atk','normal','{\"unit\":\"%\",\"levels\":[1,10,15,20],\"values\":[6,15,18,20]}','element:fire','documented'),
+            ('weapon_option','d:3:a1:0','hp','normal','{\"unit\":\"%\",\"levels\":[1,10,15,20],\"values\":[6,15,18,20]}','element:fire','documented');").unwrap();
+    let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+    enough(&mut store);
+    let without = run(&rules, &store, &fire()).unwrap();
+    let uid = own(&mut store, Kind::Weapon, "d", json!({})).uid as u32;
+    // A barrier changes no rank, so nothing is assumed for it.
+    let unstated = run(&rules, &store, &fire()).unwrap();
+    let seen: Vec<_> = unstated.weapon_skills[&uid].iter().map(|s| (s.slot, s.key.as_deref(), s.basis)).collect();
+    assert_eq!(seen, [(2, None, SkillBasis::LeftOut), (3, Some("a1"), SkillBasis::Assumed)]);
+    let with = |barrier: &str| run(&rules, &store, &Request { weapon_skills: stated(&[(uid, &[(2, barrier), (3, "a1")])]), ..fire() }).unwrap();
+    let (wind, def) = (with("a5"), with("a1"));
+    assert!(matches!(outcome(&wind.assets, Kind::Weapon, uid.into()), Outcome::Selected { .. }) && wind.build.priority > without.build.priority);
+    let of = |r: &Recommendation, name: &str| r.build.evaluation.as_ref().unwrap().effects.iter().filter(|e| e.source.ability.as_deref() == Some(name))
+        .map(|e| (e.domain, e.status, e.reason, e.stated.unwrap().value, e.detail.as_ref().map(|d| d.value.clone()))).collect::<Vec<_>>();
+    // 0.1% per skill level on the first turn.
+    assert_eq!(of(&wind, "Firestorm"), [(Some(Domain::ExAtk), Status::Active, None, 2., None)]);
+    assert_eq!(of(&wind, "Emerald Barrier"), [(Some(Domain::Other), Status::Unsupported, Some(Why::NoRule), 30., Some("wind_damage_reduction".into()))]);
+    assert_eq!(of(&def, "True Dragon Barrier"), [(Some(Domain::Defense), Status::Unsupported, Some(Why::NoRule), 20., None)]);
+    assert_eq!(wind.build.priority, def.build.priority);
+    assert_eq!(wind.build.priority, unstated.build.priority);
+}
+
+/// Any summon can go into the sub places. Its aura counts for the allies that the text names.
+#[test]
+fn summons_of_another_element_fill_sub_places_and_lead_only_with_an_aura_for_all() {
+    let summon = |id: &str, atk: i64, aura: &str, sub: &str, effects: &str| format!("INSERT INTO summons(id,name,rarity,element,max_uncap,atk_max,aura,sub_aura)
+        VALUES ('{id}','{id}','SSR','dark',4,{atk},'{}','{}');{effects}", aura.replace('\'', "''"), sub.replace('\'', "''"));
+    let effect = |id: &str, slot: &str, group: &str, value: u32, of: &str| format!("INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,condition,certainty)
+        VALUES ('summon_aura','{id}:{slot}','{}','{group}','{{\"value\":{value}}}',{of},'documented');", if group == "elemental" { "atk" } else { "aura_boost" });
+    let (mut store, rules) = setup_with(0, &[
+        ("c1", json!({"instant": true, "ca_up": true, "bar": 20})), ("c2", json!({"protect": true})), ("c3", json!({"debuffs": ["blind"]})),
+    ], &[
+        summon("strong", 9000, "150% boost to Dark Elemental ATK.", "10% boost to Dark allies' damage dealt against Light foes.", &effect("strong", "main", "elemental", 150, "'element:dark'")),
+        summon("skills", 10, "150% boost to Dark Elemental ATK.", "40% boost to Fire's, Hellfire's, and Inferno's weapon skills.",
+            &(effect("skills", "main", "elemental", 150, "'element:dark'") + &effect("skills", "sub", "normal", 40, "NULL"))),
+        summon("all", 20, "300% boost to all Elemental ATK.", "", &effect("all", "main", "elemental", 300, "NULL")),
+    ].concat());
+    enough(&mut store);
+    for id in ["strong", "skills"] { own(&mut store, Kind::Summon, id, json!({})); }
+    let r = run(&rules, &store, &ask(0)).unwrap();
+    let used = ids(&r.build.selections.summons);
+    assert!(used[0].starts_with('s') && !["strong", "skills"].contains(&used[0]));
+    assert!(used[2..6].contains(&"strong"));
+    assert!(r.assets.iter().all(|a| a.asset.candidate.kind != Kind::Summon || a.outcome != Outcome::OtherElement));
+    // The aura for Dark allies is no reason to lead or to count.
+    assert!(!r.build.evaluation.as_ref().unwrap().effects.iter().any(|e| e.source.id == "strong" && e.counted.is_some_and(|v| v != 0.)));
+    own(&mut store, Kind::Summon, "all", json!({}));
+    let led = run(&rules, &store, &ask(0)).unwrap();
+    assert_eq!(led.build.selections.summons[0].id, "all");
+    assert!(led.build.priority > r.build.priority);
+}
+
+/// Seraphic weapons and Fulgor Impetus of an Ultima amplify damage. Only the strongest of them counts.
+#[test]
+fn amplified_damage_counts_once_and_raises_the_rank() {
+    use evaluation::{Domain, Influence, Reason as Why, Status};
+    let run_with = |text: &str, wanted: &[&str]| {
+        let db = game(ELEMENTS.iter().position(|e| e.0 == "fire").unwrap());
+        db.execute_batch("INSERT INTO weapons(id,name,series,rarity,element,weapon_type,max_uncap,atk_max) VALUES
+                ('1040011900','Ultima Sword','ultima','SSR','fire','sabre',5,3807),('s1','Valorblaze','seraphic','SSR','fire','sabre',4,2000);
+            INSERT INTO weapon_skills(weapon_id,slot,name,icon,description) VALUES ('1040011900',1,'Rubell','i',''),('s1',2,'Majesty','i','Boost.');
+            INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,condition,certainty) VALUES
+                ('weapon_skill','s1:2:0','atk','normal','{\"unit\":\"%\",\"levels\":[10,15],\"values\":[10,12]}','element:fire','documented');").unwrap();
+        db.execute("INSERT INTO weapon_skills(weapon_id,slot,name,icon,description) VALUES ('s1',1,'Blessing III','i',?1)", [text]).unwrap();
+        let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+        enough(&mut store);
+        let uids: Vec<u32> = wanted.iter().map(|id| own(&mut store, Kind::Weapon, id.trim_end_matches('+'), json!({})).uid as u32).collect();
+        // "+" states Fulgor Impetus, which amplifies. Without it Fulgor Elatio, which doesn't.
+        let skills: Vec<(u32, Vec<(u32, &str)>)> = wanted.iter().zip(&uids).filter(|(id, _)| id.starts_with("104"))
+            .map(|(id, uid)| (*uid, vec![(1, "a1"), (2, "a2"), (3, if id.ends_with('+') { "a3" } else { "a4" })])).collect();
+        let list: Vec<(u32, &[(u32, &str)])> = skills.iter().map(|(uid, s)| (*uid, &s[..])).collect();
+        run(&rules, &store, &Request { required_weapons: uids, weapon_skills: stated(&list), ..fire() })
+    };
+    let known = "Amplify Fire allies' damage against Wind foes by 23%.";
+    // Any other text isn't the known skill, so the weapon stays out.
+    assert!(run_with("Amplify Fire allies' damage against Water foes by 23%.", &["s1"]).is_err());
+    let raw = |r: &Recommendation| r.build.priority[9] as f64;
+    let total = |r: &Recommendation| r.build.details.iter().find(|d| d.label == "Amplification").map_or(0., |d| d.value.unwrap());
+    let amplifying = |r: &Recommendation| r.build.evaluation.as_ref().unwrap().effects.iter().filter(|e| e.domain == Some(Domain::DamageAmplified))
+        .map(|e| (e.source.ability.clone().unwrap(), e.status, e.reason, e.counted, e.influence)).collect::<Vec<_>>();
+    let (plain, ultima) = (run_with(known, &["1040011900"]).unwrap(), run_with(known, &["1040011900+"]).unwrap());
+    assert!((raw(&ultima) / raw(&plain) - 1.25).abs() < 1e-4);
+    assert_eq!((total(&plain), total(&ultima)), (0., 25.));
+    let one = run_with(known, &["s1"]).unwrap();
+    assert_eq!(amplifying(&one), [("Blessing III".to_string(), Status::Active, None, Some(23.), Influence::Ranking)]);
+    let both = run_with(known, &["1040011900+", "s1"]).unwrap();
+    assert_eq!(total(&both), 25.);
+    let mut seen = amplifying(&both);
+    seen.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!((seen[0].0.as_str(), seen[0].2, seen[1].0.as_str(), seen[1].3), ("Blessing III", Some(Why::StrongerSameKind), "Fulgor Impetus", Some(25.)));
+}
+
+/// The third skill of a Doombringer weapon needs an anklet. Without a statement the copy counts and leaves it out.
+#[test]
+fn a_doombringer_counts_with_and_without_a_stated_third_skill() {
+    use super::super::assumptions::{Limit, Unsupported};
+    use super::super::weapon_stages::SkillGap;
+    use evaluation::{Domain, Reason as Why};
+    let db = game(ELEMENTS.iter().position(|e| e.0 == "fire").unwrap());
+    db.execute_batch("INSERT INTO weapons(id,name,series,rarity,element,weapon_type,max_uncap,atk_max) VALUES ('d1','Doombringer Sword','destroyer','SSR','fire','sabre',5,3931);
+        INSERT INTO weapon_skills(weapon_id,slot,name,icon,description,unlock_level) VALUES ('d1',1,'Godblade I','i','',100),('d1',1,'Godblade II','i','',150),('d1',3,'Cycle of Strife','ws_skill_blank.png','',150);
+        INSERT INTO weapon_skill_options(weapon_id,ix,key,upgrade,unlock_level,name) VALUES ('d1',3,'a1',0,0,'Godstrike I'),('d1',3,'a1',1,200,'Godstrike II');
+        INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,condition,certainty) VALUES
+            ('weapon_skill','d1:1:100','atk','ex','{\"unit\":\"%\",\"value\":25}','element:fire;mc_only','documented'),
+            ('weapon_skill','d1:1:150','atk','ex','{\"unit\":\"%\",\"value\":25}','element:fire','documented'),
+            ('weapon_option','d1:3:a1:0','damage_amp','other','{\"unit\":\"%\",\"value\":30}','advantage;mc_only','documented'),
+            ('weapon_option','d1:3:a1:1','damage_amp','other','{\"unit\":\"%\",\"value\":30}','advantage;boost_at_least:10','documented');").unwrap();
+    let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+    enough(&mut store);
+    let uid = own(&mut store, Kind::Weapon, "d1", json!({})).uid as u32;
+    let listed: Vec<_> = rules.stated_skills().find(|(id, _)| *id == "d1").unwrap().1.into_iter().map(|c| (c.slot, c.name.as_str(), c.from_uncap, c.optional)).collect();
+    assert_eq!(listed, [(3, "Godstrike II", 5, true)]);
+    let request = |skills: &[(u32, &[(u32, &str)])]| Request { required_weapons: vec![uid], weapon_skills: stated(skills), ..fire() };
+    let left_out = |r: &Recommendation| r.assets.iter().filter(|a| a.asset.candidate.item_id == "d1").any(|a| match &a.asset.state {
+        State::Resolved { current, .. } => current.as_ref().unwrap().limits.contains(&Limit::AnkletSkillLeftOut),
+        other => panic!("{other:?}"),
+    });
+    let amplified = |r: &Recommendation| r.build.evaluation.as_ref().unwrap().effects.iter().filter(|e| e.domain == Some(Domain::DamageAmplified))
+        .map(|e| (e.source.ability.clone().unwrap(), e.counted, e.reason)).collect::<Vec<_>>();
+    let plain = run(&rules, &store, &request(&[])).unwrap();
+    assert!(left_out(&plain) && amplified(&plain).is_empty());
+    let empty = run(&rules, &store, &request(&[(uid, &[])])).unwrap();
+    assert!(left_out(&empty) && empty.build.priority == plain.build.priority);
+    let given = run(&rules, &store, &request(&[(uid, &[(3, "a1")])])).unwrap();
+    assert!(!left_out(&given));
+    // Leaving the power out doesn't lower the copy.
+    for r in [&plain, &given] {
+        assert!(r.assets.iter().any(|a| a.asset.candidate.item_id == "d1" && matches!(a.outcome, Outcome::Selected { standing: Standing::Assumed, .. })));
+    }
+    // The boost to weapon skills decides whether it works.
+    let [(name, counted, reason)] = &amplified(&given)[..] else { panic!("one effect") };
+    assert_eq!(name, "Godstrike II");
+    match reason {
+        Some(why) => assert!(*why == Why::SkillBoostTooLow && *counted == Some(0.)),
+        None => assert!(*counted == Some(30.) && given.build.priority > plain.build.priority),
+    }
+    for (slot, key) in [(3, "a9"), (2, "a1")] {
+        let refused = run(&rules, &store, &request(&[(uid, &[(slot, key)])])).unwrap_err();
+        let state = &refused.assets.iter().find(|a| a.asset.candidate.item_id == "d1").unwrap().asset.state;
+        assert!(matches!(state, State::Unsupported(why) if *why == [Unsupported::StatedSkills(vec![SkillGap::Unknown(slot)])]), "{state:?}");
+    }
 }
 
 #[test]
@@ -1626,8 +2036,7 @@ fn stated_skills_are_refused_when_they_do_not_fit() {
             else { panic!() };
         why
     };
-    assert_eq!(why(ultima, &[(1, "a1"), (2, "a4")]), [Unsupported::StatedSkills(vec![NotStated(3)])]);
-    assert_eq!(why(ultima, &[(1, "a1"), (2, "a3"), (3, "a1")]), [Unsupported::StatedSkills(vec![NoValues(2), NoValues(3)])]);
+    assert_eq!(why(ultima, &[(1, "a9"), (2, "a4")]), [Unsupported::StatedSkills(vec![Unknown(1), NotStated(3)])]);
     assert_eq!(why(atma, &[(1, "a1"), (2, "a4")]), [Unsupported::StatedSkills(vec![Unknown(2)])]);
     // Skills for a copy that has none to choose, or that isn't owned.
     for uid in [1, 99] {
@@ -1645,7 +2054,7 @@ fn stated_skills_are_refused_when_they_do_not_fit() {
     // Two swords and eight others: one place stays open, because the second sword can't join.
     let r = run(&rules, &store, &Request { weapon_skills: both, ..fire() }).unwrap();
     assert_eq!(r.build.selections.weapons.iter().filter(|w| w.id.starts_with("104001")).count(), 1);
-    assert_eq!(r.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NoneHelps }]);
+    assert_eq!(r.open_places, [OpenPlaces { kind: Place::Weapon, count: 1, why: Open::NothingLeft }, OpenPlaces { kind: Place::SubAura, count: 2, why: Open::NoneHelps }]);
 }
 
 #[test]
@@ -1749,7 +2158,7 @@ fn few_readable_characters_still_get_the_grids_without_penalties() {
         let answer = run(&rules, &owning(&db, &party, &plain, &summons), &request);
         if locks == 0 {
             let r = answer.unwrap();
-            assert!(matches!(r.open_places[..], [OpenPlaces { kind: Kind::Weapon, why: Open::NoneHelps, .. }]));
+            assert!(matches!(r.open_places[..], [OpenPlaces { kind: Place::Weapon, why: Open::NoneHelps, .. }, ..]));
             let used: Vec<_> = r.assets.iter().filter(|a| a.asset.candidate.kind == Kind::Weapon)
                 .map(|a| (matches!(a.outcome, Outcome::Selected { .. }), rules.arms_cost(&a.asset.candidate.item_id))).collect();
             assert!(used.iter().any(|(_, cost)| *cost) && used.iter().all(|(selected, cost)| selected != cost), "{used:?}");
@@ -1840,7 +2249,8 @@ fn penalize(element: &str, raid: &str) {
     let haunt = kind(&|w| has(w, "double_attack_rate", true));
     let cut = kind(&|w| has(w, "hp", true) && !has(w, "double_attack_rate", true));
     let gain = kind(&|w| double(w) && !has(w, "double_attack_rate", true));
-    let plain = kind(&|w| !double(w) && w.bonuses.iter().all(|b| b.value >= 0.) && has(w, "atk", false));
+    // Several copies of these may be locked, so none that fits only once.
+    let plain = kind(&|w| !double(w) && w.bonuses.iter().all(|b| b.value >= 0.) && has(w, "atk", false) && equip_limits(w).is_empty());
     println!("{element}: {} take double attack, {} cut HP", haunt.len(), cut.len());
     let people = |f: &dyn Fn(&crate::composition::Actor) -> bool| facts.actors.iter()
         .filter(|(_, a)| serde_json::to_value(a.element).unwrap() == element && f(a)).map(|(id, _)| id.as_str()).collect::<Vec<_>>();
@@ -2035,7 +2445,7 @@ fn a_place_stays_open_rather_than_undo_the_team() {
     let request = Request { plan: Plan::Normal, ..ask(1) };
     let r = run(&rules, &store, &request).unwrap();
     assert_eq!(ids(&r.build.selections.weapons).iter().filter(|w| **w == "w5").count(), 1);
-    assert_eq!(r.open_places, [OpenPlaces { kind: Kind::Weapon, count: 1, why: Open::NoneHelps }]);
+    assert_eq!(r.open_places, [OpenPlaces { kind: Place::Weapon, count: 1, why: Open::NoneHelps }, OpenPlaces { kind: Place::SubAura, count: 2, why: Open::NoneHelps }]);
     // Required ones do take away in full.
     let both = store.snapshot().unwrap().copies.iter().filter(|c| c.item_id == "w5").map(|c| c.uid as u32).collect();
     assert!(run(&rules, &store, &Request { required_weapons: both, ..request.clone() }).is_err());
@@ -2129,22 +2539,43 @@ fn equip_limits_hold_in_every_slot_and_never_cost_the_player_a_team() {
     assert!(ids(&one.build.selections.weapons).contains(&"w2") && !ids(&one.build.selections.weapons).contains(&"w1"));
 }
 
+/// Deceitful Fallacy: no charge bar rises, so a charge attack team can't have it, however much ATK it has.
+#[test]
+fn a_weapon_that_stops_the_charge_bar_never_joins_a_charge_attack_team() {
+    let two = [("c1", json!({"instant": true, "bar": 20, "protect": true})), ("c2", json!({"instant": true}))];
+    let (mut store, mut rules) = setup_with(0, &two, "");
+    enough(&mut store);
+    let has = |r: &Recommendation| ids(&r.build.selections.weapons).contains(&"w1");
+    let charge = Request { plan: Plan::Charge, ..ask(0) };
+    let before = run(&rules, &store, &charge).unwrap();
+    assert!(has(&before));
+    rules.add_bonus("w1", Bonus { stat: "echo".into(), group: "other".into(), value: 20., formula: None, cap: None,
+        condition: Some("cost:100% hit to charge bar gain".into()) });
+    let after = run(&rules, &store, &charge).unwrap();
+    assert!(!has(&after) && after.build.strategy == before.build.strategy);
+    // The player's own choice stands, and then there is no such team.
+    let uid = store.snapshot().unwrap().copies.iter().find(|c| c.item_id == "w1").unwrap().uid as u32;
+    refused(&rules, &store, &Request { required_weapons: vec![uid], ..charge.clone() });
+    // Only charge attacks work here, so without a chosen strategy the team is the same.
+    assert_eq!(run(&rules, &store, &ask(0)).unwrap().build.selections, after.build.selections);
+}
+
 /// The screens tell the slots apart by position: 2 to 5 are ordinary subs, 6 and 7 sub aura slots.
 #[test]
 fn a_sub_aura_slot_is_only_filled_when_no_sub_place_is_open() {
-    let (mut store, rules) = setup(0);
+    let (mut store, rules) = boosted();
     enough(&mut store);
     for c in store.snapshot().unwrap().copies { if c.kind == Kind::Summon { store.remove(c.kind, c.uid, c.revision).unwrap(); } }
     own(&mut store, Kind::Summon, "s7", json!({}));
-    // Only `x` has a sub aura, and its ATK is the lowest.
-    own(&mut store, Kind::Summon, "x", json!({}));
+    // `sun` is the only one with a sub aura, and its ATK is the lowest.
+    own(&mut store, Kind::Summon, "sun", json!({}));
     for more in 0..=4 {
         if more > 0 { own(&mut store, Kind::Summon, &format!("s{more}"), json!({})); }
         let r = run(&rules, &store, &Request { sub_aura_slots: true, ..ask(0) }).unwrap();
         let used = ids(&r.build.selections.summons);
-        let open = r.open_places.iter().find(|o| o.kind == Kind::Summon).map_or(0, |o| o.count);
+        let open = r.open_places.iter().find(|o| o.kind == Place::Summon).map_or(0, |o| o.count);
         assert_eq!((used.len(), open), (3 + more, 3 - more.min(3)), "{more}");
-        assert_eq!(used.iter().position(|id| *id == "x"), Some(2 + more), "{more}");
+        assert_eq!(used.iter().position(|id| *id == "sun"), Some(2 + more), "{more}");
     }
 }
 
@@ -2159,7 +2590,7 @@ fn a_small_inventory_gets_a_team_with_open_places() {
     let s = &r.build.selections;
     assert_eq!((ids(&s.characters).len(), ids(&s.weapons), ids(&s.summons)), (3, vec!["w1"], vec!["s3", "s8"]));
     let open = |kind, count| OpenPlaces { kind, count, why: Open::NothingLeft };
-    assert_eq!(r.open_places, [open(Kind::Character, 2), open(Kind::Weapon, 9), open(Kind::Summon, 4)]);
+    assert_eq!(r.open_places, [open(Place::Character, 2), open(Place::Weapon, 9), open(Place::Summon, 4), open(Place::SubAura, 2)]);
     // Nothing without a name gets out, in any part of the answer.
     assert!(!serde_json::to_string(&r).unwrap().contains("\"id\":\"\""));
     assert!(r.build.reserves.is_empty() && r.build.weapons.len() == 1);
@@ -2176,4 +2607,302 @@ fn a_small_inventory_gets_a_team_with_open_places() {
     let r = run(&rules, &store, &ask(0)).unwrap();
     let e = r.build.evaluation.as_ref().unwrap();
     assert_eq!(e.notices.iter().find(|n| n.code == N::SubAuraSlotsEmpty).unwrap().value, Some(2.));
+}
+
+/// Every usable weapon below its highest uncap: never more ATK, never more skills than unlocked by
+/// then, and every effect of it carries the skill it comes from.
+#[test]
+#[ignore = "needs a game pack of version 9 in SIERO_PACK9"]
+fn weapons_below_their_highest_uncap_have_what_the_pack_lists_there() {
+    let db = Connection::open_with_flags(std::env::var("SIERO_PACK9").unwrap(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let rules = Rules::load(&db).unwrap();
+    let mut seen = [0; 2];
+    for (n, stars) in [3u32, 4].into_iter().enumerate() {
+        let level = [100, 150][n];
+        for element in Element::PLAYABLE {
+            for w in crate::engine::load_weapons_at(&db, element, stars).unwrap() {
+                if !rules.below_top(Kind::Weapon, &w.id, stars) { continue; }
+                seen[n] += 1;
+                let (atk, top): (f64, f64) = db.query_row("SELECT e.atk,w.atk_max FROM equipment_stats e JOIN weapons w ON w.id=e.id
+                    WHERE e.kind='weapon' AND e.id=?1 AND e.uncap=?2", rusqlite::params![w.id, stars], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+                let slots: u32 = db.query_row("SELECT count(DISTINCT slot) FROM weapon_skills WHERE weapon_id=?1 AND unlock_level<=?2
+                    AND lower(coalesce(icon,'')) NOT LIKE '%blank%'", rusqlite::params![w.id, level], |r| r.get(0)).unwrap();
+                assert!(w.atk == atk && atk <= top, "{}", w.name);
+                // The first skill of Draconic weapons comes from the reviewed values.
+                let reviewed = w.series.as_deref().is_some_and(|s| weapon_stages::DRACONIC.contains(&s));
+                assert!(w.unread_skills == 0 || reviewed || rules.left_out.contains(&evaluation::Index::weapon_key(&w.id, Some(stars))), "{}", w.name);
+                assert!(slots > 0 || w.bonuses.is_empty(), "{}", w.name);
+            }
+        }
+    }
+    println!("{seen:?} weapons at 3 and 4 stars");
+    // Few weapons with 5 stars are usable at all, so few are at 4.
+    assert!(seen[0] > 200 && seen[1] > 30, "{seen:?}");
+}
+
+/// w6 as a Celestial dagger: its second skill comes from the reviewed values.
+#[test]
+fn a_celestial_gives_everyone_its_skill_and_more_to_users_of_its_type() {
+    use crate::composition::evaluation::{Domain, Reason as Why, SourceKind, Status};
+    let team = |series: &str, specialties: [&str; 6]| {
+        let db = game(1);
+        db.execute_batch("UPDATE weapons SET series=NULL, weapon_type='dagger', max_uncap=5 WHERE id='w6';
+            DELETE FROM weapon_skills WHERE weapon_id='w6' AND slot<>1;
+            INSERT INTO weapon_skills(weapon_id,slot,unlock_level,name,icon,description) VALUES ('w6',2,100,'Bond','i','Boost.'),('w6',2,200,'Bond II','i','Boost.');").unwrap();
+        db.execute("UPDATE weapons SET series=?1 WHERE id='w6'", [series]).unwrap();
+        for (i, s) in specialties.iter().enumerate() {
+            db.execute("UPDATE characters SET specialty=?1 WHERE id=?2", [s.to_string(), format!("c{}", i + 1)]).unwrap();
+        }
+        let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+        enough(&mut store);
+        let uid = own(&mut store, Kind::Weapon, "w6", json!({})).uid as u32;
+        run(&rules, &store, &Request { required_weapons: vec![uid], ..ask(1) })
+    };
+    // Any other weapon with an unread skill stays out.
+    assert!(team("grand", ["Axe"; 6]).is_err());
+    let raw = |r: &Recommendation| r.build.priority[9] as f64;
+    let total = |r: &Recommendation, label: &str| r.build.details.iter().find(|d| d.label == label).unwrap().value.unwrap();
+    let nobody = team("celestial", ["Axe"; 6]).unwrap();
+    let ex = total(&nobody, "EX ATK");
+    let elemental = total(&nobody, "Elemental ATK");
+    assert_eq!((ex, total(&nobody, "Double attack rate incl. base")), (20., 16.5));
+    // What one user gets on top of everyone's: 20% EX ATK and 10% elemental ATK.
+    let own = (100. + ex + 20.) / (100. + ex) * (100. + elemental + 10.) / (100. + elemental);
+    for (specialties, reached) in [(["Dagger"; 6], 3), (["Axe,Dagger"; 6], 3), (["Axe"; 6], 0)] {
+        let r = team("celestial", specialties).unwrap();
+        let expected = 1. + (own - 1.) * reached as f64 / 4.;
+        assert!((raw(&r) / raw(&nobody) - expected).abs() < 1e-3, "{specialties:?}: {} {expected}", raw(&r) / raw(&nobody));
+        assert_eq!(total(&r, "EX ATK"), ex);
+        let effects: Vec<_> = r.build.evaluation.as_ref().unwrap().effects.iter()
+            .filter(|e| e.source.kind == SourceKind::Weapon && e.source.ability.as_deref() == Some("Bond II")).collect();
+        assert_eq!(effects.len(), 13);
+        let (atk, rest): (Vec<_>, Vec<_>) = effects.into_iter().filter(|e| !e.conditions.is_empty()).partition(|e| e.domain == Some(Domain::SpecialtyAtk));
+        assert_eq!((atk.len(), rest.len()), (2, 5));
+        assert!(atk.iter().all(|e| e.recipients.members.len() == reached && (e.status == Status::Active) == (reached > 0)));
+        assert!(rest.iter().all(|e| (e.status, e.reason, e.counted) == (Status::Unsupported, Some(Why::RecipientsNotSupported), None)));
+        let rows: BTreeSet<_> = r.build.details.iter().filter(|d| d.label.contains(" dagger ")).map(|d| (d.label.as_str(), d.value.unwrap() as i64)).collect();
+        assert_eq!(rows, if reached > 0 { [("w6 · dagger elemental atk", 10), ("w6 · dagger ex atk", 20)].into() } else { BTreeSet::new() });
+    }
+}
+
+/// The search picks the characters before the last equipment swaps, so the finished team looks at them again.
+#[test]
+fn the_finished_team_gets_a_better_front_character_back() {
+    let (mut store, rules) = setup(0);
+    enough(&mut store);
+    let (snapshot, request) = (store.snapshot().unwrap(), ask(0));
+    let assets = rules.resolve_open(rules.catalog.resolve(&snapshot), &request.weapon_skills).unwrap();
+    let element = rules.encounter(&request.raid).unwrap();
+    let mut pool = collect(&rules, &assets, element, &request);
+    let jobs = packages(&rules, &request).unwrap();
+    let Ok(Prepared { catalog, mut inventory, jobs, .. }) = prepare(&rules, &mut pool, element, &request, jobs) else { panic!("no team") };
+    inventory.jobs = jobs;
+    let search = |inv: &Inventory| catalog.build_or_recover(inv, &request.raid, true, request.plan).ok().map(|b| b.0);
+    let best = search(&inventory).unwrap();
+    let mut raised = 0;
+    for c in &best.selections.characters[..3] {
+        let mut without = inventory.clone();
+        without.front.remove(&c.id);
+        without.reserves.remove(&c.id);
+        let Some(mut build) = search(&without) else { continue };
+        let (before, plan) = (build.priority.clone(), build.strategy.clone());
+        catalog.polish(&inventory, &request.raid, true, request.plan, &mut build);
+        assert!(build.priority >= before);
+        raised += usize::from(build.priority > before);
+        // A character who only helps another plan isn't brought back, because ATK of two plans can't be compared.
+        let same_plan = plan == best.strategy;
+        if before < best.priority && same_plan { assert!(build.priority > before, "{}", c.name); }
+    }
+    assert!(raised > 0);
+}
+
+/// What a piece is worth is what the normal search finds if nothing but the changed setup is owned.
+#[test]
+fn a_judged_change_ranks_like_a_team_made_of_exactly_that() {
+    let (mut store, rules) = setup(0);
+    enough(&mut store);
+    own(&mut store, Kind::Weapon, "w6", json!({}));
+    let low = own(&mut store, Kind::Weapon, "w1", json!({"skill_level": 10})).uid;
+    let snapshot = store.snapshot().unwrap();
+    let only = |r: &Recommendation, out: Option<(Kind, i64)>, add: Option<(Kind, i64)>, request: &Request| {
+        let mut some = snapshot.clone();
+        some.copies.retain(|c| add == Some((c.kind, c.uid)) || (out != Some((c.kind, c.uid))
+            && (c.kind == Kind::Character || matches!(outcome(&r.assets, c.kind, c.uid), Outcome::Selected { .. }))));
+        let found = recommend(&rules, &some, request).unwrap().unwrap();
+        (found.build.strategy, found.build.priority)
+    };
+    let same = |r: &Recommendation, judged: &Judged, found: &(String, Vec<i64>)| {
+        let (plan, found) = found;
+        if *plan != r.build.strategy {
+            let change = judged.change.as_ref().unwrap();
+            assert_eq!((judged.result, judged.strategy, change.attack, change.differs.len()), (Verdict::OtherStrategy, Some(plan.as_str()), None, 0));
+            return;
+        }
+        let (old, change) = (&r.build.priority, judged.change.as_ref().unwrap());
+        assert_eq!(change.attack, Some(super::super::worth::tenth(100. * (found[9] as f64 / old[9] as f64 - 1.))));
+        assert_eq!(change.hp, super::super::worth::tenth((found[10] - old[10]) as f64 / 100.));
+        // Less than 0.05 of what decides counts as the same.
+        let decides = (0..11).find(|n| found[*n] != old[*n]);
+        let tiny = (decides == Some(9) && change.attack == Some(0.)) || (decides == Some(10) && change.hp == 0.);
+        assert_eq!(judged.result, match found.cmp(old) { _ if tiny => Verdict::Same, std::cmp::Ordering::Less => Verdict::Weaker, std::cmp::Ordering::Equal => Verdict::Same, _ => Verdict::Stronger });
+        assert!(change.totals.iter().all(|t| t.from != t.to));
+    };
+    let at = |r: &Recommendation, kind: Kind, n: usize| r.assets.iter().find(|a| a.asset.candidate.kind == kind
+        && matches!(a.outcome, Outcome::Selected { position, .. } if position == n)).unwrap().asset.candidate.uid;
+    for progression in [Progression::Obtainable, Progression::Current] {
+        let request = Request { progression, ..ask(0) };
+        let r = recommend(&rules, &snapshot, &request).unwrap().unwrap();
+        assert_eq!((r.worth.weapons.len(), r.worth.summons.len()), (10, r.build.selections.summons.len() - 1));
+        let mut compared = 0;
+        for (n, w) in &r.worth.weapons {
+            let uid = at(&r, Kind::Weapon, *n);
+            assert_eq!(w.without.is_none(), *n == 0);
+            if let Some(j) = &w.without { same(&r, j, &only(&r, Some((Kind::Weapon, uid)), None, &request)); }
+            for a in &w.alternatives {
+                assert_ne!(a.item_id, r.build.selections.weapons[*n].id);
+                same(&r, &a.judged, &only(&r, Some((Kind::Weapon, uid)), Some((Kind::Weapon, a.uid.parse().unwrap())), &request));
+                compared += 1;
+            }
+            assert!(w.alternatives.iter().all(|a| a.judged.result != Verdict::Stronger));
+            // Only the copy with a confirmed lower skill level has another state to judge.
+            assert_eq!(w.upgrade.is_some(), uid == low);
+            if let Some(u) = &w.upgrade {
+                let counted = progression == Progression::Obtainable;
+                let other = Request { progression: if counted { Progression::Current } else { Progression::Obtainable }, ..ask(0) };
+                assert_eq!((u.from, u.to), (Stage { uncap: 4, level: Some(150), skill_level: Some(10) }, Stage { uncap: 4, level: Some(150), skill_level: Some(15) }));
+                same(&r, &Judged { result: u.result.unwrap(), strategy: None, change: u.change.clone() }, &only(&r, None, None, &other));
+                assert_eq!((u.counted, u.result.unwrap()), (counted, if counted { Verdict::Weaker } else { Verdict::Stronger }));
+            }
+        }
+        for (n, s) in &r.worth.summons {
+            let uid = at(&r, Kind::Summon, *n);
+            assert_eq!(s.without.is_none(), *n == 0);
+            if let Some(j) = &s.without { same(&r, j, &only(&r, Some((Kind::Summon, uid)), None, &request)); }
+            // With another main summon the search could still choose a better one of the rest.
+            for a in s.alternatives.iter().filter(|_| *n > 0) {
+                same(&r, &a.judged, &only(&r, Some((Kind::Summon, uid)), Some((Kind::Summon, a.uid.parse().unwrap())), &request));
+                compared += 1;
+            }
+        }
+        // Reserves of the team stay out of the front row, so an alternative is never one of them.
+        assert_eq!(r.worth.characters.len(), 3);
+        for (n, w) in &r.worth.characters {
+            assert!(w.compared >= w.alternatives.len());
+            for a in &w.alternatives {
+                assert!(r.build.selections.characters.iter().all(|c| c.id != a.item_id && c.name != a.name));
+                assert!(a.tools.is_some() && a.judged.result != Verdict::Stronger);
+                same(&r, &a.judged, &only(&r, Some((Kind::Character, at(&r, Kind::Character, *n))), Some((Kind::Character, a.uid.parse().unwrap())), &request));
+            }
+        }
+        assert!(compared > 10);
+        assert!(progression == Progression::Current || r.worth.weapons.values().any(|w| w.upgrade.is_some()));
+    }
+}
+
+/// Reproduces the finding of an independent review: a required copy was listed with replacements.
+#[test]
+fn a_required_copy_has_no_alternatives_that_can_be_used() {
+    let (mut store, rules) = setup(1);
+    enough(&mut store);
+    let free = run(&rules, &store, &ask(1)).unwrap();
+    assert!(free.worth.weapons.values().all(|w| !w.required && w.if_not_required.is_empty()));
+    let mut shown = 0;
+    for uid in 1..=10 {
+        let r = run(&rules, &store, &Request { required_weapons: vec![uid], ..ask(1) }).unwrap();
+        for (n, pick) in r.build.selections.weapons.iter().enumerate() {
+            let w = &r.worth.weapons[&n];
+            assert_eq!(w.required, pick.copy_uid == Some(uid), "{uid}: place {n}");
+            assert!(if w.required { w.alternatives.is_empty() } else { w.if_not_required.is_empty() }, "{uid}: place {n}");
+            // Nobody may take the required copy away from its place to use it elsewhere either.
+            assert!(w.alternatives.iter().chain(&w.if_not_required).all(|a| a.uid != uid.to_string()));
+            shown += w.if_not_required.len();
+        }
+        assert!(r.worth.summons.values().all(|s| !s.required && s.if_not_required.is_empty()));
+    }
+    // More weapons than places, so there is something to replace it with.
+    own(&mut store, Kind::Weapon, "w5", json!({}));
+    for _ in 0..2 { own(&mut store, Kind::Weapon, "w1", json!({})); }
+    let uid = free.build.selections.weapons[9].copy_uid.unwrap();
+    let r = run(&rules, &store, &Request { required_weapons: vec![uid], ..ask(1) }).unwrap();
+    shown += r.worth.weapons.values().map(|w| w.if_not_required.len()).sum::<usize>();
+    assert!(shown > 0, "no case has a hypothetical replacement");
+}
+
+#[test]
+fn a_drawback_nobody_stated_is_said_everywhere_and_changes_no_choice() {
+    use crate::composition::evaluation::{AssetGap, Coverage, NoticeCode};
+    use crate::composition::worth::Drawback;
+    let team = |series: &str, required: bool| {
+        let db = game(1);
+        db.execute("UPDATE weapons SET series=?1 WHERE id IN ('w1','w2')", [series]).unwrap();
+        let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+        enough(&mut store);
+        for _ in 0..4 { own(&mut store, Kind::Weapon, "w3", json!({})); }
+        run(&rules, &store, &Request { required_weapons: if required { vec![1, 3] } else { vec![] }, ..ask(1) }).unwrap()
+    };
+    for required in [false, true] {
+        let (plain, odious) = (team("grand", required), team("odious", required));
+        assert_eq!((&plain.build.priority, ids(&plain.build.selections.weapons)), (&odious.build.priority, ids(&odious.build.selections.weapons)));
+        let affected: Vec<usize> = ids(&odious.build.selections.weapons).iter().enumerate().filter(|(_, id)| ["w1", "w2"].contains(id)).map(|(n, _)| n).collect();
+        let notices = |r: &Recommendation| r.build.evaluation.as_ref().unwrap().notices.iter().filter(|n| n.code == NoticeCode::CopyDrawbackNotStated)
+            .map(|n| n.subjects.iter().filter_map(|s| s.position).collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert!(notices(&plain).is_empty());
+        assert_eq!(notices(&odious), if affected.is_empty() { vec![] } else { vec![affected.clone()] }, "one notice for all of them");
+        let v = odious.build.evaluation.as_ref().unwrap();
+        let mut alternatives = 0;
+        for (n, w) in &odious.worth.weapons {
+            let piece = v.assets.iter().find(|a| a.kind == SourceKind::Weapon && a.position == Some(*n)).unwrap();
+            let has = affected.contains(n);
+            assert_eq!((w.drawbacks.as_slice(), piece.gaps.contains(&AssetGap::CopyDrawbackNotStated)), (if has { &[Drawback::CopyDrawbackNotStated][..] } else { &[] }, has));
+            if has { assert_ne!(piece.coverage, Coverage::NoKnownGaps); }
+            for a in w.alternatives.iter().chain(&w.if_not_required) {
+                let has = ["w1", "w2"].contains(&a.item_id.as_str());
+                assert_eq!(!a.drawbacks.is_empty(), has, "{}", a.item_id);
+                alternatives += usize::from(has);
+            }
+        }
+        if required { assert!(!affected.is_empty()); } else { assert!(alternatives > 0 || !affected.is_empty()); }
+    }
+}
+
+/// The request of the independent review of 26 December, in its original order: nine required copies and
+/// a free dagger, #11, that beats spear #1. With the catalog `efaa9e52`, `238f13b` offered it for exchange:
+/// 11,758,503 to 12,119,881 ATK (+3.1%) and 201% to 215% HP. A corrected catalog may change the numbers.
+/// The recovered text lists seven spears. Only eight make dagger #11 exist, and give those numbers.
+#[test]
+#[ignore = "needs the development game pack in SIERO_PACK"]
+fn the_reviewed_required_spears_are_never_offered_for_exchange() {
+    let db = pack();
+    let rules = Rules::load(&db).unwrap();
+    let mut store = Store::temporary(Items::load(&db).unwrap()).unwrap();
+    for id in ["3040107000", "3040340000", "3040009000", "3040025000", "3040074000"] { own(&mut store, Kind::Character, id, json!({})); }
+    for id in ["1040203800"; 8].into_iter().chain(["1040101400", "1040610900"]) { own(&mut store, Kind::Weapon, id, json!({})); }
+    for id in ["2040043000", "2040072000", "2040168000", "2040219000", "2040035000"] { own(&mut store, Kind::Summon, id, json!({})); }
+    own(&mut store, Kind::Weapon, "1040101400", json!({}));
+    let with = |required: &[u32]| run(&rules, &store, &serde_json::from_value(json!({
+        "raid": "leviathan-mare-omega-impossible", "plan": "normal", "progression": "current",
+        "jobs": [{"id": "130301_wa", "skills": []}], "unlocked": ["130301_wa:Aether Blast III"],
+        "support": {"id": "2040013000", "uncap": 4}, "sub_aura_slots": false, "required_weapons": required,
+    })).unwrap()).unwrap();
+    let grid = |r: &Recommendation| r.build.selections.weapons.iter().map(|w| w.copy_uid.unwrap()).collect::<Vec<_>>();
+    let required = [1, 2, 3, 4, 5, 6, 7, 8, 10];
+    let r = with(&required);
+    assert_eq!(grid(&r)[0], 9, "the free dagger leads");
+    let mut rest = grid(&r)[1..].to_vec();
+    rest.sort();
+    assert_eq!(rest, required);
+    let mut hypothetical = None;
+    for (n, uid) in grid(&r).into_iter().enumerate() {
+        let w = &r.worth.weapons[&n];
+        assert_eq!(w.required, uid != 9, "{uid}");
+        if w.required { assert!(w.alternatives.is_empty(), "{uid}"); }
+        if uid == 1 { hypothetical = w.if_not_required.iter().find(|a| a.uid == "11"); }
+    }
+    // What it would gain is still true, and is said as something the request rules out.
+    let gain = &hypothetical.expect("the dagger is named as ruled out").judged.change.as_ref().unwrap();
+    let other = with(&[11, 2, 3, 4, 5, 6, 7, 8, 10]);
+    assert!(!grid(&other).contains(&1));
+    let (before, after) = (&r.build.priority, &other.build.priority);
+    assert!((gain.attack.unwrap() - (after[9] as f64 / before[9] as f64 - 1.) * 100.).abs() < 0.06);
+    assert!((gain.hp - (after[10] - before[10]) as f64 / 100.).abs() < 0.06);
 }

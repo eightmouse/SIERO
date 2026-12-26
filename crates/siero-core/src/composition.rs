@@ -19,10 +19,14 @@ pub mod personal;
 pub mod runtime;
 mod stages;
 pub mod weapon_stages;
+mod grids;
 mod interactions;
 mod progression;
 pub use progression::Confirmed;
+use grids::{Grids, Known, Passives, Routes, Setting};
+use progression::{Adjustment, Share};
 mod report;
+pub mod worth;
 pub use report::{Evidence, Stat};
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -76,7 +80,13 @@ struct Skill {
     heal: bool,
     starting_bar: u16,
     family_passive: u16,
+    /// The only family, as older packs write it. Read into `families`.
+    #[serde(skip_serializing)]
     family: String,
+    /// The families of weapon skills that `family_passive` raises.
+    families: Vec<String>,
+    /// Characters whose passive adds to this one. Without a source for that, only the stronger counts.
+    stacks_with: Vec<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -130,6 +140,9 @@ struct Encounter {
     unverified_window: Option<String>,
     #[serde(default)]
     unmodelled: Vec<String>,
+    /// Reviewed as a raid without a special check. See `desktop::REVIEWED`.
+    #[serde(skip)]
+    no_check: bool,
 }
 
 impl Encounter {
@@ -166,6 +179,7 @@ impl Encounter {
                 return false;
             }
         }
+        if self.no_check { return true; }
         // A family boost or generic pressure alone says too little about the fight.
         self.hits.is_some_and(|n| n > 0)
             || self.skill_reduction.is_some_and(|n| n > 0)
@@ -244,6 +258,19 @@ pub struct Build {
     /// How the team was evaluated. Left out by the headless review tools.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub evaluation: Option<Box<evaluation::Evaluation>>,
+    #[serde(skip)]
+    ranked: Ranked,
+}
+
+/// How a team was ranked, for whoever puts it together again.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Ranked {
+    /// The reserves whose passives count. Others only fill the places.
+    asked: [String; 2],
+    /// With the open places that took part in the search.
+    weapons: Vec<u32>,
+    /// What the evaluation has to mention.
+    notices: Vec<evaluation::Notice>,
 }
 
 /// What kept a search from a team, for a class package. The sentence beside it says the same.
@@ -312,9 +339,18 @@ pub struct Catalog {
     resolved: BTreeMap<u32, GridWeapon>,
     borrowed: Option<Summon>,
     configured: BTreeMap<u32, progression::Configured>,
-    sabre: BTreeSet<String>,
+    /// Copies that can't be the main weapon, because they have another element.
+    sub_only: BTreeSet<u32>,
+    /// The other ways to fill the skills nobody stated, as copies of their own. Equip limits keep them apart.
+    variants: Vec<CopyState>,
+    /// The copy each of them stands for.
+    variant_of: BTreeMap<u32, u32>,
+    /// Copies that count without one of their skills.
+    partly: BTreeSet<u32>,
     /// Races by character. One without an entry has none that is known.
     races: BTreeMap<String, Vec<String>>,
+    /// Weapon specialties. Empty unless a weapon asks for them.
+    specialties: BTreeMap<String, Vec<String>>,
     /// Holds one player's resolved copies and nothing from the catalog.
     personal: bool,
     /// Ends a bounded search with `swap_weapons`. Personal and sample teams do. The P4 inventories
@@ -325,11 +361,15 @@ pub struct Catalog {
     /// The same with weaker boosts to weapon skills, down to the weakest there is. More boost isn't
     /// always better: next to a penalty it decides whether a grid has double attack.
     weaker_subs: BTreeMap<String, Vec<[Vec<String>; 2]>>,
+    /// The two lists above without summons of another element, if there are any.
+    own_subs: Option<(BTreeMap<String, [Vec<String>; 2]>, BTreeMap<String, Vec<[Vec<String>; 2]>>)>,
     /// For a personal search, the strongest boosts to normal and Omega weapon skills that a sub
     /// summon has, and whether the listed subs reach them with every main summon.
     most_boosts: ([f64; 2], bool),
     /// The weakest ones that a full set of listed subs leaves.
     least_boosts: [f64; 2],
+    /// Leaves out the searches of `without_limited`. For comparing many requests, never for an answer.
+    quick: bool,
     /// Report how the chosen team was evaluated.
     explain: bool,
 }
@@ -348,25 +388,45 @@ fn bonus(stat: &str, group: &str, value: f64) -> Bonus {
 /// Ordinary series with reviewed slot rules. Weapons without a series count as ordinary too.
 const ORDINARY_SERIES: [&str; 6] = ["omega", "omega rebirth", "xeno", "proven", "olden primal", "regalia"];
 
+/// One weapon per party of each. The interface has its own words for every code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EquipRule {
+    /// With Atma.
+    Ultima,
+    Celestial,
+    /// Doombringer.
+    Destroyer,
+    Bahamut,
+    Hollowsky,
+    OpusDraconic,
+    ProvenanceDraconic,
+}
+
 /// The equip limits that a weapon falls under. A party takes one weapon of each, in any slot. Dark
 /// Opus and Draconic Provenance each exclude an ordinary Draconic weapon, but not one another.
 /// Source: gbf.wiki, Weapons, "Series-Based Restriction", read on 2026-12-24. Seraphic has none.
-fn equip_limits(w: &GridWeapon) -> &'static [&'static str] {
+fn equip_limits(w: &GridWeapon) -> &'static [EquipRule] {
+    use EquipRule::*;
     match w.series.as_deref() {
-        Some("ultima") => &["ultima"],
-        Some("celestial") => &["celestial"],
-        Some("destroyer") => &["destroyer"],
-        Some("bahamut") => &["bahamut"],
-        Some("hollowsky") => &["hollowsky"],
-        Some("dark opus") => &["dark opus"],
-        Some("draconicprovenance") => &["provenance"],
-        Some("draconic") => &["dark opus", "provenance"],
+        Some("ultima") => &[Ultima],
+        Some("celestial") => &[Celestial],
+        Some("destroyer") => &[Destroyer],
+        Some("bahamut") => &[Bahamut],
+        Some("hollowsky") => &[Hollowsky],
+        Some("dark opus") => &[OpusDraconic],
+        Some("draconicprovenance") => &[ProvenanceDraconic],
+        Some("draconic") => &[OpusDraconic, ProvenanceDraconic],
         _ => &[],
     }
 }
+/// The rule that keeps these two out of one party. The first, if both apply.
+fn exclusion(a: &GridWeapon, b: &GridWeapon) -> Option<EquipRule> {
+    equip_limits(a).iter().find(|l| equip_limits(b).contains(l)).copied()
+}
 /// Whether an equip limit keeps these two out of one party.
 fn exclude_each_other(a: &GridWeapon, b: &GridWeapon) -> bool {
-    equip_limits(a).iter().any(|l| equip_limits(b).contains(l))
+    exclusion(a, b).is_some()
 }
 /// The most of these weapons that one party can take.
 fn most_together<'a>(weapons: impl Iterator<Item = &'a GridWeapon>) -> usize {
@@ -389,13 +449,18 @@ fn together(pieces: Vec<Piece<'_>>) -> Vec<Piece<'_>> {
     kept
 }
 
+/// Whether it has a skill of which only the strongest in the grid counts.
+fn counts_once(w: &GridWeapon) -> bool {
+    w.bonuses.iter().any(|b| b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p.starts_with("unique:"))))
+}
+
 /// Why a weapon's skills can't be scored. No key defaults, specialty averaging or
 /// incomplete skill variants.
 fn unsupported_skills(w: &GridWeapon) -> Vec<assumptions::Unsupported> {
     use assumptions::Unsupported::*;
     let known = |b: &Bonus| b.condition.as_deref().is_none_or(|c| c.split(';').all(|p| {
-        matches!(p, "fixed" | "advantage" | "main_weapon" | "mc_only" | "unclear")
-            || ["battle:", "race:", "recipients:", "cost:"].iter().any(|kind| p.starts_with(kind))
+        matches!(p, "fixed" | "first_turn" | "advantage" | "main_weapon" | "mc_only" | "unclear")
+            || ["battle:", "race:", "users:", "recipients:", "cost:", "unique:"].iter().any(|kind| p.starts_with(kind))
             || p.starts_with("family:")
             || p.starts_with("weapon_type:")
             || p.starts_with("boost_at_least:")
@@ -416,7 +481,12 @@ impl Catalog {
     }
 
     fn read_facts(game: &Connection, json: &str) -> Result<Facts> {
-        let facts: Facts = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let mut facts: Facts = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        desktop::review(&mut facts.raids);
+        for s in facts.actors.values_mut().flat_map(|a| &mut a.skills).filter(|s| !s.family.is_empty()) {
+            let family = std::mem::take(&mut s.family);
+            if !s.families.contains(&family) { s.families.push(family); }
+        }
         let built: String = game.query_row("SELECT value FROM meta WHERE key='built_at'", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
         if facts.version != 2 || facts.built_at != built {
@@ -476,14 +546,20 @@ impl Catalog {
             resolved: BTreeMap::new(),
             borrowed: None,
             configured: BTreeMap::new(),
-            sabre: BTreeSet::new(),
+            specialties: BTreeMap::new(),
             races,
             personal: false,
             swaps: false,
             subs: BTreeMap::new(),
             weaker_subs: BTreeMap::new(),
+            own_subs: None,
             most_boosts: ([0.; 2], true),
+            sub_only: BTreeSet::new(),
+            variants: vec![],
+            variant_of: BTreeMap::new(),
+            partly: BTreeSet::new(),
             least_boosts: [0.; 2],
+            quick: false,
             explain: false,
         })
     }
@@ -496,11 +572,22 @@ fn races(game: &Connection) -> crate::Result<BTreeMap<String, Vec<String>>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The weapon specialties of every character, as the pack's weapon types.
+fn specialties(game: &Connection) -> crate::Result<BTreeMap<String, Vec<String>>> {
+    let mut query = game.prepare("SELECT id,lower(specialty) FROM characters WHERE specialty IS NOT NULL")?;
+    let rows = query.query_map([], |r| Ok((r.get(0)?, r.get::<_, String>(1)?.split(',').map(|s| s.trim().to_string()).collect())))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// What decides whether a boost for some members reaches one of them.
 #[derive(Clone, Copy)]
 struct Who<'a> {
-    sabre: bool,
     races: &'a [String],
+    types: &'a [String],
+}
+
+impl Who<'_> {
+    fn uses(&self, weapon_type: &str) -> bool { self.types.iter().any(|t| t == weapon_type) }
 }
 
 /// The debuffs that count, each once.
@@ -614,28 +701,82 @@ struct Gear<'a> {
     reserve_names: [&'a str; 2],
     grid: engine::Breakdown,
     ca_weapon: bool,
+    /// A weapon keeps the charge bar from rising.
+    no_bar: bool,
     family_count: usize,
     starting_bar: u16,
-    reserve_boost: u16,
+    /// What passives of characters add to Normal and Omega weapon skills.
+    passives: [u16; 2],
+    /// The front characters whose passives count too. Empty until they are chosen.
+    front: [&'a str; 3],
     sub_cap: f64,
     sub_hp: f64,
     advantage: f64,
     /// Boosts to normal and Omega weapon skills.
     sub_boosts: [f64; 2],
-    dominion: Option<(f64, f64)>,
+    /// Whether amplified damage takes part in the ranking. The P4 inventories keep their ranking.
+    amplified: bool,
+    /// The boost for users of one weapon type, as (type, ATK, HP).
+    dominion: Option<(&'a str, f64, f64)>,
 }
 impl Gear<'_> {
+    fn figures(&self) -> Figures { Figures::of(&self.grid, self.ca_weapon, self.no_bar, self.starting_bar, self.amplified) }
+
+    fn priority(&self, strategy: Strategy) -> [i64; 4] { self.figures().priority(strategy) }
+}
+
+/// What the ranking reads from a setup before it looks at who is in the team.
+#[derive(Clone, Copy)]
+struct Figures {
+    ca_weapon: bool,
+    no_bar: bool,
+    starting_bar: u16,
+    /// Whether amplified damage takes part in the ranking.
+    amplified: bool,
+    double_attack: f64,
+    triple_attack: f64,
+    echo: f64,
+    damage_cap: f64,
+    raw_per_hit: f64,
+    expected_hits: f64,
+    amplify: f64,
+    normal_amplify: f64,
+    hp: f64,
+}
+impl Figures {
+    fn of(g: &engine::Breakdown, ca_weapon: bool, no_bar: bool, starting_bar: u16, amplified: bool) -> Self {
+        Self {
+            ca_weapon, no_bar, starting_bar, amplified, double_attack: g.double_attack, triple_attack: g.triple_attack, echo: g.echo, damage_cap: g.damage_cap,
+            raw_per_hit: g.raw_per_hit, expected_hits: g.expected_hits, amplify: g.amplify, normal_amplify: g.normal_amplify, hp: g.hp,
+        }
+    }
+
+    /// Whether the grid counts as multiattack support.
+    fn double(&self) -> bool { self.double_attack > BASE_DOUBLE_ATTACK }
+
+    /// Adds the coordinates that depend on the equipment to those of `Summary::route`.
+    fn fill(&self, strategy: Strategy, rank: &mut [i64; 11]) {
+        let [channel, start, equipment, hp] = self.priority(strategy);
+        rank[5] = channel;
+        rank[8] += start;
+        rank[9] = equipment;
+        rank[10] = hp;
+    }
+
     // The equipment-dependent coordinates of Summary::evaluate_for, in rank order.
     fn priority(&self, strategy: Strategy) -> [i64; 4] {
-        let g = &self.grid;
+        let g = self;
         let channel = match strategy {
             Strategy::Charge => self.ca_weapon,
-            Strategy::Normal => g.double_attack > 6.5 || g.triple_attack > 3.0 || g.echo > 0.,
+            Strategy::Normal => g.double() || g.triple_attack > 3.0 || g.echo > 0.,
             Strategy::Mixed => g.damage_cap > 0.,
         };
         // Compare like-for-like availability, then the equipment contribution.
         // raw_per_hit here has unit DEF and no actor ATK. It is not damage.
+        // Amplified damage multiplies whatever the attack does, also beyond its cap.
+        let amplify = if !self.amplified { 0. } else if strategy == Strategy::Normal { g.amplify } else { g.amplify - g.normal_amplify };
         let equipment = g.raw_per_hit
+            * (1. + amplify / 100.)
             * if strategy == Strategy::Normal {
                 g.expected_hits
             } else {
@@ -662,49 +803,67 @@ impl Loadout<'_> {
     // routes and Auto strategy. Keep the winner for every possible strategy
     // and every mix of recipients. Strict improvement preserves original tie order.
     fn retain_competitive(&mut self, catalog: &Catalog, pool: &[Pick]) {
-        let teams = self.kinds_of_team(catalog, pool);
+        let kinds = self.kinds_of_member(catalog, pool);
+        let count = kinds.len();
+        let teams: Vec<[usize; 3]> = (0..count).flat_map(|a| (a..count).flat_map(move |b| (b..count).map(move |c| [a, b, c]))).collect();
+        let mc = catalog.mc(self.class);
         let names: BTreeSet<_> = pool.iter().map(|p| p.actor.name.as_str()).collect();
-        let mut winners = BTreeMap::new();
+        let mut groups = BTreeMap::new();
         for (index, gear) in self.gear.iter().enumerate() {
             let conflicts = gear.reserve_names.map(|name| names.get(name).copied());
-            let group = (conflicts, gear.ca_weapon, gear.grid.double_attack > 6.5);
-            for strategy in [Strategy::Charge, Strategy::Normal, Strategy::Mixed] {
+            let winners = groups.entry((conflicts, gear.ca_weapon, gear.figures().double())).or_insert_with(|| vec![None; 3 * teams.len()]);
+            let (first, shares): (_, Vec<_>) = (gear.share(&mc), kinds.iter().map(|who| gear.share(who)).collect());
+            let adjusts: Vec<_> = teams.iter().map(|[a, b, c]| gear.adjustment(&[first, shares[*a], shares[*b], shares[*c]])).collect();
+            for (n, strategy) in [Strategy::Charge, Strategy::Normal, Strategy::Mixed].into_iter().enumerate() {
                 let [channel, start, atk, hp] = gear.priority(strategy);
-                for (kind, who) in teams.iter().enumerate() {
-                    let score = (channel, start, gear.adjust(atk, hp, who));
-                    let best = winners.entry((group, strategy, kind)).or_insert((score, index));
-                    if score > best.0 {
-                        *best = (score, index);
-                    }
+                for (winner, adjust) in winners[n * teams.len()..].iter_mut().zip(&adjusts) {
+                    // Most fall short by far, so they need no exact number.
+                    if winner.is_some_and(|((c, s, (best, _)), _)| (c, s) == (channel, start) && (atk as f64 * adjust.factor) < best as f64 - 1.) { continue; }
+                    let score = (channel, start, adjust.apply(atk, hp));
+                    let best = winner.get_or_insert((score, index));
+                    if score > best.0 { *best = (score, index); }
                 }
             }
         }
         let mut keep = vec![false; self.gear.len()];
-        for (_, index) in winners.into_values() {
-            keep[index] = true;
-        }
+        for (_, index) in groups.into_values().flatten().flatten() { keep[index] = true; }
         let mut flags = keep.into_iter();
         self.gear.retain(|_| flags.next().unwrap());
     }
 
-    /// One team for every mix of recipients that these setups can tell apart.
-    fn kinds_of_team<'a>(&self, catalog: &'a Catalog, pool: &[Pick]) -> Vec<[Who<'a>; 4]> {
-        let limited: Vec<_> = self.gear.iter().flat_map(|g| &g.grid.limited).collect();
-        if limited.is_empty() {
-            return (0..=4).map(|count| std::array::from_fn(|i| Who { sabre: i < count, races: &[] })).collect();
-        }
+    /// One character for every mix of boosts that these setups can tell apart.
+    fn kinds_of_member<'a>(&self, catalog: &'a Catalog, pool: &[Pick]) -> Vec<Who<'a>> {
+        let limited: BTreeSet<_> = self.gear.iter().flat_map(|g| &g.grid.limited).map(|b| (&b.types, &b.races)).collect();
+        let limited: Vec<_> = limited.into_iter().map(|(types, races)| engine::LimitedBonus { types: types.clone(), races: races.clone(), ..Default::default() }).collect();
+        let stated: BTreeSet<_> = self.gear.iter().filter_map(|g| Some(g.dominion?.0)).collect();
         let mut kinds = BTreeMap::new();
         for p in pool {
             let who = catalog.who(p.id);
-            let reached: BTreeSet<_> = limited.iter().filter(|b| b.reaches(&[], who.races)).map(|b| &b.races).collect();
-            kinds.entry((who.sabre, reached)).or_insert(who);
+            let reached: Vec<_> = limited.iter().map(|b| b.reaches(who.types, who.races)).collect();
+            let users: Vec<_> = stated.iter().map(|t| who.uses(t)).collect();
+            kinds.entry((users, reached)).or_insert(who);
         }
-        let kinds: Vec<_> = kinds.into_values().collect();
-        let mc = catalog.mc(self.class);
-        let count = kinds.len();
-        (0..count).flat_map(|a| (a..count).flat_map(move |b| (b..count).map(move |c| [a, b, c])))
-            .map(|[a, b, c]| [mc, kinds[a], kinds[b], kinds[c]]).collect()
+        kinds.into_values().collect()
     }
+}
+
+const AT_ONCE: usize = 4;
+/// Runs over the items on a few threads and keeps their order.
+fn spread<T: Sync, R: Send>(items: &[T], run: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    // Each takes the next item, because some take far longer than others.
+    let work = || std::iter::from_fn(|| {
+        let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Some((n, run(items.get(n)?)))
+    }).collect::<Vec<_>>();
+    let mut found = std::thread::scope(|scope| {
+        let others: Vec<_> = (1..items.len().min(AT_ONCE)).map(|_| scope.spawn(work)).collect();
+        let mut found = work();
+        for other in others { found.extend(other.join().expect("a search panicked")); }
+        found
+    });
+    found.sort_by_key(|(n, _)| *n);
+    found.into_iter().map(|(_, r)| r).collect()
 }
 
 fn pairs<T: Copy>(items: &[T]) -> impl Iterator<Item = [T; 2]> + '_ {
@@ -787,6 +946,12 @@ fn at_best(w: &GridWeapon, certain: bool) -> Cow<'_, GridWeapon> {
 fn penalties(w: &GridWeapon) -> Vec<(&str, u64)> {
     w.bonuses.iter().filter(|b| b.value < 0.).map(|b| (b.stat.as_str(), b.value.to_bits())).collect()
 }
+/// Whether nobody's charge bar rises with this weapon, as with Deceitful Fallacy. Nothing evaluates
+/// a smaller cut, which is only named.
+fn stops_bar(w: &GridWeapon) -> bool {
+    w.bonuses.iter().any(|b| b.condition.as_deref().is_some_and(|c| c.contains("cost:100% hit to charge bar gain")))
+}
+
 /// Whether boosts to weapon skills can decide if a grid with this weapon has double attack. That takes
 /// a penalty, or a skill that needs a certain boost: others only give more of what they already give.
 fn boosts_can_decide(w: &GridWeapon) -> bool {
@@ -818,8 +983,18 @@ struct Setup<'a> {
     subs: Vec<Vec<&'a String>>,
     /// Those with weaker boosts, for grids where that matters.
     weaker: Vec<Subs<'a>>,
+    /// Without boosts to weapon skills from sub summons, and with the strongest owned ones.
+    least: Setting,
+    most: Setting,
+    /// By place in `subs`, and then in `weaker`.
+    settings: Vec<Option<Setting>>,
 }
 type Piece<'a> = (&'a CopyState, &'a GridWeapon);
+
+/// Whether a summon can lead: its main aura raises ATK for this element.
+fn leads(s: &Summon, element: Element) -> bool {
+    s.main.iter().any(|b| engine::applies_to_element(b, element) && matches!(b.stat.as_str(), "atk" | "aura_boost") && b.value > 0.)
+}
 
 impl Catalog {
     fn actor(&self, id: &str, stage: u32) -> Option<&Actor> {
@@ -831,14 +1006,19 @@ impl Catalog {
 
     /// The grid's settings in this encounter. Characters are left out: `base_atk` and DEF are neutral.
     fn context(&self, raid: &Encounter, class: &Class, summon_atk: f64, auras: Vec<Bonus>) -> Context {
+        Context { summon_atk, auras, main_types: class.weapons.clone(), ..self.fight(raid) }
+    }
+
+    /// The same without summons and class.
+    fn fight(&self, raid: &Encounter) -> Context {
         Context {
             element: self.element,
             foe: Some(raid.foe),
             base_atk: 0.,
-            summon_atk,
+            summon_atk: 0.,
             hp: 1.,
-            auras,
-            main_types: class.weapons.clone(),
+            auras: vec![],
+            main_types: vec![],
             enemy_def: 1.,
             survival_weight: 0.,
             party_specialties: vec![],
@@ -848,10 +1028,10 @@ impl Catalog {
     }
 
     /// The auras a grid gets besides those of the main and support summon.
-    fn shared_auras(&self, raid: &Encounter, sub_cap: f64, sub_boosts: [f64; 2], family_count: usize, reserve_boost: u16) -> impl Iterator<Item = Bonus> {
+    fn shared_auras(&self, raid: &Encounter, sub_cap: f64, sub_boosts: [f64; 2], family_count: usize, passives: [u16; 2]) -> impl Iterator<Item = Bonus> {
         let family = (family_count > 0).then(|| bonus("aura_boost", "omega", raid.boost.unwrap_or(0) as f64));
         std::iter::once(bonus("damage_cap", "other", sub_cap)).chain(family)
-            .chain(std::iter::once(bonus("aura_boost", "omega", reserve_boost as f64)))
+            .chain(sub_boosts_of(passives.map(f64::from)))
             .chain(sub_boosts_of(sub_boosts))
     }
 
@@ -883,8 +1063,8 @@ impl Catalog {
     fn adds_hp(&self, b: &Bonus) -> bool {
         b.stat == "hp" && engine::applies_to_element(b, self.element)
     }
-    fn extra_hp(&self, auras: &[Bonus], sub_hp: f64) -> f64 {
-        sub_hp + auras.iter().filter(|b| self.adds_hp(b)).map(|b| b.value).sum::<f64>()
+    fn extra_hp<'b>(&self, auras: impl IntoIterator<Item = &'b Bonus>, sub_hp: f64) -> f64 {
+        sub_hp + auras.into_iter().filter(|b| self.adds_hp(b)).map(|b| b.value).sum::<f64>()
     }
 
     /// Weapons with the family this encounter boosts.
@@ -894,16 +1074,53 @@ impl Catalog {
         })).count()
     }
 
-    /// The strongest family passive among these characters that the grid can use.
-    fn reserve_boost<'a>(&self, reserve: impl Iterator<Item = &'a str>, weapons: &[&GridWeapon]) -> u16 {
-        reserve.filter_map(|id| self.facts.actors.get(id)).flat_map(|a| &a.skills)
-            .filter(|s| Some(s.family.as_str()) == engine::omega_family(self.element)
-                && weapons.iter().any(|w| w.families.contains(&s.family)))
-            .map(|s| s.family_passive).max().unwrap_or(0)
+    /// The families of this element that a passive raises, Normal and Omega. The reviewed P4 teams only
+    /// know Omega.
+    fn raised<'s>(&self, s: &'s Skill) -> [Vec<&'s str>; 2] {
+        let (normal, omega) = (engine::normal_families(self.element), engine::omega_family(self.element));
+        let of = |own: &dyn Fn(&str) -> bool| s.families.iter().map(String::as_str).filter(|f| s.family_passive > 0 && own(f)).collect();
+        [of(&|f| self.personal && normal.contains(&f)), of(&|f| Some(f) == omega)]
+    }
+
+    /// The passives among these characters that count for Normal and for Omega skills of the grid, by
+    /// character. They add up only where that is documented. Otherwise the strongest counts.
+    fn counted_passives<'a>(&'a self, ids: impl Iterator<Item = &'a str>, weapons: &[&GridWeapon]) -> [Vec<(&'a str, u16)>; 2] {
+        self.counted_among(ids, |f| weapons.iter().any(|w| w.families.iter().any(|own| own == f)))
+    }
+
+    /// The same for a grid with these families.
+    fn counted_among<'a>(&'a self, ids: impl Iterator<Item = &'a str>, has: impl Fn(&str) -> bool) -> [Vec<(&'a str, u16)>; 2] {
+        let all: Vec<_> = ids.filter_map(|id| self.facts.actors.get_key_value(id))
+            .flat_map(|(id, a)| a.skills.iter().filter(|s| s.family_passive > 0).map(move |s| (id.as_str(), s))).collect();
+        if all.is_empty() { return Default::default(); }
+        [0, 1].map(|kind| {
+            let mut usable: Vec<_> = all.iter().filter(|(_, s)| {
+                self.raised(s)[kind].iter().any(|f| has(f))
+            }).collect();
+            // Few characters have one. The strongest eight are more than any team holds.
+            usable.sort_by_key(|(_, s)| std::cmp::Reverse(s.family_passive));
+            usable.truncate(8);
+            let add_up = |(a, x): &(&str, &Skill), (b, y): &(&str, &Skill)| x.stacks_with.iter().any(|id| id == b) || y.stacks_with.iter().any(|id| id == a);
+            (1u32..1 << usable.len()).filter_map(|set| {
+                let chosen: Vec<_> = usable.iter().enumerate().filter(|(n, _)| set & (1 << n) != 0).map(|(_, s)| **s).collect();
+                let fits = chosen.iter().enumerate().all(|(n, a)| chosen[n + 1..].iter().all(|b| add_up(a, b)));
+                fits.then(|| (chosen.iter().map(|(_, s)| s.family_passive).sum::<u16>(), std::cmp::Reverse(set), chosen))
+            }).max_by_key(|(sum, set, _)| (*sum, *set)).map_or(vec![], |(_, _, chosen)| chosen.into_iter().map(|(id, s)| (id, s.family_passive)).collect())
+        })
+    }
+
+    /// What these characters add to Normal and Omega skills of the grid.
+    fn passives<'a>(&'a self, ids: impl Iterator<Item = &'a str>, weapons: &[&GridWeapon]) -> [u16; 2] {
+        self.counted_passives(ids, weapons).map(|list| list.iter().map(|(_, value)| value).sum())
+    }
+
+    /// The most that passives can add to this grid, whoever is owned.
+    fn most_passives(&self, weapons: &[&GridWeapon]) -> [u16; 2] {
+        self.passives(self.facts.actors.keys().map(String::as_str), weapons)
     }
 
     /// What these weapons are worth with a main summon, as the evaluator reads them.
-    fn judge(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon], main: &Summon, atk: f64, boost: u16, subs: [f64; 2])
+    fn judge(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon], main: &Summon, atk: f64, boost: [u16; 2], subs: [f64; 2])
         -> (Route, engine::Breakdown)
     {
         let g = engine::evaluate(weapons, &self.settings(inv, raid, class, weapons, main, atk, boost, subs));
@@ -912,13 +1129,13 @@ impl Catalog {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn settings(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon], main: &Summon, atk: f64, boost: u16, subs: [f64; 2]) -> Context {
+    fn settings(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon], main: &Summon, atk: f64, boost: [u16; 2], subs: [f64; 2]) -> Context {
         let mut auras = main.main.clone();
         auras.extend(self.borrowed.as_ref().or_else(|| self.summons.get(&inv.support)).into_iter().flat_map(|s| s.main.clone()));
         if self.family_count(raid, weapons) > 0 {
             auras.push(bonus("aura_boost", "omega", raid.boost.unwrap_or(0) as f64));
         }
-        auras.push(bonus("aura_boost", "omega", boost as f64));
+        auras.extend(sub_boosts_of(boost.map(f64::from)));
         auras.extend(sub_boosts_of(subs));
         self.context(raid, class, main.atk + atk, auras)
     }
@@ -926,10 +1143,10 @@ impl Catalog {
     /// What these weapons offer an attack route with each main summon, the main weapon first: without a
     /// reserve passive or a boost from a sub summon, and with the strongest of each that is owned.
     fn routes(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon]) -> Vec<Route> {
-        let boost = self.reserve_boost(self.facts.actors.keys().map(String::as_str), weapons);
+        let boost = self.most_passives(weapons);
         let subs = self.most_boosts.0;
         inv.mains.iter().filter_map(|id| self.summons.get(id)).flat_map(|main| {
-            [Some((0, [0.; 2])), (boost > 0 || subs != [0.; 2]).then_some((boost, subs))].into_iter().flatten()
+            [Some(([0; 2], [0.; 2])), (boost != [0; 2] || subs != [0.; 2]).then_some((boost, subs))].into_iter().flatten()
                 .map(move |(boost, subs)| self.judge(inv, raid, class, weapons, main, 0., boost, subs).0)
         }).collect()
     }
@@ -937,27 +1154,28 @@ impl Catalog {
     /// Whether boosts to weapon skills decide if this grid has double attack.
     fn boosts_decide(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon], main: &Summon) -> bool {
         if !weapons.iter().any(|w| boosts_can_decide(w)) { return false; }
-        let boost = self.reserve_boost(self.facts.actors.keys().map(String::as_str), weapons);
+        let boost = self.most_passives(weapons);
         let double = |boost, subs| self.judge(inv, raid, class, weapons, main, 0., boost, subs).0.double;
-        double(0, [0.; 2]) != double(boost, self.most_boosts.0)
+        double([0; 2], [0.; 2]) != double(boost, self.most_boosts.0)
     }
 
     /// The main summons worth comparing in this grid: the strongest for each thing they make
     /// possible, then the next strongest. Two at most. The flag says whether something possible
     /// was left out, or depends on a reserve passive that isn't compared.
-    fn mains<'s, 'a>(&self, inv: &Inventory, raid: &Encounter, class: &Class, weapons: &[&GridWeapon], setups: &'s [Setup<'a>])
-        -> (Vec<&'s Setup<'a>>, bool)
+    fn mains<'s, 'a>(&self, inv: &Inventory, grids: &mut Grids<'a, '_>, grid: &[&Known<'a>], most: &mut Passives<'a>, setups: &'s mut [Setup<'a>])
+        -> (Vec<&'s mut Setup<'a>>, bool)
     {
         let passive = |id: &String| self.facts.actors.get(id).is_some_and(|a| a.skills.iter()
-            .any(|s| s.family_passive > 0 && Some(s.family.as_str()) == engine::omega_family(self.element)));
-        let boost = self.reserve_boost(self.facts.actors.keys().map(String::as_str), weapons);
+            .any(|s| self.raised(s).iter().any(|f| !f.is_empty())));
+        let boost = grids.added(most, grid);
         let subs = self.most_boosts.0;
-        let mut options: Vec<_> = setups.iter().filter_map(|setup| {
-            let main = &self.summons[setup.main];
-            let atk = setup.fixed.iter().map(|id| self.summons[id].atk).sum::<f64>();
-            let (route, g) = self.judge(inv, raid, class, weapons, main, atk, 0, [0.; 2]);
-            let most = if boost > 0 || subs != [0.; 2] { self.judge(inv, raid, class, weapons, main, atk, boost, subs).0 } else { route };
-            most.attack.then_some(((route, most), g.raw_per_hit * g.expected_hits, setup))
+        let charge = Grids::charge(grid);
+        let mut options: Vec<_> = setups.iter_mut().filter_map(|setup| {
+            let route = |g: &engine::Breakdown| Route { attack: has_attack(g), charge, double: g.double_attack > BASE_DOUBLE_ATTACK };
+            let g = grids.read(grid, &mut setup.least, [0; 2]);
+            let own = route(&g);
+            let most = if boost != [0; 2] || subs != [0.; 2] { route(&grids.read(grid, &mut setup.most, boost)) } else { own };
+            most.attack.then_some(((own, most), g.raw_per_hit * g.expected_hits, setup))
         }).collect();
         options.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.2.main.cmp(b.2.main)));
         let mut seen = BTreeSet::new();
@@ -1000,8 +1218,8 @@ impl Catalog {
             let rate = |grid: &[Piece]| {
                 let weapons: Vec<_> = grid.iter().map(|x| x.1).collect();
                 let (boost, subs) = if da {
-                    (self.reserve_boost(self.facts.actors.keys().map(String::as_str), &weapons), self.most_boosts.0)
-                } else { (0, self.least_boosts) };
+                    (self.most_passives(&weapons), self.most_boosts.0)
+                } else { ([0; 2], self.least_boosts) };
                 let found = mains.iter().map(|main| {
                     let mut found = DoubleAttack(0.);
                     engine::trace(&weapons, &self.settings(inv, raid, class, &weapons, main, 0., boost, subs), &mut found);
@@ -1109,16 +1327,18 @@ impl Catalog {
     fn feasible(&self, inv: &Inventory, raid: &Encounter, ca: bool, plan: Plan) -> bool {
         let mut gear = Gear {
             hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2], grid: Default::default(),
-            ca_weapon: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], dominion: None,
+            ca_weapon: false, no_bar: false, family_count: 0, starting_bar: 0, passives: [0; 2], front: [""; 3], sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: self.personal, dominion: None,
         };
         let pool = self.candidates(inv, raid, ca, Some(3));
         let weapons = |locked: bool| inv.weapons.iter().filter(move |c| inv.locked_subs.contains(&c.uid) == locked)
-            .filter_map(|c| self.resolved.get(&c.uid));
-        let (fixed, spare): (Vec<_>, Vec<_>) = (weapons(true).collect(), weapons(false).collect());
+            .filter_map(|c| Some((self.sub_only.contains(&c.uid), self.resolved.get(&c.uid)?)));
+        let fixed: Vec<_> = weapons(true).map(|(_, w)| w).collect();
+        let spare: Vec<_> = weapons(false).map(|(_, w)| w).chain(self.variants.iter().filter_map(|v| self.resolved.get(&v.uid))).collect();
+        let leads: Vec<_> = weapons(false).filter(|(sub_only, _)| !sub_only).map(|(_, w)| w).collect();
         inv.jobs.iter().filter_map(|job| self.package(job, raid)).any(|(class, mc)| {
             let mut offers = BTreeSet::new();
-            let hands = spare.iter().filter(|w| class.weapons.contains(&w.weapon_type));
-            if fixed.len() == 9 {
+            let hands = leads.iter().filter(|w| class.weapons.contains(&w.weapon_type));
+            if fixed.len() == 9 && self.variants.is_empty() {
                 for hand in hands {
                     offers.extend(self.routes(inv, raid, class, &[&[*hand], &fixed[..]].concat())
                         .into_iter().filter(|r| r.attack).map(|r| (r.charge, r.double)));
@@ -1161,7 +1381,7 @@ impl Catalog {
     fn promise(raid: &Encounter, front: [Pick; 3], mc: Tools, plan: Plan, open: Route, starting_bar: u16) -> Option<[i64; 9]> {
         let mut gear = Gear {
             hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2], grid: Default::default(),
-            ca_weapon: false, family_count: 0, starting_bar: 0, reserve_boost: 0, sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], dominion: None,
+            ca_weapon: false, no_bar: false, family_count: 0, starting_bar: 0, passives: [0; 2], front: [""; 3], sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: false, dominion: None,
         };
         gear.starting_bar = starting_bar;
         let summary = Summary::new(front, mc);
@@ -1198,8 +1418,14 @@ impl Catalog {
         (*stage == w.uncap && item.skill_level == w.skill_level).then_some((w, item))
     }
 
-    /// The skill of the sword in this grid that needs sabre users. No party takes two of them.
-    fn dominion(&self, grid: &[Piece]) -> Option<(f64, f64)> {
+    /// The registered copy behind a piece.
+    fn real(&self, uid: u32) -> u32 { self.variant_of.get(&uid).copied().unwrap_or(uid) }
+
+    /// Whether the player chose skills of this copy. Another copy of the weapon can then be worth something else.
+    fn stated(&self, (copy, item): Piece) -> bool { self.configured.contains_key(&copy.uid) || !item.key_slots.is_empty() }
+
+    /// The boost of the Atma or Ultima weapon in this grid for users of its type. No party takes two of them.
+    fn dominion(&self, grid: &[Piece]) -> Option<(&str, f64, f64)> {
         grid.iter().filter_map(|(c, _)| self.configured.get(&c.uid)).find_map(|c| c.dominion())
     }
 
@@ -1209,53 +1435,118 @@ impl Catalog {
         let dominion = self.dominion(&grid);
         let weapons: Vec<_> = grid.iter().map(|x| x.1).collect();
         let family_count = self.family_count(raid, &weapons);
-        let reserve_boost = self.reserve_boost(gear.reserve.into_iter(), &weapons);
+        let passives = self.passives(gear.reserve.into_iter().chain(gear.front), &weapons);
         let mut auras = self.summons.get(gear.summons[0])?.main.clone();
         auras.extend(self.borrowed.as_ref().or_else(|| self.summons.get(&inv.support))?.main.iter().cloned());
-        auras.extend(self.shared_auras(raid, gear.sub_cap, gear.sub_boosts, family_count, reserve_boost));
+        auras.extend(self.shared_auras(raid, gear.sub_cap, gear.sub_boosts, family_count, passives));
         let ctx = self.context(raid, class, self.summon_atk(&gear.summons), auras);
         let mut g = engine::evaluate(&weapons, &ctx);
         g.hp += self.extra_hp(&ctx.auras, gear.sub_hp);
         if !g.raw_per_hit.is_finite() || !has_attack(&g) { return None; }
         let ca_weapon = self.any_supports_ca(&weapons);
-        Some(Gear { hand_and_subs: grid, grid: g, ca_weapon, family_count, reserve_boost, dominion, ..gear.clone() })
+        let no_bar = weapons.iter().any(|w| stops_bar(w));
+        Some(Gear { hand_and_subs: grid, grid: g, ca_weapon, no_bar, family_count, passives, dominion, ..gear.clone() })
+    }
+
+    /// The chosen team with the passives of its front row. The search compares equipment before it knows
+    /// the front, so it only counts those of sub allies. They work from the front too.
+    #[allow(clippy::too_many_arguments)]
+    fn with_front<'a>(&'a self, inv: &'a Inventory, raid: &Encounter, job: &Loadout<'a>, front: &[Pick<'a>; 3], summary: &Summary,
+        found: ([i64; 11], Strategy, Gear<'a>), ca: bool, plan: Plan) -> ([i64; 11], Strategy, Gear<'a>)
+    {
+        if !self.personal { return found; }
+        let gear = Gear { front: front.map(|p| p.id), ..found.2.clone() };
+        let Some(gear) = self.with_weapons(inv, raid, job.class, &gear, gear.hand_and_subs.clone()) else { return found };
+        match self.rank(raid, job.class, front, summary, self.paired(front, job.mc, ca), &gear, ca, plan) {
+            Some((strategy, rank)) => (rank, strategy, gear),
+            None => found,
+        }
     }
 
     /// Fills the slots that the search seeded by weapon ATK again, now by what each weapon does for
-    /// this team. Takes the best single swap until none ranks higher. Required weapons, the main
-    /// weapon and everything else stay, so a grid that needs two swaps at once can still be missed.
+    /// this team. Takes the best single swap until none ranks higher, so a setup that needs two at once
+    /// can still be missed. Required weapons and the characters stay. `all` also tries other main
+    /// weapons and own summons, of which the search only compared some.
     #[allow(clippy::too_many_arguments)]
     fn swap_weapons<'a>(&'a self, inv: &'a Inventory, raid: &Encounter, job: &Loadout<'a>, front: &[Pick; 3], summary: &Summary,
-        found: ([i64; 11], Strategy, Gear<'a>), ca: bool, plan: Plan) -> ([i64; 11], Strategy, Gear<'a>)
+        found: ([i64; 11], Strategy, Gear<'a>), ca: bool, plan: Plan, all: bool) -> ([i64; 11], Strategy, Gear<'a>)
     {
-        let paired = self.paired(front, job.mc, ca);
+        let mut routes = Routes::new(summary, self.paired(front, job.mc, ca), self.facts.interactions, ca, plan);
+        let team = self.team(job.class, front);
+        let mut grids = Grids::new(self, raid);
+        let Some(support) = self.borrowed.as_ref().or_else(|| self.summons.get(&inv.support)) else { return found };
         // Copies in the same state are worth the same.
-        let mut free: BTreeMap<_, Vec<Piece>> = BTreeMap::new();
-        for piece in inv.weapons.iter().filter(|w| !inv.locked_subs.contains(&w.uid)).filter_map(|w| self.piece(w)) {
+        let mut free: BTreeMap<_, Vec<Known>> = BTreeMap::new();
+        let variants = self.variants.iter().filter(|v| inv.weapons.iter().any(|w| w.uid == self.real(v.uid)));
+        for piece in inv.weapons.iter().filter(|w| !inv.locked_subs.contains(&w.uid)).chain(variants).filter_map(|w| self.piece(w)) {
             let (w, item) = piece;
-            let stated = self.configured.contains_key(&w.uid).then_some(w.uid);
-            free.entry((&w.id, w.uncap, w.skill_level, item.atk.to_bits(), stated)).or_default().push(piece);
+            let stated = self.stated(piece).then_some(w.uid);
+            free.entry((&w.id, w.uncap, w.skill_level, item.atk.to_bits(), stated)).or_default().push(grids.know(piece));
         }
+        let start: Vec<Known> = found.2.hand_and_subs.iter().map(|p| grids.know(*p)).collect();
+        let mut grid: Vec<&Known> = start.iter().collect();
+        let mut passives = grids.passives(found.2.reserve.into_iter().chain(found.2.front));
         let mut best = found;
-        for _ in 0..10 {
-            let from = best.2.clone();
-            let used: BTreeSet<_> = from.hand_and_subs.iter().map(|(w, _)| w.uid).collect();
-            let spare: Vec<Piece> = free.values().filter_map(|copies| copies.iter().find(|(w, _)| !used.contains(&w.uid)).copied()).collect();
-            let mut better = false;
-            for slot in 1..from.hand_and_subs.len() {
-                if inv.locked_subs.contains(&from.hand_and_subs[slot].0.uid) { continue; }
-                for &piece in &spare {
-                    let mut grid = from.hand_and_subs.clone();
+        for _ in 0..40 {
+            let from = &best.2;
+            let mut setting = grids.setting(&self.summons[from.summons[0]], self.summon_atk(&from.summons), from.sub_cap, from.sub_hp, from.advantage, from.sub_boosts, from.starting_bar, support);
+            let used: BTreeSet<_> = grid.iter().map(|k| k.piece.0.uid).collect();
+            let spare: Vec<(&Known, u32)> = free.values().filter_map(|copies| copies.iter().find(|k| !used.contains(&k.piece.0.uid)))
+                .map(|k| (k, self.real(k.piece.0.uid))).collect();
+            let mut top = best.0;
+            let mut swap: Option<(usize, &Known)> = None;
+            for slot in 0..grid.len() {
+                // The main weapon and required ones stay, but other skills can be assumed for them.
+                let before = grid[slot];
+                let here = self.real(before.piece.0.uid);
+                let stays = slot == 0 || inv.locked_subs.contains(&here);
+                let mut place = grids.open(&grid, slot);
+                for &(piece, copy) in &spare {
+                    if stays && copy != here {
+                        let hand = all && slot == 0 && job.class.weapons.contains(&piece.piece.1.weapon_type) && !self.sub_only.contains(&piece.piece.0.uid);
+                        if !hand { continue; }
+                    }
+                    if copy != here && inv.locked_subs.contains(&copy) { continue; }
                     grid[slot] = piece;
-                    let Some(gear) = self.with_weapons(inv, raid, job.class, &from, grid) else { continue };
-                    let Some((strategy, rank)) = self.rank(raid, job.class, front, summary, paired, &gear, ca, plan) else { continue };
-                    if rank > best.0 {
-                        best = (rank, strategy, gear);
-                        better = true;
+                    if !grids.may_beat(&grid, &mut place, &setting, &mut passives, &mut routes, &team, &top) { continue; }
+                    let Some(offer) = grids.offer(&grid, &mut setting, &mut passives) else { continue };
+                    let Some((_, rank)) = grids.rank(&grid, &offer, &mut routes, &team) else { continue };
+                    if rank > top {
+                        top = rank;
+                        swap = Some((slot, piece));
+                    }
+                }
+                grid[slot] = before;
+            }
+            let mut summons = None;
+            // Only once the weapons have settled, which saves most of the work.
+            for slot in (0..if all && swap.is_none() { from.summons.len() } else { 0 }).filter(|slot| *slot != 1) {
+                for (id, s) in &self.summons {
+                    let taken = from.summons.iter().enumerate().any(|(n, used)| n != 1 && used == id);
+                    if taken || (slot == 0 && !leads(s, self.element)) { continue; }
+                    let mut other = from.summons.clone();
+                    other[slot] = id;
+                    let subs = other.iter().skip(2).copied();
+                    let [sub_cap, sub_hp, advantage] = self.strongest_subs(subs.clone());
+                    let mut setting = grids.setting(&self.summons[other[0]], self.summon_atk(&other), sub_cap, sub_hp, advantage, self.sub_boosts(subs), from.starting_bar, support);
+                    let Some(offer) = grids.offer(&grid, &mut setting, &mut passives) else { continue };
+                    let Some((_, rank)) = grids.rank(&grid, &offer, &mut routes, &team) else { continue };
+                    if rank > top {
+                        top = rank;
+                        summons = Some(other);
                     }
                 }
             }
-            if !better { break; }
+            if let Some((slot, piece)) = swap { grid[slot] = piece; } else if summons.is_none() { break; }
+            let pieces = grid.iter().map(|k| k.piece).collect();
+            let gear = match summons {
+                Some(summons) => self.with_summons(inv, raid, job.class, from, summons, pieces),
+                None => self.with_weapons(inv, raid, job.class, from, pieces),
+            };
+            let Some(gear) = gear else { break };
+            let Some((strategy, rank)) = self.rank(raid, job.class, front, summary, routes.paired, &gear, ca, plan) else { break };
+            debug_assert_eq!(rank, top);
+            best = (rank, strategy, gear);
         }
         best
     }
@@ -1309,17 +1600,14 @@ impl Catalog {
                 options.into_iter().map(|s| vec![s]).collect()
             })
         };
-        let valid_main = |s: &Summon| {
-            s.main.iter().any(|b| {
-                engine::applies_to_element(b, self.element)
-                    && matches!(b.stat.as_str(), "atk" | "aura_boost")
-                    && b.value > 0.
-            })
-        };
+        let valid_main = |s: &Summon| leads(s, self.element);
         let support = self.borrowed.as_ref().or_else(|| self.summons.get(&inv.support))
             .filter(|s| s.stage == inv.support_stage && valid_main(s))
             .ok_or("Missing or unsupported friend aura")?;
         let mut setups = Vec::new();
+        let mut grids = Grids::new(self, raid);
+        let mut read: BTreeMap<u32, Known> = BTreeMap::new();
+        let mut everyone = grids.passives(self.facts.actors.keys().map(String::as_str));
         if !self.personal { arrange(&inv.fixed_subs, &inv.sub_options)?; }
         for main in inv.mains.iter().filter(|id| valid(id) && valid_main(&self.summons[*id])) {
             let (fixed, options) = match self.subs.get(main) {
@@ -1348,7 +1636,12 @@ impl Catalog {
             let weaker = self.weaker_subs.get(main).into_iter().flatten()
                 .map(|[fixed, options]| Ok((fixed.as_slice(), distinct_sets(fixed, arrange(fixed, options)?))))
                 .collect::<std::result::Result<_, Miss>>()?;
-            setups.push(Setup { main, fixed, subs, weaker });
+            let atk = fixed.iter().map(|id| self.summons[id].atk).sum::<f64>();
+            let [least, most] = [[0.; 2], self.most_boosts.0].map(|boosts| {
+                let s = &self.summons[main];
+                grids.setting(s, s.atk + atk, 0., 0., 0., boosts, 0, support)
+            });
+            setups.push(Setup { main, fixed, subs, weaker, least, most, settings: vec![] });
         }
         let reserves: Vec<_> = inv
             .reserves
@@ -1365,6 +1658,12 @@ impl Catalog {
         } else {
             pairs(&reserves).collect()
         };
+        // With their names, the charge bar they start with and their passives, resolved once.
+        let mut reserve_pairs: Vec<_> = reserve_pairs.into_iter().map(|reserve| {
+            let names = reserve.map(|id| self.facts.actors.get(id).map_or("", |a| a.name.as_str()));
+            let start = reserve.iter().filter_map(|id| self.facts.actors.get(*id)).flat_map(|a| &a.skills).map(|s| s.starting_bar).max().unwrap_or(0);
+            (reserve, names, start, grids.passives(reserve.into_iter()))
+        }).collect();
         let mut result = Vec::new();
         let mut remaining = if self.personal && search == Search::Exhaustive { usize::MAX } else { 4096 };
         // Weaker boosts have a budget of their own, so they never use up that of the other setups.
@@ -1380,7 +1679,7 @@ impl Catalog {
             let mut hands: Vec<_> = unlocked
                 .iter()
                 .copied()
-                .filter(|&w| class.weapons.contains(&w.1.weapon_type) && !clashes(&fixed, w))
+                .filter(|&w| class.weapons.contains(&w.1.weapon_type) && !self.sub_only.contains(&w.0.uid) && !clashes(&fixed, w))
                 .collect();
             hands.sort_by(|a, b| b.1.atk.total_cmp(&a.1.atk));
             if routes {
@@ -1398,7 +1697,7 @@ impl Catalog {
                 // Equivalent hand copies leave the same multiset of spare weapons.
                 let mut seen = BTreeSet::new();
                 hands.retain(|(copy, item)| seen.insert((&copy.id, copy.uncap, copy.skill_level, item.atk.to_bits(),
-                    self.configured.contains_key(&copy.uid).then_some(copy.uid))));
+                    self.stated((copy, item)).then_some(copy.uid))));
                 // Nine locked weapons leave one grid per hand, so nothing is gained by leaving any out.
                 let most = if self.personal && fixed.len() == 9 {
                     remaining / (2 * setups.iter().map(|s| s.subs.len()).max().unwrap_or(1) * reserve_pairs.len()).max(1)
@@ -1447,7 +1746,7 @@ impl Catalog {
                         // Retain channel-specific and defensive options as well as raw ATK.
                         let mut keep = BTreeSet::new();
                         // Reserve two alternatives for configured copies before raw ATK pruning.
-                        keep.extend(free.iter().filter(|(c, _)| self.configured.contains_key(&c.uid))
+                        keep.extend(free.iter().filter(|x| self.stated(**x))
                             .take(2).map(|(c, _)| c.uid));
                         for stat in [
                             "ougi_damage",
@@ -1489,41 +1788,45 @@ impl Catalog {
                     grid
                 });
                 let mut tried = BTreeSet::new();
-                for grid in regular.chain(alternatives) {
+                let all: Vec<_> = regular.chain(alternatives).collect();
+                for piece in all.iter().flatten() { read.entry(piece.0.uid).or_insert_with(|| grids.know(*piece)); }
+                for grid in all {
                     if self.borrowed.is_some() {
                         let mut key = grid.iter().map(|(c, _)| c.uid).collect::<Vec<_>>();
                         key.sort_unstable();
                         if !tried.insert(key) { continue; }
                     }
-                    let weapons: Vec<_> = grid.iter().map(|x| x.1).collect();
                     if !legal(&grid) { continue; }
+                    let weapons: Vec<_> = grid.iter().map(|x| x.1).collect();
+                    let known: Vec<_> = grid.iter().map(|x| &read[&x.0.uid]).collect();
                     let dominion = self.dominion(&grid);
                     let family_count = self.family_count(raid, &weapons);
-                    let ca_weapon = self.any_supports_ca(&weapons);
+                    let ca_weapon = Grids::charge(&known);
+                    let no_bar = weapons.iter().any(|w| stops_bar(w));
                     let mains = if self.personal && search != Search::Exhaustive {
-                        let (mains, hidden) = self.mains(inv, raid, class, &weapons, &setups);
+                        let (mains, hidden) = self.mains(inv, &mut grids, &known, &mut everyone, &mut setups);
                         grid_limited |= hidden;
                         mains
                     } else {
-                        setups.iter().collect()
+                        setups.iter_mut().collect()
                     };
-                    for &Setup { main, fixed, ref subs, ref weaker } in mains {
+                    for Setup { main, fixed, subs, weaker, settings, .. } in mains {
+                        let main = *main;
                         let aura = &self.summons[main];
                         let decide = !weaker.is_empty() && self.boosts_decide(inv, raid, class, &weapons, aura);
-                        let weaker = weaker.iter().filter(|_| decide).flat_map(|(fixed, subs)| subs.iter().map(move |s| (*fixed, s, true)));
-                        'subs: for (fixed, subs, weaker) in subs.iter().map(|s| (fixed, s, false)).chain(weaker) {
-                            if subs.contains(&main) { continue; }
+                        let weaker = weaker.iter().flat_map(|(fixed, subs)| subs.iter().map(move |s| (*fixed, s, true)));
+                        'subs: for (n, (fixed, subs, weaker)) in subs.iter().map(|s| (*fixed, s, false)).chain(weaker).enumerate() {
+                            if (weaker && !decide) || subs.contains(&main) { continue; }
                             let mut ids = vec![main.as_str(), inv.support.as_str()];
                             ids.extend(fixed.iter().map(String::as_str));
                             ids.extend(subs.iter().map(|s| s.as_str()));
-                            let mut auras = aura.main.clone();
-                            auras.extend(support.main.clone());
-                            let atk = self.summon_atk(&ids);
                             let [sub_cap, sub_hp, advantage] = self.strongest_subs(ids[2..].iter().copied());
                             let sub_boosts = self.sub_boosts(ids[2..].iter().copied());
-                            for &reserve in &reserve_pairs {
-                                // Resolve once per loadout instead of twice per front-line triple.
-                                let reserve_names = reserve.map(|id| self.facts.actors.get(id).map_or("", |a| a.name.as_str()));
+                            if settings.len() <= n { settings.resize_with(n + 1, || None); }
+                            let setting = settings[n].get_or_insert_with(|| grids.setting(aura, self.summon_atk(&ids), sub_cap, sub_hp, advantage, sub_boosts, 0, support));
+                            // Reserves whose passives add the same leave the same grid.
+                            let mut added: Vec<([u16; 2], engine::Breakdown)> = Vec::new();
+                            for (reserve, reserve_names, start, passives) in &mut reserve_pairs {
                                 if !reserve_names[0].is_empty() && reserve_names[0] == reserve_names[1] {
                                     continue;
                                 }
@@ -1533,31 +1836,34 @@ impl Catalog {
                                     None if weaker => { grid_limited = true; break 'subs; }
                                     None => return Err(open("Equipment search limit. Narrow reserve, hand or summon choices.")),
                                 }
-                                let start = reserve.iter().filter_map(|id| self.facts.actors.get(*id)).flat_map(|a| &a.skills)
-                                    .map(|s| s.starting_bar).max().unwrap_or(0);
-                                let boost = self.reserve_boost(reserve.into_iter(), &weapons);
-                                let mut all = auras.clone();
-                                all.extend(self.shared_auras(raid, sub_cap, sub_boosts, family_count, boost));
-                                let ctx = self.context(raid, class, atk, all);
-                                let mut g = engine::evaluate(&weapons, &ctx);
-                                g.hp += self.extra_hp(&ctx.auras, sub_hp);
-                                if !g.raw_per_hit.is_finite() || !has_attack(&g) {
+                                let boost = grids.added(passives, &known);
+                                let at = added.iter().position(|(b, _)| *b == boost).unwrap_or_else(|| {
+                                    let mut g = grids.read(&known, setting, boost);
+                                    g.limited = grids.limited(&known);
+                                    added.push((boost, g));
+                                    added.len() - 1
+                                });
+                                let g = &added[at].1;
+                                if !g.raw_per_hit.is_finite() || !has_attack(g) {
                                     continue;
                                 }
                                 gear.push(Gear {
                                     hand_and_subs: grid.clone(),
                                     summons: ids.clone(),
-                                    reserve,
-                                    reserve_names,
-                                    grid: g,
+                                    reserve: *reserve,
+                                    reserve_names: *reserve_names,
+                                    grid: g.clone(),
                                     ca_weapon,
+                                    no_bar,
                                     family_count,
-                                    starting_bar: start,
-                                    reserve_boost: boost,
+                                    starting_bar: *start,
+                                    passives: boost,
+                                    front: [""; 3],
                                     sub_cap,
                                     sub_hp,
                                     advantage,
                                     sub_boosts,
+                                    amplified: self.personal,
                                     dominion,
                                 });
                             }
@@ -1580,15 +1886,19 @@ impl Catalog {
             }
         }
         if result.is_empty() {
-            if self.personal {
-                return Err(Miss { reason: "No main hand, weapons and summons together give a supported ATK boost.".into(), why: Shortfall::Equipment, open: grid_limited });
-            }
-            if grid_limited {
-                return Err(open("No legal setup found within the equipment search limit. Narrow the choices and retry."));
-            }
-            return Err("No legal class, hand, grid and summon configuration".into());
+            return Err(self.no_equipment(grid_limited));
         }
         Ok((result, grid_limited))
+    }
+
+    fn no_equipment(&self, limited: bool) -> Miss {
+        if self.personal {
+            Miss { reason: "No main hand, weapons and summons together give a supported ATK boost.".into(), why: Shortfall::Equipment, open: limited }
+        } else if limited {
+            open("No legal setup found within the equipment search limit. Narrow the choices and retry.")
+        } else {
+            "No legal class, hand, grid and summon configuration".into()
+        }
     }
 }
 
@@ -1605,6 +1915,11 @@ enum Strategy {
     Charge,
     Normal,
     Mixed,
+}
+impl Strategy {
+    fn name(self) -> &'static str {
+        match self { Self::Charge => "Charge Attack", Self::Normal => "Normal Attack", Self::Mixed => "Mixed" }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1698,21 +2013,30 @@ impl Summary {
     }
 
     fn evaluate_for(&self, raid: &Encounter, gear: &Gear, ca: bool, plan: Plan) -> Option<(Strategy, [i64; 11])> {
+        let figures = gear.figures();
+        let (strategy, mut rank) = self.route(raid, &figures, ca, plan)?;
+        figures.fill(strategy, &mut rank);
+        Some((strategy, rank))
+    }
+
+    /// The strategy, and the rank without what `Figures::fill` adds. About the equipment this may only ask whether it
+    /// supports charge attacks, stops the charge bar or has double attack, because `grids::Routes` keeps the answers.
+    fn route(&self, raid: &Encounter, gear: &Figures, ca: bool, plan: Plan) -> Option<(Strategy, [i64; 11])> {
         if raid.party_pressure && !self.protection && !self.heal {
             return None;
         }
-        let g = &gear.grid;
         // A resource source and a payoff must both be present. The alternative
         // NA route needs multiple compatible tools, not three unrelated attackers.
         let charge = ca
+            && !gear.no_bar
             && self.front_charge
             && (self.charge_buff || self.front_payoff)
             && (self.bar > 0 || self.instant > 0)
             && (self.charge_buff || gear.ca_weapon || self.charge_users >= 2);
-        let na = (self.echo && (self.triples > 0 || self.multi || g.double_attack > 6.5))
+        let na = (self.echo && (self.triples > 0 || self.multi || gear.double()))
             || self.triples >= 2
             || (self.multi && self.triples > 0)
-            || ((self.personal_echo || self.triple_echo) && self.debuffs > 0 && g.double_attack > 6.5);
+            || ((self.personal_echo || self.triple_echo) && self.debuffs > 0 && gear.double());
         let mixed = raid.hits.is_some_and(|goal| self.hits >= goal) && self.debuffs > 0;
         // Prefer a concrete utility plan over a specialist label supported
         // only by a generic grid effect and a single incidental skill.
@@ -1750,7 +2074,6 @@ impl Summary {
         if raid.skill_reduction.is_some() && contributors < 2 {
             return None;
         }
-        let [channel, start, equipment, hp] = gear.priority(strategy);
         let depth = match strategy {
             Strategy::Charge => self.charge_users as i64 + self.charge_buff as i64,
             Strategy::Normal => self.triples as i64 + self.multi as i64 + (self.triple_echo && self.triples > 0) as i64,
@@ -1764,18 +2087,18 @@ impl Summary {
                 checks,
                 assisted as i64,
                 contributors as i64,
-                channel,
+                0,
                 (self.protection && self.heal) as i64,
                 depth,
                 if strategy == Strategy::Normal {
                     self.split as i64
                 } else if strategy == Strategy::Charge {
-                    self.bar as i64 + start
+                    self.bar as i64
                 } else {
                     0
                 },
-                equipment,
-                hp,
+                0,
+                0,
             ],
         ))
     }
@@ -1823,8 +2146,8 @@ impl Catalog {
             };
             rank[3] = rank[3] * 2 + i64::from(pair);
         }
-        if gear.dominion.is_some() || gear.advantage > 0. || !gear.grid.limited.is_empty() {
-            (rank[9], rank[10]) = gear.adjust(rank[9], rank[10], &self.team(class, front));
+        if gear.adjusts() {
+            (rank[9], rank[10]) = gear.adjust(rank[9], rank[10], &self.team(class, front).map(|who| gear.share(&who)));
         }
         Some((strategy, rank))
     }
@@ -1841,9 +2164,68 @@ impl Catalog {
     /// so searches once more with every character and, if grids were left out, with grids for
     /// each attack route. `open` is set only if one could exist and something was left out.
     fn build_or_recover(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan) -> std::result::Result<(Build, Pruned), Miss> {
+        // A weapon that stops the charge bar rules charge attacks out for the whole grid. The search favors ATK and
+        // wouldn't see that in time, so the rest of the weapons get a search of their own.
+        let stops: BTreeSet<_> = inv.weapons.iter().filter(|w| ca && !inv.locked_subs.contains(&w.uid) && self.piece(w).is_some_and(|p| stops_bar(p.1))).map(|w| w.uid).collect();
+        if stops.is_empty() { return self.search_or_recover(inv, raid_id, ca, plan); }
+        let mut rest = inv.clone();
+        rest.weapons.retain(|w| !stops.contains(&w.uid));
+        let without = self.search_or_recover(&rest, raid_id, ca, plan);
+        if plan == Plan::Charge { return without; }
+        match (self.search_or_recover(inv, raid_id, ca, plan), without) {
+            (Ok(with), Ok(without)) => Ok(if without.0.priority > with.0.priority { without } else { with }),
+            (Err(_), Ok(found)) => Ok(found),
+            (found, _) => found,
+        }
+    }
+
+    /// The finished team with the single swaps that the searches don't try: every owned main weapon and
+    /// summon, weapons that a search had left out, and front characters for this equipment. Never a lower one.
+    fn polish(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan, build: &mut Build) {
+        self.polish_equipment(inv, raid_id, ca, plan, build, None);
+        loop {
+            let team = worth::Finished {
+                raid: raid_id, job: Job { id: build.class_id.clone(), skills: build.skills.clone() }, ca, plan, build,
+                weapons: build.selections.weapons.iter().filter_map(|w| w.copy_uid).collect(), weapon_states: BTreeMap::new(), summon_states: BTreeMap::new(),
+            };
+            let Some(front) = self.better_front(inv, &team) else { return };
+            let before = build.priority.clone();
+            self.polish_equipment(inv, raid_id, ca, plan, build, Some(front));
+            if build.priority <= before { return; }
+        }
+    }
+
+    /// With another front row the reserves stay.
+    fn polish_equipment(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan, build: &mut Build, front: Option<[String; 3]>) {
+        let picks = &build.selections;
+        let ids = |list: &[Selection]| list.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+        let used: Vec<u32> = picks.weapons.iter().filter_map(|w| w.copy_uid).collect();
+        let team: BTreeSet<&str> = match &front {
+            Some(front) => front.iter().map(String::as_str).chain(picks.characters.iter().skip(3).map(|c| c.id.as_str())).collect(),
+            None => picks.characters.iter().map(|c| c.id.as_str()).collect(),
+        };
+        let subs = picks.summons.get(2..).unwrap_or_default();
+        let (stat, aura) = subs.split_at(subs.len().min(4));
+        // Nothing but this team, so the search can only find it again.
+        let only = |all: &BTreeMap<String, u32>| all.iter().filter(|(id, _)| team.contains(id.as_str())).map(|(id, n)| (id.clone(), *n)).collect();
+        let start = Inventory {
+            front: only(&inv.front), reserves: only(&inv.reserves),
+            jobs: vec![Job { id: build.class_id.clone(), skills: build.skills.clone() }],
+            weapons: inv.weapons.iter().chain(&self.variants).filter(|w| w.id.is_empty() || used.contains(&w.uid)).cloned().collect(),
+            locked_subs: used.iter().skip(1).copied().collect(), mains: vec![picks.summons[0].id.clone()], ..inv.clone()
+        };
+        let small = Self {
+            subs: [(picks.summons[0].id.clone(), [ids(stat), ids(aura)])].into(), weaker_subs: BTreeMap::new(), own_subs: None, ..self.clone()
+        };
+        if let Ok((better, _)) = small.attempt_from(&start, Some(inv), raid_id, ca, Search::Bounded, plan, Some(false)) {
+            if better.priority > build.priority { *build = Build { evaluated: build.evaluated + better.evaluated, ..better }; }
+        }
+    }
+
+    fn search_or_recover(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan) -> std::result::Result<(Build, Pruned), Miss> {
         let first = match self.attempt(inv, raid_id, ca, Search::Bounded, plan, None) {
             Err(miss) => miss,
-            found => return found,
+            Ok(found) => return Ok(self.without_limited(inv, raid_id, ca, plan, found)),
         };
         let raid = self.facts.raids.get(raid_id).ok_or("Unknown encounter")?;
         if !self.feasible(inv, raid, ca, plan) { return Err(Miss { open: false, ..first }); }
@@ -1855,7 +2237,8 @@ impl Catalog {
         }
         match again {
             Err(again) => {
-                let open = first.open || again.open;
+                // Only the first way to fill the open skills had a full search.
+                let open = first.open || again.open || !self.variants.is_empty();
                 let mut reason = again.reason;
                 if open { reason.push_str(" The search was limited. Other configurations may work."); }
                 Err(Miss { reason, why: again.why, open })
@@ -1864,8 +2247,99 @@ impl Catalog {
         }
     }
 
+    /// A search that left grids out improves one setup only. A weapon that a party takes once can win the
+    /// start and still lead to less than the rest would. So this also searches without the
+    /// weapons of each limit in turn, without those the best team so far doesn't use, and without any, and keeps
+    /// the best team.
+    fn without_limited(&self, inv: &Inventory, raid_id: &str, ca: bool, plan: Plan, found: (Build, Pruned)) -> (Build, Pruned) {
+        if !self.personal || !self.swaps || self.quick || !found.1.equipment { return found; }
+        let mut best = found;
+        // The same goes for the main summon: what is best with the first grid isn't always best with the
+        // grid that suits it. So each kind of main aura gets a search of its own.
+        let mut kinds: BTreeMap<BTreeSet<(&str, &str)>, Vec<String>> = BTreeMap::new();
+        for id in &inv.mains {
+            let Some(s) = self.summons.get(id) else { continue };
+            let kind = s.main.iter().filter(|b| matches!(b.stat.as_str(), "atk" | "aura_boost") && b.value > 0. && engine::applies_to_element(b, self.element))
+                .map(|b| (b.stat.as_str(), b.group.as_str())).collect();
+            kinds.entry(kind).or_default().push(id.clone());
+        }
+        let mut others: Vec<(Option<&Self>, Inventory)> = if kinds.len() > 1 {
+            // The kind that won already had its search.
+            kinds.into_values().filter(|mains| !mains.contains(&best.0.selections.summons[0].id)).map(|mains| (None, Inventory { mains, ..inv.clone() })).collect()
+        } else { vec![] };
+        // More to choose from can also lead to less. So this also searches with the equipment of the
+        // team's own element alone, and with what is fully read among that.
+        let foreign = self.own_subs.is_some() || !self.sub_only.is_empty();
+        let own = (foreign || !self.partly.is_empty()).then(|| {
+            let mut own = self.clone();
+            if let Some((subs, weaker)) = own.own_subs.take() { (own.subs, own.weaker_subs) = (subs, weaker); }
+            own.measure_subs();
+            own
+        });
+        if let Some(own) = &own {
+            let mut rest = Inventory { mains: own.subs.keys().cloned().collect(), ..inv.clone() };
+            for (applies, out) in [(foreign, &self.sub_only), (!self.partly.is_empty(), &self.partly)] {
+                rest.weapons.retain(|w| !out.contains(&w.uid) || inv.locked_subs.contains(&w.uid));
+                if applies { others.push((Some(own), rest.clone())); }
+            }
+        }
+        for (other, (own, tried)) in spread(&others, |(own, inv)| own.unwrap_or(self).attempt(inv, raid_id, ca, Search::Bounded, plan, None)).into_iter().zip(&others) {
+            let Ok(other) = other else { continue };
+            // One search after the other would leave this one out.
+            if own.is_none() && tried.mains.contains(&best.0.selections.summons[0].id) { continue; }
+            if other.0.priority > best.0.priority { best = other; }
+        }
+        // The weapons to leave out, each set once.
+        // `None` stands for a skill of which only the strongest counts.
+        let limited: Vec<(u32, Vec<Option<EquipRule>>)> = inv.weapons.iter().filter(|w| !inv.locked_subs.contains(&w.uid)).filter_map(|w| {
+            let item = self.piece(w)?.1;
+            Some((w.uid, equip_limits(item).iter().copied().map(Some).chain(counts_once(item).then_some(None)).collect::<Vec<_>>()))
+        }).filter(|(_, rules)| !rules.is_empty()).collect();
+        let of = |out: &dyn Fn(u32, &[Option<EquipRule>]) -> bool| limited.iter().filter(|(uid, rules)| out(*uid, rules)).map(|(uid, _)| *uid).collect::<BTreeSet<_>>();
+        let rules: BTreeSet<Option<EquipRule>> = limited.iter().flat_map(|(_, rules)| rules.iter().copied()).collect();
+        let mut leave: BTreeSet<_> = rules.iter().map(|rule| of(&|_, rules| rules.contains(rule))).collect();
+        leave.insert(of(&|_, _| true));
+        leave.remove(&BTreeSet::new());
+        let mut tried = BTreeSet::new();
+        let mut ahead = BTreeMap::new();
+        // Without those the best team doesn't use, and again whenever that is a new set.
+        loop {
+            let used: BTreeSet<u32> = best.0.selections.weapons.iter().filter_map(|w| Some(self.real(w.copy_uid?))).collect();
+            let unused = of(&|uid, _| !used.contains(&uid));
+            // With the main summon that is best so far. All of them were compared above.
+            let main = best.0.selections.summons[0].id.clone();
+            let mut left = BTreeSet::new();
+            let next: Vec<_> = [unused].into_iter().chain(leave.iter().cloned()).filter(|out| !out.is_empty() && !tried.contains(out) && left.insert(out.clone()))
+                .map(|out| (main.clone(), out)).collect();
+            let Some(now) = next.first() else { break };
+            // The next few at once. If one of them changes what is best, the others only count if they still come up.
+            if !ahead.contains_key(now) {
+                let batch: Vec<_> = next.iter().filter(|key| !ahead.contains_key(*key)).take(AT_ONCE).cloned().collect();
+                let found = spread(&batch, |(main, out)| {
+                    let mut rest = Inventory { mains: vec![main.clone()], ..inv.clone() };
+                    rest.weapons.retain(|w| !out.contains(&w.uid));
+                    self.attempt(&rest, raid_id, ca, Search::Bounded, plan, None).ok()
+                });
+                ahead.extend(batch.into_iter().zip(found));
+            }
+            if let Some(other) = ahead.remove(now).flatten() {
+                if other.0.priority > best.0.priority { best = other; }
+            }
+            tried.insert(now.1.clone());
+        }
+        best
+    }
+
     /// `again` marks the second search, and says whether it needs grids for each attack route.
     fn attempt(&self, inv: &Inventory, raid_id: &str, ca: bool, search: Search, plan: Plan, again: Option<bool>)
+        -> std::result::Result<(Build, Pruned), Miss>
+    {
+        self.attempt_from(inv, None, raid_id, ca, search, plan, again)
+    }
+
+    /// With `whole`, the search only sets the start, and then all of `whole` can be swapped in.
+    #[allow(clippy::too_many_arguments)]
+    fn attempt_from(&self, inv: &Inventory, whole: Option<&Inventory>, raid_id: &str, ca: bool, search: Search, plan: Plan, again: Option<bool>)
         -> std::result::Result<(Build, Pruned), Miss>
     {
         let raid = self.facts.raids.get(raid_id).ok_or("Unknown encounter")?;
@@ -1902,15 +2376,28 @@ impl Catalog {
         // All other strategies lose on coverage before assistance or gear matters.
         let normal_only = raid.window.as_ref().is_some_and(|w| w.focus == Focus::NormalOrSkill)
             && raid.debuffs.unwrap_or(0) == 0;
+        // Every name once, so that the loops below compare numbers.
+        let mut names: Vec<&str> = pool.iter().map(|p| p.actor.name.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        let name = |name: &str| names.binary_search(&name).ok();
+        let named: Vec<_> = pool.iter().map(|p| name(p.actor.name.as_str())).collect();
+        let grants: Vec<_> = pool.iter().map(|p| p.actor.skills.iter().any(|s| s.grant.is_some())).collect();
         'scan: for job in &jobs {
             let channel = job.gear.iter().any(|g| {
                 g.priority(Strategy::Normal)[0] > 0 ||
                     (!normal_only && (g.ca_weapon || g.grid.damage_cap > 0.))
             });
+            let mc = self.mc(job.class);
+            let offers: Vec<_> = job.gear.iter().map(|gear| {
+                let shares = gear.adjusts().then(|| (gear.share(&mc), pool.iter().map(|p| gear.share(&self.who(p.id))).collect::<Vec<_>>()));
+                (gear, gear.figures(), gear.reserve_names.map(name), shares)
+            }).collect();
             for i in 0..pool.len() {
                 for j in i + 1..pool.len() {
                     let pair_tools = job.mc.bound_tools(pool[i].tools).bound_tools(pool[j].tools);
-                    for &third in &pool[j + 1..] {
+                    for k in j + 1..pool.len() {
+                        let third = pool[k];
                         if search != Search::Exhaustive {
                             let Some(left) = remaining.checked_sub(1) else {
                                 limited = true;
@@ -1934,32 +2421,31 @@ impl Catalog {
                             remaining = left;
                         }
                         let mut front = [pool[i], pool[j], third];
-                        if self.facts.interactions && !interactions::bind(&mut front) {
+                        let granted = self.facts.interactions && (grants[i] || grants[j] || grants[k]);
+                        if granted && !interactions::bind(&mut front) {
                             continue;
                         }
-                        let [a, b, c] = front.map(|p| p.actor.name.as_str());
+                        let [a, b, c] = [named[i], named[j], named[k]];
                         if a == b || b == c || a == c {
                             continue;
                         }
                         let summary = Summary::new(front, job.mc);
-                        let paired = self.paired(&front, job.mc, ca);
-                        for gear in &job.gear {
-                            if front
-                                .iter()
-                                .any(|p| gear.reserve_names.contains(&p.actor.name.as_str()))
-                            {
+                        let mut routes = Routes::new(&summary, self.paired(&front, job.mc, ca), self.facts.interactions, ca, plan);
+                        for (gear, figures, reserves, shares) in &offers {
+                            if reserves.iter().any(|r| r.is_some() && [a, b, c].contains(r)) {
                                 continue;
                             }
                             evaluated += 1;
-                            let Some((strategy, rank)) = self.rank(raid, job.class, &front, &summary, paired, gear, ca, plan) else {
-                                continue;
-                            };
+                            let Some((strategy, mut rank)) = routes.rank(raid, figures) else { continue };
+                            if let Some((mc, own)) = shares {
+                                (rank[9], rank[10]) = gear.adjust(rank[9], rank[10], &[*mc, own[i], own[j], own[k]]);
+                            }
                             if best
                                 .as_ref()
                                 .map_or(true, |(old, ..): &([i64; 11], _, _, _, _, _)| rank > *old)
                             {
                                 floor.copy_from_slice(&rank[..7]);
-                                best = Some((rank, strategy, front, job, gear, summary));
+                                best = Some((rank, strategy, front, job, *gear, summary));
                             }
                         }
                     }
@@ -2002,11 +2488,13 @@ impl Catalog {
             }
             return Err(Miss { reason, why, open });
         };
-        let mut found = (rank, strategy, gear.clone());
-        if self.swaps && search == Search::Bounded && grid_limited {
-            found = self.swap_weapons(inv, raid, job, &front, &t, found, ca, plan);
+        let mut found = self.with_front(inv, raid, job, &front, &t, (rank, strategy, gear.clone()), ca, plan);
+        if self.swaps && search == Search::Bounded {
+            if grid_limited || !self.variants.is_empty() { found = self.swap_weapons(inv, raid, job, &front, &t, found, ca, plan, false); }
+            if let Some(whole) = whole { found = self.swap_weapons(whole, raid, job, &front, &t, found, ca, plan, true); }
         }
         // Open places only took part in the search.
+        let ranked_with = found.2.hand_and_subs.iter().map(|(c, _)| c.uid).collect();
         found.2.hand_and_subs.retain(|(_, w)| !w.id.is_empty());
         let (rank, strategy, gear) = (found.0, found.1, &found.2);
         let reserve = if self.personal { self.fill_reserves(inv, &front, gear.reserve) } else { gear.reserve };
@@ -2029,6 +2517,7 @@ impl Catalog {
         self.explain_configured(gear, job.class, &front, &mut details, &mut decisions);
         self.explain_limited(gear, job.class, &front, &mut details);
         let mut limits = Caveats::default();
+        progression::unknown_drawbacks(gear, &mut limits);
         progression::unevaluated_costs(gear, &mut limits);
         limits.push(N::ToolAvailabilityOnly, "Tool availability only. No timing, landed debuff, damage threshold or clear is guaranteed.");
         if let Some(w) = &raid.window {
@@ -2112,7 +2601,7 @@ impl Catalog {
         if contributors < 3 {
             limits.push(N::LimitedUtility, "One or more slots have limited verified utility for this approach.");
         }
-        let route = match strategy {
+        match strategy {
             Strategy::Charge => {
                 if t.bar > 0 {
                     decisions.push(Evidence::Strategy { message: format!(
@@ -2133,7 +2622,6 @@ impl Catalog {
                         .collect::<Vec<_>>();
                     decisions.push(Evidence::Strategy { message: format!("CA damage support from {}.", names.join(", ")) });
                 }
-                "Charge Attack"
             }
             Strategy::Normal => {
                 if t.echo && t.multi {
@@ -2157,14 +2645,12 @@ impl Catalog {
                 if !t.echo && !t.triple_echo && t.multi {
                     decisions.push(Evidence::Synergy { message: "The party multiattack buff supplements the individual triple attack sources.".into() });
                 }
-                "Normal Attack"
             }
             Strategy::Mixed => {
                 decisions.push(Evidence::Synergy { message: "The hit and debuff tools give stronger evidence for a mixed plan than the available attack synergies.".into() });
                 limits.push(N::NoAttackPairing, "No strong specialized attack pairing was established.");
-                "Mixed"
             }
-        };
+        }
         let mut explain = |actor_id: &str, actor: &str, skills: Vec<&Skill>| {
             for s in skills {
                 let mut parts = Vec::new();
@@ -2242,6 +2728,8 @@ impl Catalog {
                 raid.boost.unwrap_or_default()
             ) });
         }
+        let used: Vec<_> = gear.hand_and_subs.iter().map(|(_, w)| *w).collect();
+        let passives = self.counted_passives(reserve.into_iter().chain(gear.front), &used);
         for id in reserve.into_iter().filter(|id| !id.is_empty()) {
             let a = &self.facts.actors[id];
             for s in &a.skills {
@@ -2251,13 +2739,11 @@ impl Catalog {
                         effects: vec![format!("{}% starting charge from reserve", s.starting_bar)],
                     });
                 }
-                if gear.reserve_boost > 0
-                    && s.family_passive == gear.reserve_boost
-                    && Some(s.family.as_str()) == engine::omega_family(self.element)
-                {
+                let families: Vec<_> = self.raised(s).into_iter().zip(&passives).filter(|(_, counted)| counted.iter().any(|c| c.0 == id)).flat_map(|(f, _)| f).collect();
+                if !families.is_empty() {
                     decisions.push(Evidence::Skill {
                         actor_id: id.into(), actor: a.name.clone(), source: s.source.clone(), skill: s.name.clone(),
-                        effects: vec![format!("{}% boost to {} skills from reserve", s.family_passive, s.family)],
+                        effects: vec![format!("{}% boost to {} skills from reserve", s.family_passive, families.join(", "))],
                     });
                 }
             }
@@ -2331,10 +2817,11 @@ impl Catalog {
             "No summon calls, unparsed clauses, special grid slots or position-dependent interactions evaluated.",
         );
         let evaluation = self.explain.then(|| Box::new(self.explain(&evaluation::Chosen {
-            raid, job: job.job, class: job.class, mc: job.mc, front, reserve, gear, ca, plan, strategy, rank, notices: limits.notices,
+            raid, job: job.job, class: job.class, mc: job.mc, front, reserve, gear, ca, plan, strategy, rank, notices: limits.notices.clone(),
         })));
         Ok((Build {
             evaluation,
+            ranked: Ranked { asked: gear.reserve.map(String::from), weapons: ranked_with, notices: limits.notices },
             selections: Selections {
                 characters: front.iter().map(|p| p.id).chain(reserve.iter().copied().filter(|id| !id.is_empty()))
                     .map(|id| Selection::new(id, &self.facts.actors[id].name)).collect(),
@@ -2347,7 +2834,7 @@ impl Catalog {
             raid_id: raid_id.into(),
             class_id: job.job.id.clone(),
             encounter_digest: raid.digest.clone(),
-            strategy: route.into(),
+            strategy: strategy.name().into(),
             class: job.class.name.clone(),
             skills: job.job.skills.clone(),
             front: front.iter().map(|p| format!("{} [{}]", p.actor.name, p.id)).collect(),
@@ -2387,13 +2874,16 @@ mod tests {
             reserve_names: ["first", "second"],
             grid: Default::default(),
             ca_weapon: true,
+            no_bar: false,
             family_count: 0,
             starting_bar: 5,
-            reserve_boost: 0,
+            passives: [0; 2],
+            front: [""; 3],
             sub_cap: 0.,
             sub_hp: 0.,
             advantage: 0.,
             sub_boosts: [0.; 2],
+            amplified: false,
             dominion: None,
         }
     }

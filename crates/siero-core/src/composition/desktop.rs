@@ -14,6 +14,35 @@ const PILOT: [&str; 7] = [
     "luminiera-credo-omega-impossible",
 ];
 
+/// Raids whose saved pages were read one by one and ask for no special action, with the mechanics that
+/// matter and that nothing here evaluates.
+const REVIEWED: [(&str, &[&str]); 12] = [
+    ("tiamat-impossible", &["debuffs on all allies at 75% HP", "10-hit damage to all allies at 50% HP", "two more targets with charge attacks of their own"]),
+    ("colossus-impossible", &["the Right Arm, a second target with a very strong hit on one ally", "50% less damage taken by the foe from 10% HP on"]),
+    ("leviathan-impossible", &["Azure Halo, a second target that shields the foe", "guaranteed triple attacks from 80% HP on"]),
+    ("yggdrasil-impossible", &["the Voynich Circle, a second target with debuffs on all allies", "random debuffs on all allies"]),
+    ("luminiera-impossible", &["two more targets", "debuffs on the foe removed at 75% HP", "stronger attacks from 25% HP on"]),
+    ("celeste-impossible", &["debuffs on all allies in each phase", "damage based on max HP"]),
+    ("shiva-impossible", &["8,000 damage to all allies in the second phase", "damage based on current HP", "debuffs on the foe removed at 40% HP"]),
+    ("europa-impossible", &["buff loss", "a 750% hit on one ally at 75% HP", "21-hit damage to random allies at 25% HP"]),
+    ("godsworn-alexiel-impossible", &["damage based on max HP to one ally", "20-hit damage to random allies"]),
+    ("grimnir-impossible", &["multi-hit damage to random allies", "damage based on max HP", "less double and triple attack rate for allies"]),
+    ("metatron-impossible", &["damage based on current HP", "strong hits on one or two allies in the second phase"]),
+    ("avatar-impossible", &["99,999,999 damage to all allies at 10% HP", "debuffs on the foe removed at 50% HP", "66-hit damage to random allies at 25% HP"]),
+];
+
+/// Marks the reviewed raids. If the catalog names a check for one, the review no longer fits and it stays out.
+pub(super) fn review(raids: &mut BTreeMap<String, Encounter>) {
+    for (id, risks) in REVIEWED {
+        let Some(raid) = raids.get_mut(id) else { continue };
+        let checks = raid.hits.is_some() || raid.debuffs.is_some() || raid.ca_damage.is_some() || raid.skill_reduction.is_some()
+            || raid.family.is_some() || raid.window.is_some() || raid.unverified_window.is_some();
+        if checks { continue; }
+        raid.no_check = true;
+        raid.unmodelled.extend(risks.iter().map(|r| r.to_string()));
+    }
+}
+
 #[derive(Serialize)]
 pub struct Recommendation {
     pub element: Element,
@@ -24,9 +53,12 @@ pub struct Recommendation {
 }
 
 pub(super) fn profile(id: &str, raid: &Encounter) -> Option<(Element, String)> {
-    if !PILOT.contains(&id) { return None; }
+    if !PILOT.contains(&id) && !raid.no_check { return None; }
     let element = Element::PLAYABLE.into_iter().find(|&el| raid.supports(el))?;
-    let advice = if let Some(window) = &raid.window {
+    let advice = if raid.no_check {
+        let guard = if raid.party_pressure { " Normal attacks can hit all allies, so bring healing or protection." } else { "" };
+        format!("No special check. Build for damage and staying alive.{guard}")
+    } else if let Some(window) = &raid.window {
         match window.focus {
             Focus::SkillDamage => "Look for multi-hit damage skills alongside CA or normal attacks.",
             Focus::Debuff => "Bring multiple debuffs alongside CA or normal attacks.",
@@ -115,7 +147,7 @@ fn complete(game: &Connection, build: &mut Build, element: Element, sample: bool
             evaluation.review_aura(slot, &aura::Aura::read(&text.unwrap_or_default(), engine::summon_auras(game, &s.id, role)?));
         }
     }
-    evaluation.complete(&evaluation::Index::load(game, Some(&ids))?, element, &BTreeMap::new());
+    evaluation.complete(&evaluation::Index::load(game, Some(&ids))?, element, &BTreeMap::new(), &BTreeMap::new());
     build.match_details();
     Ok(())
 }
@@ -179,6 +211,21 @@ mod tests {
     }
 
     #[test]
+    fn a_reviewed_raid_counts_without_a_check_and_only_while_it_has_none() {
+        let mut raids: BTreeMap<String, Encounter> = serde_json::from_str(r#"{
+            "avatar-impossible":{"digest":"a","foe":"dark","party_pressure":true},
+            "shiva-impossible":{"digest":"b","foe":"fire","party_pressure":false,"hits":20},
+            "tiamat-nightmare":{"digest":"c","foe":"wind","party_pressure":false}}"#).unwrap();
+        review(&mut raids);
+        let avatar = &raids["avatar-impossible"];
+        assert_eq!(profile("avatar-impossible", avatar).unwrap().0, Element::Light);
+        assert!(avatar.unmodelled.iter().any(|r| r.contains("99,999,999")));
+        assert!(!avatar.supports(Element::Fire));
+        assert!(profile("shiva-impossible", &raids["shiva-impossible"]).is_none());
+        assert!(profile("tiamat-nightmare", &raids["tiamat-nightmare"]).is_none());
+    }
+
+    #[test]
     #[ignore = "requires the local wiki pack and matching facts"]
     fn desktop_sample_builds() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pipeline/out");
@@ -186,9 +233,9 @@ mod tests {
         let json: String = db.query_row("SELECT value FROM meta WHERE key='composition'", [], |r| r.get(0))
             .unwrap_or_else(|_| std::fs::read_to_string(dir.join("composition.json")).unwrap());
         let profiles = profiles(&db, &json).unwrap();
-        assert_eq!(profiles.len(), PILOT.len());
+        assert_eq!(profiles.len(), PILOT.len() + REVIEWED.len());
         let mut have = sample_collection(&db).unwrap();
-        for id in PILOT {
+        for id in PILOT.into_iter().chain(REVIEWED.map(|r| r.0)) {
             assert!(profiles.contains_key(id));
             assert_eq!(profiles[id].plans.len(), 3);
             for &plan in &profiles[id].plans {
@@ -212,7 +259,8 @@ mod tests {
                 assert!(rows.iter().any(|r| r["group"] == "Summon auras"));
                 assert!(rows.iter().any(|r| r["label"] == "Enmity (estimate)" && r["value"] == 0.0 && r["condition"].is_string()));
                 let evidence = wire["evidence"].as_array().unwrap();
-                assert!(evidence.iter().any(|e| e["kind"] == "encounter"));
+                // A raid without a check gives no reason of its own.
+                assert!(evidence.iter().any(|e| e["kind"] == "encounter") || REVIEWED.iter().any(|r| r.0 == id));
                 assert!(evidence.iter().any(|e| e["kind"] == "skill" && e["source"].is_string() && e["effects"].is_array()));
                 for e in evidence.iter().filter(|e| e["kind"] == "summon") {
                     assert_eq!(e["id"], s.summons[e["slot"].as_u64().unwrap() as usize].id);

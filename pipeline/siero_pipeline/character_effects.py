@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 from .build_util import clean
 
@@ -403,6 +404,10 @@ def statuses(text: str) -> list[dict]:
                 group = "survival" if stat in SURVIVAL_STATS else "other"
             elif not_damage(raw):
                 stat, group = "noted", "other"
+        # The status list's entry for a plain "Skill DMG Cap Boosted" describes another status of
+        # that name, one that deals bonus damage. A cap is never bonus damage.
+        if stat == "echo" and re.search(r"\bcap\b", key):
+            stat, group = "status", "other"
         out.append(dict(base, stat=stat, group=group, value=_percent(a)))
     return out
 
@@ -510,6 +515,33 @@ def effects_by_mode(desc: str) -> list[dict]:
     return out
 
 
+# What follows these headings in a support skill doesn't hold for a character who started in front:
+# it works from the back row, or once they have moved up from it.
+BACK_ROW = re.compile(r"'''\s*When (Sub[ -]Ally|Switching to Main)\b[^']*'''", re.I)
+
+
+def support_effects(desc: str) -> list[dict]:
+    """The effects of a support skill, with those tied to the back row marked."""
+    desc = desc or ""
+    # Cut only where the kind changes: a level-up note repeats the heading, and cutting there
+    # would separate the note's text from the marker that drops it.
+    cuts: list[tuple[int, str]] = []
+    for m in BACK_ROW.finditer(desc):
+        when = "sub_ally" if m[1].lower().startswith("sub") else "switched_in"
+        if not cuts or cuts[-1][1] != when:
+            cuts.append((m.start(), when))
+    out = effects_by_mode(desc[:cuts[0][0]] if cuts else desc)
+    # A status given up front that only a back-row section spends does nothing in front either.
+    for e in out if cuts else []:
+        stem = re.sub(r"\s+\d+$", "", e["name"])
+        for (start, when), end in zip(cuts, [c[0] for c in cuts[1:]] + [len(desc)]):
+            if re.search(r"(?i)consum\w+ \d+ \{\{status\|" + re.escape(stem) + r"\b", desc[start:end]):
+                e["back_row"] = when
+    for (start, when), end in zip(cuts, [c[0] for c in cuts[1:]] + [len(desc)]):
+        out += [dict(e, back_row=when) for e in effects_by_mode(desc[start:end])]
+    return out
+
+
 def recast_once(desc: str) -> bool:
     """A skill usable once per fight (at its best level)."""
     d = (desc or "").lower()
@@ -537,14 +569,51 @@ def _cooldown(cd: str | None) -> float | None:
 
 
 def _ougi_cap(desc: str | None) -> float | None:
-    """'(Damage cap: ~2,900,000)' in a charge attack's description."""
-    m = re.search(r"Damage cap:\s*~?\s*([\d,]+)", desc or "")
-    return float(m.group(1).replace(",", "")) if m else None
+    """'(Damage cap: ~2,900,000)' in the charge attack's own damage sentence. A later clause's
+    cap belongs to a bonus or extra hit, not to the charge attack."""
+    for line in re.split(r"<br\s*/?>|\n", desc or ""):
+        if re.search(r"(?i)(damage|dmg)(\}\})? to ", line):
+            sentence = re.split(r"\.(?=\s|<|$)", line)[0]
+            m = re.search(r"Damage cap:\s*~?\s*(?:\{\{tt\|)?([\d,]+)", sentence)
+            return float(m.group(1).replace(",", "")) if m else None
+    return None
 
 
 def _ougi_multiplier(desc: str | None) -> float | None:
     m = re.search(r"\{\{tt\|(\d+(?:\.\d+)?)%", desc or "")
     return float(m.group(1)) if m else None
+
+
+CONDITIONS = Path(__file__).with_name("ougi_conditions.json")
+
+
+def _ougi_forms(page: str, last: str) -> list[dict]:
+    """The charge attack's numbers: the usual ones as target:self, and those that need a mode, a
+    day, a transcendence stage or another style with that need as a second condition part."""
+    def numbers(key: str, suffix: str = "", multiplier: float | None = None, note: str = "") -> dict:
+        d = _field(page, f"{key}_desc") or ""
+        name = clean(_field(page, f"{key}_name"))
+        return {"multiplier": multiplier or _ougi_multiplier(d), "cap": _ougi_cap(d),
+                "condition": "target:self" + (f";{suffix}" if suffix else ""), "name": f"{name}: {note}" if note else name}
+
+    cid = (_field(page, "id") or "").strip()
+    style = (_field(page, "style_id") or "").strip()
+    if style not in ("", "1"):
+        return [numbers(last, f"style:{style}")]
+    for item in json.loads(CONDITIONS.read_text(encoding="utf-8")):
+        if item["character_id"] != cid:
+            continue
+        if item["label"] not in (_field(page, f"{item['conditional']}_label") or ""):
+            raise ValueError(f"charge attack condition no longer on the page: {cid} {item['label']}")
+        out = [numbers(item["plain"], multiplier=item.get("plain_multiplier"))] if item["plain"] else []
+        return out + [numbers(item["conditional"], item["requires"], item.get("conditional_multiplier"),
+                              item.get("conditional_note", ""))]
+    stage = re.search(r"After Stage (\d) Transcendence", _field(page, f"{last}_label") or "")
+    if stage:
+        plain = [k for k in ("ougi", "ougi2", "ougi3", "ougi4") if _field(page, f"{k}_desc")
+                 and "Transcendence" not in (_field(page, f"{k}_label") or "")]
+        return [numbers(plain[-1]), numbers(last, f"transcendence:{stage[1]}")]
+    return [numbers(last)]
 
 
 def parse_page(page: str) -> dict:
@@ -563,7 +632,7 @@ def parse_page(page: str) -> dict:
         d = _field(page, f"{key}_desc")
         if d:
             ougi = {"kind": "ougi", "ix": 1, "name": clean(_field(page, f"{key}_name")), "cooldown": None,
-                    "multiplier": _ougi_multiplier(d), "cap": _ougi_cap(d), "effects": effects_by_mode(d)}
+                    "forms": _ougi_forms(page, key), "effects": effects_by_mode(d)}
             break
     if ougi:
         skills.append(ougi)
@@ -571,7 +640,7 @@ def parse_page(page: str) -> dict:
         d = _field(page, f"{key}_desc")
         if d:
             skills.append({"kind": "support", "ix": i, "name": clean(_field(page, f"{key}_name")), "cooldown": None,
-                           "text": clean(d), "effects": effects_by_mode(d)})
+                           "text": clean(d), "effects": support_effects(d)})
     # Unique statuses without a value: use the page's own table for that status.
     # A status raised by several skills is still one buff: count its table once per
     # character, on the passive if it has one (that's usually where it lives).
@@ -595,7 +664,7 @@ def parse_page(page: str) -> dict:
         # Arvess Fugue); the same effect in one skill is one buff, not several.
         seen, unique = set(), []
         for e in expanded:
-            k = (e["name"].lower(), e["stat"], e["value"], e["target"], e.get("mode"))
+            k = (e["name"].lower(), e["stat"], e["value"], e["target"], e.get("mode"), e.get("back_row"))
             if k not in seen:
                 seen.add(k)
                 unique.append(e)
@@ -625,8 +694,8 @@ def write(db, wiki) -> dict[str, int]:
             parsed_all.append(parse_page(text))
     # Charge attack caps: stated on many pages; for the rest, estimated from how the stated
     # ones scale with the multiplier (the median cap per 1% of multiplier).
-    ratios = sorted(s["cap"] / s["multiplier"] for p in parsed_all for s in p["skills"]
-                    if s["kind"] == "ougi" and s.get("cap") and s.get("multiplier"))
+    ratios = sorted(f["cap"] / f["multiplier"] for p in parsed_all for s in p["skills"]
+                    for f in s.get("forms", []) if f["cap"] and f["multiplier"])
     cap_per_pct = ratios[len(ratios) // 2] if ratios else None
     for page in pages:
         text = texts.get(page)
@@ -640,19 +709,21 @@ def write(db, wiki) -> dict[str, int]:
         for s in parsed["skills"]:
             kind = {"skill": "character_skill", "ougi": "ougi", "support": "support_skill"}[s["kind"]]
             src = f"{cid}:{s['kind']}:{s['ix']}"
-            if s.get("multiplier"):
+            for f in s.get("forms", []):
+                if not f["multiplier"]:
+                    continue
                 db.execute(
                     "INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition, certainty, note)"
-                    " VALUES (?, ?, 'ougi_multiplier', 'other', ?, 'target:self', 'documented', ?)",
-                    (kind, src, json.dumps({"value": s["multiplier"]}), s["name"]))
-                cap, certainty = s.get("cap"), "documented"
+                    " VALUES (?, ?, 'ougi_multiplier', 'other', ?, ?, 'documented', ?)",
+                    (kind, src, json.dumps({"value": f["multiplier"]}), f["condition"], f["name"]))
+                cap, certainty = f["cap"], "documented"
                 if not cap and cap_per_pct:
-                    cap, certainty = round(s["multiplier"] * cap_per_pct, -4), "estimated"
+                    cap, certainty = round(f["multiplier"] * cap_per_pct, -4), "estimated"
                 if cap:
                     db.execute(
                         "INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition, certainty, note)"
-                        " VALUES (?, ?, 'ougi_cap', 'other', ?, 'target:self', ?, ?)",
-                        (kind, src, json.dumps({"value": cap}), certainty, s["name"]))
+                        " VALUES (?, ?, 'ougi_cap', 'other', ?, ?, ?, ?)",
+                        (kind, src, json.dumps({"value": cap}), f["condition"], certainty, f["name"]))
             for e in s["effects"]:
                 value = {"value": e["value"], "rate": e["rate"], "turns": e["turns"], "cooldown": s["cooldown"]}
                 if s.get("once"):
@@ -661,13 +732,18 @@ def write(db, wiki) -> dict[str, int]:
                     value["mode"] = e["mode"]
                 if e.get("only"):
                     value["only"] = e["only"]
+                stat, group = e["stat"], e["group"]
+                if e.get("back_row") and stat not in ("status", "noted"):
+                    # No reader knows about the back row yet: keep what it would do, count it as unread.
+                    value.update({"while": e["back_row"], "as": stat, "as_group": group})
+                    stat, group = "status", "other"
                 db.execute(
                     "INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition, duration, certainty, note)"
                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (kind, src, e["stat"], e["group"], json.dumps(value), f"target:{e['target']}",
+                    (kind, src, stat, group, json.dumps(value), f"target:{e['target']}",
                      int(e["turns"]) if e["turns"] and e["turns"] > 0 else None,
                      "estimated" if e.get("estimated") else "documented", e["name"]))
                 counts["effects"] += 1
-                counts["modelled"] += e["stat"] not in ("status", "noted")
-                counts["noted"] = counts.get("noted", 0) + (e["stat"] == "noted")
+                counts["modelled"] += stat not in ("status", "noted")
+                counts["noted"] = counts.get("noted", 0) + (stat == "noted")
     return counts

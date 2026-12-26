@@ -13,7 +13,7 @@ SIERO is a free desktop app for Granblue Fantasy that helps you figure out what 
 
 The goal is simple: choose a fight and SIERO works out a team that fits your collection, from class and sub-skills to characters, weapons and summons. You can inspect the setup and its reasoning to understand what the team brings to the encounter.
 
-> **In development.** The real team builder is now running in the desktop app for seven supported encounters, and it picks from the characters, weapons and summons you register. Automatic collection recognition and wider encounter support are still in development. There is no public release yet. The first is planned for version 1.0.
+> **In development.** The real team builder is now running in the desktop app for 19 supported raids, and it picks from the characters, weapons and summons you register. Automatic collection recognition and wider encounter support are still in development. There is no public release yet. The first is planned for version 1.0.
 
 ![SIERO desktop preview: choose Atum, build a Water team, explore its equipment, reasoning and details](docs/media/siero-flow.webp)
 

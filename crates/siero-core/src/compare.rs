@@ -339,6 +339,7 @@ impl<'a> DamageScorer<'a> {
     /// deciding between teams within a small margin of each other.
     pub fn rank(&mut self, teams: &mut [crate::proven::ProvenTeam]) -> Result<()> {
         for t in teams.iter_mut() {
+            t.drawbacks = self.drawbacks(t)?;
             t.damage = self.per_turn(t)?;
         }
         let best = teams.iter().filter_map(|t| t.damage).fold(0.0, f64::max).max(1.0);
@@ -348,6 +349,16 @@ impl<'a> DamageScorer<'a> {
             k(b).partial_cmp(&k(a)).unwrap()
         });
         Ok(())
+    }
+
+    /// By weapon, whatever element it has and whether or not the team gets totals.
+    fn drawbacks(&self, t: &crate::proven::ProvenTeam) -> Result<Vec<crate::proven::Drawbacks>> {
+        let mut found: std::collections::BTreeMap<_, Vec<String>> = Default::default();
+        let ids: std::collections::BTreeSet<&str> = t.weapons.iter().filter_map(|s| s.id()).chain(t.weapon_options.iter().flatten().map(|a| a.id.as_str())).collect();
+        for id in ids {
+            for d in crate::composition::worth::drawbacks_of(self.game, id)? { found.entry(d).or_default().push(id.to_string()); }
+        }
+        Ok(found.into_iter().map(|(code, weapons)| crate::proven::Drawbacks { code, weapons }).collect())
     }
 
     fn per_turn(&mut self, t: &mut crate::proven::ProvenTeam) -> Result<Option<f64>> {
@@ -566,6 +577,20 @@ mod tests {
         let team = teams.iter().find(|t| t.title == "2T Spartan").unwrap();
         let cap = team.grid_stats.iter().find(|s| s.1 == "DMG cap").unwrap();
         assert_eq!((cap.2.as_str(), team.damage), ("+21%", None));
+        // Whatever a team shows, a weapon with a rolled drawback is named, and no other one.
+        let rolled: std::collections::BTreeSet<String> = db.game().prepare("SELECT id FROM weapons WHERE series='odious'").unwrap()
+            .query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        let mut named = 0;
+        for raid in db.raids().unwrap() {
+            for t in db.proven_teams(&raid.id, usize::MAX).unwrap() {
+                let shown: std::collections::BTreeSet<String> = t.weapons.iter().filter_map(|s| s.id()).chain(t.weapon_options.iter().flatten().map(|a| a.id.as_str()))
+                    .filter(|id| rolled.contains(*id)).map(String::from).collect();
+                let said = t.drawbacks.iter().filter(|d| d.code == crate::composition::worth::Drawback::CopyDrawbackNotStated).flat_map(|d| d.weapons.clone()).collect();
+                assert_eq!(shown, said, "{} {}", raid.id, t.title);
+                named += usize::from(!shown.is_empty());
+            }
+        }
+        assert!(named > 0);
         // A main aura with nothing established leaves no totals, not totals without it.
         let mut hidden = 0;
         for raid in ["bennu-impossible", "belial-impossible", "diaspora-impossible"] {

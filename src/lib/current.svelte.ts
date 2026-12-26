@@ -11,8 +11,9 @@ import { untrack } from "svelte";
 import { buildTeam, inApp, provenTeams, teamNeeds, type Alt, type DisplaySlot, type Generated, type Plan, type ProvenSlot, type ProvenTeam } from "./api";
 import { ui, go } from "./state.svelte";
 import { encounters, review } from "./raids.svelte";
-import { loadInventory, owned } from "./owned.svelte";
-import { choices, loadChoices, setUnlock, unconfirmed, wishFor, type Unconfirmed } from "./account.svelte";
+import { allItems, copiesOf, loadInventory, owned } from "./owned.svelte";
+import type { Copy } from "./inventory";
+import { choices, loadChoices, setUnlock, setWeaponSkill, skillsOf, unconfirmed, wishFor, type Unconfirmed } from "./account.svelte";
 import { inventoryTeam, type Personal, type Refusal, type Support } from "./personal";
 
 export type Source = "inventory" | "sample";
@@ -141,16 +142,39 @@ async function ask(raid: string, plan: Plan): Promise<Kept> {
 }
 
 /** The player has these. The team already uses them, so it stays as it is. */
-export function haveUnlocks(all: Unconfirmed[]) {
-  const wasCurrent = !isOutdated();
-  for (const u of all) setUnlock(u.which, [u.id], "unlocked");
-  const kept = built.get(builder.for);
-  if (wasCurrent && kept) builder.asked = kept.asked = question(ui.pick, builder.plan);
+export async function haveUnlocks(all: Unconfirmed[]) {
+  const wasCurrent = !isOutdated(), kept = built.get(builder.for);
+  const settle = () => { if (wasCurrent && kept && built.get(builder.for) === kept) builder.asked = kept.asked = question(ui.pick, builder.plan); };
+  const saving = all.map((u) => setUnlock(u.which, [u.id], "unlocked"));
+  settle();
+  // An answer that couldn't be saved is taken back. The team doesn't depend on it either way.
+  if ((await Promise.all(saving)).includes(false)) settle();
+}
+/** A weapon of the team whose skills SIERO picked, because the player hasn't said which it has. */
+export interface OpenSkills { copy: Copy; position: number; name: string; skills: { slot: number; key: string; name: string }[] }
+export function openSkills(): OpenSkills[] {
+  return (builder.personal?.copies ?? []).flatMap((c) => {
+    if (c.outcome !== "selected" || c.kind !== "weapon") return [];
+    const copy = copiesOf({ kind: c.kind, id: c.item_id }).find((o) => o.uid === c.uid);
+    if (!copy) return [];
+    const said = skillsOf(copy);
+    const skills = (c.weapon_skills ?? []).flatMap((s) => (s.basis === "assumed" && s.key && said[s.slot] !== s.key ? [{ slot: s.slot, key: s.key, name: s.name ?? "Unknown skill" }] : []));
+    return skills.length ? [{ copy, position: c.position, name: allItems().find((i) => i.kind === c.kind && i.id === c.item_id)?.name ?? "Unknown weapon", skills }] : [];
+  });
+}
+/** The weapon has exactly these skills in the game. The team already counts them, so it stays as it is. */
+export async function haveSkills(all: OpenSkills[]) {
+  const wasCurrent = !isOutdated(), kept = built.get(builder.for);
+  const settle = () => { if (wasCurrent && kept && built.get(builder.for) === kept) builder.asked = kept.asked = question(ui.pick, builder.plan); };
+  const saving = all.flatMap((w) => w.skills.map((s) => setWeaponSkill(w.copy, s.slot, s.key)));
+  settle();
+  if ((await Promise.all(saving)).includes(false)) settle();
 }
 /** The player doesn't have it, so SIERO looks for another team. */
-export function lackUnlock(u: Unconfirmed) {
-  setUnlock(u.which, [u.id], "locked");
-  return generate(ui.pick);
+export async function lackUnlock(u: Unconfirmed): Promise<boolean> {
+  if (!(await setUnlock(u.which, [u.id], "locked"))) return false;
+  void generate(ui.pick);
+  return true;
 }
 export const openUnlocks = () => unconfirmed(builder.personal);
 

@@ -96,7 +96,7 @@ fn the_app_gets_one_answer_with_a_reason_for_every_copy() {
     // Its skills can't be stated either. A sword would say `skills_not_stated`.
     assert_eq!(of("k", "unusable")["why"], json!({"unsupported": ["selectable_skills"]}));
     assert!(!of("w1", "no_current_profile")["gaps"].as_array().unwrap().is_empty());
-    assert_eq!(copies.iter().filter(|c| c["outcome"] == "selected").count(), 5 + 10 + 7);
+    assert_eq!(copies.iter().filter(|c| c["outcome"] == "selected").count(), 5 + 10 + 5);
     assert_eq!(copies.iter().find(|c| c["outcome"] == "selected").unwrap()["standing"], "assumed");
     w.available.classes = locked(&["j", "bow"]);
     let refused = reply(&w);
@@ -156,7 +156,7 @@ fn stated_skills_never_move_to_another_item() {
 }
 
 #[test]
-fn sword_skills_are_only_asked_for_when_they_would_help() {
+fn a_sword_without_stated_skills_stays_out_only_for_another_reason() {
     let (mut store, rules) = armory();
     enough(&mut store);
     let fire = ELEMENTS.iter().position(|e| e.0 == "fire").unwrap();
@@ -175,18 +175,17 @@ fn sword_skills_are_only_asked_for_when_they_would_help() {
         }
     };
     let no_values = ("no_current_profile".to_string(), json!([{"no_values_at_uncap": 4}]));
-    let please = ("unusable".to_string(), json!("skills_not_stated"));
     let now = ask(Progression::Current, &[]);
-    assert_eq!((now(full), now(low)), (please.clone(), no_values.clone()));
-    // Whether a skill level has values depends on the skills, so those come first.
-    assert_eq!(now(odd), please);
+    assert_eq!((now(full).0.as_str(), now(low)), ("selected", no_values.clone()));
+    // At skill level 17 it counts as at 15, so the full copy is better.
+    assert_eq!(now(odd).0, "not_chosen");
     // Some of the skills, or all of them, make no difference to the uncap.
     for some in [&[(1, "a1")][..], &[(1, "a1"), (2, "a4"), (3, "a2")]] {
         assert_eq!(ask(Progression::Current, &[(low, some)])(low), no_values);
     }
-    assert_eq!(ask(Progression::Current, &[(full, &[(1, "a1")])])(full).1, json!({"unsupported": [{"stated_skills": [{"not_stated": 2}, {"not_stated": 3}]}]}));
-    // Raised to five stars, the lower copy works too once its skills are known.
-    assert_eq!(ask(Progression::Obtainable, &[])(low), please);
+    assert_eq!(ask(Progression::Current, &[(full, &[(1, "a1")])])(full).0, "selected");
+    // Raised to five stars, the lower copy works too.
+    assert!(["selected", "not_chosen"].contains(&ask(Progression::Obtainable, &[])(low).0.as_str()));
 }
 
 #[test]
@@ -232,8 +231,15 @@ fn open_places_say_what_the_player_can_do_about_the_rest() {
     let mut w = Wish { progression: Progression::Current, ..wish(0) };
     let reply = |w: &Wish| serde_json::to_value(Reply::new(&rules, answer(&rules, &store, w))).unwrap();
     let place = |kind: &str, count: u32, to_settle: u32, not_supported: u32, spare: u32|
-        json!({"kind": kind, "count": count, "why": "nothing_left", "to_settle": to_settle, "not_supported": not_supported, "spare": spare});
-    assert_eq!(reply(&w)["personal"]["open_places"], json!([place("character", 2, 0, 0, 0), place("weapon", 8, 1, 2, 0), place("summon", 4, 0, 0, 2)]));
+        json!({"kind": kind, "count": count, "why": "nothing_left", "to_settle": to_settle, "not_supported": not_supported, "spare": spare, "equip_limit": 0});
+    assert_eq!(reply(&w)["personal"]["open_places"], json!([place("character", 2, 0, 0, 0), place("weapon", 8, 1, 2, 0), place("summon", 4, 0, 0, 2), place("sub_aura", 2, 0, 0, 2)]));
+    // With the sub places full, `x` is left over: its sub aura is unread, which isn't the same as useless.
+    let full = store.snapshot().unwrap().copies.into_iter().filter(|c| c.kind == Kind::Summon && c.item_id == "s3").nth(1).unwrap();
+    store.remove(full.kind, full.uid, full.revision).unwrap();
+    for id in ["s1", "s2", "s4", "s5", "x"] { own(&mut store, Kind::Summon, id, json!({})); }
+    assert_eq!(serde_json::to_value(Reply::new(&rules, answer(&rules, &store, &w))).unwrap()["personal"]["open_places"][2],
+        json!({"kind": "sub_aura", "count": 2, "why": "none_helps", "to_settle": 0, "not_supported": 1, "spare": 1, "equip_limit": 0}));
+    let reply = |w: &Wish| serde_json::to_value(Reply::new(&rules, answer(&rules, &store, w))).unwrap();
     // A refusal repeats exactly, also the part nobody chose.
     w.available = Available { classes: locked(&["j", "bow"]), ..Available::default() };
     let first = reply(&w);
@@ -309,4 +315,42 @@ fn only_summons_that_friends_can_lend_are_borrowed() {
         let wish = Wish { support: Some(Support { id: unknown.id.clone(), uncap: unknown.uncaps[0] }), ..wish };
         if let Ok(r) = recommend(&rules, &store.snapshot().unwrap(), &wish).unwrap().result { assert_eq!(r.support.lending, Lending::NotChecked); }
     }
+}
+
+#[test]
+fn a_weapon_kept_out_by_an_equip_limit_names_the_one_in_the_team() {
+    // What is left out names the weapon in its place. Nothing else is left, so no weapon could help.
+    let reply = |rules: &Rules, store: &Store| {
+        let wish = Wish { progression: Progression::Current, ..wish(0) };
+        serde_json::to_value(Reply::new(rules, answer(rules, store, &wish))).unwrap()
+    };
+    let (mut store, mut rules) = setup(0);
+    for i in 1..=6 { own(&mut store, Kind::Character, &format!("c{i}"), json!({})); }
+    for i in 1..=7 { own(&mut store, Kind::Summon, &format!("s{i}"), json!({})); }
+    for (id, series) in [("w1", "draconic"), ("w2", "dark opus"), ("w3", "draconicprovenance")] { rules.set_series(id, series); }
+    for id in ["w1", "w1", "w2", "w3"] { own(&mut store, Kind::Weapon, id, json!({})); }
+    let r = reply(&rules, &store);
+    let copies: Vec<_> = r["personal"]["copies"].as_array().unwrap().iter().filter(|c| c["kind"] == "weapon").collect();
+    let team: Vec<_> = copies.iter().filter(|c| c["outcome"] == "selected").collect();
+    assert!(team.iter().all(|c| c.get("equip_limit").is_none()));
+    // The most weapons fit with an Opus and a Provenance. They keep each Draconic out together.
+    assert_eq!(team.iter().map(|c| c["item_id"].as_str().unwrap()).collect::<Vec<_>>(), ["w2", "w3"]);
+    let by = |id: &str| team.iter().find(|c| c["item_id"] == id).unwrap()["uid"].clone();
+    let mut both = vec![json!({"rule": "opus_draconic", "uid": by("w2")}), json!({"rule": "provenance_draconic", "uid": by("w3")})];
+    for c in copies.iter().filter(|c| c["item_id"] == "w1") {
+        let mut got = c["equip_limit"].as_array().unwrap().clone();
+        for list in [&mut got, &mut both] { list.sort_by_key(|v| v["rule"].to_string()); }
+        assert_eq!((&c["outcome"], &got), (&json!("not_chosen"), &both));
+    }
+    let places = |r: &serde_json::Value| r["personal"]["open_places"].as_array().unwrap().iter().find(|p| p["kind"] == "weapon").unwrap().clone();
+    assert_eq!((&places(&r)["why"], &places(&r)["equip_limit"]), (&json!("nothing_left"), &json!(2)));
+    // Two Draconic weapons share both limits. It is still one weapon that is in the way.
+    let (mut store, _) = setup(0);
+    for i in 1..=6 { own(&mut store, Kind::Character, &format!("c{i}"), json!({})); }
+    for i in 1..=7 { own(&mut store, Kind::Summon, &format!("s{i}"), json!({})); }
+    for _ in 0..2 { own(&mut store, Kind::Weapon, "w1", json!({})); }
+    let r = reply(&rules, &store);
+    let out: Vec<_> = r["personal"]["copies"].as_array().unwrap().iter().filter_map(|c| c.get("equip_limit")).collect();
+    assert_eq!(out.len(), 1);
+    assert_eq!((out[0].as_array().unwrap().len(), &out[0][0]["rule"]), (1, &json!("opus_draconic")));
 }

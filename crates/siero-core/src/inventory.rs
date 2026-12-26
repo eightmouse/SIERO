@@ -3,6 +3,8 @@
 //! The contract is in `docs/inventory.md`. This module does not know the team engine
 //! and never says whether an item is supported.
 
+mod account;
+mod import;
 mod modifiers;
 mod storage;
 #[cfg(test)]
@@ -15,6 +17,8 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehav
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
+pub use account::{slot_from, Account, LeftOut, Locked, Origin, Record, Taken, WeaponSkills, Which};
+pub use import::{reading, Entry, Imported, Reading};
 pub use modifiers::Modifiers;
 pub use storage::USER_FILE;
 
@@ -450,6 +454,12 @@ pub enum Error {
     StorageUnavailable { reason: String },
     #[error("the player file comes from a newer SIERO")]
     NewerDatabase,
+    /// The answers from before file version 4 have to be taken over before a new one is saved.
+    #[error("the account answers were not taken over yet")]
+    AccountNotTakenOver,
+    /// The file could not be upgraded and has no place for account answers yet. Copies work.
+    #[error("the player file was not upgraded: {reason}")]
+    UpgradeFailed { reason: String },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -470,6 +480,8 @@ pub struct Store {
     /// The player's data folder. Missing for a temporary Inventory.
     dir: Option<PathBuf>,
     backed_up: bool,
+    /// Why the file is still at the version without account answers.
+    not_upgraded: Option<String>,
 }
 
 impl Store {
@@ -536,49 +548,60 @@ impl Store {
                 return Err(Error::AlreadyOwned);
             }
             let previous = store.previous(tx, kind, item_id)?;
-            let (table, column) = kind.table();
-            // SQLite would report this as a full disk.
-            let used_up = "SELECT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = ?1 AND seq = 9223372036854775807)";
-            if tx.query_row(used_up, [table], |r| r.get(0))? {
-                return Err(Error::NotSaved { reason: "This file has no number left for another copy.".into() });
-            }
-            tx.execute(&format!("INSERT INTO {table} ({column}, item_name, source) VALUES (?1, ?2, 'manual')"), [item_id, &name])?;
-            Ok(Added { row: store.one(tx, kind, tx.last_insert_rowid())?, previous })
+            Ok(Added { row: store.insert(tx, kind, item_id, &name, "manual")?, previous })
         })
+    }
+
+    /// A new copy with everything unknown.
+    fn insert(&self, tx: &Transaction, kind: Kind, item_id: &str, name: &str, source: &str) -> Result<Copy> {
+        let (table, column) = kind.table();
+        // SQLite would report this as a full disk.
+        let used_up = "SELECT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = ?1 AND seq = 9223372036854775807)";
+        if tx.query_row(used_up, [table], |r| r.get(0))? {
+            return Err(Error::NotSaved { reason: "This file has no number left for another copy.".into() });
+        }
+        tx.execute(&format!("INSERT INTO {table} ({column}, item_name, source) VALUES (?1, ?2, ?3)"), [item_id, name, source])?;
+        self.one(tx, kind, tx.last_insert_rowid())
     }
 
     /// Saves the fields in `change`, which confirms them. The others keep their values.
     pub fn update(&mut self, kind: Kind, uid: i64, revision: i64, change: Change) -> Result<Copy> {
         self.write(|store, tx| {
             let now = store.expect(tx, kind, uid, revision)?;
-            let to = change.apply(now.progression);
-            to.check(store.items.find(kind, &now.item_id)?)?;
-            // A level seen at another uncap may no longer fit this one. It is kept, but not as confirmed.
-            let moved = (to.uncap, to.transcendence) != (now.progression.uncap, now.progression.transcendence);
-            let unverified: Vec<_> = Field::ALL.into_iter().filter(|f| match f {
-                _ if change.has(*f) => false,
-                // "None" at 4 stars says nothing about the same copy at 5.
-                Field::Transcendence if to.uncap == Some(5) && now.progression.uncap != Some(5) && to.transcendence.is_some() => true,
-                Field::Level if moved && to.level.is_some() => true,
-                Field::SkillLevel if moved && to.skill_level.is_some() => true,
-                _ => now.unverified.contains(f),
-            }).map(Field::name).collect();
-            let table = kind.table().0;
-            tx.execute(
-                &format!("UPDATE {table} SET uncap = ?2, transcendence = ?3, level = ?4, plus = ?5, unverified = ?6,
-                          revision = revision + 1, updated_at = datetime('now') WHERE uid = ?1"),
-                (uid, to.uncap, to.transcendence.map(Transcendence::to_text), to.level, to.plus, unverified.join(",")),
-            )?;
-            if kind == Kind::Weapon {
-                let (number, sp) = match to.skill_level {
-                    Some(SkillLevel::Level(n)) => (Some(n), false),
-                    Some(SkillLevel::Sp) => (None, true),
-                    None => (None, false),
-                };
-                tx.execute("UPDATE owned_weapons SET skill_level = ?2, skill_sp = ?3 WHERE uid = ?1", (uid, number, sp))?;
-            }
-            store.one(tx, kind, uid)
+            store.save(tx, &now, change)
         })
+    }
+
+    /// Writes the fields in `change` to a copy as it is `now`.
+    fn save(&self, tx: &Transaction, now: &Copy, change: Change) -> Result<Copy> {
+        let (kind, uid) = (now.kind, now.uid);
+        let to = change.apply(now.progression);
+        to.check(self.items.find(kind, &now.item_id)?)?;
+        // A level seen at another uncap may no longer fit this one. It is kept, but not as confirmed.
+        let moved = (to.uncap, to.transcendence) != (now.progression.uncap, now.progression.transcendence);
+        let unverified: Vec<_> = Field::ALL.into_iter().filter(|f| match f {
+            _ if change.has(*f) => false,
+            // "None" at 4 stars says nothing about the same copy at 5.
+            Field::Transcendence if to.uncap == Some(5) && now.progression.uncap != Some(5) && to.transcendence.is_some() => true,
+            Field::Level if moved && to.level.is_some() => true,
+            Field::SkillLevel if moved && to.skill_level.is_some() => true,
+            _ => now.unverified.contains(f),
+        }).map(Field::name).collect();
+        let table = kind.table().0;
+        tx.execute(
+            &format!("UPDATE {table} SET uncap = ?2, transcendence = ?3, level = ?4, plus = ?5, unverified = ?6,
+                      revision = revision + 1, updated_at = datetime('now') WHERE uid = ?1"),
+            (uid, to.uncap, to.transcendence.map(Transcendence::to_text), to.level, to.plus, unverified.join(",")),
+        )?;
+        if kind == Kind::Weapon {
+            let (number, sp) = match to.skill_level {
+                Some(SkillLevel::Level(n)) => (Some(n), false),
+                Some(SkillLevel::Sp) => (None, true),
+                None => (None, false),
+            };
+            tx.execute("UPDATE owned_weapons SET skill_level = ?2, skill_sp = ?3 WHERE uid = ?1", (uid, number, sp))?;
+        }
+        self.one(tx, kind, uid)
     }
 
     /// Removes that one copy. Its row stays, so the removal can be undone.
@@ -608,17 +631,25 @@ impl Store {
         })
     }
 
-    /// Runs one edit completely or not at all, after this session's backup.
+    /// One edit of the copies, which raises the Inventory revision.
     fn write<T>(&mut self, edit: impl FnOnce(&Self, &Transaction) -> Result<T>) -> Result<T> {
+        self.transact(|store, tx| {
+            let done = edit(store, tx)?;
+            storage::point("edit written");
+            tx.execute("UPDATE inventory_state SET revision = revision + 1", [])?;
+            storage::point("edit counted");
+            Ok(done)
+        })
+    }
+
+    /// Runs one change completely or not at all, after this session's backup.
+    fn transact<T>(&mut self, change: impl FnOnce(&Self, &Transaction) -> Result<T>) -> Result<T> {
         self.conn()?;
         self.back_up_once()?;
         let store = &*self;
         let tx = Transaction::new_unchecked(store.conn()?, TransactionBehavior::Immediate)?;
         storage::point("edit begun");
-        let done = edit(store, &tx)?;
-        storage::point("edit written");
-        tx.execute("UPDATE inventory_state SET revision = revision + 1", [])?;
-        storage::point("edit counted");
+        let done = change(store, &tx)?;
         // A failed commit rolls back when the transaction is dropped.
         tx.commit()?;
         Ok(done)

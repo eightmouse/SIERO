@@ -105,6 +105,7 @@ Both arrive with P5.3. The engine doesn't report them yet, so neither has an ent
 - **Combined ATK modifier** appears only in the explanation that opens from an ATK total. It is never in the Details list and never called a multiplier of damage. The explanation says:
   - "Normal, Ω, EX, Odious and elemental ATK, Stamina and Enmity multiplied together."
   - "Critical hits, damage caps, the foe's DEF and the character's own ATK aren't included. This isn't a damage estimate."
+- **The DMG cap total is marked incomplete** wherever it appears: in Details for generated and Proven teams, in the comparison of pieces and in the summary of a Proven grid. The engine adds up weapon skills, the main and support auras and the strongest sub aura, without the game's limit of 20% from weapon skills. It leaves out character skills, overskills and Damage Cap Penetration, and for Proven teams the sub summons as well. So the total can be too low or too high. Caps for charge attacks, skills and chain bursts have no total and no mark. What one piece gives, such as a sub aura, keeps its value. The mark goes when the engine applies those rules.
   - "Only part of this is counted", with ◐, if any of these totals is partial. If one isn't calculated, neither is this.
 
 The Team Building Engineer confirmed both scopes on 23 December 2026. Either value is empty if one of its inputs is missing. I check the wording again when the rows arrive.
@@ -119,13 +120,35 @@ The Team Building Engineer confirmed both scopes on 23 December 2026. Either val
 | P5.3 | New or changed weapon and summon mechanics, and battle conditions from skill texts | A mechanic that becomes calculated moves from "not calculated yet" into the grid. New condition kinds need a sentence each |
 | P5.3 | More statistics from supported inputs | Each takes a place that exists, or the "—" it fills |
 | P5.4 | What one piece is worth, why it was chosen and which upgrades it needs | "Why this piece was chosen isn't reported yet" |
-| P5.3 | Details rows for a sub aura that boosts weapon skills ("Sub · Name · normal weapon skills"), in personal results only. The contract lists them since `6fe7b2f` | Planned for Details. They belong with the contributors under "Weapon skill enhancements" |
-| P5.5 | [Up to three owned alternatives](p5-contract.md#alternatives-and-progression-advice) for each character | "Alternatives not evaluated" |
+| P5.3 | Details rows for a sub aura that boosts weapon skills ("Sub · Name · normal weapon skills"), in personal results only. The contract lists them since `6fe7b2f` | Shown in Details as "Sub summon", with the contributors under "Weapon skill enhancements" |
 | P5.7 | Characters the player doesn't own and equipment suggestions. Each kind needs its own look | Nothing. None is decided yet |
 | P5.5 | Encounter needs with timing, more skills read, raid effects as codes | Needs keep "all skills together, not one turn". `reference.moment` can name another moment later |
 | P5.6 | Results from the player's Inventory, which have more fields around the team | `standing` has its wording here and the look of the Inventory, but no place in the app yet |
 
 None of these contracts is assumed. The places above work with version 3 as it is.
+
+### Reference example for equipment reasons
+
+For a later refinement of the P5.4 screens, not started. The explanation of a weapon or summon should say, in a digestible way:
+
+1. why the piece benefits this particular team
+2. why a seemingly stronger piece the player owns wasn't chosen
+3. which of that piece's skills apply here and which are inactive
+4. under what conditions it could become the better choice
+
+It keeps three things apart: what SIERO evaluated as better, what could be better under a condition, and what SIERO can't evaluate yet. It is short by default, with the mechanical evidence on demand.
+
+The example is a team for Tiamat Aura Omega (Impossible) in which nobody uses a sabre. SIERO chose Sword of Valorblaze over an Earth Ultima Sword. The measurements are in the engine's review notes in `p5-contract.md`, on `engineering/inventory-teams` until that is merged.
+
+| Part | In the example | Today |
+| --- | --- | --- |
+| Why this piece | Its Normal ATK and HP reach every Fire ally and are raised by the auras | The change of ATK and HP without it, and the totals that change. Not who benefits |
+| Why not the other | With the Ultima the ATK estimate is 7.5% lower and the HP boost 12 points | Shown, if the Ultima is among the three best alternatives |
+| Its skills | Gladius Rubell gives nothing, because nobody uses a sabre. Fulgor Impetus counts, but only the higher amplification applies: 25% against 23%. Scandere Facultas isn't counted | Not shown. `worth` has no state for each skill of an alternative |
+| When it could be better | Evaluated: with three or four sabre users SIERO chose the Ultima in all 20 test teams. Conditional: a team that reaches its damage caps | Not shown. The engine doesn't report conditions |
+| What SIERO can't tell | Whether this team reaches its caps | Only the general sentence that the ATK estimate doesn't count damage caps |
+
+Before the last three rows can be shown, the engine has to report the state of each skill of an alternative with its reason, and the conditions it evaluated. That is a contract change and needs approval first. The interface doesn't work out either from skill texts or from the party. The counts of test teams are evidence for this document and don't belong on a screen.
 
 ## Order of work
 
@@ -174,6 +197,13 @@ The [contract](p5-contract.md#teams-from-the-registered-inventory) is the engine
 | Friend's summon | "Borrow from a friend" on Party, never as owned and never as certain to be in the support list. Others that work are listed, each with "Build with this one" |
 | "Your Inventory" and the number of assumed pieces | Team header. It opens what the team rests on: the class and skills, what isn't confirmed, the friend's summon and others that work, how much was compared, classes SIERO can't tell apart, each assumed value, and every copy SIERO can't use with the reason |
 | An assumed piece | "Assumed" on its card, and its values where the piece is explained |
+| A drawback that differs from copy to copy | The team names all such weapons in one sentence: under the limitations, in Details and on Proven teams. Party says so on the limitations card, and the weapon has a "!" in Selected equipment. Its own explanation and that of an alternative say that the weapon may be worth less than it looks. The engine names the weapons |
+| A comparison with a drawback left out on either side | The verdict has ", not settled" behind it. That includes a boost left out for a downside SIERO can't rate. A drawback the engine counts, such as less max HP, is in the totals and has no mark |
+| A copy that has to stay in the team | "It has to stay in the team." What could take its place is listed apart, under "Only if it didn't have to stay", and never gets the arrow for a better piece. The app has no way to ask for this yet |
+| A weapon skill the player hasn't chosen | "Check skills" on its card. Its details name each skill as "yours", "SIERO's pick" or "not counted". "It has these" saves the picked ones and keeps the team, "It has others" leads to the Inventory. Never called the best skill, and always with the warning that the weapon may have one with a drawback |
+| Why a weapon or summon is in the team | Where the piece is explained, from `worth` in its copy: what happens without it, up to three other pieces of the player's with what they change, how many were compared, and what an upgrade changes. An entry with a better alternative has an arrow. `attack` is always "the ATK estimate", never damage. "SIERO finds no working team without it" is never shortened to "required". The closing line says that only one piece was changed at a time The comparison says that the ATK estimate doesn't count damage caps, because a cap that isn't in `totals`, such as the normal attack cap of an Ultima, would go unnoticed otherwise. A summon in positions 2 to 5 without a counted sub aura says that only its ATK and HP count there. |
+| A character's passive for weapon skills | Reasoning, under what the character brings, for front characters and sub allies. A passive that isn't counted because nothing confirms that it adds up with another one says so. A passive without a matching weapon isn't listed. Details lists the counted values as "Characters" |
+| Other characters for a front place | Reasoning, "Others you could use": up to three portraits with how the team would be, and a window with what gets better or worse, the tools the team gains and loses, and what the weapons and summons give. It says that a character's own damage isn't compared and that a tool's timing isn't known. Reserve characters and the class keep "Alternatives not evaluated". The grid and the summons point to Grid & summons |
 | No team | Its own title, reason and next step. A missing item, a missing statement and a search that ended early never read alike |
 | A team from before a change | "Out of date" in the header, with a button to build again. The old team stays until then |
 

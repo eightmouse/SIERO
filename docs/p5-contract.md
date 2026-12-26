@@ -12,6 +12,9 @@ These controls are permanent. A later change has to keep them, or explain and ag
 - [check_p51](../pipeline/tools/check_p51.py) for progression and [check_p51c](../pipeline/tools/check_p51c.py) for personal recommendations.
 - The P4.0 to P4.3 replays and [P4.4.1](p441-search.md), against the pinned inputs.
 - A p95 of at most 100 ms for mixed Inventories and 250 ms with every SSR item.
+- Since 2026-12-26, a p95 of at most 1,000 ms for [a team as the app asks for it](#b-app-path), with every SSR item.
+
+**Met again since 2026-12-26.** The work on Inventory teams of 25 December had broken the time limit without anyone noticing. [What it was and how it is guarded](#b-speed) is recorded with the P5.1 checks. `check_p51c` and `check_p53` follow the rules that changed on purpose that day and pass on the approved catalog and on `f06e2705`.
 
 The search is bounded, and that is accepted as documented: what each stage leaves out is under [What a refusal guarantees](#what-a-refusal-guarantees), and what never reaches the ranking under [Bounds](#bounds). `SearchLimited` says nothing about the Inventory, and a found team isn't proven to be the best one.
 
@@ -44,7 +47,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.3-12`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.5-2`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -66,9 +69,11 @@ Each copy has one state:
 - **Nothing recorded:** assume the highest supported state. That is the catalog maximum up to 5 stars, the level cap where a reviewed rule states it (weapons 100, 150 and 200 at 3, 4 and 5 stars, characters 80 and 100 at 4 and 5), and the matching weapon skill level.
 - **Confirmed lower:** it stays. If no reviewed value exists for that state, `current` lists the gap and only `potential` has numbers.
 - **Unconfirmed:** a value that differs from the assumption is a gap, neither used nor replaced. One that equals it is still `Assumed`. An unconfirmed level or skill level that is too high for a confirmed uncap is ignored.
-- **Transcendence:** a transcended character or summon counts at 5 stars, marked as [less than the player has](#b-transcended-copies). A transcended weapon is unusable. Unknown is reported as `TranscendenceUnknown`. If an unconfirmed stage or a level above the 5-star cap suggests it, there is no current profile and no potential, because 5 stars could be a step down.
+- **Transcendence:** a transcended character or summon counts at 5 stars, marked as [less than the player has](#b-transcended-copies). A transcended weapon is unusable, except a [Dark Opus](#b-dark-opus). Unknown is reported as `TranscendenceUnknown`. If an unconfirmed stage or a level above the 5-star cap suggests it, there is no current profile and no potential, because 5 stars could be a step down.
 - **Characters:** abilities follow the level and are base effects only. An ability counts when its text states an unlock level below 100 and no other condition. No source says whether level 100 abilities also need a Fate Episode, so they are `UnlockNotProven`. The confirmed P4 path accepts those once the player confirms level 100.
 - **Weapons:** a lower skill level works only for a single documented ATK skill with an exact point at that level. No interpolation.
+- **Weapons below their highest uncap:** with a pack of version 9, a weapon at 3 or 4 stars counts with its ATK, HP and skills there, at level 100 or 150 and skill level 10 or 15. A skill that unlocks later is left out. This needs every skill the weapon has by then to be read, and published ATK. Another level or skill level is a gap, and so are 0 to 2 stars. The ten Grand weapons with their own reviewed values, and weapons with stated skills, still count at the highest uncap only.
+- **Summons below their highest uncap:** with a pack that has `summon_auras`, a summon at 3 or 4 stars counts with its ATK, HP and auras there. Without a main aura on record at that uncap it is a gap. A missing sub aura is reported as not listed. The auras of the highest uncap never stand in for either. 0 to 2 stars are a gap, because the values of level 1 don't say what such a copy has. The twelve summons with [reviewed stages](#b-summons) keep those.
 - **Summons:** no source states the level of the pack's ATK, so profiles carry `LevelNotStated` and a recorded level is a gap. `AuraText` separates no text, unread text and read text. "Read" doesn't mean every clause was read, and only [plainly stated effects](#summon-effects) are credited.
 - **Classes:** the Inventory records neither classes nor their unlocks. `Rules::job` accepts a package only from unlocks the caller confirms.
 - **Selectable weapon skills:** such weapons stay withheld. `Rules::choices` lists what the catalog offers, with unlock levels and names, and says nothing about what a copy has.
@@ -89,7 +94,7 @@ The other 1,302 are R and SR, which the engine doesn't evaluate. "Resolved" mean
 
 - Of the 684 characters, 144 have no tool the engine reads. The rest have 854 abilities, of which 844 count at the assumed level, 9 have an unproven unlock and 1 has an unresolved form.
 - Of the 307 summons, 45 have a main aura without a readable number. Of the 342 effects the pack reads from main and sub auras, 222 are credited and 120 withheld.
-- Below the highest uncap there are no weapon or summon values at all. The pack stores one state per item.
+- A pack of version 8, like the approved one, has no weapon or summon values below the highest uncap. With version 9, 255 weapons count at 3 stars and 33 at 4. That is every weapon usable at a higher uncap except 14 at 3 stars.
 
 ### Evidence needed for more
 
@@ -112,21 +117,32 @@ python -B -m pipeline.tools.check_p51 target/release/examples/resolve.exe "$root
 
 At this checkpoint 19,160 copies gave 10,846 profiles on each of the development and pinned packs, and none held anything the oracle refuses. SIERO is stricter in two places: the level 100 abilities, and 157 weapon states with documented lower skill levels in series the engine doesn't support. Loading the rules took about 0.3 s, once. Reading and resolving 4,349 copies took 9.2 ms at the median and 9.9 ms at p95.
 
+**Repeated on 2026-12-26 for the corrected engine.** The check had not run since that checkpoint and failed on all three packs, because the engine has learned two states since that the Python rules don't know. Neither was a wrong value. The check now compares each with a source of its own instead of accepting it:
+
+| New state | Copies or profiles | Compared with |
+| --- | --- | --- |
+| The ten Grand weapons at skill levels 1 and 10, [accepted](#c-weapon-progression) with P5.3 C | 20 on every pack | ATK and every effect in the reviewed D2.2 evidence, pinned by digest |
+| Weapons and summons at 3 to 5 stars below their highest, `2e8baac` and `660e625` | 394 and 171 with `f06e2705`, none on the other packs | ATK, every skill and every counted aura effect the pack has for those stars |
+
+- All 19,160 copies pass on the approved catalog, `f06e2705` and the pinned P4 pack. Nothing else in the check changed.
+- A weapon must have exactly the values the pack lists. Only a skill for another element than the weapon's may be missing.
+- Six controls each change one value in a copy of the pack: weapon ATK, a skill value, an HP cut, a sub aura, summon ATK and a Grand weapon's ATK. The check fails on all six.
+
 ## P5.1c personal recommendations
 
-[`personal::recommend`](../crates/siero-core/src/composition/personal.rs) takes the loaded `Rules`, a snapshot and a `Request`. It resolves the snapshot, keeps the usable copies of the encounter's element and runs the shared search on them. Nothing else can enter: the search gets no catalog weapons or summons, no sample collection and no recorded teams. The confirmed P4 path is separate and unchanged.
+[`personal::recommend`](../crates/siero-core/src/composition/personal.rs) takes the loaded `Rules`, a snapshot and a `Request`. It resolves the snapshot, keeps the usable copies that [can help the encounter's element](#b-any-element) and runs the shared search on them. Nothing else can enter: the search gets no catalog weapons or summons, no sample collection and no recorded teams. The confirmed P4 path is separate and unchanged.
 
 The Inventory doesn't record everything, so the request states the rest. Nothing missing is assumed:
 
 | Input | Rule |
 | --- | --- |
-| Encounter and strategy | One of the seven supported encounters. Auto, Charge or Normal |
+| Encounter and strategy | One of the 19 [supported encounters](#b-encounters). Auto, Charge or Normal |
 | Class packages and unlocks | Up to four. Each skill has to be in `unlocked`. Refused packages are listed with the reason |
 | Sub aura slots | Used only if stated as open. Closed or unfilled slots stay empty |
 | Support | One summon the player can borrow, at an uncap with reviewed values: 0, 3, 4 or 5 stars for the [twelve by stage](#b-summons), the highest one for the rest. It is never matched against owned copies |
 | Progression | `Current` uses what the player has. `Obtainable` uses the highest supported state of each owned copy |
 | Required weapons | Optional physical copies the grid must contain |
-| Weapon skills | `weapon_skills`: the chosen skills of [Atma and Ultima Swords](#c-weapon-progression) by copy, as slot and catalog key. A sword that isn't listed can't be used |
+| Weapon skills | `weapon_skills`: the chosen skills of [Atma and Ultima weapons](#c-weapon-progression), [Dark Opus](#b-dark-opus) and [Draconic](#b-draconic) weapons by copy, as slot and catalog key. What isn't stated is [assumed](#b-assumed-skills) |
 
 ### Characters
 
@@ -137,6 +153,8 @@ The search compares a character's stage with the one in the facts. The personal 
 Reserves are chosen after the front line, so they never keep anyone out of it. The search compares up to three characters with a reserve passive, plus open places. Open places go to whoever the front leaves over, fewest abilities first. Any front line therefore has legal reserves when the player owns five characters with different names. The pack has at most two reserve passives per element, so none is left out today.
 
 ### Main summons
+
+A main summon needs an ATK aura or a boost to weapon skills that reaches the team's element. Its own element doesn't matter: Beelzebub and Versusia boost all Elemental ATK. In the 778 recorded teams, 202 have a main summon of another element.
 
 ATK percentages of different kinds aren't comparable. Baal's 70% Elemental ATK says nothing about Marduk's 50% Normal ATK, and a grid without ATK skills works only with the second. So no main summon is shortlisted by percentage. One is dropped only if another has the same boosts to weapon skills and at least as much of everything else. That leaves 9 to 14 per element in the pack.
 
@@ -210,6 +228,72 @@ It also compares all 222 credited summon effects with the clauses D2.3 separated
 
 With every SSR item owned (5,088 copies) and two classes, p95 was 55 to 99 ms per encounter, from snapshot to team. The build before main summons were judged per grid measured 52 to 71 ms in turn on the same machine. With nine locked weapons on top, p95 was 25 to 64 ms. Searches that fail took at most 49 ms. The ceiling for expanded Inventories is 250 ms. Mixed Inventories had a p95 of 49 ms, with a ceiling of 100 ms.
 
+<a id="b-speed"></a>
+**Speed, corrected on 2026-12-26.** Measured from 14:16 to 14:33 with nothing else running, one process at a time, release build, Intel i5-11400H with 12 threads. The workload is that of `check_p51c`. p95 in ms:
+
+| Inventory | `238f13b`, approved | `238f13b`, `efaa9e52` | Now, approved | Now, `f06e2705` | Limit |
+| --- | --- | --- | --- | --- | --- |
+| Every SSR item | 4,695 | 6,746 | 164 and 174 | 209 and 175 | 250 |
+| Half | 1,266 | 1,276 | 57 and 52 | 68 and 58 | |
+| Mixed | 1,302 | 1,374 | 56 and 56 | 71 and 61 | 100 |
+
+`238f13b` had one run per case. The rest had three, and the whole set was run twice.
+
+With class and support summon picked by SIERO, as the app does, over seven encounters and three strategies with three runs each:
+
+| SSR items owned | Approved: median, p95, worst | `f06e2705`: median, p95, worst |
+| --- | --- | --- |
+| 8% | 89, 143, 247 | 86, 154, 256 |
+| 25% | 158, 181, 197 | 166, 196, 210 |
+| 60% | 294, 390, 440 | 326, 445, 560 |
+| All | 587, 894, 1,488 | 662, 926, 1,645 |
+
+- `238f13b` had a median of 9.2 s and a worst of 16 s there, with every SSR item on Automatic.
+- **Exception:** Celeste on Charge Attack with every SSR item takes 235 to 295 ms, and 1.5 to 1.6 s with class and support picked. Very many front lines are equal in everything but ATK there. A p95 leaves this one case of 21 out, so it has to be named.
+- Figures from four processes side by side, such as 9.1 s and 2.5 s for `238f13b`, showed the problem first. They say nothing about one request and don't count here.
+- **Cause.** One answer needs about 30 whole searches, because P5.3 and P5.4 added searches per kind of main aura, for the element alone and without each equip limit. Each compared about 13,000 grids and read the text conditions of every weapon skill again for each. Trying single weapons took about 70% of the time and comparing front lines 25%. Comparing single pieces for the reasoning, which I suspected first, took 2%.
+- **Correction.** Conditions are read once per weapon and fight. A grid with one open place is added up once, and most weapons for it are ruled out from that. The explanation is written only for the team that is shown. Independent searches share up to four threads per class. No candidate, comparison or bound was removed.
+- **Same answers.** 126 requests on the approved catalog and on `f06e2705`, and 56 more on the approved one of which half let SIERO pick class and support, are equal to those of `967c3c5` in every field, the number of evaluated teams included.
+- **Guard.** `check_p51c` fails when a limit is exceeded. It has to run on a quiet computer before each milestone, and its times belong in the milestone's record.
+
+What one answer with every SSR item spends, on one thread each, in ms: reading and resolving 14, preparing 1, building grids 54 to 93, front lines 45 to 60, trying weapons 180 to 200, a last round with everything 18, comparing pieces and characters for the reasoning 12, the explanation 1.
+
+<a id="b-app-path"></a>
+**Requirement for a team as the app asks for it, approved on 2026-12-26.** With every SSR item, p95 is at most 1,000 ms over the seven encounters and three strategies, with class, support summon and team picked by SIERO. The other two limits stay as they are.
+
+| Result of `check_p51c`, 14:47 to 14:51 | Median | p95 | Slowest | Celeste, Charge Attack |
+| --- | --- | --- | --- | --- |
+| Approved catalog | 621 ms | 924 ms | 1,529 ms | 1,500, 1,515 and 1,529 ms |
+| `f06e2705` | 685 ms | 942 ms | 1,598 ms | 1,564, 1,581 and 1,598 ms |
+
+A run five minutes earlier gave a p95 of 935 and 957 ms, and 1,541 and 1,615 ms at most.
+
+- **Celeste on Charge Attack** is accepted for now at 1.5 to 1.6 s, and it counts like every other case. Its three answers are the slowest of 63 and p95 is the fourth slowest, so p95 is in effect the slowest answer of all other cases. The check therefore prints this case and fails when its median exceeds 1,800 ms. That number is my guard, about a tenth above the slowest answer so far, and no requirement.
+- **Only teams count.** Every one of these answers has to be a complete team for the encounter and strategy that was asked for, with class and support summon picked and only items that can be used. Otherwise the check stops before it looks at any time. As controls, the same 21 requests without weapons are all refused, in at most 39 ms, and none of them would count. Neither would an answer for another encounter or strategy. A repetition with this rule gave a p95 of 883 ms on the approved catalog and 922 ms on `f06e2705`, with Celeste at 1,504 and 1,512 ms at the median.
+- **On the integrated branch,** 26 December, 16:30 to 16:41: p95 834 ms on the approved catalog and 876 ms on `f06e2705`, Celeste at 1,464 and 1,483 ms at the median.
+- **It depends on the computer's state.** Earlier that afternoon the same build failed three of four runs, with a p95 of 1,086 to 1,244 ms and Celeste at 1.9 to 2.1 s. The build qualified before was just as slow then. Chrome was open, which is the likely cause and not a proven one. So the limit holds on a rested computer without other programs, and a busy one can exceed it. Such a run is repeated with everything closed, 3 minutes of rest before each catalog, and the previously qualified build as control. Failed runs are reported too.
+- **Samples:** 7 encounters × 3 strategies × 3 runs, 63 answers per catalog. The runs of one case follow each other.
+- **Inventory:** every SSR character once, every SSR weapon and summon once or twice, drawn with a fixed seed per encounter. No progression, class, skill or support summon is stated.
+- **Timed:** from the Inventory snapshot to the finished reply, in a release build. Starting the process, loading the catalog and drawing the screen aren't included.
+- **Warm-up:** none, and no run is discarded. The catalog is loaded once before the first case. Nothing is kept between requests.
+- **Conditions:** one request at a time on the reference computer, an Intel i5-11400H with 6 cores and 12 threads and Windows 11, with no other SIERO, build, encoder or test running. One request uses several threads itself.
+- **Purpose:** it guards against getting slower. It isn't a reason to optimize now, and never one to compare fewer teams or mechanics. SIERO supports more raids than these seven, so the coverage has to be looked at again as encounters and mechanics are added.
+
+**A required copy is never offered for exchange.** An independent review found that `238f13b` did: with nine required weapons on Leviathan Mare Omega it offered free dagger #11 for required spear #1. Its original request is now `the_reviewed_required_spears_are_never_offered_for_exchange`. The copied request lists seven spears by mistake. With seven there is no weapon #11 and no team, while with eight `238f13b` gives the recorded numbers exactly: 11,758,503 and 12,119,881 ATK, 201% and 215% HP. The numbers are the same now, but the dagger stands under `if_not_required`.
+
+<a id="changed-expectations"></a>
+**Expectations changed on 2026-12-26.** Both checks were written before the rules of 25 December. Each change below follows a rule that already had its own section and tests. Everything else they assert is as it was: ownership, one use per copy, the character's element, abilities per stage, class weapons, evidence and the forecast's arithmetic.
+
+| Expected before | Rule that changed | Why the new expectation is right |
+| --- | --- | --- |
+| Every item has the raid's element | [Equipment of another element](#equipment-of-another-element), `e3dcce4` | My instruction was to judge eligibility and effects separately. Characters still need the element |
+| Exactly 5 characters, 10 weapons and 8 summons | [Open places](#open-places), `56dfe37`, in `main` | An incomplete Inventory may leave places open. The check now demands that the result names each one, and with enough items only sub aura slots may be open |
+| No transcended copy is used | [Transcended copies](#transcended-copies), in `main`, and [Dark Opus](#dark-opus-below-transcendence), `71a5dc0` | It counts as it was at 5 stars. The check demands exactly 5, the limit that says so, and a standing of `lowered`, or `assumed` for a Dark Opus |
+| A weapon or summon below its highest stars is never used | `2e8baac` and `660e625` | It counts at 3 or 4 stars with the values of those stars. The check demands the registered stars, and that the catalog has values for them |
+| Equipment ATK and HP add up the highest values | The same two | They add up the values at the stars used. The check reads those from the catalog itself. All 28 teams of `check_p53` add up |
+| Amplified damage is `unsupported` | [Seraphic weapons and amplified damage](#seraphic-weapons-and-amplified-damage), `9ef0d78` | It has counted in the ranking since then. The check demands `active` and the exact 25% |
+| A sword whose skills nobody stated is never used | [Skills nobody stated](#skills-nobody-stated), `049a24c` | I decided that an owned weapon isn't excluded only because of that, and accepted the behavior. At most one sword still holds |
+
 Tests compare answers with an exact search on small Inventories with eight or nine locked weapons. The exact search tries every hand, grid, character and owned main summon:
 
 - On water, all 360 answers agree: 99 teams and 261 refusals.
@@ -238,12 +322,12 @@ The ordinary request is a raid, a strategy and `available: {}`. Nothing has to b
 - `package` in the reply names the class and the equipped skills of the team, each `confirmed` or `not_confirmed`. The second is something to check or unlock, never shown as available. `same_classes` says the same about each class, and nothing about its skills.
 - `support` is the summon to borrow in the game, at the highest uncap with values. A friend's copy at a lower uncap can give less than shown. `other_supports` names up to five more that work with the same class and skills, the best one first. The rest of the team can change with them, so one of them needs its own request. All have the origin `borrowed`: none is owned, and nothing says that a friend offers it.
 - The game doesn't let players set some summons as support. [lending.rs](../crates/siero-core/src/composition/lending.rs) lists nine SSR ones whose gbf.wiki page says so, read on 2026-12-25. They are never borrowed, aren't in `team_choices`, and a request for one is refused with `support_not_allowed`. Owned ones can be main, sub or aura summons as before.
-- `lending` on `support` and on each summon in `team_choices` is `checked` or `not_checked`. Checked means that the summon's page states no restriction or that a recorded team borrowed it. SIERO only picks checked ones by itself: 34 of the 162 it could evaluate. The other 128 are used only if the player asks for one, and must not be shown as certain to be allowed.
+- `lending` on `support` and on each summon in `team_choices` is `checked` or `not_checked`. Checked means that the summon's page states no restriction or that a recorded team borrowed it. SIERO only picks checked ones by itself: 38 of the 162 it could evaluate. The other 124 are used only if the player asks for one, and must not be shown as certain to be allowed.
 - `available.supports` limits the summons to a list, checked or not. The app doesn't send it.
 - `sub_aura_slots` can be left out. The slots then count as closed, and `sub_aura_slots_stated` is false.
 - A class, its skills and the support can be fixed for one request. A chosen skill that is locked is refused.
 
-Skills of Atma and Ultima Swords are stated per copy, together with the item ID. A restored backup can give a UID to another item. A statement that no longer matches is left out and listed in `ignored_weapon_skills`.
+Skills of Atma, Ultima, Dark Opus and Draconic weapons are stated per copy, together with the item ID. A restored backup can give a UID to another item. A statement that no longer matches is left out and listed in `ignored_weapon_skills`.
 
 <a id="b-open-places"></a>
 ### Open places
@@ -252,11 +336,12 @@ A player without ten usable weapons or five usable summons still gets a team. No
 
 - The main weapon, the main summon and the front line are always filled. Other weapons, the four stat summons and the two reserves can stay open. Lists in the result are then shorter, with the filled places first.
 - In the search an open weapon place is a weapon without ATK, HP or skills. The ranking is unchanged. A place therefore also stays open when every weapon that is left would take away more than it gives, and a weapon's downside is never hidden to fill the grid. Required weapons always count in full.
-- `personal.open_places` lists them by kind, with `count` and `why`. `nothing_left` means that every usable copy is in the team. `none_helps` means that usable ones are left, but none that was compared can join and improves it.
-- Copies of the element that SIERO can't use as they are count in three groups: `to_settle` (the player can state or correct what is missing), `not_supported` (SIERO can't evaluate the item or its state yet) and `spare` (further copies of a summon, because the search takes one of each). The player can still equip all of them. `copies` has the reason for each.
+- `personal.open_places` lists them by kind, with `count` and `why`. `nothing_left` means that every usable copy is in the team, or an [equip limit](#b-equip-limits) keeps it out. `none_helps` means that other usable ones are left, but none that was compared can join and improves it.
+- Copies that could go there and that SIERO can't use as they are count in three groups. For characters and weapons those are the ones of the team's element, and Atma, Ultima and Celestial weapons of any. For summons it is every one: `to_settle` (the player can state or correct what is missing), `not_supported` (SIERO can't evaluate the item or its state yet) and `spare` (further copies of a summon, because the search takes one of each). The player can still equip all of them. `copies` has the reason for each. `equip_limit` counts usable weapons that a weapon of the team keeps out. No copy is in two groups.
 - In `selections.summons`, 2 to 5 are always ordinary sub places and 6 to 7 sub aura slots. A sub aura slot is only filled when no ordinary sub place is open.
 - What the player adds to an open place doesn't reduce anything the result counts for the other pieces. A weapon that SIERO can't evaluate can still take something away itself, and nothing says so.
-- Closed or empty sub aura slots aren't open places. The notice `sub_aura_slots_empty` counts them.
+- Empty sub aura slots are an entry of their own, with the kind `sub_aura`, if the player stated them as open. `not_supported` then also counts usable summons that are left over with a sub aura that SIERO can't evaluate, such as Belial's supplemental damage. Closed slots and slots nobody stated aren't open places. The notice `sub_aura_slots_empty` counts all of them.
+- A sub aura slot is only filled by a summon with a sub aura that SIERO can count, because the slot gives nothing else. ATK and HP of a summon there don't count.
 - `too_few` is left for no usable weapon, no usable summon, or fewer than three characters with different names.
 
 <a id="b-equip-limits"></a>
@@ -271,15 +356,97 @@ A party takes one weapon of each of these, in any slot. Source: gbf.wiki, Weapon
 | Together | Draconic Provenance and Draconic |
 
 - A Dark Opus and a Draconic Provenance go together. Seraphic weapons have no limit.
-- The rule is about legal teams, not ownership or worth. Further copies stay in the Inventory as `not_chosen`, and the search compares which one to take.
+- The rule is about legal teams, not ownership or worth. Further copies stay in the Inventory as `not_chosen` or `not_shortlisted`, and the search compares which one to take.
+- Each of these copies has `equip_limit`: a list of the weapons in the team that keep it out, with the `rule` as a code and their `uid`. Every weapon is listed once. Where two rules apply, it is `opus_draconic`. The field is missing if no limit applies, and it doesn't say that the copy would have helped.
+- The codes are `EquipRule` in the contract file: `ultima`, `celestial`, `destroyer`, `bahamut`, `hollowsky`, `opus_draconic` and `provenance_draconic`.
 - Two required weapons that exclude each other are refused with `required_weapon`, naming the second.
 - Beelzebub and The Supreme Conqueror exclude each other as summons. The catalog gives them the same ATK and auras, so the search takes only Beelzebub if the player has both. It takes every other summon once, which covers those limited to one copy.
-- Of these series, SIERO can use only the Atma and Ultima Swords so far. The rule comes before the others are admitted.
+- Of these series, SIERO can use the Atma and Ultima weapons, [Celestial weapons](#b-celestial) and [Doombringer weapons](#b-doombringer) at 5 stars, [Draconic weapons](#b-draconic) and [Dark Opus](#b-dark-opus) with a pack of version 9. The rule comes before the others are admitted.
+
+<a id="b-encounters"></a>
+### Supported encounters
+
+| Encounters | What the search aims for |
+| --- | --- |
+| Atum and the six Omega III raids at Impossible | The raid's own check, such as a number of hits in one turn, then the general ranking |
+| Omega at Impossible: Tiamat, Colossus, Leviathan, Yggdrasil, Luminiera, Celeste | The general ranking |
+| Omega II at Impossible: Shiva, Europa, Godsworn Alexiel, Grimnir, Metatron, Avatar | The general ranking. Where normal attacks can hit all allies (Godsworn Alexiel, Grimnir, Avatar), the front line needs protection or healing |
+
+- The owner approved the twelve Omega and Omega II raids on 2026-12-25. The saved page of each was read. None asks for a certain action in one turn, so there is no check to meet, and two raids against the same element can get the same team.
+- Each of them lists what matters in the fight and isn't evaluated, as `other_raid_effect` in the checks: Avatar's 99,999,999 damage to all allies at 10% HP, Tiamat's debuffs at 75% HP, or the second target of Colossus. A team is no promise to survive these.
+- The list is `REVIEWED` in [desktop.rs](../crates/siero-core/src/composition/desktop.rs). If a later catalog names a check for one of these raids, it is no longer supported until someone reviews it again. A raid that only has an element stays unsupported.
+- The pinned P4 test inventories were made for the first seven, so the app offers only those seven with them.
+
+<a id="b-any-element"></a>
+### Equipment of another element
+
+Whether a piece can join and what it does there are two questions.
+
+| Piece | Can join | What counts |
+| --- | --- | --- |
+| Character | Only of the team's element | |
+| Main weapon | Only of the team's element, because it gives the main character theirs | |
+| Other weapons | Of the team's element. Atma, Ultima and Celestial weapons of any | ATK and HP, and every skill by its own conditions: specialty, chosen skills, main weapon, equipped types |
+| Main summon | Any with an aura that reaches the team | The parts of the aura that name the team's element or all |
+| Sub summons and sub auras | Any | ATK and HP in ordinary sub places, and the parts of the sub aura that name the team's element or all |
+| Friend's summon | Only of the team's element, as before | |
+
+- **Why these three weapon series:** no text of their skills, selectable ones included, names an element. A test checks that against the catalog. In the recorded teams 731 of 8,911 weapons have another element: 390 are Celestial and 31 Atma or Ultima.
+- **Why no others yet:** the pack leaves the element out of many effects whose text names one, such as "Boost to Dark allies' skill DMG cap". Without a review they would count for the wrong team. World (219 uses) and Bahamut weapons (49) can't be evaluated at all yet. About 30 old weapons have a skill for another element, and they stay out too.
+- A weapon of another element that stays out has the outcome `other_element`. Summons never have it.
+
+<a id="b-celestial"></a>
+### Celestial weapons
+
+The ten Celestial weapons count at 5 stars, with either catalog. The pack doesn't read their second skill, so its values come from the ten weapon pages that Data Engineering read on 2026-12-25. All ten are the same. The digest is that of the `second_skill` section of `opus_celestial.json`, as JSON with sorted keys and no spaces: `18de75bb035b108b29068e8d7e6ca2774daacd9d8812d85d6deb673451e92ae1`.
+
+| Second skill at level 200 | Everyone | Allies with the weapon's specialty |
+| --- | ---: | ---: |
+| EX ATK | 20% | 40% |
+| Elemental ATK | | 10% |
+| Double and triple attack rate | 10% and 5% | 15% and 10% |
+| Charge attack damage and its cap | 10% and 5% | 20% and 15% |
+| Damage cap | 5% | 10% |
+
+- **Inferred:** the pages don't say which weapon level the numbers are for. They include elemental ATK, which only the text for level 200 has. Nothing is known for level 100, so 3 and 4 stars stay out.
+- **Not published:** whether the EX ATK shares a limit with anything. It counts outside the 80% of Voltage.
+- Everyone's part counts in the totals. What users of the specialty get on top is an effect of its own. Its ATK counts for exactly those members, in `specialty_atk` and in a Details row like `Name · dagger ex atk`, and in no total.
+- The rest of what they get on top is `unsupported` with `recipients_not_supported`, because only ATK is worked out for each member.
+- Two packages with the same forecast and weapon types can now have different ATK, because the package decides who has to be in front. The same holds for boosts to a race and for sabre skills. Such packages are searched last, and `left_out` says when some remain.
+- A weapon that fits once per party can be a sub weapon in any grid, so its ATK no longer decides which classes are searched first.
+- A bounded search improves one setup only, and a weapon that fits once per party can win the start and still lead to less. If the Inventory has any with an [equip limit](#b-equip-limits) and grids were left out, the search runs again without the weapons of each limit in turn, without any, and without those that the best team doesn't use. That last search repeats whenever a better team leaves out others, because two limits together can be in the way. The best team counts. Without this, 4 of 945 requests got worse by up to 12% when Celestial weapons were added.
+- For the same reason every other kind of main aura gets a search of its own, such as Elemental ATK or a boost to Normal skills. Beelzebub can win with the first grid, and a boost to Normal skills with a grid built for it. Without this, 4 of 945 requests got worse by up to 18% when main summons of any element were let in.
+- If there is equipment of another element or a weapon that [counts without one of its skills](#b-left-out-skills), further searches leave it out: first the other elements, then the partly read weapons too. More to choose from could otherwise lead a bounded search to a weaker team.
+
+<a id="b-seraphic"></a>
+### Seraphic weapons and amplified damage
+
+The twelve SSR Seraphic weapons count at their highest uncap, with either catalog. The pack doesn't read their first skill, so SIERO reads its text: "Amplify Fire allies' damage against Wind foes by 23%." It has to be exactly that sentence with the weapon's element, the element it is strong against and a number. Any other text keeps the weapon out. Six amplify by 23% and six by 20%. The second skill is an ordinary boost from the catalog.
+
+- **Documented: only the highest counts** among Seraphic weapons and Fulgor Impetus, the third skill of an Ultima (25%). The others are inactive with `stronger_same_kind`. gbf.wiki states it on both sides: "Template:Weapon Skills/Fulgor Impetus" names Blessing, Godflair, Godheart and Godstrike, and the template for Blessing names that Ultima skill. Data Engineering's copy of these pages is `pipeline/.cache/d2fbb1934710ea4cba070e0d.json` (SHA-256 `3e960e6f49ceb5b51b692441bc7293499cbdd048292084030fcb21084a64e7b6`). The digest of the `amplify_stacking` section of `step4_part2.json`, as JSON with sorted keys and no spaces, is `baf1884f5ac956df855af1f96e5920ead4a6080a1f78dbc174ebec74ad5ff2fb`.
+- "Basic Grids" says that a front-row character's passive for amplified damage doesn't stack with Seraphic weapons either. SIERO counts no such passive.
+- They need elemental advantage and don't have to be the main weapon.
+- **The ranking now uses amplified damage.** It multiplies the ATK that a personal team is compared by. What amplifies normal attacks only counts for the normal attack strategy. The label "Amplification" and the domain `damage_amplified` stay, and its `influence` can now be `ranking`. The strict P4 path keeps its ranking.
+- **Inferred:** other amplification in the grid adds to it, as the total already did. No source was read for that.
+- Amplified skill damage is still only listed.
+- If grids were left out, the search also runs again without these weapons, like those with an [equip limit](#b-celestial).
+
+<a id="b-doombringer"></a>
+### Doombringer weapons
+
+The six Doombringer weapons (series `destroyer`) count at 5 stars with either catalog, and at 4 stars where the pack has ATK for that uncap. Their first two skills reach all allies from level 150 on. Only [one fits in a party](#b-equip-limits).
+
+- **The first two skills count as the catalog has them:** 25% EX ATK, 15% bonus damage and 20% HP. The 5% bonus charge attack damage of the second skill isn't in the catalog and isn't listed.
+- **The third skill, Cycle of Strife, needs an anklet.** The anklet gives it one of three powers: Strife's Godstrike, Godflair or Godheart. Nothing recorded says whether a copy has one. Without a statement that is **not stated**, which doesn't mean that it has none. All powers only add, so the copy counts without it and has the limit and the gap `anklet_skill_left_out`. Its standing stays what it is. `lowered` is for transcendence only.
+- The player can state the power in `weapon_skills`, in slot 3 with the keys `a1` to `a3`. In `team_choices` these entries have `optional: true`, which means that the copy can be used without stating the slot. All other entries have `false`. An empty statement is the same as none. Any other slot or key gives `stated_skills` with `unknown`.
+- A stated power counts at 5 stars and level 200, where it reaches all allies. The slot opens at 4 stars and level 150, but the text there names only the main character, and the ranking counts no such effect. So `from_uncap` is 5, and a statement for a copy below 5 stars is left out with the same limit.
+- A power amplifies damage against the weaker element by 30%, if a boost to weapon skills is 280% or more. [Only the highest counts](#b-seraphic) among these, Seraphic weapons and Fulgor Impetus.
+- **Not evaluated:** the supplemental damage of the powers, their damage reduction, and the raised cap for charge attacks. The raised caps for normal attacks and skills are in the catalog, but for every element except Fire and Light under the wrong element, so SIERO doesn't list them there. The ranking uses none of these.
 
 <a id="b-reviewed-families"></a>
 ### Grand, Revans and Odious weapons
 
-They have no equip limit and pass the same rules as ordinary weapons: at their highest state without transcendence, with an effect in the catalog for every skill and no selectable skill. 40 Grand, 16 Revans and 17 Odious weapons can be used. The ten Grand weapons from D2.2 keep their reviewed values. The rest stays `unsupported`, mostly with `unread_skills`.
+They have no equip limit and pass the same rules as ordinary weapons: at their highest state without transcendence, without a selectable skill, and with an effect in the catalog for every skill except those that [only add something](#b-left-out-skills). The ten Grand weapons from D2.2 keep their reviewed values. The rest stays `unsupported`.
 
 | Skill | What SIERO does |
 | --- | --- |
@@ -290,9 +457,49 @@ They have no equip limit and pass the same rules as ordinary weapons: at their h
 | Odious Exalto | `unsupported`. Odious skills count without any boost, which understates them |
 | Odious Stamina and Enmity | `unsupported` with `stacking_not_published` |
 | Skill damage cap, charge attack damage cap, supplemental charge attack damage, healing cap, debuff resistance | `unsupported` with `no_rule` |
-| Amplified, supplemental and bonus damage, ignored DEF | Shown as totals. The ranking doesn't use them |
+| Amplified damage | Shown as a total, and [the ranking uses it](#b-seraphic) |
+| Supplemental and bonus damage, ignored DEF | Shown as totals. The ranking doesn't use them |
 
 The catalog has no effect for the supplemental skill damage of Tempering or the chain burst part of Glory, on any weapon. Both only understate a weapon.
+
+<a id="b-drawbacks"></a>
+### Drawbacks that SIERO can't rate
+
+Three cases stay apart, for generated teams, their alternatives and Proven teams:
+
+| Case | What SIERO does |
+| --- | --- |
+| A drawback with a rule: less max HP or double attack | It counts, like any other effect |
+| A drawback of the copy that nobody stated: `copy_drawback_not_stated` | The weapon counts without it, so its benefit is overstated. SIERO says so |
+| A consequence without a rule, such as damage every turn: `cost_not_evaluated` | The boost that comes with it doesn't count. SIERO says so |
+
+Every copy of an Odious weapon has a rolled drawback (befoulment): which one and how strong differ from copy to copy. Source: gbf.wiki, Befoulments, revision 1050630. The catalog can't hold it. `ROLLED_DRAWBACK` in [worth.rs](../crates/siero-core/src/composition/worth.rs) lists the series. Agreed with UI/UX and approved by the owner on 2026-12-26. All of it only adds to version 4:
+
+- `evaluation.notices` has one `copy_drawback_not_stated` per team, with every affected copy as a subject.
+- `evaluation.assets[].gaps` has the same code on each of them, so its coverage is never complete.
+- `drawbacks` on `worth` of a weapon is about the piece in the team, and on each alternative about that one. With an entry on either side the comparison is incomplete, and its result isn't settled.
+- A Proven team has `drawbacks`: per code, the item IDs of affected weapons, in the team or among `weapon_options`. It doesn't depend on whether the team gets totals. The full notice for everything left out of a Proven total stays a requirement of its own.
+- The search and the ranking are unchanged. No weapon is preferred or avoided for it.
+
+**Later:** players state the drawback of their copies, and SIERO weighs it. That belongs to the Inventory and equipment evaluation before or after the alpha, with recognition from screenshots where practical. Nothing of it is built.
+
+<a id="b-left-out-skills"></a>
+### Skills without values that only add something
+
+Many weapons were kept out by one skill that the catalog has no values for, such as "Supplement dark allies' DMG". The rest of the weapon now counts if every such skill passes this check on its text:
+
+- Each sentence says that something is supplemented, boosted or amplified, with or without a condition before it.
+- No word hints at a downside: a cut, a hit, a cost, consumed HP, damage taken, "can't", a negative number and similar. A text that merely sounds unclear fails too, and so does a skill without a text.
+- At least one other skill of the weapon was read.
+
+Otherwise the weapon stays `unsupported` with `unread_skills`. The series rules come first, so World or Bahamut weapons stay out.
+
+The weapon has the limit and the gap `skill_left_out`, and the skill is in `effects` with its name as `nothing_read`. This understates the weapon, so another one can win only because its skills could be read.
+
+| Weapon uses in the 778 recorded teams that SIERO can use at 5 stars | Before this and Draconic weapons | Now |
+| --- | ---: | ---: |
+| Approved catalog | 51.7% | 73.7% |
+| Catalog of version 9 | 60.2% | 82.2% |
 
 <a id="b-transcended-copies"></a>
 ### Transcended copies
@@ -301,7 +508,113 @@ Transcended states aren't reviewed. A character or summon confirmed as transcend
 
 This understates the copy and never overstates it. In the approved catalog, transcendence changes only two of the 13 abilities that SIERO reads on the 15 characters, and only adds to both. All twelve staged summons keep their main aura and have more ATK and HP. An unrecorded summon level stays `level_cap_unknown`.
 
-A transcended weapon stays unusable, because no values from before are known. Signs of a transcendence that nobody confirmed still give no profile.
+A transcended weapon stays unusable, because no values from before are known. The exception is a [Dark Opus](#b-dark-opus) with a pack of version 9. Signs of a transcendence that nobody confirmed still give no profile.
+
+<a id="b-dark-opus"></a>
+### Dark Opus below transcendence
+
+With a pack of version 9, the twelve Dark Opus weapons count at 3, 4 and 5 stars, with their ATK, HP and first skill there. The approved catalog has no such values, so they stay unusable with it.
+
+The player states the other skills per copy in `weapon_skills`, like those of a sword. `team_choices` lists the options. Each entry has `from_uncap`, the stars from which a copy has that slot: 4 for the second skill and 5 for the third. It is 0 for Atma and Ultima weapons, which means that no limit is known.
+
+| Stars | Skills to state |
+| ---: | --- |
+| 3 | None |
+| 4 | The second (α, β, γ or Δ Revelation) |
+| 5 | The second and the third |
+
+- A missing skill is [assumed](#b-assumed-skills), transcended or not. A 5-star copy never counts as a 4-star one.
+- A slot nobody used a pendulum or chain on has the key `none`, as with Atma and Ultima weapons. Draconic weapons have it too. It has no effect.
+- **Third skills that work:** Stamina, Enmity, Trium, Celere, Majesty and Glory.
+- **Ruination, Honing and Fathoms (`a12` to `a14`):** `unlock_level` is 210, so only a transcended copy has them. A copy recorded as not transcended gives `stated_skills` with `unknown`. They count only with a boost to weapon skills of 280% or more. Their amplified damage isn't in the pack and isn't counted.
+- **Third skills that count in part:** the copy can be used, and the effects say what is missing.
+  - Progression: 1.2% (skill level 15) or 1.5% (20) Elemental ATK per turn is listed, but depends on the battle.
+  - Cunning Temptation: the 30% cut to max HP counts. The buffs of the first 4 turns don't.
+  - Forbidden Fruit and Deceitful Fallacy: `cost_not_evaluated`, so their effects don't count. With Fallacy in the grid no charge bar rises, so there is no Charge Attack team with it. The weapons without it get a search of their own.
+  - Wicked Conduct: `cost_not_evaluated` too, because of the damage to the party every turn.
+- **Skill level:** a copy counts at the highest of 10, 15 and 20 that isn't above its own, with the basis and the standing `lowered`. A level below the highest of its stars is still a gap.
+- The caps for charge attacks, chain bursts and skills, and chain burst damage, are listed as `unsupported` with `no_rule`. They don't change the ranking, so SIERO can't tell β, γ and Δ apart by worth.
+- The pack leaves out the caps of γ and Δ and the chain burst part of Glory. They come from the values Data Engineering prepared from saved pages. The digest is that of the `opus` section of `opus_celestial.json`, as JSON with sorted keys and no spaces: `1c3401e4082682b576739b55289a7268c2a549b308dc78856f59b5a47f67b731`.
+- A transcended copy counts as it was at 5 stars, level 200 and skill level 20. Its standing is `lowered`, with `transcendence_left_out`. A higher skill level gets the basis `lowered` too. Its skills are stated or assumed like those of any other.
+- Two copies with different skills are two candidates. Only one fits in a grid.
+
+<a id="b-assumed-skills"></a>
+### Skills nobody stated
+
+A Dark Opus, Draconic, Atma or Ultima weapon whose skills the player didn't state counts with supported ones. The team then depends on them, so the answer always says so:
+
+- The copy has the standing `assumed` and the limit `skills_assumed`.
+- `weapon_skills` of a selected copy has an entry per open slot: `slot`, `key`, `name` and `basis`. The field is absent on weapons without selectable skills.
+
+| `basis` | Meaning |
+| --- | --- |
+| `confirmed` | The player stated it. It is never changed |
+| `assumed` | Nobody stated it. The copy may have another skill, and the player would have to change it |
+| `left_out` | Not evaluated, and it can only add something. `key` and `name` are null if nobody knows which one it is |
+
+- **Which skills:** only those with values that change the ranking and no drawback. Opus: α and, from 5 stars, Stamina, Enmity, Trium, Celere, Majesty or Glory. Ruination only on a copy recorded as transcended. Draconic: either Majesty. The barrier is left out. Ultima: Dominion and Impetus. The second skill is left out, because nothing ranks it. Atma: Dominion.
+- **How they are chosen:** the search uses the first combination and then swaps in the others, one weapon at a time, for as long as the team gets better. That isn't every combination in every grid. A refusal is therefore `search_limited` if another combination could still make a team.
+- **Stating them later:** the listed skills give a team that is at least as good in every case I compared, but not always the same one. In 7 of 36 Inventories with several of these weapons the new search chose other pieces, five times with the same ranking and twice with a better one.
+- **Known limit:** in 2 of 121 full grids with an Omega weapon that has Glory, the search missed a grid that was 8 to 9% stronger.
+- **What stays unknown:** the copy may already have a skill with a drawback, such as Temptation (30% less max HP) or Fallacy (no charge bar). HP and charge attacks hold only for the listed skills.
+- A copy known to have the same skills comes before one that may have them. A second unstated copy in the same state adds nothing, because a party takes only one.
+- Arcanum and Fortis can be stated. The sources disagree on their values, so they are `left_out` with `skill_left_out`, and the rest of the weapon counts.
+- The third skill of Celestial weapons isn't assumed. It stays `left_out` with `anklet_skill_left_out`.
+
+<a id="b-draconic"></a>
+### Draconic and Draconic Provenance
+
+These twelve weapons count at 5 stars with both catalogs, and at 4 stars where the pack has values for that uncap. The player states the second and third skill, as for a [Dark Opus](#b-dark-opus). `from_uncap` is 4 for the second skill of a Draconic weapon and 5 for the others.
+
+| Skill | How it counts |
+| --- | --- |
+| First | EX ATK of 0.1% per skill level, 2% at skill level 20. In battle it grows each turn up to 25%. SIERO counts the first turn only, so it understates the weapon in a long fight. The first turn counts, because the wiki's skill table reaches 25% on turn 13 at 2% a turn. The effect has the condition `first_turn` |
+| Second | Listed as `unsupported` with `no_rule`, and without effect on the ranking: DEF, less damage from one element (25% at skill level 15, 30% at 20), 10,000 HP, or 10% more damage to foes without an element |
+| Third | Normal or Omega ATK and HP, from the pack |
+
+- The second skills use the details `fire_damage_reduction` to `dark_damage_reduction`, `added_hp` with the unit `hp`, and `non_elemental_foe_amp`. The team doesn't show which second skill suits the encounter best, and SIERO doesn't claim that it does.
+- The values come from the `draconic` section of `step4_part2.json`. Its digest, made like that of the Opus values, is `287f3cf19dea053e184ecaa090724248155a212282981dc5f948ead0740dc566`.
+
+<a id="p54-worth"></a>
+### What one piece is worth (P5.4)
+
+Every selected weapon and own summon in `copies` has `worth`. The finished team is ranked again with one change, and everything else stays: characters, class, the friend's summon and all other equipment. It isn't a search for another team, and it says nothing about changing several pieces at once. Front characters have [their own](#p55-scope), and the friend's summon has `other_supports`.
+
+| Field | Meaning |
+| --- | --- |
+| `without` | The place stays empty. Null for the main weapon and the main summon |
+| `alternatives` | Up to three owned copies that aren't in the team, the best first, each a different item. If there are fewer than three and fewer than `compared`, the rest leave no working team. Each has `standing`, `uncap`, `level`, `skill_level`, `limits` and `weapon_skills` as it was counted, like a selected copy |
+| `compared` | How many other items could go there. All of them were compared |
+| `kept_out`, `equip_limit` | How many other items an equip limit keeps out, and the weapons of the team it is about |
+| `upgrade` | Null unless the copy has a confirmed state below the highest supported one |
+
+Each of them is judged the same way:
+
+- `result` is `no_team`, `other_strategy`, `weaker`, `same` or `stronger`, seen from the team shown. `no_team` means that no working team is left after this one change. It doesn't mean that the piece is required, because other characters or equipment could make up for it.
+- `change` is null without a team. `attack` is the change in percent of the ATK forecast that the ranking uses. It is not damage. `hp` is in percentage points of the HP boost. `totals` lists what else changes, by domain, with its unit.
+- `decided_by` names the first thing in the ranking that differs: `plan_support` (whether the equipment supports the attack plan, which comes before ATK), `attack`, or `hp` if ATK is equal. So a change can be `weaker` with more ATK. The other names are about [characters](#p55-scope), and no single piece of equipment causes them today.
+- `other_strategy` has the new plan in `strategy`. ATK of two plans can't be compared, so `attack` and `decided_by` are null.
+- `attack` and `hp` are rounded to 0.1. If what decides rounds to 0, the result is `same`.
+
+`upgrade` has the states `from` and `to`. With `counted` the team already counts the upgrade, and the result says what happens with the copy as it is now: `no_team` or `weaker` means that this team depends on it. Without `counted` the player asked for current states, and the result says what the upgrade would bring. If SIERO has no values for the current state, `result` and `change` are null and `gaps` says why. A value nobody confirmed is an assumption and no upgrade. Transcendence isn't part of it, because SIERO doesn't evaluate it.
+
+`stronger` appears beside weapons the request fixed. Elsewhere none should be left: since `p5.4-1` the finished team gets the best single swap until none helps, from every owned weapon and summon, the main ones included. The searches before it only compare some of them. This step never lowers a team. Since `p5.5-1` it also [looks at the front characters](#p55-scope) again.
+
+How the reasons should read is on the [roadmap](#equipment-explanations), with a reference example.
+
+<a id="p54-status"></a>
+**Status on 2026-12-26: implemented.** No separate list of acceptance criteria was written for P5.4, so I hold it against its scope in the delivery order.
+
+| Scope | State | Evidence |
+| --- | --- | --- |
+| Reasoning for each piece | `without` and the evaluation of each selected piece | 185 engine tests pass, 31 tests on the real catalog pass on 771870c8, db56807e and e3352b76 |
+| Alternatives | Up to three owned ones, with what changes and what decides | Same tests. The added swaps made 40 of 945 fixed requests and 35 of 108 automatic ones better, and none worse |
+| Upgrade requirements | `upgrade` for weapons and own summons | Same tests |
+| Interface | On `engineering/equipment-reasons` with engine `a9f10b3` | 52 of 52 desktop checks on `e4281c7`, reported by UI/UX. Later label changes were checked in a browser only |
+
+The engine has not changed since then, apart from one ignored regression test. Still open: the independent review, my practical test, and the next review build with the later labels. Damage caps, the skills of alternatives and conditions for them are later work and not part of P5.4.
+
+**Checks.** A test puts each changed setup into an Inventory of its own and compares the normal search with the judgement. A team that can't be ranked again exactly as it was found gets no `worth`. That didn't happen in 290 teams from 945 requests. It takes about 3 ms per team, and up to 61 ms with thousands of copies.
 
 ### Automatic selection
 
@@ -309,8 +622,8 @@ It only decides what to ask. The team always comes from `personal::recommend` wi
 
 1. Every considered class is combined with up to three skills that the evaluation reads. A package is dropped if another one covers its tools and main weapon types and needs no more unconfirmed unlocks. Those with the same of both count as one. `same_classes` names the other classes, because the evaluation can't tell them apart.
 2. Packages are ranked by the best encounter priorities they could reach with up to 20 of the player's characters and the attack routes that the owned weapons can open.
-3. Full searches decide, four at a time and twelve at most. Each new best team shows which other packages would suit it better, and those come next.
-4. The best package is then compared with every support summon of the element, 27 at most today. A different package could suit another support better, which isn't searched.
+3. Searches decide, four at a time and twelve at most. They leave out the extra passes of a full search, such as those for equip limits. Only the final request gets these. Each new best team shows which other packages would suit it better, and those come next.
+4. The best package is then compared with every support summon of the element, 27 at most today. Since `p5.5-2` a last round decides with full searches and finished teams: the best package with the best support for each kind of main aura, four at most, and the next three packages with the best two of those supports. Pairings outside this round aren't searched together.
 
 `compared` counts what was searched. `left_out` means that a package or a support summon which could do as well or better had no full search. It doesn't cover the pairings from step 4. `NoTeam` is only given if no available package and support summon could work with anything the player owns. Otherwise the answer is `SearchLimited`.
 
@@ -336,7 +649,7 @@ Large accounts were only compared with one stated class, not with every package,
 
 - `team` has the fields of a sample result. `refusal` is one of the reasons above. Exactly one of them is set.
 - For each class package, `no_team` and `search_limited` say `why` in a code: `characters`, `equipment`, `protection`, `plan`, `route`, `search_limit` or `request`. The sentence beside it is for diagnostics.
-- `copies` has an outcome for every registered copy. `skills_not_stated` means that a sword works once the player states its skills. Whatever else keeps it out is reported first, such as an uncap without values. Weapons whose selectable skills SIERO can't use yet are `unsupported`.
+- `copies` has an outcome for every registered copy. A weapon isn't kept out because its selectable skills aren't stated: they are [assumed](#b-assumed-skills), and `skills_not_stated` is left for a weapon without any skill to assume. Whatever else keeps it out is reported first, such as an uncap without values. Weapons whose selectable skills SIERO can't use yet are `unsupported`.
 - UIDs and revisions are decimal text.
 - Every code is listed under `personal` in [evaluation.contract.ts](../src/lib/evaluation.contract.ts), which the engine writes.
 
@@ -470,7 +783,7 @@ Eleven checkpoints, each committed and reviewable on its own. P5.3 is done when 
 | --- | --- | --- |
 | A. Weapon skills | Voltage and Wrath add up to their shared limit. Main weapon, main character and battle conditions stated in a skill's text apply | Independent sums for one, several and too many copies match. No skill in the pack whose text limits it is credited without that limit |
 | B. Summons | The twelve Omega and Optimus summons by stage. Sub auras that the source plainly states | Every value matches the approved evidence. Unpublished stages and levels are refused, not guessed |
-| C. Weapon progression | Reviewed Grand weapons. Atma and Ultima Swords of every element with skills the player states | Values match D2.2 or the item's own catalog row. Missing, locked and disputed skills are refused |
+| C. Weapon progression | Reviewed Grand weapons. Atma and Ultima Swords of every element with skills the player states | Values match D2.2 or the item's own catalog row. Locked skills are refused, missing ones assumed and disputed ones left out |
 | D. Statistics | Numbers in Details that follow from supported inputs | Each has a documented formula and an independent control. Anything without its inputs stays `null` |
 | E. Proven teams | The aura and text rules of generated teams for Proven teams and the comparison tool | No listed effect counts where its text doesn't allow it. Recorded teams keep their pieces and order |
 | F. Stamina and Enmity | Each counts for its own kind, with the published values | Values match the published formulas. An unknown kind counts nowhere. Generated and Proven teams share the rule |
@@ -547,21 +860,25 @@ The values come from [D2.2](d22-weapon-normalization.md), digest `cd8f9224361ef5
 - Several copies of one weapon are allowed, each with its own skill level.
 - Below 4 stars there are no values, because no source links the published ATK numbers to a stage.
 
-**Atma and Ultima Swords.** The Inventory doesn't record their selectable skills and nothing is assumed, so the request states them for each copy. That counts as confirmed. Without it the copy stays withheld.
+**Atma and Ultima weapons.** The Inventory doesn't record their selectable skills so the request states them for each copy. That counts as confirmed. Without it they are [assumed](#b-assumed-skills). A skill level between 10, 15 and 20 counts as the lower one, with the basis `lowered`.
 
-| Slot | Counted | Listed, not counted | Refused |
+| Slot | Counted | Listed, not counted | Left out |
 | --- | --- | --- | --- |
-| 1. For sabre users | EX ATK and HP of Dominion, Parity, Utopia, Plenum and Ultio | The multiattack rates of Parity, Stamina of Plenum, Enmity of Ultio | Ars, which has no published values |
+| 1. For users of the weapon's type | EX ATK and HP of Dominion, Parity, Utopia, Plenum, Ultio and Ars, and of the skill without a Gauph Key (Gladius Rubell on swords) | The multiattack rates of Parity, Stamina of Plenum, Enmity of Ultio, and the critical rate of Ars, which only works against the weaker element | |
 | 2. Ultima only | | Normal attack cap (Aggressio), skill cap (Facultas), chain burst cap (Catena) | Arcanum, whose sources disagree |
-| 3. Ultima only | | Healing cap (Sanatio), amplified damage (Impetus), charge bar gain (Elatio) | Fortis, whose cap isn't clear |
+| 3. Ultima only | [Amplified damage](#b-seraphic) (Impetus), for the whole party | Healing cap (Sanatio), charge bar gain (Elatio) | Fortis, whose cap isn't clear |
 
-- Values exist for the highest stage: 3 stars and skill level 10 for Atma, 5 stars and skill level 10, 15 or 20 for Ultima. An Ultima needs all three slots stated.
-- "Counted" affects the ranking by the share of the four active members who use sabres. It never changes the party's totals.
+- Values exist for the highest stage: 3 stars and skill level 10 for Atma, 5 stars and skill level 10, 15 or 20 for Ultima. A slot that isn't stated is [assumed or left out](#b-assumed-skills).
+- A slot nobody used a Gauph Key on has the key `none`, which SIERO adds to the catalog's options. Its name is the catalog's own: Gladius Rubell, Soulless Passage or Gate of Omnipotence. In slots 2 and 3 it has no effect.
+- The values of Ars and of the skill without a key come from the wiki page "Ultima Weapons", revision 1049806, digest `be96805991b72be7be62fa08a9642312d3dd1a922789d72ce6d17b59b5818a0d`. D2.2 didn't have them.
+- "Counted" in the first slot affects the ranking by the share of the four active members who use the weapon's type. It never changes the party's totals.
 - "Listed" effects are `unsupported` in the evidence with their stated value.
-- Only one of these swords fits in a grid. That is an [equip limit](#b-equip-limits) of the whole series.
-- Skills that don't describe the sword give `stated_skills` with `not_stated`, `unknown` or `no_values` per slot. Skills stated for any other copy refuse the request with `weapon_skills`.
+- Only one of these weapons fits in a grid. That is an [equip limit](#b-equip-limits) of the whole series.
+- Skills that don't describe the weapon give `stated_skills` with `unknown` or `no_values` per slot. Skills stated for any other copy refuse the request with `weapon_skills`.
 
-**The other five elements.** D2.2 reviewed the Fire swords. Its values are tables per skill, not per weapon. The water, earth, wind, light and dark swords use them only because their own catalog rows list the same skills, texts and values, and the same type, stars, ATK and HP. Both tools stop if a row differs. `check_p42` builds one Atma and one Ultima configuration per element on the pinned P4 pack. It also refuses a missing, locked, disputed or unknown skill, and a second sword.
+**The other elements and types.** D2.2 reviewed the Fire swords. Its values are tables per skill, not per weapon. The other 118 weapons use them only because their own catalog rows list the same skills, texts and values. Between types, only the names of the first skill (Gladius, Sica, Arcus and so on) and the specialty in its text may differ. Stars, ATK and HP have to be the same for all six elements of a type. `weapon_stages.py` stops if a row differs. Its values fit both the approved catalog and the pinned P4 pack, whose `check_p42` still knows the swords only.
+
+The effects are `dagger_atk` and `dagger_hp`, and the Details rows `Name #1 SL15 · dagger atk` and `Name #1 SL15 · dagger hp`, with the weapon's own type. The domains `specialty_atk` and `specialty_hp` are the same for all types, and the condition `specialty` names the type. `check_p42` builds one Atma and one Ultima configuration per element on the pinned P4 pack. It also refuses a missing, locked, disputed or unknown skill, and a second sword.
 
 That covers the five scenarios missing from the historical 43/48. [P4.4.1](p441-search.md#accepted-deviation-and-open-work) asks for a separately approved digest before they count. There is none, so 48/48 waits for that approval.
 
@@ -646,7 +963,7 @@ The engine added every Stamina and Enmity skill that wasn't Omega to Normal ATK.
 | 120 × Enmity of Ultio (108 of the 216) | Stay withheld. The published numbers are for 1% HP. The base value they come from isn't published |
 | 1 × Stamina of Whirlwind's Verve, Normal | Can go in with the coefficient 65.0 of Medium Stamina. The 3.0 read from its page is a table width, not a value |
 
-Stated sword skills in personal teams still list both and count neither.
+Stated Atma and Ultima skills in personal teams still list both and count neither.
 
 **"When main weapon" effects.** [`main_weapon_effects.json`](../crates/siero-core/fixtures/main_weapon_effects.json) names all 156 effects that belong to such skills, the 14 that were read from other skills by mistake, with what their text says, and the 25 withdrawn with the equipment data. `main_weapon_skills_give_the_effects_their_text_states` compares the pack with it record by record. It accepts only a pack with none of the 39.
 
@@ -1042,12 +1359,12 @@ Black Dragon's Maw has two skills with 18% ATK. Inferno's Might counts. Inferno'
 
 ### Limits
 
-- **Required or optional upgrades:** results still say which selected copies are used above their confirmed state, and nothing about whether the team needs that. Only judging the team again without the upgrade can show it, which starts in P5.4.
+- **Required or optional upgrades:** not part of P5.3. [P5.4](#p54-worth) says it for weapons and own summons.
 - Weapons and ordinary summons have values for their highest stage only. What transcendence adds is left out.
 - Two uses of the summon evidence go beyond what its approval names, and need mine: ATK of an owned copy at an exact confirmed level, and keeping the values with the engine instead of the pack.
 - The Inventory can't record a sword's skills, so only a request can state them. The interface has no input for it.
 
-Yngwie's charge attack depends on Tough Guy mode. The condition comes from a marker in the ability data, never from a rule for one character in the engine. The corrected ability data (`609c8c8` on `engineering/ability-normalization`) is integrated with the character mechanics in P5.5. P5.5 also has to make `party.rs` read conditions on charge attack values, which it ignores today, and assess whether other characters have charge attacks of a mode stored without it. Only Yngwie was checked.
+Yngwie's charge attack depends on Tough Guy mode. The condition comes from a marker in the ability data, never from a rule for one character in the engine. The corrected ability data (`609c8c8` on `engineering/ability-normalization`) is integrated with the character mechanics in P5.5. `party.rs` [reads such conditions](#p55-scope) since P5.5. P5.5 also has to assess whether other characters have charge attacks of a mode stored without it. Only Yngwie was checked.
 
 Not part of P5.3: what one piece of equipment is worth (P5.4), character and encounter mechanics (P5.5), the missing ability rows, catalog promotion and interface work.
 
@@ -1070,10 +1387,203 @@ Report assumptions, necessary upgrades, beneficial improvements and unresolved r
 - P5.1c — Headless personal recommendations. Accepted.
 - P5.2 — Evaluation transparency, completeness and presentation safeguards before substantial mechanical expansion. Accepted.
 - P5.3 — [Equipment correctness, progression and summon expansion](#p53-equipment-and-progression). Implemented, waiting for independent review.
-- P5.4 — Individual equipment reasoning, alternatives and upgrade requirements.
-- P5.5 — Character, class and encounter intelligence, including [owned character alternatives](#owned-character-alternatives-p55).
+- P5.4 — Individual equipment reasoning, alternatives and upgrade requirements. [Implemented](#p54-status), waiting for independent review.
+- P5.5 — Character, class and encounter intelligence, including [owned character alternatives](#owned-character-alternatives-p55). [Scope and order](#p55-scope).
 - P5.6 — Integrated desktop and personal Inventory qualification.
 - P5.7 — Progression Advisor: [unowned characters](#unowned-character-suggestions-p57) and [equipment](#equipment-suggestions-p57). Required for the first public alpha. Implementation needs its own authorization.
+
+Also required before the first public alpha: [Dark Opus and artwork](#pre-alpha-opus-artwork). [Archangels, off-element summons and Ultima](#pre-alpha-contributions) and [my feedback of 2026-12-26](#owner-feedback-1226) are in the same backlog, and so are [community recognition feedback](#pre-alpha-feedback) and the [fresh start](#alpha-reset). It doesn't hold up P5.4.
+
+<a id="pre-alpha-opus-artwork"></a>
+## Dark Opus and artwork before the public alpha
+
+A backlog, not a current assignment. Starting on it, merging and releasing each need their own authorization.
+
+**Artwork completeness (Data Engineering)**
+
+- The correct artwork for each progression and transcendence appearance of the Dark Opus weapons.
+- Artwork for all Ultima weapon variants.
+- Artwork that depends on progression is mapped to the right state of the equipment.
+- Where another appearance affects screenshot recognition, this is coordinated with Collection Recognition.
+
+**Dark Opus mechanics (Data Engineering and Team Building Engine)**
+
+- Enhanced variants of the existing selectable skills that transcendence unlocks are verified and supported.
+- So are the additional skills that only a transcended weapon can have.
+- Progression requirements, effect sizes, applicability and relevant interactions are represented correctly.
+- The skills a player can choose from match the actual progression of the weapon.
+
+Findings come from reliable sources and become verified mechanical contracts. [Dark Opus](#b-dark-opus) has what is supported today.
+
+<a id="pre-alpha-contributions"></a>
+## Archangels, off-element summons and Ultima before the public alpha
+
+From my review of the P5.4 build on 2026-12-25. A backlog, like the one above. None of it asks for a preference: an Archangel or an Ultima is chosen only if what it does makes the team better. The numbers are from invented Inventories on candidate e3352b76.
+
+**Archangel characters: missing coverage ([done in P5.5](#p55-scope), except for the promotion of the catalog)**
+
+What I found then:
+
+- Michael, Gabriel, Uriel, Raphael, Sariel and the light Sandalphon (3040515000) have a passive of 20% to four kinds of weapon skill, also as a sub ally. SIERO ignores it. `composition.py` reads such a passive only if it names a single kind. The 10% ones of Chichiri, Uruki, Shushuku, Ami, Pijiu and Koku name one, so they count. The pack has them in its composition facts, not as `effects` rows, and the approved catalog has them too. Chichiri's was worth 3.0 to 6.4% ATK in three Fire Inventories, and she was picked in all three. Sandalphon's text also says "skill effects" instead of "weapon skills".
+- In a trial with only the Omega part of these passives added, on Inventories with many Omega weapons, the Archangel was a sub ally in 16 of 18 teams, up from none. ATK changed by -0.2% to +11.6%, and rose in 15.
+- The other three kinds are Normal weapon skills. The engine has no path from a character to those yet.
+- The passive counts only for sub allies. "Takes effect even when" the character is a sub ally means that it also works in the front row, where SIERO gives nothing for it.
+- Only the strongest passive counts. Whether Michael's 20% and Chichiri's 10% add up needs a source. Data Engineering checks this and the front row when the work starts, and proposes one entry per passive with one value and a list of kinds, so that no passive counts once per kind.
+
+**Archangel summons: read, but little effect on the ranking (engine)**
+
+- The sub aura of the six with 4 stars, 15% damage cap for their element, is read, limited to that element, and only the strongest counts.
+- The ATK forecast is a value before damage caps. A cap decides only whether the equipment supports a mixed plan, so 15% more cap never shows as a gain. In an ordinary sub slot the summon competes by its ATK alone.
+- **Requirement:** damage caps must eventually influence the ranking, not only be recognized and shown. That covers Archangel summons, Ultima weapons and other equipment that raises a cap. It needs the damage a team actually reaches, because a higher cap helps only a team that reaches it. No milestone is set yet. [What it has to tell apart](#equipment-explanations) is recorded separately.
+- Until then the interface says with every comparison that the ATK estimate doesn't count damage caps.
+
+**Agni in an Earth team: correct**
+
+- An ordinary sub slot gives the ATK of the summon, whatever its element, and Agni has one of the highest. At 5 stars it was in the first of these slots in 19 of 20 teams of other elements, never as the main summon. Leaving the slot empty cost 7.2 to 10.1% ATK, the best other summon mostly 1 to 2%.
+- What was wrong is the picture: every summon had the team's element icon, so Agni looked like an Earth summon. Fixed in the interface (3a787a7).
+- The interface should say that such a summon gives only its ATK and that its aura does nothing there.
+
+**Sword of Valorblaze or an Ultima: justified by what SIERO counts, but incomplete**
+
+I compared a skill level 15 Sword of Valorblaze with each of the ten Fire Ultima weapons at skill level 20 in five Inventories, with Dominion, Aggressio and Impetus.
+
+| | Sword of Valorblaze | Ultima |
+| --- | --- | --- |
+| Amplified damage, only the highest counts | 23% | 25% |
+| ATK | Normal, raised by the main and support aura: 35 to 38 points in the teams I looked at | 35%, only for users of its weapon type |
+| HP | Raised by the aura too | 20%, only for the same users |
+| Cap of normal attacks | None | 10%, not compared |
+
+- 43 of 50 teams took the sword and 7 the Ultima. None took both.
+- Putting the Ultima in place of the sword cost 4.4 to 12.9% ATK if nobody in the team uses its weapon type, and 0.1 to 9.0% if someone does. The party's weapon types decide.
+- The cap of the second skill has no part in this, for the reason above. In a team that reaches its cap the Ultima can be the better one, and SIERO can't tell.
+- P5.4 shows this comparison if the Ultima is among the three best alternatives.
+- **The case this came from:** Tiamat Aura Omega (M3), strategy Auto, an Earth Ultima Sword with Gladius Rubell, Scandere Facultas and Fulgor Impetus. I compared the two swords in 38 invented Fire teams with the other weapons fixed, the Ultima at skill level 20 and the sword at 15:
+
+  | Sabre users among the three front characters and the main character | Teams | Chosen | ATK with the other sword instead |
+  | --- | --- | --- | --- |
+  | None | 9 | Sword of Valorblaze | -0.9 to -8.8% |
+  | One | 7 | Sword of Valorblaze | -1.9 to -5.1% |
+  | Two | 2 | One each | -2.4% and -0.7% |
+  | Three | 19 | Ultima | -2.9 to -6.8% |
+  | Four | 1 | Ultima | -11.1% |
+
+  - **Element:** the Ultima's skills name no element, so all of them count in a Fire team. Its ATK counts in full (3,807 against 2,980).
+  - **Proficiency:** Rubell gives 25% ATK and 20% HP to sabre users only. The sword's Majesty gives 12% Normal ATK and HP to every Fire ally, raised by the auras to 12 to 46 points.
+  - **Amplification:** 25% against 23%, and only the higher counts. That is 1.6% more damage.
+  - **Cap:** Facultas raises the cap of skill damage by 50%. SIERO doesn't count it. It can only matter in a team whose skills reach that cap, and it does nothing for normal or charge attacks.
+  - **My own team,** rebuilt from two screenshots, not from the Inventory: Street King, Kyojuro Rengoku, Naoise and Cain, with Triple Zero and a friend's Colossus Omega. Nobody in it uses a sabre, so Rubell gives nothing. SIERO chose the same ten weapons again. With the Ultima in place of the sword, ATK is 7.5% and HP 12 points lower, whatever the Ultima's skill level is. Dominion instead of Rubell changes nothing.
+  - So the choice is justified by the estimate before caps. **The limit of that:** the more the team's normal attacks reach their cap, the less the sword's 12% Normal ATK is worth, while the Ultima's 1.6% from amplification stays. In a team fully at its cap the Ultima would be slightly ahead, and skills at their cap would gain from Facultas too. SIERO can't tell yet whether this team gets there. That is the damage cap requirement above.
+
+<a id="equipment-explanations"></a>
+## Explaining equipment choices, and damage caps
+
+On the roadmap, not a current assignment. No finished milestone is reopened for it.
+
+**What an explanation has to answer (P5.4 presentation and later interface work)**
+
+The comparison of [Sword of Valorblaze with my Ultima Sword](#pre-alpha-contributions) is the reference example for the reasoning, not a rule for these two weapons.
+
+| Question | In the example | What the engine gives today |
+| --- | --- | --- |
+| Why does this piece help this composition? | 12% Normal ATK and HP reach every Fire ally | `worth.without`, and the evaluation of the selected piece |
+| Why not the owned alternative that looks stronger? | 7.5% less ATK with it | `worth.alternatives`, but only for the best three |
+| Which of its skills apply, and which don't? | Rubell gives nothing, because nobody uses a sabre. Impetus counts. Facultas isn't evaluated | Only for selected pieces. An alternative lists its skills without saying what each did |
+| When would it be preferable? | With allies who use a sabre, or in a team at its damage cap | Nothing |
+
+- Three things stay apart: what SIERO evaluated as better, what could be better under a stated condition, and what SIERO can't evaluate yet.
+- The short explanation comes first. The mechanical evidence is there on demand.
+- A conclusion from an incomplete evaluation is never presented as definitely better in combat.
+- The two missing engine parts, the skills of an alternative and the conditions, need fields. I design them with UI/UX, and they are approved before either side builds them. Damage caps in the ranking come first.
+
+**Damage caps in the ranking**
+
+- **Data Engineering's findings** (2026-12-26, private report `pipeline/out/damage-cap-research/REPORT.md` with pages and revisions). They come from gbf.wiki, which cites community tests, not from the game's publisher.
+  - Weapon skills raise the damage cap by at most 20%, and "damage cap (Special)" by another 20%. Archangel sub auras, buffs and support skills add on top.
+  - Damage Cap Penetration comes from what weapon skills have above such a limit. Below 2% excess it is nothing, then 1% gives 0.5%, up to 20%. It softens the reduction beyond each threshold and doesn't move the thresholds or hard caps.
+  - At the last threshold of a normal attack, with 20% cap, the full 20% penetration is worth 6.5% more damage. Below the first threshold neither is worth anything.
+  - Not stated: whether general and Special excess add up, whether penetration applies to skills and charge attacks, and how it meets the extra reduction of skill damage. The two formula pages also describe amplification differently.
+- **The engine today, checked:** `engine.rs` adds the damage cap from every source and trims the sum at 70%. It has no limit of 20% for weapon skills and no penetration, so weapons above 20% count too much. In 24 generated teams, 9 had 21 to 23% apart from sub auras.
+  - The order of generated teams doesn't depend on the amount. It only asks whether there is any cap, for a mixed plan. The total shown is too high in such teams.
+  - Neither does the order of the 778 proven teams. Their damage estimate would use the amount, but none of them has one in either catalog. Their orders are the same with a limit of 20%.
+  - So only the damage cap totals shown in Details can be too high, for generated and proven teams.
+  - Keeping general and Special apart needs a field in the pack, agreed with Data Engineering first.
+- **Decided on 2026-12-26:** the limits, Overskills and the part damage caps play in the ranking are built together, in the planned damage cap implementation. There is no separate milestone or catalog revision before that.
+  - **Until then** the total reads "DMG cap (incomplete)", agreed with UI/UX: in Details and in the short summary of the grid, for generated and proven teams, and in the comparison of two pieces. Details also says what is missing.
+    - Counted for generated teams: weapon skills, the main and support summon, and the strongest sub aura. For proven teams: weapon skills and the first two summons, without sub auras.
+    - Left out for both: support skills and buffs of characters and the class, the 20% limit, Overskills and penetration. So the real value can be lower or higher.
+    - UI/UX built it in `669fc84` and `35ccdbf` on `engineering/equipment-reasons`. It comes with the next review build. The mark goes away when the engine applies the limits, so the implementation has to tell UI/UX.
+    - Single contributions don't get the mark. Charge attack, skill and chain burst caps have no total. The engine's fields and labels stay as they are.
+  - **Regression case:** `weapon_skills_raise_the_damage_cap_by_at_most_20_percent` in `engine.rs`. Weapons with 15% and 8% have to give 20%, and 35% with a sub aura of 15%. The engine gives 23% for the first today, so the test is ignored until the implementation. Its 3% excess is also the first case for penetration.
+- **The engine then counts the real marginal benefit** for the composition and the encounter. It tells apart a team that
+
+  1. struggles to reach the cap it has
+  2. gains from a higher cap
+  3. gains from going past the limits of weapon skills through Damage Cap Penetration
+  4. gains more from another offensive modifier or from utility
+- A damage cap is neither undervalued nor a priority in every case.
+
+No comparison is hardcoded, no equipment is preferred, and no usual order of progression is enforced.
+
+<a id="owner-feedback-1226"></a>
+## Owner feedback of 2026-12-26
+
+From my test of the review build `238f13b`. These points go into the existing milestones and the pre-alpha backlog. No finished milestone is reopened, the alpha scope doesn't grow, and none of it asks for a preference or for community teams to be copied. Data Engineering verifies the mechanics first.
+
+**Summon configurations as a whole** (engine, after the verification)
+
+- Double Omega, double Primal and one boosted aura with another summon are compared for the composition, its weapon skills and the encounter. None of them is the default, and neither is a popular support summon.
+- Reaching a threshold can make another summon worth more than more amplification. Being above it doesn't make more amplification useless.
+- **Today:** skills with a threshold, such as 280%, already switch on by the boost the team reaches, and every compared pair of main and support summon is judged with it. The boost is the larger of Normal and Omega. It adds the summons, sub auras, weapons up to their limits, passives of characters and the encounter's own boost.
+- **Verified on 2026-12-26:** the encounter's boost counts toward such a threshold. gbf.wiki says so for the six Omega III raids, for Omega skills of the superior element: "This counts towards weapon skills that have a conditional boost amount." Nobody checked it in the game. Normal and Omega never add up to reach it. `a_skill_that_needs_280_percent_counts_from_exactly_there` holds 279% and 280%, both kinds apart, the passive of a character and a raid without the boost.
+- SIERO counts the encounter's boost only with a weapon of the raid's family in the grid. Whether the game needs one isn't stated, so this can understate a team.
+- **Open, required before the public alpha:** the reasoning doesn't say yet when a skill is on only because of this encounter's boost. I deferred it until after the requalification of 2026-12-26. The proposed field, on every effect with such a threshold, is `threshold: { needed, reached, without_raid }` in percent. `without_raid` is a value of its own, because the larger of Normal and Omega counts and the encounter raises only one of them.
+- **To verify:** whether Odious boosts count, which weapon families have other thresholds, and what fully transcended Lucifer is chosen for. Until then an Odious boost never switches a skill on.
+- **Limit today:** a grid keeps two main summons, and what a summon does besides ATK, HP and weapon skills is mostly not compared.
+
+**Sub allies (P5.5 and later)** kept apart as
+
+| Kind | Today |
+| --- | --- |
+| Support that works from the back | Boosts to weapon skills and charge bar at battle start. Nothing else |
+| A benefit when the character moves to the front, such as Evokers | Not evaluated |
+| A replacement strategy for one encounter | Not evaluated |
+| Another sub ally with more marginal value than more amplification | Can only be found once its support is evaluated |
+
+- The 20% and 10% characters get no priority, and Evokers don't replace them automatically.
+- Sacrificing a character on purpose is an advanced strategy for one encounter. SIERO never presents it as generally good or certain without evidence for the mechanic and the encounter.
+- The alpha needs neither a full turn simulator nor complete support for the hardest encounters.
+
+**Character suggestions** stay in three groups: owned ones that are available now, [unowned ones](#unowned-character-suggestions-p57) that would be a real improvement (P5.7), and situational ones with another use instead of more damage. The first group exists since P5.5. It already lists alternatives that are weaker in one thing and better in another, but doesn't label them as situational. Unowned ones never replace what the Inventory allows. No tier lists, and nothing that encourages spending.
+
+**Drawbacks** (Odious weapons first, then all equipment and characters)
+
+- Odious weapons are considered if the player owns them. Their strength alone is no reason. Survivability, pressure of the encounter, negative modifiers and mitigation count too, and whether the team can bear the drawback.
+- If SIERO can't evaluate a material downside, it says so and doesn't present the recommendation as clearly better.
+- **Today:** cuts to max HP and to double attack count. A boost that comes with another downside isn't counted, and a notice names the weapon. **Gaps:** HP comes last in the ranking, so more ATK always wins over it, whatever the encounter does. Odious Exalto, Stamina and Enmity aren't supported. [Drawbacks of single copies](#b-drawbacks) are said, not rated.
+- How much HP or safety an encounter asks for needs evidence and a decision on the ranking. That is a proposal for me to approve, not something to change on the side.
+
+<a id="pre-alpha-feedback"></a>
+## Optional community recognition feedback before the public alpha
+
+A requirement, not a current assignment. The way it works is proposed for approval when the alpha is prepared, and nothing is built before that. It builds on the local feedback of the screenshot import.
+
+- Nothing leaves the computer without explicit consent. The player can have the choice remembered and take it back in Settings.
+- Only the cut-out picture of the item, its corrected identity and the metadata recognition needs are shared. Never whole screenshots, Inventories, account identifiers or unrelated personal data.
+- Recognition and import work offline, and also if the player declines.
+- Submissions are deduplicated and validated before any update of the recognizer. Unverified ones never change its library on their own.
+- It should be light, secure and preferably free, with little effort for players and for upkeep. A GitHub-based way, an export file and a free endpoint are options. Automated pull requests may not fit.
+- Open question for the proposal: the cut-outs are game artwork whose rights aren't cleared, so they can't simply go to a public place.
+
+<a id="alpha-reset"></a>
+## Fresh start at the public alpha
+
+At the alpha I start with an empty Inventory and new account settings and import everything again, to judge recognition and registration as a new player would. The reset needs its own authorization at that point. Nothing is reset or deleted before.
+
+- First back up the Inventory and the account settings, and verify the backup.
+- Save the local recognition feedback separately. `recognition-feedback` is in the same data folder as `user.sqlite`, so it is copied elsewhere and compared by checksum. The whole data folder is never deleted.
+- The reset keeps recognition improvements, catalog data and application assets.
+- Until then the review Inventory is kept across review builds. Moving it to the standard build isn't needed for me. Migration and compatible backups stay on the roadmap for other players.
 
 ## Alternatives and progression advice
 
@@ -1082,6 +1592,75 @@ Required before the first public alpha. None of it is part of P5.3.
 ### Owned character alternatives (P5.5)
 
 "Others you could use" in Reasoning becomes functional. For each selected character it lists up to three characters the player owns, judged inside the same composition. Each comes with a short explanation of what changes: encounter requirements, its responsibilities in the team, interactions, offense and defense, utility, consistency and fit with the strategy. An alternative doesn't have to be stronger. A workable one with another advantage or trade-off counts. Places stay empty when nothing supported fits.
+
+<a id="p55-scope"></a>
+### P5.5: scope and order
+
+1. **Owned character alternatives.** Engine and interface, no catalog change. Each front character is replaced by every other owned one, and the finished team is ranked again as in P5.4: class, equipment, summons and the other characters stay. The proposed fields are below.
+2. **Passives of the Archangel characters.** Implemented, with the results below. The candidate with the values is built aside, and promotion stays a separate decision.
+3. **Yngwie's mode** and conditions on charge attack values in `party.rs`. The engine part is done, and a candidate has the corrected charge attacks, see below. The new ability tables aren't integrated.
+4. **Encounter needs with timing**, as far as the ability data supports them. Assessed below, not started.
+
+**Required copies.** `worth.required` is true for a weapon that `required_weapons` names. Nothing may take its place, so its `alternatives` are empty, and `if_not_required` has what would be possible without the requirement. `without` is hypothetical then as well. `upgrade` keeps the copy and still applies. An independent review found that such replacements were listed as usable ones. `a_required_copy_has_no_alternatives_that_can_be_used` keeps the case. The other counterfactuals need no such rule: a request can't require a character or an own summon, the friend's summon isn't judged, and a class is never replaced.
+
+**What the engine reports (step 1).** Agreed with UI/UX on 2026-12-26. The contract stays at version 4.
+
+- A selected front character has `worth` with `alternatives`, `compared` and `kept_out`. There is no `without`, because no team goes without three of them, and no `upgrade` yet. Reserves have no `worth`.
+- `compared` counts the other owned characters who could stand there, all of them compared. Reserves of the team aren't among them. `kept_out` counts other versions of characters who are in the team.
+- `alternatives` lists up to three, in the order of the ranking. Each also has `tools`, with `gains` and `loses` against the character who is replaced, as domains. A domain can be in both, such as `debuffs` with other statuses.
+- `change.differs` lists what else in the ranking is better or worse, for equipment too. It has no amounts, because most are ranking values and not values of the game. ATK and HP stay in `attack` and `hp`. Which demand of the raid it is about isn't said yet.
+- The names in place of `party`: `raid_routes`, `raid_hits`, `raid_checks`, `plan_assist`, `contributors`, `protection_and_healing`, `plan_depth` and `plan_resource`.
+
+**What it doesn't say.** The ATK forecast is about equipment. The characters' own damage isn't compared, so `attack` changes only through what the equipment gives them. A tool says that a skill exists, not when it is used. `same` means that the ranking sees no difference, and `tools` can still name one.
+
+In 36 generated teams on e3352b76, 97 of 108 places got three alternatives and 3 got none. All 15 alternatives that were the same had different tools.
+
+**The finished team looks at its characters again.** The search picks characters before the last equipment swaps. In one of 240 generated teams another owned character was then `stronger`: Vane instead of Noire, with 1.5% more ATK. Since `p5.5-1` the finished team also gets the best single change of a front character with the same attack plan, followed by the equipment swaps for that front row, until nothing helps. A team never gets lower. That one team now has Vane. In 108 other teams, on both catalogs, nothing changed, and the time stayed the same.
+
+**Passives of characters (step 2).** Policy `p5.5-2`. The contract stays at version 4.
+
+- A passive has one value and a list of the weapon skill families it raises (`families`). The engine also reads the older form with a single `family`, so the approved catalog still works. An engine before this step refuses a catalog in the new form. So the engine has to be integrated first and the catalog promoted afterwards.
+- It counts for Omega skills, for Normal skills or for both, if the team has a weapon of such a family for its element. It adds to the summon auras.
+- It counts for sub allies and, new, for the three front characters.
+- Two passives add up only if the catalog names the other character in `stacks_with`. That is documented for all six pairs of one element: gbf.wiki's Advanced Grids (revision 1038451) lists both kinds of passive and the sub auras, and says that they stack within the same element. Without such a source only the stronger counts, and the weaker is reported as `unevaluated` with `stacking_not_established`.
+- Details has "Normal boost from characters" and "Omega boost from characters" in place of "Reserve boost". The reviewed P4 teams keep the old row and their results.
+- The search compares equipment before it knows the front row. So it counts only the passives of sub allies then, adds those of the front row to the team it found, and uses them in the last swaps. A team that would only win through a front passive can be missed.
+
+Results with invented Inventories, compared by the ATK forecast, which is before damage caps:
+
+| Catalog | Teams | Result |
+| --- | --- | --- |
+| Candidate a498b765, with the passives and all six pairs, next to e3352b76 and the engine before | 36 | All higher, by 8.1 to 35.8%. An Archangel is a sub ally in 33 and in front in 3 |
+| The same with 5eee9205, which had two of the pairs | 36 | All higher, by 7.4 to 30.9%. The other four pairs then raised 16 teams by 2.9 to 12.8% and lowered none |
+| e3352b76 and the approved 771870c8, next to the engine before | 72 | 14 higher by 0.8 to 13.1%, 57 equal, one 1.1% lower |
+
+Most of the first two rows is a passive that was ignored before and now counts. It isn't that much more damage in a team that reaches its damage cap.
+
+The last round of the automatic selection is part of this step. Without it, the new values turned the choice of class around in a few teams, and one lost 9%. An answer takes about 0.4 s longer with it (median 4.4 to 4.9 s in the test program, of which 3.6 s is loading the catalog).
+
+**Conditions on charge attacks (step 3).** Only the Proven teams calculation uses the multiplier and cap of a charge attack. Recommendations from the Inventory don't.
+
+- A multiplier or cap with any condition besides its target isn't taken as the character's usual charge attack. Nothing there follows modes, so without an unconditional value the character keeps the common SSR values and counts as incomplete. The rule reads the condition in the data and names no character.
+- No charge attack in the approved catalog or the candidates has such a condition, so nothing changes with them. With the corrected ability data (`609c8c8`) it applies to Yngwie, whose stored 900% needs Tough Guy mode.
+- Data Engineering checked the saved pages on 2026-12-26. Besides Yngwie, 11 characters have numbers of a mode or condition stored as their usual charge attack, such as 1250% instead of 450% for Dorothy and Claudia. Nine of the ten Eternals, all but Threo, have the numbers of transcendence stage 5. The approved catalog and a498b765 mark none of these.
+- 56 of the 183 documented caps are under 600,000. Some of them belong to a secondary hit and not to the charge attack, as for Yuisis. They aren't checked one by one.
+- Candidate efaa9e52 (`78c4853` on `engineering/equipment-stats`) is a498b765 with both corrected. Such values now have their condition, 23 characters in all, and the second styles of Yngwie, Lecia and Cidala are marked too. No documented cap is under 600,000 anymore. Only charge attack rows differ.
+- **Nothing the app shows changes.** The 778 Proven teams keep their pieces, order, totals and notes with either file. None has a damage number, because in none of them everything is readable, and only that number would use charge attacks. 36 generated teams are identical as well. The numbers matter for the developers' comparison tool and for the later damage cap work.
+- **The estimated caps have no good basis.** They take the median cap per 1% of the documented ones, most of which belong to attacks of 1250% and more. For 500% that gives 1,160,000, while the 17 documented caps are 1,685,000 to 2,020,000. No estimated cap may influence a ranking. The damage cap work needs a source for the usual charge attack first.
+
+**Encounter needs with timing (step 4): assessment.** Checked on 2026-12-26 with 5eee9205 and the saved raid pages. Nothing is implemented.
+
+| Question | What there is |
+| --- | --- |
+| How long is a need open? | 26 of the 79 saved pages have a goal for hits or debuffs, and 24 of these say that such a condition has to be met before the foe's next action. The windows SIERO knows say "within 1 turn". So a need is about what the team can do in one turn |
+| When does it come? | Atum's page gives triggers, such as 70% HP for "Land 5 debuffs". The others aren't read for that yet. The pack has none: its facts hold one number per raid for hits and one for debuffs, without when or how often |
+| Can the team do it then? | Cooldowns are in `effects` for 826 of the 841 abilities the search reads, and for all 276 with hits that it could match. The median is 6 turns. The composition facts don't have them |
+| Can it do it again? | Not known. It depends on how many turns pass between two triggers, and no source SIERO has gives the pace of a fight |
+
+- The ranking today adds up everything the front row and the class can do once. That fits a single need with all abilities ready. It doesn't see that two needs may come shortly after each other, or that an ability was used just before.
+- **Possible without assumptions:** store each need with its trigger and goal, and say for each ability that answers it how many turns it takes to come back. Then the interface can explain it, and the ranking stays as it is.
+- **Not possible without an assumption:** ranking teams by whether they can answer every need in time. That needs a pace of the fight, which would be SIERO's own rule. It is a product decision.
+- First steps, if I want it: Data Engineering reads the triggers from the saved pages into a candidate, and the fields are agreed with the interface.
 
 ### Unowned character suggestions (P5.7)
 
@@ -1123,6 +1702,23 @@ Newer equipment isn't assumed to be better. A weapon with a meaningful improveme
 - Replacements that only work together are never offered one by one.
 - Sources and encounter requirements are verified.
 - Whatever SIERO can't evaluate about a suggestion is said with it.
+
+## Mechanics recorded for later
+
+Recorded on 2026-12-26 for the coverage work. None of them is evaluated, and an unfinished investigation is no evidence that a strategy doesn't exist.
+
+| What | Today |
+| --- | --- |
+| Effects of Lucifer's transcendence | Counts at 5 stars, marked as less than the player has |
+| Auras of the six Odious summons | No effect in the catalog, so nothing is credited and no Odious threshold is reached |
+| Exalto, Stamina and Enmity of Odious weapons | Not counted |
+| Evokers in reserve, and what they do when they move to the front | Listed as a status of the character. Never credited in front |
+| Strategies that replace a front character on purpose, such as against Hexachromatic Hierarch | Not supported until their mechanics are verified |
+
+**Proven Teams with `f06e2705`.** Compared with `efaa9e52` on five made-up collections and all 50 raids with recorded teams, 3,890 teams in 250 lists: 88 lists have another order and 20 another first team. No team uses other equipment, and 298 have other members. Every change comes from the 23 corrected characters, or from raid needs that Data Engineering's build derives again from them. Without either, no score moves by more than 0.0002. Two things are worth knowing:
+
+- A need is one that a raid's teams bring at least 1.25 times as often as others. Some lie right at that edge, so a small correction can add or remove one, which moves a score by up to 3 points.
+- A stand-in is chosen by likeness to the missing character. In one raid the new stand-in for Nier lost a damage cap boost that the old one happened to bring.
 
 ## Qualification
 

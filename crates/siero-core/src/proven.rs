@@ -94,6 +94,15 @@ pub struct ProvenTeam {
     pub grid_stats: Vec<(String, String, String, f64)>,
     /// Each party character's kit lines behind their job (for Reasoning), by id.
     pub kit: HashMap<String, Vec<String>>,
+    /// Weapons of the team and of `weapon_options` with a drawback that no number here has.
+    pub drawbacks: Vec<Drawbacks>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Drawbacks {
+    pub code: crate::composition::worth::Drawback,
+    /// Item IDs, each once.
+    pub weapons: Vec<String>,
 }
 
 #[cfg(test)]
@@ -665,7 +674,7 @@ fn teams_for(game: &Connection, know: &Knowledge, raid_id: &str, have: &Collecti
                 .chain(slot_options.iter().flatten().map(|a| (a.id.clone(), know.role_label(&a.id)))).collect(),
             elements, grid_stats: vec![],
             kit: picked.iter().map(|id| (id.to_string(), know.kit.get(*id).cloned().unwrap_or_default())).collect(),
-            slot_options, weapon_options, summon_options, built_for: None });
+            slot_options, weapon_options, summon_options, built_for: None, drawbacks: vec![] });
     }
     out.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap());
     Ok(out)

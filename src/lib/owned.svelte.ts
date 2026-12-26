@@ -1,7 +1,9 @@
 /** What the interface knows of the player's Inventory: the catalog, the registered copies and the edits. */
 import { untrack } from "svelte";
-import { inventoryAdd, inventoryCatalog, inventoryList, inventoryRemove, inventoryRestore, inventoryUpdate,
-  type Added, type CatalogItem, type Copy, type InventoryError, type Field, type InventoryStorage, type Kind, type Previous, type Progression } from "./inventory";
+import { inventoryAdd, inventoryCatalog, inventoryImport, inventoryList, inventoryRemove, inventoryRestore, inventoryUpdate,
+  type Added, type CatalogItem, type Copy, type InventoryError, type Field, type Imported, type InventoryStorage, type Kind, type Previous, type Progression } from "./inventory";
+import type { Entry } from "./import-plan";
+import { readAccount, weaponRemoved } from "./account.svelte";
 
 /** `gone` marks an item that is registered but no longer in the game data. */
 export interface Item extends CatalogItem { gone?: boolean }
@@ -71,6 +73,8 @@ async function readInventory() {
     items = [...gone, ...found];
     owned.copies = list.copies && grouped;
     owned.storage = list.storage;
+    // Before anything can be added: a new copy could get the uid of one the old answers are about.
+    await readAccount(list.storage);
     owned.ready = true;
   } catch (e) {
     const error = asError(e);
@@ -130,9 +134,34 @@ export const saveCopy = (item: Item, copy: Copy, confirmed: Partial<Progression>
 export const removeCopy = (item: Item, copy: Copy): Promise<Result<Copy>> => run(item, async () => {
   const row = await inventoryRemove(copy.kind, copy.uid, copy.revision);
   put(item.kind, item.id, copiesOf(item).filter((c) => c.uid !== copy.uid));
+  if (copy.kind === "weapon") weaponRemoved(copy.uid, true);
   owned.removed.push({ copy: row, name: item.name });
   return row;
 });
+
+/** Saves a confirmed import, all or nothing. If the Inventory changed meanwhile, it is read again first. */
+export async function saveImport(entries: Entry[]): Promise<Result<Imported>> {
+  try {
+    const saved = await inventoryImport(entries);
+    const rows = new Map<string, Copy[]>();
+    for (const row of [...saved.added, ...saved.updated]) rows.set(keyOf(row.kind, row.item_id), [...(rows.get(keyOf(row.kind, row.item_id)) ?? []), row]);
+    for (const [row, ...rest] of rows.values()) {
+      const mine = [row, ...rest];
+      put(row.kind, row.item_id, [...copiesOf({ kind: row.kind, id: row.item_id }).filter((c) => !mine.some((m) => m.uid === c.uid)), ...mine]);
+    }
+    return { ok: saved };
+  } catch (e) {
+    if (asError(e)?.code !== "changed") return { failure: failure(e, entries[0] && { kind: entries[0].kind, id: entries[0].item_id }) };
+    try {
+      const { copies } = await inventoryList();
+      const grouped: Record<string, Copy[]> = {};
+      for (const copy of copies ?? []) (grouped[keyOf(copy.kind, copy.item_id)] ??= []).push(copy);
+      for (const list of Object.values(grouped)) list.sort(byAge);
+      if (copies) { owned.copies = grouped; owned.edits++; }
+    } catch { /* The next try is refused again. */ }
+    return { failure: { text: "Your Inventory changed meanwhile, so nothing was saved. The list is up to date again: check it and save.", retry: true } };
+  }
+}
 
 /** Undoes the latest removal: the same copy with the same values. */
 export async function undoRemoval(): Promise<Result<Copy>> {
@@ -140,6 +169,7 @@ export async function undoRemoval(): Promise<Result<Copy>> {
   const result = await run({ kind: last.copy.kind, id: last.copy.item_id }, async () => {
     const row = await inventoryRestore(last.copy.kind, last.copy.uid);
     putRow(row);
+    if (row.kind === "weapon") weaponRemoved(row.uid, false);
     return row;
   });
   // Kept when it can be tried again.

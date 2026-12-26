@@ -8,8 +8,13 @@ use serde::Serialize;
 
 use crate::error::{Error, Result};
 
-/// Version of `schema/game.sql`. Packs built for another version are refused.
-pub const GAME_SCHEMA_VERSION: u32 = 8;
+/// Version of `schema/game.sql`. Packs built for another version are refused, apart from those in
+/// [`readable_schema`].
+pub const GAME_SCHEMA_VERSION: u32 = 9;
+
+/// Version 9 only adds `equipment_stats`. A pack of version 8 works like before, without ATK and HP
+/// below the highest uncap.
+pub(crate) fn readable_schema(version: u32) -> bool { (8..=GAME_SCHEMA_VERSION).contains(&version) }
 
 const GAME_SCHEMA: &str = include_str!("../schema/game.sql");
 
@@ -256,7 +261,7 @@ fn prepare_game(conn: &Connection) -> Result<()> {
     let found: u32 = meta(conn, "schema_version")?
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
-    if found != GAME_SCHEMA_VERSION {
+    if !readable_schema(found) {
         return Err(Error::PackSchemaMismatch {
             found,
             expected: GAME_SCHEMA_VERSION,
@@ -339,5 +344,17 @@ mod tests {
         .unwrap();
         let err = Database::init(game).err().unwrap();
         assert!(matches!(err, Error::PackSchemaMismatch { found: 999, .. }));
+    }
+
+    /// The approved catalog stays usable until one with version 9 is approved.
+    #[test]
+    fn reads_the_version_before_the_equipment_stats() {
+        for (version, fits) in [("7", false), ("8", true), ("9", true), ("10", false)] {
+            let game = Connection::open_in_memory().unwrap();
+            game.execute_batch(GAME_SCHEMA).unwrap();
+            if version == "8" { game.execute_batch("DROP TABLE equipment_stats").unwrap(); }
+            game.execute("INSERT INTO meta VALUES ('schema_version', ?1)", [version]).unwrap();
+            assert_eq!(Database::init(game).is_ok(), fits, "{version}");
+        }
     }
 }

@@ -67,5 +67,17 @@ The installer lands in `target/release/bundle/nsis/`.
 | File | Where | Holds |
 | --- | --- | --- |
 | `game.sqlite` | app data folder (`%APPDATA%\app.siero.desktop` on Windows) | Game data pack, replaced on update |
-| `user.sqlite` | same folder | The player's Inventory and saved teams, [upgraded in place](inventory.md#upgrades) |
+| `user.sqlite` | same folder | The player's Inventory, account answers and saved teams, [upgraded in place](inventory.md#upgrades) |
 | `backups/` | same folder | Checked copies of `user.sqlite` from before an upgrade and before a session's first edit |
+
+## Screenshot recognizer
+
+A build reads screenshots only when a packaged recognizer is in `recognizer/` beside the executable. Development builds also look in `pipeline/out/recognizer-package`. The package holds game artwork, so it stays private and out of Git. Everything else works without it.
+
+```
+python recognizer/package.py build <frozen folder> pipeline/out/recognizer-package
+```
+
+It needs the Python, numpy and OpenCV versions recorded at the freeze, because it copies them. It stops if any file differs from the freeze.
+
+`cargo test -p siero-app import -- --include-ignored` reads a real page with it. Set `SIERO_RECOGNIZER` to the package and `SIERO_PAGE` to a page that was already used in development, never one kept for qualification.

@@ -7,6 +7,9 @@ export default {
       "sub_aura_not_listed",
       "transcendence_not_recorded",
       "transcendence_left_out",
+      "anklet_skill_left_out",
+      "skill_left_out",
+      "copy_drawback_not_stated",
       "plus_marks_not_evaluated",
       "awakening_not_evaluated",
       "extras_not_evaluated"
@@ -55,6 +58,7 @@ export default {
       "level",
       "triple_attack",
       "critical_rate",
+      "first_turn",
       "text"
     ],
     "ConditionState": [
@@ -177,6 +181,7 @@ export default {
       "aura_text_unclear",
       "sub_aura_slots_empty",
       "weapon_cost_not_evaluated",
+      "copy_drawback_not_stated",
       "wiki_test_inventory",
       "confirmed_test_inventory",
       "stated_with_input"
@@ -270,6 +275,7 @@ export default {
       "percent_per_weapon",
       "coefficient",
       "damage",
+      "hp",
       "hits",
       "skills",
       "statuses",
@@ -427,9 +433,11 @@ export default {
     "Listed skill hits",
     "Max HP modifier",
     "Normal ATK",
+    "Normal boost from characters",
     "Normal skill boost from weapons",
     "Odious ATK",
     "Omega ATK",
+    "Omega boost from characters",
     "Omega skill boost from weapons",
     "Reserve boost",
     "Stamina",
@@ -457,9 +465,13 @@ export default {
     "Name #1 SL15 · critical rate",
     "Name #1 SL15 · sabre atk",
     "Name #1 SL15 · sabre hp",
+    "Name #1 SL15 · dagger atk",
+    "Name #1 SL15 · dagger hp",
     "Name #1 SL15 · chain cap",
     "Name · primal normal atk",
     "Name · human/geonoid/primal/other ex atk",
+    "Name · dagger ex atk",
+    "Name · dagger elemental atk",
     "Name · Skill · Listed hits"
   ],
   "personal": {
@@ -489,6 +501,32 @@ export default {
       "not_an_option",
       "unlock_not_confirmed"
     ],
+    "Criterion": [
+      "raid_routes",
+      "raid_hits",
+      "raid_checks",
+      "plan_assist",
+      "contributors",
+      "plan_support",
+      "protection_and_healing",
+      "plan_depth",
+      "plan_resource",
+      "attack",
+      "hp"
+    ],
+    "Drawback": [
+      "copy_drawback_not_stated",
+      "cost_not_evaluated"
+    ],
+    "EquipRule": [
+      "ultima",
+      "celestial",
+      "destroyer",
+      "bahamut",
+      "hollowsky",
+      "opus_draconic",
+      "provenance_draconic"
+    ],
     "Field": [
       "uncap",
       "transcendence",
@@ -513,6 +551,9 @@ export default {
       "transcendence_not_supported",
       "transcendence_unknown",
       "transcendence_left_out",
+      "anklet_skill_left_out",
+      "skill_left_out",
+      "skills_assumed",
       "level_not_stated",
       "plus_marks_not_modelled",
       "awakening_not_modelled",
@@ -533,6 +574,12 @@ export default {
       "other_element",
       "no_current_profile",
       "unusable"
+    ],
+    "Place": [
+      "character",
+      "weapon",
+      "summon",
+      "sub_aura"
     ],
     "Refusal": [
       "unsupported_encounter",
@@ -561,6 +608,11 @@ export default {
       "route",
       "search_limit",
       "request"
+    ],
+    "SkillBasis": [
+      "confirmed",
+      "assumed",
+      "left_out"
     ],
     "SkillGap": [
       "not_stated",
@@ -597,6 +649,13 @@ export default {
       "unsupported",
       "contradictory",
       "withheld"
+    ],
+    "Verdict": [
+      "no_team",
+      "other_strategy",
+      "weaker",
+      "same",
+      "stronger"
     ]
   },
   "values": {
@@ -610,7 +669,16 @@ export default {
     ],
     "stat": [
       "stamina",
-      "enmity"
+      "enmity",
+      "chain_damage",
+      "fire_damage_reduction",
+      "water_damage_reduction",
+      "earth_damage_reduction",
+      "wind_damage_reduction",
+      "light_damage_reduction",
+      "dark_damage_reduction",
+      "added_hp",
+      "non_elemental_foe_amp"
     ]
   },
   "version": 4

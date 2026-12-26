@@ -112,7 +112,13 @@ class CompositionTest(unittest.TestCase):
         self.assertTrue(passive("Guaranteed triple attacks. Bonus Water DMG effect to Water allies' triple attacks.")["triple_echo"])
         self.assertEqual(passive("When buffed: Guaranteed triple attacks."), {})
         self.assertEqual(passive("10% boost to Oceansoul's weapon skills. (Even when a sub ally.)"),
-                         {"family_passive": 10, "family": "oceansoul's"})
+                         {"family_passive": 10, "families": ["oceansoul's"]})
+        self.assertEqual(passive("20% boost to Fire's, Hellfire's, Inferno's, and Ironflame's weapon skills. "
+                                 "(Takes effect even when Michael is a sub ally.)"),
+                         {"family_passive": 20, "families": ["fire's", "hellfire's", "inferno's", "ironflame's"]})
+        self.assertEqual(passive("20% boost to Light's, Thunder's, Zion's, and Knightcode's skill effects. "
+                                 "(Takes effect even when Sandalphon is a sub ally.)")["families"],
+                         ["light's", "thunder's", "zion's", "knightcode's"])
         self.assertEqual(passive("10% boost to Oceansoul's weapon skills."), {})
         self.assertEqual(passive("5% boost to all allies' charge bars at battle start. Even when a sub ally."),
                          {"starting_bar": 5})

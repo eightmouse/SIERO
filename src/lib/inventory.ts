@@ -1,6 +1,8 @@
 /** The player's Inventory. The contract is in docs/inventory.md. */
 import { invoke } from "@tauri-apps/api/core";
 import { inApp } from "./api";
+import type { AccountRecord } from "./account-record";
+import type { Entry } from "./import-plan";
 
 export type Kind = "character" | "weapon" | "summon";
 export type Rarity = "R" | "SR" | "SSR";
@@ -64,6 +66,43 @@ export interface Copy {
   unverified: Field[];
 }
 
+export type ReadState = "read" | "unread" | "conflict" | "partial" | "none_shown" | "not_applicable";
+
+/** What was read about an item on a picture. `changes` holds only what was read, ready to be saved. */
+export interface Reading {
+  changes: Partial<Progression>;
+  states: Record<"uncap" | "level" | "skill", ReadState>;
+}
+
+/** One item found on a picture. The place is in the picture's own pixels. */
+export interface ImportCell {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** "matched" is one item the player still has to confirm. "review" has nothing to preselect. */
+  match: "matched" | "review";
+  /** Best first. Can be empty. */
+  candidates: { kind: Kind; item_id: string }[];
+  /** null until the player picks an item, for a cell left for review. */
+  fields: Reading | null;
+  /** Goes back unchanged in importFields. */
+  raw: unknown;
+  /** Goes back unchanged in importFeedback. */
+  context: unknown;
+}
+
+export interface ImportPage {
+  outcome: "list" | "levels_incomplete" | "too_small" | "no_items" | "unsupported_screen";
+  item_width: number | null;
+  cells: ImportCell[];
+}
+
+export interface Imported { added: Copy[]; updated: Copy[] }
+
+/** What importRead and importFields reject with. After "failed" the next picture can work again. */
+export interface ImportError { code: "not_available" | "not_a_picture" | "too_large" | "failed" }
+
 export interface InventoryStorage {
   state: "ready" | "temporary" | "unavailable" | "newer_database";
   reason: string | null;
@@ -77,9 +116,18 @@ export interface Added { row: Copy; previous: Previous | null }
 /** What a failed command rejects with. */
 export type InventoryError =
   | { code: "not_in_catalog" | "not_registerable" | "already_owned" | "newer_database" }
+  /** An answer about the account before the old ones were taken over. */
+  | { code: "account_not_taken_over" }
+  /** The file is still at version 3, which has no place for answers. Copies work, and the next start tries again. */
+  | { code: "upgrade_failed"; reason: string }
   | { code: "changed"; rows: Copy[] }
-  | { code: "invalid"; field: "kind" | "expected_copies" | "uid" | "revision" | "changes" | Field }
+  | { code: "invalid"; field: "ids" | "version" | "unlocked" | "open" | "slot" | "skill" | "kind" | "entries" | "expected_copies" | "uid" | "revision" | "changes" | Field }
   | { code: "not_saved" | "storage_unavailable"; reason: string };
+
+/** What the player said about their account. `empty`: the answers from before file version 4 weren't taken over yet. */
+export interface AccountAnswers { origin: "empty" | "set"; record: AccountRecord }
+/** `taken` is false when another window was first. `left_out`: skills of weapons that aren't in the file. */
+export interface TakenOver { account: AccountAnswers; taken: boolean; left_out: { uid: string; item_id: string; skills: Record<string, string> }[] }
 
 export const UNKNOWN: Readonly<Progression> = { uncap: null, transcendence: null, level: null, skill_level: null, plus: null };
 
@@ -92,6 +140,25 @@ export interface InventoryCommands {
   inventoryUpdate(kind: Kind, uid: string, revision: string, changes: Partial<Progression>): Promise<Copy>;
   inventoryRemove(kind: Kind, uid: string, revision: string): Promise<Copy>;
   inventoryRestore(kind: Kind, uid: string): Promise<Copy>;
+  /** Whether this build can read screenshots. */
+  importAvailable(): Promise<boolean>;
+  /** Reads one picture: PNG, JPEG or WebP. Nothing is saved. */
+  importRead(picture: Uint8Array): Promise<ImportPage>;
+  /** Checks what was read on a cell again, for the item the player picked. */
+  importFields(raw: unknown, itemId: string): Promise<Reading>;
+  /** Frees the memory. The next picture starts the recognizer again. */
+  importClose(): Promise<void>;
+  /** Keeps an item the player identified by hand, packed by import-feedback.ts. Whether it was kept. Nothing depends on it. */
+  importFeedback(packed: Uint8Array): Promise<boolean>;
+  /** Saves everything confirmed, or nothing. The entries come from import-plan.ts. */
+  inventoryImport(entries: Entry[]): Promise<Imported>;
+  accountRead(): Promise<AccountAnswers>;
+  /** The record from local storage, or null when there is none. */
+  accountTakeOver(record: AccountRecord | null): Promise<TakenOver>;
+  /** true: has them, false: doesn't, null: not said. */
+  accountSetUnlocks(kind: "class" | "skill", ids: string[], unlocked: boolean | null): Promise<AccountAnswers>;
+  accountSetSubAuraSlots(open: boolean | null): Promise<AccountAnswers>;
+  accountSetWeaponSkill(uid: string, slot: string, skill: string | null): Promise<AccountAnswers>;
 }
 
 const app: InventoryCommands = {
@@ -101,6 +168,17 @@ const app: InventoryCommands = {
   inventoryUpdate: (kind, uid, revision, changes) => invoke("inventory_update", { kind, uid, revision, changes }),
   inventoryRemove: (kind, uid, revision) => invoke("inventory_remove", { kind, uid, revision }),
   inventoryRestore: (kind, uid) => invoke("inventory_restore", { kind, uid }),
+  importAvailable: () => invoke("import_available"),
+  importRead: (picture) => invoke("import_read", picture),
+  importFields: (raw, itemId) => invoke("import_fields", { raw, itemId }),
+  importClose: () => invoke("import_close"),
+  importFeedback: (packed) => invoke("import_feedback", packed),
+  inventoryImport: (entries) => invoke("inventory_import", { entries }),
+  accountRead: () => invoke("account_read"),
+  accountTakeOver: (record) => invoke("account_take_over", { record }),
+  accountSetUnlocks: (kind, ids, unlocked) => invoke("account_set_unlocks", { kind, ids, unlocked }),
+  accountSetSubAuraSlots: (open) => invoke("account_set_sub_aura_slots", { open }),
+  accountSetWeaponSkill: (uid, slot, skill) => invoke("account_set_weapon_skill", { uid, slot, skill }),
 };
 
 const unavailable: InventoryError = { code: "storage_unavailable", reason: "The Inventory needs the desktop app." };
@@ -121,3 +199,14 @@ export const inventoryAdd: InventoryCommands["inventoryAdd"] = async (...a) => (
 export const inventoryUpdate: InventoryCommands["inventoryUpdate"] = async (...a) => (await commands()).inventoryUpdate(...a);
 export const inventoryRemove: InventoryCommands["inventoryRemove"] = async (...a) => (await commands()).inventoryRemove(...a);
 export const inventoryRestore: InventoryCommands["inventoryRestore"] = async (...a) => (await commands()).inventoryRestore(...a);
+export const importAvailable: InventoryCommands["importAvailable"] = async () => (await commands()).importAvailable();
+export const importRead: InventoryCommands["importRead"] = async (...a) => (await commands()).importRead(...a);
+export const importFields: InventoryCommands["importFields"] = async (...a) => (await commands()).importFields(...a);
+export const importClose: InventoryCommands["importClose"] = async () => (await commands()).importClose();
+export const importFeedback: InventoryCommands["importFeedback"] = async (...a) => (await commands()).importFeedback(...a);
+export const inventoryImport: InventoryCommands["inventoryImport"] = async (...a) => (await commands()).inventoryImport(...a);
+export const accountRead: InventoryCommands["accountRead"] = async (...a) => (await commands()).accountRead(...a);
+export const accountTakeOver: InventoryCommands["accountTakeOver"] = async (...a) => (await commands()).accountTakeOver(...a);
+export const accountSetUnlocks: InventoryCommands["accountSetUnlocks"] = async (...a) => (await commands()).accountSetUnlocks(...a);
+export const accountSetSubAuraSlots: InventoryCommands["accountSetSubAuraSlots"] = async (...a) => (await commands()).accountSetSubAuraSlots(...a);
+export const accountSetWeaponSkill: InventoryCommands["accountSetWeaponSkill"] = async (...a) => (await commands()).accountSetWeaponSkill(...a);

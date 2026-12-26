@@ -4,17 +4,22 @@
    * isn't registered registers it; clicking a registered one only opens it.
    */
   import { tick, untrack } from "svelte";
-  import type { Kind, Previous, Rarity } from "../lib/inventory";
+  import { importAvailable, type Kind, type Previous, type Rarity } from "../lib/inventory";
+  import { addPictures, imports, reading, unanswered } from "../lib/import.svelte";
   import { addCopy, allItems, canEdit, copiesOf, keyOf, loadInventory, offerOf, owned, possible, storageText, undoRemoval, type Failure, type Item } from "../lib/owned.svelte";
   import { families, familyOf, modifiers, modifiersOf } from "../lib/families";
   import { ELEMENTS } from "../lib/profile.svelte";
+  import { lacksSkills, loadChoices } from "../lib/account.svelte";
   import { ui } from "../lib/state.svelte";
   import { art } from "../lib/art";
   import ElementMark from "../lib/components/ElementMark.svelte";
   import ScrollRail from "../lib/components/ScrollRail.svelte";
   import Account from "../lib/components/inventory/Account.svelte";
+  import AccountNotice from "../lib/components/inventory/AccountNotice.svelte";
+  import Import from "../lib/components/inventory/Import.svelte";
   import ItemPanel from "../lib/components/inventory/ItemPanel.svelte";
   import Picture from "../lib/components/inventory/Picture.svelte";
+  import SkillsNotice from "../lib/components/inventory/SkillsNotice.svelte";
   import Stars from "../lib/components/inventory/Stars.svelte";
 
   const KINDS: [Kind, string][] = [["character", "Characters"], ["weapon", "Weapons"], ["summon", "Summons"]];
@@ -46,9 +51,11 @@
 
   const shownMore = $derived(MORE.filter((m) => m.kinds.includes(kind) && m.values.length > 0));
   const moreCount = $derived(shownMore.reduce((n, m) => n + more[m.key].length, 0));
-  const filtered = $derived(!!query.trim() || elements.length > 0 || rarities.length > 0 || held !== "all" || moreCount > 0);
+  const filtered = $derived(!!query.trim() || elements.length > 0 || rarities.length > 0 || held !== "all" || moreCount > 0 || ui.lacking);
   const flip = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
-  function reset() { query = ""; elements = []; rarities = []; held = "all"; more = NONE(); }
+  function reset() { query = ""; elements = []; rarities = []; held = "all"; more = NONE(); ui.lacking = false; }
+  // Asked for here, after an import or from a team. Other filters could hide some of them.
+  $effect(() => { if (ui.lacking) untrack(() => { query = ""; elements = []; rarities = []; held = "all"; more = NONE(); moreOpen = importing = false; kind = "weapon"; }); });
 
   const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   /** One-off races are listed under Other. */
@@ -61,6 +68,8 @@
     return allItems().filter((i) => {
       if (i.kind !== kind) return false;
       if (words.length) { const text = plain(`${i.name} ${i.title ?? ""}`); if (!words.every((w) => text.includes(w))) return false; }
+      // The open one stays in view after its last skill was chosen.
+      if (ui.lacking && keyOf(i.kind, i.id) !== picked && !copiesOf(i).some(lacksSkills)) return false;
       if (elements.length && !elements.includes(i.element)) return false;
       if (rarities.length && (i.gone || !rarities.includes(i.rarity))) return false;
       // The open item stays in view when registering or removing it changes which side it is on.
@@ -95,7 +104,7 @@
   const toRow = $derived(Math.min(rows, firstRow + Math.ceil(view / rowHeight) + 1 + SPARE));
   const from = $derived(fromRow * COLUMNS), shown = $derived(list.slice(from, toRow * COLUMNS));
   $effect(() => {
-    kind; query; elements; rarities; held; more;
+    kind; query; elements; rarities; held; more; ui.lacking;
     untrack(() => { firstRow = 0; if (scroller) scroller.scrollTop = 0; });
   });
   // Every tile of a category has the same height.
@@ -121,7 +130,35 @@
     await tick();
     scroller.querySelector<HTMLElement>(`[data-at="${i}"]`)?.focus({ preventScroll: true });
   }
-  $effect(() => { if (ui.screen === "collection") untrack(loadInventory); });
+  $effect(() => { if (ui.screen === "collection") untrack(() => { loadInventory(); loadChoices(); }); });
+
+  // Importing screenshots. It stays as it is while the player looks at something else.
+  let canRead = $state(false), importing = $state(false), dragging = $state(false);
+  $effect(() => { if (owned.ready) importAvailable().then((yes) => (canRead = yes), () => (canRead = false)); });
+  const canImport = $derived(canRead && canEdit());
+  function startImport() { ui.account = false; moreOpen = false; importing = true; }
+  $effect(() => { if (ui.account) importing = false; });
+  const toCheck = $derived(imports.pictures.length && !importing ? unanswered() : 0);
+  const isFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+  let still: ReturnType<typeof setTimeout> | undefined;
+  /** A file dropped outside an input would otherwise open in place of SIERO. */
+  function over(e: DragEvent) {
+    if (!isFiles(e)) return;
+    e.preventDefault();
+    const here = ui.screen === "collection" && canImport;
+    e.dataTransfer!.dropEffect = here ? "copy" : "none";
+    dragging = here;
+    clearTimeout(still);
+    still = setTimeout(() => (dragging = false), 250);
+  }
+  function drop(e: DragEvent) {
+    if (!isFiles(e)) return;
+    e.preventDefault();
+    dragging = false;
+    if (ui.screen !== "collection" || !canImport || !e.dataTransfer!.files.length) return;
+    startImport();
+    addPictures([...e.dataTransfer!.files]);
+  }
 
   // registering
   let busy = $state(false);
@@ -198,21 +235,24 @@
   }
 </script>
 
-<svelte:window onclick={() => (moreOpen = false)} onkeydown={(e) => ui.screen === "collection" && escape(e)} />
+<svelte:window ondragover={over} ondrop={drop} onclick={() => (moreOpen = false)} onkeydown={(e) => ui.screen === "collection" && escape(e)} />
 
 <section class="screen" class:on={ui.screen === "collection"}>
   <div class="head">
-    <div><h2 class="ptitle">Inventory</h2><p>{ui.account ? "Optional: say which classes and skills you have." : owned.copies || !owned.ready ? "Click what you own to register it." : "You can browse, but nothing can be registered right now."}{ui.account ? "" : " SIERO builds your teams from what is registered here."}</p></div>
+    <div><h2 class="ptitle">Inventory</h2><p>{importing ? "What I recognized is selected. Nothing is registered until you save." : ui.account ? "Optional: say which classes and skills you have." : owned.copies || !owned.ready ? "Click what you own to register it." : "You can browse, but nothing can be registered right now."}{ui.account || importing ? "" : " SIERO builds your teams from what is registered here."}</p></div>
     <div class="kinds" role="group" aria-label="Category">
       {#each KINDS as [k, text]}
-        <button class="chip" class:on={!ui.account && kind === k} aria-pressed={!ui.account && kind === k} onclick={() => { ui.account = false; if (kind !== k) { kind = k; moreOpen = false; more.family = more.modifier = []; } }}>{text}{#if count}<small>{count[k].toLocaleString("en-US")}</small>{/if}</button>
+        <button class="chip" class:on={!ui.account && !importing && kind === k} aria-pressed={!ui.account && !importing && kind === k} onclick={() => { ui.account = importing = false; if (k !== "weapon") ui.lacking = false; if (kind !== k) { kind = k; moreOpen = false; more.family = more.modifier = []; } }}>{text}{#if count}<small>{count[k].toLocaleString("en-US")}</small>{/if}</button>
       {/each}
       <button class="chip" class:on={ui.account} aria-pressed={ui.account} onclick={() => { ui.account = true; moreOpen = false; }}>Account</button>
+      {#if canImport}<button class="chip" class:on={importing} aria-pressed={importing} onclick={startImport}>Import screenshots{#if toCheck}<small>{toCheck}</small>{:else if !importing && reading()}<small>…</small>{/if}</button>{/if}
     </div>
   </div>
 
   {#if ui.account}
     <Account />
+  {:else if importing}
+    <Import onclose={() => (importing = false)} />
   {:else}
   <div class="panel shelf">
     <div class="tools">
@@ -241,6 +281,8 @@
       {/if}
     </div>
     {#if owned.storage && owned.storage.state !== "ready"}<div class="state" role="status">{storageText(owned.storage)}</div>{/if}
+    <AccountNotice />
+    <SkillsNotice on={ui.lacking} toggle={() => (ui.lacking = !ui.lacking)} />
     <div class="lwrap">
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="grid" class:unread={!owned.copies} bind:this={scroller} bind:clientHeight={view} tabindex="-1" onscroll={scrolled} onkeydown={arrows}>
@@ -258,7 +300,8 @@
             </span>
             <span class="nm">{i.name}</span>
             <!-- What matters most about the item right now: the player's own values, else its version. -->
-            {#if copies.length > 1}<small>{copies.length} copies</small>
+            {#if copies.some(lacksSkills)}<small class="lack">Choose skills</small>
+            {:else if copies.length > 1}<small>{copies.length} copies</small>
             {:else if i.gone}<small>Not in game data</small>
             {:else if p && p.uncap !== null && i.kind !== "character"}<small><Stars kind={i.kind} uncap={p.uncap} max={i.max_uncap} transcendence={p.transcendence} size={11} /></small>
             {:else}<small>{i.title ?? (i.weapon_type ? i.weapon_type[0].toUpperCase() + i.weapon_type.slice(1) : "")}</small>{/if}
@@ -290,7 +333,9 @@
   </aside>
   {/if}
 
-  {#if last}
+  {#if dragging}<div class="drop" aria-hidden="true"><b>Drop your screenshots</b></div>{/if}
+
+  {#if last && !importing}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="undo card" bind:this={bar} onpointerenter={() => (hold = true)} onpointerleave={() => (hold = false)} onfocusin={(e) => (hold = (e.target as HTMLElement).matches(":focus-visible"))} onfocusout={() => (hold = false)}>
       <span role="status">{undoFailed || `Removed ${last.name}.`}{owned.removed.length > 1 && !undoFailed ? ` ${owned.removed.length} removals can be undone.` : ""}</span>
@@ -343,6 +388,7 @@
   .rar { position: absolute; right: 4px; top: 4px; padding: 1px 5px; border-radius: 5px; font-size: 9px; color: #fff; background: #1b2747b8; }
   .many { position: absolute; right: 4px; bottom: 4px; padding: 1px 6px; border-radius: 6px; font-size: 11px; color: #4a2f04; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
   .nm { display: block; margin-top: 5px; font-size: 11px; font-weight: 750; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile small.lack { font-weight: 800; color: var(--ink); background: color-mix(in srgb, var(--gold) 30%, transparent); border-radius: 5px; }
   .tile small { display: block; height: 14px; font-size: 10px; font-weight: 650; line-height: 14px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* Not registered: grey and faint, words still readable. Registered: full colour in a gold frame. */
   .grid:not(.unread) .tile:not(.mine) .pic > :global(:first-child) { filter: grayscale(1); opacity: .42; }
@@ -360,6 +406,7 @@
   .hello { margin: auto; padding: 0 28px 20px; display: grid; justify-items: center; gap: 7px; text-align: center; } .hello img { width: 104px; filter: drop-shadow(0 8px 10px #0004); }
   .hello b { font-size: 14px; font-weight: 850; } .hello p { font-weight: 550; line-height: 1.5; color: var(--ink-2); }
 
+  .drop { position: absolute; inset: 76px 28px 14px; z-index: 50; display: grid; place-items: center; border-radius: 26px; border: 3px dashed var(--gold); background: var(--overlay); opacity: .94; pointer-events: none; } .drop b { font-size: 22px; font-weight: 850; }
   .undo { position: absolute; left: 482px; bottom: 44px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 12px; max-width: 620px; padding: 8px 8px 8px 18px; border-radius: 18px; font-weight: 700; background: var(--overlay); border-color: color-mix(in srgb, var(--gold) 55%, var(--edge)); box-shadow: 0 16px 40px #0005, inset 0 1px 0 var(--hi); animation: up .25s var(--ease); }
   .undo .btn { padding: 7px 16px; } .undo .x { width: 26px; height: 26px; font-size: 16px; color: var(--ink-2); }
   @keyframes up { from { opacity: 0; transform: translate(-50%, 10px); } }

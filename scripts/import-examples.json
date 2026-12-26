@@ -1,0 +1,366 @@
+{
+ "about": "Made-up answers of import_read. No real screenshot or collection.",
+ "list": {
+  "outcome": "list",
+  "item_width": 140,
+  "cells": [
+   {
+    "x": 20,
+    "y": 100,
+    "width": 140,
+    "height": 80,
+    "match": "matched",
+    "candidates": [
+     {
+      "kind": "weapon",
+      "item_id": "1040002000"
+     },
+     {
+      "kind": "weapon",
+      "item_id": "1040002200"
+     }
+    ],
+    "fields": {
+     "changes": {
+      "uncap": 4,
+      "level": 150,
+      "skill_level": 15
+     },
+     "states": {
+      "uncap": "read",
+      "level": "read",
+      "skill": "read"
+     }
+    },
+    "raw": {
+     "example": 0
+    }
+   },
+   {
+    "x": 170,
+    "y": 100,
+    "width": 140,
+    "height": 80,
+    "match": "matched",
+    "candidates": [
+     {
+      "kind": "weapon",
+      "item_id": "1040002000"
+     },
+     {
+      "kind": "weapon",
+      "item_id": "1040007200"
+     }
+    ],
+    "fields": {
+     "changes": {
+      "uncap": 3,
+      "level": 100,
+      "skill_level": 10
+     },
+     "states": {
+      "uncap": "read",
+      "level": "read",
+      "skill": "read"
+     }
+    },
+    "raw": {
+     "example": 1
+    }
+   },
+   {
+    "x": 320,
+    "y": 100,
+    "width": 140,
+    "height": 80,
+    "match": "matched",
+    "candidates": [
+     {
+      "kind": "weapon",
+      "item_id": "1040017000"
+     }
+    ],
+    "fields": {
+     "changes": {
+      "uncap": 5,
+      "transcendence": 5,
+      "level": 250,
+      "skill_level": "sp"
+     },
+     "states": {
+      "uncap": "read",
+      "level": "read",
+      "skill": "read"
+     }
+    },
+    "raw": {
+     "example": 2
+    }
+   },
+   {
+    "x": 470,
+    "y": 100,
+    "width": 140,
+    "height": 80,
+    "match": "matched",
+    "candidates": [
+     {
+      "kind": "weapon",
+      "item_id": "1040007400"
+     }
+    ],
+    "fields": {
+     "changes": {
+      "uncap": 0,
+      "level": 1
+     },
+     "states": {
+      "uncap": "read",
+      "level": "read",
+      "skill": "none_shown"
+     }
+    },
+    "raw": {
+     "example": 3
+    }
+   },
+   {
+    "x": 20,
+    "y": 240,
+    "width": 140,
+    "height": 80,
+    "match": "review",
+    "candidates": [
+     {
+      "kind": "weapon",
+      "item_id": "1040002200"
+     },
+     {
+      "kind": "weapon",
+      "item_id": "1040007200"
+     },
+     {
+      "kind": "weapon",
+      "item_id": "1040017100"
+     }
+    ],
+    "fields": null,
+    "raw": {
+     "example": 4
+    }
+   },
+   {
+    "x": 170,
+    "y": 240,
+    "width": 140,
+    "height": 80,
+    "match": "review",
+    "candidates": [],
+    "fields": null,
+    "raw": {
+     "example": 5
+    }
+   }
+  ]
+ },
+ "only_review": {
+  "outcome": "list",
+  "item_width": 140,
+  "cells": [
+   {
+    "x": 20,
+    "y": 100,
+    "width": 140,
+    "height": 80,
+    "match": "review",
+    "candidates": [
+     {
+      "kind": "weapon",
+      "item_id": "1040002200"
+     },
+     {
+      "kind": "weapon",
+      "item_id": "1040007200"
+     }
+    ],
+    "fields": null,
+    "raw": {
+     "example": 0
+    }
+   },
+   {
+    "x": 170,
+    "y": 100,
+    "width": 140,
+    "height": 80,
+    "match": "review",
+    "candidates": [],
+    "fields": null,
+    "raw": {
+     "example": 1
+    }
+   }
+  ]
+ },
+ "levels_incomplete": {
+  "outcome": "levels_incomplete",
+  "item_width": 140,
+  "cells": [
+   {
+    "x": 20,
+    "y": 100,
+    "width": 140,
+    "height": 80,
+    "match": "matched",
+    "candidates": [
+     {
+      "kind": "summon",
+      "item_id": "2040003000"
+     }
+    ],
+    "fields": {
+     "changes": {
+      "uncap": 5,
+      "transcendence": "started",
+      "level": 210
+     },
+     "states": {
+      "uncap": "partial",
+      "level": "read",
+      "skill": "not_applicable"
+     }
+    },
+    "raw": {
+     "example": 0
+    }
+   },
+   {
+    "x": 170,
+    "y": 100,
+    "width": 140,
+    "height": 80,
+    "match": "matched",
+    "candidates": [
+     {
+      "kind": "summon",
+      "item_id": "2040020000"
+     }
+    ],
+    "fields": {
+     "changes": {
+      "uncap": 3
+     },
+     "states": {
+      "uncap": "read",
+      "level": "unread",
+      "skill": "not_applicable"
+     }
+    },
+    "raw": {
+     "example": 1
+    }
+   },
+   {
+    "x": 320,
+    "y": 100,
+    "width": 140,
+    "height": 80,
+    "match": "matched",
+    "candidates": [
+     {
+      "kind": "character",
+      "item_id": "3040000000"
+     }
+    ],
+    "fields": {
+     "changes": {},
+     "states": {
+      "uncap": "conflict",
+      "level": "conflict",
+      "skill": "not_applicable"
+     }
+    },
+    "raw": {
+     "example": 2
+    }
+   },
+   {
+    "x": 470,
+    "y": 100,
+    "width": 140,
+    "height": 80,
+    "match": "matched",
+    "candidates": [
+     {
+      "kind": "character",
+      "item_id": "3040001000"
+     }
+    ],
+    "fields": {
+     "changes": {},
+     "states": {
+      "uncap": "unread",
+      "level": "unread",
+      "skill": "not_applicable"
+     }
+    },
+    "raw": {
+     "example": 3
+    }
+   }
+  ]
+ },
+ "too_small": {
+  "outcome": "too_small",
+  "item_width": 56,
+  "cells": [
+   {
+    "x": 20,
+    "y": 100,
+    "width": 56,
+    "height": 32,
+    "match": "review",
+    "candidates": [
+     {
+      "kind": "weapon",
+      "item_id": "1040002000"
+     },
+     {
+      "kind": "weapon",
+      "item_id": "1040002200"
+     }
+    ],
+    "fields": null,
+    "raw": {
+     "example": 0
+    }
+   }
+  ]
+ },
+ "too_small_nothing_found": {
+  "outcome": "too_small",
+  "item_width": null,
+  "cells": []
+ },
+ "no_items": {
+  "outcome": "no_items",
+  "item_width": null,
+  "cells": []
+ },
+ "unsupported_screen": {
+  "outcome": "unsupported_screen",
+  "item_width": null,
+  "cells": []
+ },
+ "fields_after_picking": {
+  "changes": {
+   "uncap": 4,
+   "level": 120
+  },
+  "states": {
+   "uncap": "read",
+   "level": "read",
+   "skill": "unread"
+  }
+ }
+}

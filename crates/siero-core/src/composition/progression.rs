@@ -127,8 +127,15 @@ impl Configured {
         Self { atk: 0, names, effects, skills }
     }
 
-    pub(super) fn dominion(&self) -> Option<(f64, f64)> {
-        Some((*self.effects.get("sabre_atk")?, *self.effects.get("sabre_hp")?))
+    /// The weapon type whose users get the first skill, and its ATK and HP.
+    pub(super) fn dominion(&self) -> Option<(&str, f64, f64)> {
+        let (users, atk) = self.effects.iter().find_map(|(stat, v)| Some((stat.strip_suffix("_atk")?, *v)))?;
+        Some((users, atk, *self.effects.get(&format!("{users}_hp"))?))
+    }
+
+    /// Whether this is the ATK or HP that only users of the weapon type get.
+    pub(super) fn for_users(&self, stat: &str) -> bool {
+        self.dominion().is_some_and(|(users, ..)| stat.strip_prefix(users).is_some_and(|s| s.starts_with('_')))
     }
 }
 
@@ -220,44 +227,44 @@ impl Catalog {
             self.resolved.insert(copy.uid, item);
         }
         if configs.values().any(|c| c.dominion().is_some()) {
-            self.sabre = sabre_characters(db).map_err(|e| e.to_string())?;
+            self.specialties = specialties(db).map_err(|e| e.to_string())?;
         }
         self.configured = configs;
         Ok(())
     }
 
-    /// Who gets a bonus for sabre users: the MC, and places in the front line.
-    pub(super) fn sabre_users(&self, class: &Class, front: &[Pick; 3]) -> (bool, Vec<usize>) {
-        (class.weapons.iter().any(|s| s == "sabre"), (0..3).filter(|i| self.sabre.contains(front[*i].id)).collect())
+    /// Who gets a bonus for users of a weapon type: the MC, and places in the front line.
+    pub(super) fn users(&self, weapon_type: &str, class: &Class, front: &[Pick; 3]) -> (bool, Vec<usize>) {
+        (self.mc(class).uses(weapon_type), (0..3).filter(|i| self.who(front[*i].id).uses(weapon_type)).collect())
     }
 
     pub(super) fn who(&self, id: &str) -> Who<'_> {
-        Who { sabre: self.sabre.contains(id), races: self.races.get(id).map_or(&[], Vec::as_slice) }
+        Who { races: self.races.get(id).map_or(&[], Vec::as_slice), types: self.specialties.get(id).map_or(&[], Vec::as_slice) }
     }
 
-    pub(super) fn mc(&self, class: &Class) -> Who<'static> {
+    pub(super) fn mc<'a>(&self, class: &'a Class) -> Who<'a> {
         static RACES: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(crate::party::mc_races);
-        Who { sabre: class.weapons.iter().any(|s| s == "sabre"), races: &RACES }
+        Who { races: &RACES, types: &class.weapons }
     }
 
     /// The MC and the front line.
-    pub(super) fn team(&self, class: &Class, front: &[Pick; 3]) -> [Who<'_>; 4] {
+    pub(super) fn team<'a>(&'a self, class: &'a Class, front: &[Pick; 3]) -> [Who<'a>; 4] {
         [self.mc(class), self.who(front[0].id), self.who(front[1].id), self.who(front[2].id)]
     }
 
-    /// A row for each weapon whose boost to ATK reaches only some races. No total has it.
+    /// A row for each weapon whose boost to ATK reaches only some races or one specialty. No total has it.
     pub(super) fn explain_limited(&self, gear: &Gear, class: &Class, front: &[Pick; 3], details: &mut Vec<Stat>) {
         let team = self.team(class, front);
         let mut rows: Vec<Stat> = Vec::new();
         for b in &gear.grid.limited {
-            let names: Vec<_> = team.iter().enumerate().filter(|(_, who)| b.reaches(&[], who.races))
+            let names: Vec<_> = team.iter().enumerate().filter(|(_, who)| b.reaches(who.types, who.races))
                 .map(|(n, _)| if n == 0 { "MC" } else { front[n - 1].actor.name.as_str() }).collect();
             if names.is_empty() { continue; }
             let label = b.race_label(&gear.hand_and_subs[b.weapon].1.name);
             // Copies add up like any other skills of one total.
             if let Some(row) = rows.iter_mut().find(|r| r.label == label) { row.value = row.value.map(|v| v + b.value); continue; }
             rows.push(Stat { group: "Weapon skills", label, value: Some(b.value), unit: "%",
-                condition: Some(format!("{} only ({}). Separate from grid-wide totals.", race_names(&b.races), names.join(", "))) });
+                condition: Some(format!("{} only ({}). Separate from grid-wide totals.", if b.races.is_empty() { type_names(&b.types) } else { race_names(&b.races) }, names.join(", "))) });
         }
         details.append(&mut rows);
     }
@@ -269,12 +276,12 @@ impl Catalog {
             let label = format!("{} #{} SL{}", w.name, copy.uid, copy.skill_level);
             decisions.push(Evidence::Equipment { message: format!("{label}: {}", c.names.join(", ")) });
             // The rest has no row of its own yet. The evidence lists it.
-            for (stat, value) in c.effects.iter().filter(|(stat, _)| !self.personal || matches!(stat.as_str(), "sabre_atk" | "sabre_hp" | "chain_cap")) {
-                let condition = if stat.starts_with("sabre_") {
-                    let (mc, places) = self.sabre_users(class, front);
+            for (stat, value) in c.effects.iter().filter(|(stat, _)| !self.personal || c.for_users(stat) || *stat == "chain_cap") {
+                let condition = if let Some((users, ..)) = c.dominion().filter(|_| c.for_users(stat)) {
+                    let (mc, places) = self.users(users, class, front);
                     let names: Vec<_> = mc.then_some("MC").into_iter().chain(places.into_iter().map(|i| front[i].actor.name.as_str())).collect();
                     if names.is_empty() { continue; }
-                    format!("Sabre specialty only ({}). Separate from grid-wide totals.", names.join(", "))
+                    format!("{} only ({}). Separate from grid-wide totals.", type_names(&[users.to_string()]), names.join(", "))
                 } else if stat == "chain_cap" {
                     "Chain burst cap only. No damage forecast.".into()
                 } else {
@@ -295,6 +302,22 @@ fn race_names(races: &[String]) -> String {
     if named.len() < races.len() { format!("{characters} and MC") } else { characters }
 }
 
+/// "Dagger specialty", in the form of a stated sword's row.
+fn type_names(types: &[String]) -> String {
+    format!("{} specialty", types.iter().map(|t| t[..1].to_uppercase() + &t[1..]).collect::<Vec<_>>().join(", "))
+}
+
+/// Names the chosen weapons that count without the drawback of their copy.
+pub(super) fn unknown_drawbacks(gear: &Gear, limits: &mut Caveats) {
+    let found = |w: &GridWeapon| super::worth::drawbacks(w).contains(&super::worth::Drawback::CopyDrawbackNotStated);
+    let list: Vec<_> = gear.hand_and_subs.iter().enumerate().filter(|(_, (_, w))| found(w)).map(|(n, (_, w))| (n, w.name.as_str())).collect();
+    if list.is_empty() { return; }
+    let subjects: Vec<_> = list.iter().map(|(n, _)| (evaluation::SourceKind::Weapon, *n)).collect();
+    let names: BTreeSet<_> = list.iter().map(|(_, name)| *name).collect();
+    limits.about(N::CopyDrawbackNotStated, &subjects, None,
+        format!("These weapons have a drawback that differs from copy to copy. SIERO doesn't know yours, so it isn't counted: {}.", names.into_iter().collect::<Vec<_>>().join(", ")));
+}
+
 /// Names the chosen weapons with a skill whose downside no rule evaluates.
 pub(super) fn unevaluated_costs(gear: &Gear, limits: &mut Caveats) {
     let (mut subjects, mut names) = (Vec::new(), Vec::new());
@@ -313,26 +336,43 @@ pub(super) fn unevaluated_costs(gear: &Gear, limits: &mut Caveats) {
         format!("SIERO can't evaluate a downside of these weapons, so the skill that has it isn't counted: {}.", names.join(", ")));
 }
 
-/// Everyone with the sabre specialty.
-pub(super) fn sabre_characters(db: &Connection) -> rusqlite::Result<BTreeSet<String>> {
-    db.prepare("SELECT id FROM characters WHERE instr(',' || lower(specialty) || ',', ',sabre,') > 0")?
-        .query_map([], |r| r.get(0))?.collect()
+impl Gear<'_> {
+    /// Whether `adjust` changes anything.
+    pub(super) fn adjusts(&self) -> bool { self.dominion.is_some() || self.advantage > 0. || !self.grid.limited.is_empty() }
+
+    pub(super) fn adjust(&self, raw: i64, health: i64, team: &[Share; 4]) -> (i64, i64) { self.adjustment(team).apply(raw, health) }
+
+    pub(super) fn adjustment(&self, team: &[Share; 4]) -> Adjustment {
+        Adjustment::new(self.advantage, self.dominion, self.grid.ex, !self.grid.limited.is_empty(), team)
+    }
+
+    /// What the boosts for some members do for one of them.
+    pub(super) fn share(&self, who: &Who) -> Share {
+        let (users, atk, _) = self.dominion.unwrap_or_default();
+        let (uses, limited) = (who.uses(users), &self.grid.limited);
+        let gain = if limited.is_empty() { 1. } else {
+            self.grid.gain(limited.iter().filter(|b| b.reaches(who.types, who.races)), if uses { atk } else { 0. })
+        };
+        Share { gain, uses }
+    }
 }
 
-impl Gear<'_> {
-    pub(super) fn adjust(&self, raw: i64, mut health: i64, team: &[Who; 4]) -> (i64, i64) {
+/// How much more ATK one member has than the grid's totals say, and whether the Atma or Ultima boost reaches them.
+#[derive(Clone, Copy)]
+pub(super) struct Share { pub gain: f64, pub uses: bool }
+
+/// What boosts that reach only some of the team do to the ranked ATK and HP.
+pub(super) struct Adjustment { pub factor: f64, health: i64 }
+
+impl Adjustment {
+    pub(super) fn new(advantage: f64, dominion: Option<(&str, f64, f64)>, ex: f64, limited: bool, team: &[Share; 4]) -> Self {
         // Average only the ranking proxy. Never report an averaged buff on individual actors.
-        let mut factor = 1. + self.advantage / 100.;
-        let share = team.iter().filter(|who| who.sabre).count() as f64 / 4.;
-        let (atk, hp) = self.dominion.unwrap_or_default();
-        if self.grid.limited.is_empty() {
-            factor *= 1. + share * atk / (100. + self.grid.ex);
-        } else {
-            factor *= team.iter().map(|who| {
-                self.grid.gain(self.grid.limited.iter().filter(|b| b.reaches(&[], who.races)), if who.sabre { atk } else { 0. })
-            }).sum::<f64>() / 4.;
-        }
-        health += (share * hp * 100.).round() as i64;
-        ((raw as f64 * factor).round() as i64, health)
+        let mut factor = 1. + advantage / 100.;
+        let (_, atk, hp) = dominion.unwrap_or_default();
+        let share = team.iter().filter(|who| who.uses).count() as f64 / 4.;
+        if limited { factor *= team.iter().map(|who| who.gain).sum::<f64>() / 4.; } else { factor *= 1. + share * atk / (100. + ex); }
+        Self { factor, health: (share * hp * 100.).round() as i64 }
     }
+
+    pub(super) fn apply(&self, raw: i64, health: i64) -> (i64, i64) { ((raw as f64 * self.factor).round() as i64, health + self.health) }
 }

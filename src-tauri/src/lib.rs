@@ -1,3 +1,5 @@
+mod feedback;
+mod import;
 mod inventory;
 
 use std::borrow::Cow;
@@ -15,6 +17,9 @@ struct AppState {
     db: Mutex<Database>,
     /// Apart from the pack, so an edit never waits for a team being built.
     inventory: Mutex<Store>,
+    /// Reads screenshots. Not in every build.
+    recognizer: import::Recognizer,
+    feedback: feedback::Feedback,
     mechanics: Option<String>,
     /// Rules for teams from the player's own Inventory, read from the pack once.
     rules: OnceLock<Rules>,
@@ -34,7 +39,9 @@ fn mechanics(state: &AppState) -> Result<&str, String> {
 async fn encounter_profiles(state: State<'_, AppState>) -> Result<std::collections::BTreeMap<String, desktop::Profile>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let mut profiles = desktop::profiles(db.game(), mechanics(&state)?)?;
-    if state.preview.is_some() {
+    if let Some(bundle) = &state.preview {
+        // The test inventories were made for some raids only.
+        profiles.retain(|id, _| bundle.iter().any(|v| v["request"]["raid"] == id.as_str()));
         for profile in profiles.values_mut() {
             profile.inventory_label = Some(desktop::TEST_LABEL);
         }
@@ -297,6 +304,15 @@ fn art_dirs(data_dir: Option<PathBuf>) -> Vec<PathBuf> {
     dirs
 }
 
+/// Where the screenshot recognizer is looked up: beside the executable, and in development
+/// builds also where `recognizer/package.py` puts it.
+fn recognizer_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<_> = exe_dir().map(|d| d.join("recognizer")).into_iter().collect();
+    #[cfg(debug_assertions)]
+    dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../pipeline/out/recognizer-package"));
+    dirs
+}
+
 /// Decodes %XX escapes in a URL path segment.
 fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
@@ -394,6 +410,24 @@ fn review_of(dir: &Path, pinned: bool) -> Option<serde_json::Value> {
     Some(info)
 }
 
+/// Where the Inventory and the pack are. The checks give a private review build a folder of their own, so they
+/// never touch the player's. Every other build ignores it. A folder that isn't there, or that is anywhere near
+/// the usual ones, stops the start: a mistyped value must not reach an Inventory.
+fn data_dir(usual: PathBuf, review: bool, own: Option<std::ffi::OsString>) -> std::io::Result<PathBuf> {
+    match own {
+        Some(own) if review => {
+            let own = PathBuf::from(own);
+            let refuse = |why: &str| Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("SIERO_CHECK_DATA {why}")));
+            if !own.is_absolute() || !own.is_dir() { return refuse("is not a folder"); }
+            // The usual folder may not exist yet. The one with every app's data does.
+            let (real, apps) = (own.canonicalize()?, usual.parent().unwrap_or(&usual).canonicalize()?);
+            if real.starts_with(&apps) || apps.starts_with(&real) { return refuse("is where apps keep their data"); }
+            Ok(own)
+        }
+        _ => Ok(usual),
+    }
+}
+
 fn installed(data_dir: &Path) -> Result<Database, Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     install_pack_from(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../pipeline/out")
@@ -407,6 +441,25 @@ fn installed(data_dir: &Path) -> Result<Database, Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_review_build_takes_another_data_folder() {
+        let base = std::env::temp_dir().join(format!("siero-folders-{}", std::process::id()));
+        let (apps, own) = (base.join("apps"), base.join("own"));
+        let usual = apps.join("app.siero.desktop.review");
+        for dir in [&own, &usual, &apps.join("app.siero.desktop")] { std::fs::create_dir_all(dir).unwrap(); }
+        assert_eq!(data_dir(usual.clone(), true, None).unwrap(), usual);
+        assert_eq!(data_dir(usual.clone(), true, Some(own.clone().into())).unwrap(), own);
+        assert_eq!(data_dir(usual.clone(), false, Some(own.clone().into())).unwrap(), usual);
+        // Falling back to the usual folder would let a check write into it.
+        assert!(data_dir(usual.clone(), true, Some(own.join("siero-not-there").into())).is_err());
+        assert!(data_dir(usual.clone(), true, Some("relative".into())).is_err());
+        // The player's folder, the review build's own, the ones around them, and the same by another way.
+        for near in [apps.join("app.siero.desktop"), usual.clone(), apps.clone(), base.clone(), own.join("..").join("apps")] {
+            assert!(data_dir(usual.clone(), true, Some(near.into())).is_err());
+        }
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn review_note_names_the_pack_in_use() {
@@ -441,7 +494,8 @@ mod tests {
         assert!(db.game().is_readonly("main").unwrap());
         let facts: String = db.game().query_row("SELECT value FROM meta WHERE key='composition'", [],
             |row| row.get(0)).unwrap();
-        let profiles = desktop::profiles(db.game(), &facts).unwrap();
+        let mut profiles = desktop::profiles(db.game(), &facts).unwrap();
+        profiles.retain(|id, _| bundle.iter().any(|v| v["request"]["raid"] == id.as_str()));
         assert_eq!(profiles.len(), 7);
         assert_eq!(bundle.len(), 14);
         for raid in profiles.keys() {
@@ -474,17 +528,18 @@ pub fn run() {
         .register_uri_scheme_protocol("art", serve_art)
         .setup(|app| {
             // The pack comes first: if it cannot be opened, the player file is not touched.
-            let (db, preview, inventory) = match std::env::var_os("SIERO_QUALIFICATION_DIR") {
+            let (db, preview, inventory, data) = match std::env::var_os("SIERO_QUALIFICATION_DIR") {
                 Some(dir) => {
                     let (db, profiles) = qualification(Path::new(&dir))?;
                     let inventory = Store::temporary(Items::load(db.game())?)?;
-                    (db, Some(profiles), inventory)
+                    (db, Some(profiles), inventory, None)
                 }
                 None => {
-                    let dir = app.path().app_data_dir()?;
+                    let review = exe_dir().is_some_and(|dir| review_of(&dir, false).is_some());
+                    let dir = data_dir(app.path().app_data_dir()?, review, std::env::var_os("SIERO_CHECK_DATA"))?;
                     let db = installed(&dir)?;
                     let inventory = Store::open(&dir, Items::load(db.game())?);
-                    (db, None, inventory)
+                    (db, None, inventory, Some(dir))
                 }
             };
 
@@ -503,7 +558,9 @@ pub fn run() {
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("../pipeline/out/composition.json")).ok());
             let pictures = siero_core::raid_states::weapon_pictures(db.game());
             let review = exe_dir().and_then(|dir| review_of(&dir, preview.is_some()));
+            let recognizer = import::Recognizer::new(recognizer_dirs());
             app.manage(AppState {
+                feedback: feedback::Feedback::new(data.as_deref(), recognizer.folder()),
                 preview,
                 pictures,
                 review,
@@ -511,6 +568,7 @@ pub fn run() {
                 rules: OnceLock::new(),
                 db: Mutex::new(db),
                 inventory: Mutex::new(inventory),
+                recognizer,
                 material,
             });
 
@@ -520,7 +578,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![status, raids, review, item_info, enmity_skills, catalog, proven_teams, team_needs, encounter_profiles, build_team, team_choices, inventory_team, window_material, window_tint, open_link,
             inventory::inventory_catalog, inventory::inventory_list, inventory::inventory_add,
-            inventory::inventory_update, inventory::inventory_remove, inventory::inventory_restore])
+            inventory::inventory_update, inventory::inventory_remove, inventory::inventory_restore,
+            inventory::account_read, inventory::account_take_over, inventory::account_set_unlocks,
+            inventory::account_set_sub_aura_slots, inventory::account_set_weapon_skill,
+            import::import_available, import::import_read, import::import_fields, import::import_close, import::inventory_import,
+            feedback::import_feedback])
         .run(tauri::generate_context!())
         .expect("error while running SIERO");
 }

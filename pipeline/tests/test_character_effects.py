@@ -176,3 +176,55 @@ class PartiesTargetTest(unittest.TestCase):
     def test_all_parties_is_team_wide(self):
         got = statuses("All parties gain {{status|ATK Up|a=40%|t=3T|m=n}}.")
         self.assertEqual(got[0]["target"], "team")
+
+
+class ChargeAttackNumbersTest(unittest.TestCase):
+    @staticmethod
+    def forms(body, cid="1"):
+        from pipeline.siero_pipeline.character_effects import parse_page
+        page = "{{Character\n|id=%s\n%s\n}}" % (cid, body)
+        skill = [s for s in parse_page(page)["skills"] if s["kind"] == "ougi"][0]
+        return [(f["multiplier"], f["cap"], f["condition"]) for f in skill["forms"]]
+
+    def test_cap_comes_from_the_damage_sentence(self):
+        body = ("|ougi_name=A\n|ougi_desc={{tt|500%|Massive}} Wind damage to a foe.<br />"
+                "(100% Bonus Wind damage to a foe [Damage cap: ~110,000 per hit].)")
+        self.assertEqual(self.forms(body), [(500.0, None, "target:self")])
+
+    def test_stage_and_mode_numbers_carry_their_need(self):
+        row = "{{tt|%s%%|x}} damage to a foe (Damage cap: ~%s)."
+        body = ("|ougi_name=A\n|ougi_desc=" + row % (500, "1,000") + "\n|ougi2_name=B\n|ougi2_label=After Stage 5 Transcendence:"
+                "\n|ougi2_desc=" + row % (1350, "3,000"))
+        self.assertEqual(self.forms(body), [(500.0, 1000.0, "target:self"), (1350.0, 3000.0, "target:self;transcendence:5")])
+        body = ("|ougi_name=A\n|ougi_desc=" + row % (450, "1,000") + "\n|ougi2_name=B\n|ougi2_label=Rampage mode:"
+                "\n|ougi2_desc=" + row % (1000, "3,000"))
+        self.assertEqual(self.forms(body, "3040267000"),
+                         [(450.0, 1000.0, "target:self"), (1000.0, 3000.0, "target:self;battle:Rampage mode")])
+        with self.assertRaises(ValueError):
+            self.forms(body.replace("Rampage", "Calm"), "3040267000")
+
+
+class SubAllyTest(unittest.TestCase):
+    def test_back_row_effects_are_marked(self):
+        from pipeline.siero_pipeline.character_effects import support_effects
+        up = "All allies gain {{status|ATK Up|a=10%}}."
+        got = support_effects(up + "<br />'''When Sub Ally:''' All allies gain {{status|DEF Up|a=20%}}.")
+        self.assertEqual([(e["stat"], e.get("back_row")) for e in got], [("atk_up", None), ("def_up", "sub_ally")])
+        got = support_effects("'''When Switching to Main Ally:''' Gain {{status|DEF Up|a=20%}}.")
+        self.assertEqual([e.get("back_row") for e in got], ["switched_in"])
+
+    def test_a_repeated_heading_in_a_level_up_note_adds_nothing(self):
+        from pipeline.siero_pipeline.character_effects import support_effects
+        head = "'''When Sub Ally:'''<br />"
+        note = "\n|des1=Skill upgrades to:<br/>" + head + "Boost to specs."
+        self.assertEqual(support_effects(head + note), [])
+
+    def test_a_status_only_the_back_row_spends_is_marked(self):
+        from pipeline.siero_pipeline.character_effects import support_effects
+        text = ("MC starts with {{status|Dodge All 3}}.<br />'''When Sub Ally:'''<br />"
+                "MC dodges (Consumes 1 {{status|Dodge All 1}}).")
+        self.assertEqual(support_effects(text)[0]["back_row"], "sub_ally")
+
+    def test_a_cap_is_not_bonus_damage(self):
+        got = statuses("All allies gain {{status|Skill DMG Cap Boosted|a=6%}}.")
+        self.assertNotEqual(got[0]["stat"], "echo")

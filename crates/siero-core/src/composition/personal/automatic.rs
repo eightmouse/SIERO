@@ -10,7 +10,6 @@ use crate::composition::assumptions::Choice;
 /// Searches for class packages, and support summons compared. More would only take longer.
 const MOST_SEARCHES: usize = 12;
 const MOST_SUPPORTS: usize = 40;
-const AT_ONCE: usize = 4;
 /// Other support summons to name.
 const MOST_OTHERS: usize = 5;
 /// Characters the packages are first compared with.
@@ -256,16 +255,6 @@ fn offers(rules: &Rules, wish: &Wish, foe: Element, considered: &Considered) -> 
     list
 }
 
-/// Runs over the items on a few threads and keeps their order.
-fn spread<T: Sync, R: Send>(items: &[T], run: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let size = items.len().div_ceil(AT_ONCE).max(1);
-    std::thread::scope(|scope| {
-        let run = &run;
-        let parts: Vec<_> = items.chunks(size).map(|part| scope.spawn(move || part.iter().map(run).collect::<Vec<_>>())).collect();
-        parts.into_iter().flat_map(|p| p.join().expect("a search panicked")).collect()
-    })
-}
-
 struct Scout {
     priority: Vec<i64>,
     front: Vec<String>,
@@ -273,7 +262,9 @@ struct Scout {
 
 fn scout(catalog: &Catalog, inventory: &Inventory, job: &Job, wish: &Wish) -> Option<Scout> {
     let inventory = Inventory { jobs: vec![job.clone()], ..inventory.clone() };
-    let (build, _) = catalog.build_or_recover(&inventory, &wish.raid, wish.plan != Plan::Normal, wish.plan).ok()?;
+    let (mut build, _) = catalog.build_or_recover(&inventory, &wish.raid, wish.plan != Plan::Normal, wish.plan).ok()?;
+    // The full search is judged by the finished team, like the final request.
+    if !catalog.quick { catalog.polish(&inventory, &wish.raid, wish.plan != Plan::Normal, wish.plan, &mut build); }
     Some(Scout { priority: build.priority, front: build.selections.characters[..3].iter().map(|c| c.id.clone()).collect() })
 }
 
@@ -298,6 +289,11 @@ fn lenders(rules: &Rules, wish: &Wish, available: &[Support], element: Element) 
     let worth = |s: &Summon| best(&s.main, element, "atk") + best(&s.main, element, "aura_boost");
     found.sort_by(|a, b| (Reverse(worth(&a.1)), &a.0.support.id, Reverse(a.0.support.uncap)).cmp(&(Reverse(worth(&b.1)), &b.0.support.id, Reverse(b.0.support.uncap))));
     Ok(found)
+}
+
+/// What a summon's main aura raises, as (stat, group).
+fn aura_kinds(s: &Summon) -> BTreeSet<(&str, &str)> {
+    s.main.iter().map(|b| (b.stat.as_str(), b.group.as_str())).collect()
 }
 
 /// `Err` outside is a pack mismatch. A refusal is a normal answer.
@@ -350,13 +346,13 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
     };
 
     let request = ask(vec![first.job.clone()], Some(lender.0.support.clone()));
-    let assets = rules.resolve_with(rules.catalog.resolve(snapshot), &weapon_skills)?;
+    let assets = rules.resolve_open(rules.catalog.resolve(snapshot), &weapon_skills)?;
     let mut pool = collect(rules, &assets, element, &request);
     let jobs = packages.iter().map(|p| p.job.clone()).collect();
     let Ok(Prepared { mut catalog, inventory, .. }) = prepare(rules, &mut pool, element, &request, (jobs, vec![])) else {
         return answer(request, compared, vec![], vec![]);
     };
-    catalog.explain = false;
+    (catalog.explain, catalog.quick) = (false, true);
 
     // Rank the packages by what they could reach with some characters, then let full searches
     // decide. Each found team shows which packages would suit it better, which are searched next.
@@ -388,15 +384,20 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
             .zip(spread(&kinds, |t| fronts.iter().filter_map(|f| Catalog::promise(raid, *f, *t, wish.plan, route, bar)).max())).collect();
         packages.iter().map(|p| of[&p.tools]).collect()
     };
+    // One that a party takes once fits any grid as a sub weapon, so its ATK says nothing about the class.
     let hand: Vec<i64> = packages.iter().map(|p| catalog.resolved.values()
-        .filter(|w| p.weapons.contains(&w.weapon_type)).map(|w| w.atk as i64).max().unwrap_or(-1)).collect();
+        .filter(|w| p.weapons.contains(&w.weapon_type)).map(|w| if equip_limits(w).is_empty() { w.atk as i64 } else { 0 }).max().unwrap_or(-1)).collect();
+    // ATK for some members only depends on who is in front, and the package decides who is needed there.
+    let by_member = !catalog.configured.is_empty() || catalog.resolved.values().flat_map(|w| &w.bonuses)
+        .any(|b| b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p.starts_with("race:") || p.starts_with("users:"))));
     // Packages still worth a search, the most promising first. One with the same weapon types as a
     // searched one has to promise more than that. Before there is a team, all of them count.
+    // With `ties`, those that promise the same come too.
     type Hopes = Vec<Option<[i64; 9]>>;
-    let open = |hopes: &Hopes, done: &BTreeMap<usize, Option<Scout>>, least: Option<&[i64]>| -> Vec<usize> {
+    let open = |hopes: &Hopes, done: &BTreeMap<usize, Option<Scout>>, least: Option<&[i64]>, ties: bool| -> Vec<usize> {
         let mut order: Vec<_> = (0..packages.len()).filter(|i| hand[*i] >= 0 && !done.contains_key(i))
             .filter(|&i| least.is_none_or(|l| hopes[i].is_some_and(|h| h[..] > *l || (h[..] == *l
-                && !done.keys().any(|&d| packages[d].weapons == packages[i].weapons && hopes[d] >= hopes[i]))))).collect();
+                && (ties || !done.keys().any(|&d| packages[d].weapons == packages[i].weapons && hopes[d] >= hopes[i])))))).collect();
         order.sort_by_key(|&i| (Reverse(hopes[i]), Reverse(hand[i]), i));
         // Different weapon types and then different classes come before variations of one class.
         let (mut types, mut classes) = (BTreeSet::new(), BTreeSet::new());
@@ -416,10 +417,13 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
             if let Ok(front) = <[Pick; 3]>::try_from(front) { fitting = promise(&[front]); }
         }
         let least = best.map(|s| s.priority[..9].to_vec());
-        let [a, b] = [&fitting, &sampled].map(|hopes| open(hopes, &done, least.as_deref()));
-        let both = (0..a.len().max(b.len())).flat_map(|n| [a.get(n), b.get(n)]).flatten();
-        let mut seen = BTreeSet::new();
-        let mut batch: Vec<usize> = both.copied().filter(|i| seen.insert(*i)).collect();
+        let next = |ties| {
+            let [a, b] = [&fitting, &sampled].map(|hopes| open(hopes, &done, least.as_deref(), ties));
+            let mut seen = BTreeSet::new();
+            (0..a.len().max(b.len())).flat_map(|n| [a.get(n), b.get(n)]).flatten().copied().filter(|i| seen.insert(*i)).collect::<Vec<usize>>()
+        };
+        let mut batch = next(false);
+        if batch.is_empty() && by_member { batch = next(true); }
         if batch.is_empty() { break; }
         if done.len() == MOST_SEARCHES { compared.left_out = true; break; }
         batch.truncate(AT_ONCE.min(MOST_SEARCHES - done.len()));
@@ -440,7 +444,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
         Some(i) => vec![i],
         None => { let mut all: Vec<_> = done.keys().copied().collect(); all.sort_by_key(|&i| (Reverse(sampled[i]), i)); all }
     };
-    let Some(&main) = tried.first() else {
+    let Some(&(mut main)) = tried.first() else {
         // No class has a main weapon to use, which the refusal explains.
         return answer(request, compared, vec![], vec![]);
     };
@@ -455,10 +459,40 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
         if let Some(s) = &scout { working.push((s.priority.clone(), other)); }
         if let Some(s) = scout.filter(|s| most.as_ref().is_none_or(|m| s.priority > *m)) { (most, lender) = (Some(s.priority), other); }
     }
+    if most.is_some() {
+        // The short search can miss more with one kind of aura or one package than with another, and
+        // another package can suit another support better. So the best support of each kind and the best
+        // few packages compete once more with the full one. The other packages only get the best two.
+        working.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut kinds = BTreeSet::new();
+        let finalists: Vec<_> = working.iter().map(|w| w.1).filter(|l| kinds.insert(aura_kinds(&l.1))).take(AT_ONCE).collect();
+        let mut close: Vec<_> = done.iter().filter_map(|(i, s)| Some((&s.as_ref()?.priority, Reverse(*i)))).collect();
+        close.sort_by(|a, b| b.cmp(a));
+        let pairs: Vec<_> = close.iter().take(AT_ONCE).flat_map(|(_, i)| {
+            finalists.iter().take(if i.0 == main { AT_ONCE } else { 2 }).map(move |l| (i.0, *l))
+        }).collect();
+        if pairs.len() > 1 {
+            let full = spread(&pairs, |(i, lender)| {
+                let (mut c, inv) = with(lender);
+                c.quick = false;
+                scout(&c, &inv, &packages[*i].job, wish)
+            });
+            let found: Vec<_> = pairs.iter().zip(full).filter_map(|(&(i, l), s)| Some((s?.priority, i, l))).collect();
+            // The first of equals, which the short searches preferred.
+            if let Some((_, i, l)) = found.iter().rev().max_by(|a, b| a.0.cmp(&b.0)) {
+                lender = l;
+                if *i != main {
+                    main = *i;
+                    // The other supports were compared with another package. Keep those that work with this one.
+                    working = found.iter().filter(|f| f.1 == main).map(|f| (f.0.clone(), f.2)).collect();
+                    working.sort_by(|a, b| b.0.cmp(&a.0));
+                }
+            }
+        }
+    }
     let support = Some(lender.0.support.clone());
     if most.is_some() {
         let p = &packages[main];
-        working.sort_by(|a, b| b.0.cmp(&a.0));
         let rest = working.into_iter().map(|(_, l)| l.0.support.clone()).filter(|s| Some(s) != support.as_ref()).take(MOST_OTHERS).collect();
         return answer(ask(vec![p.job.clone()], support), compared, p.others.clone(), rest);
     }
