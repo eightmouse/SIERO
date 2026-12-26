@@ -509,9 +509,8 @@ fn shortlist(summons: &BTreeMap<String, Summon>, element: Element, aura_slots: b
     if summons.is_empty() { return Err(Reason::TooFew { kind: Kind::Summon, usable: 0, needed: 1 }); }
     let mains = distinct_mains(summons, element);
     if mains.is_empty() { return Err(Reason::NoMainSummon); }
-    Ok(mains.into_iter().map(|main| {
-        (main.clone(), subs_beside(summons, main, element, aura_slots, |_| true))
-    }).collect())
+    let beside = Beside::new(summons, element, aura_slots);
+    Ok(mains.into_iter().map(|main| (main.clone(), beside.subs(main, |_| true))).collect())
 }
 
 /// What a sub summon boosts: normal and Omega weapon skills.
@@ -532,45 +531,56 @@ fn weaker_subs(summons: &BTreeMap<String, Summon>, listed: &BTreeMap<String, [Ve
         all.dedup();
         all
     });
+    let beside = Beside::new(summons, element, aura_slots);
     listed.iter().map(|(main, all)| {
         let mut found: Vec<[Vec<String>; 2]> = Vec::new();
         for normal in &steps[0] { for omega in &steps[1] {
-            let within = |s: &Summon| { let [n, o] = boosts(s, element); n <= *normal && o <= *omega };
-            let subs = subs_beside(summons, main, element, aura_slots, within);
+            let subs = beside.subs(main, |[n, o]| n <= *normal && o <= *omega);
             if subs != *all && !found.contains(&subs) { found.push(subs); }
         } }
         (main.clone(), found)
     }).collect()
 }
 
-/// The stat subs and aura candidates beside a main summon, from those that `may` be used. Stat slots
-/// are filled first, and stay open if there aren't enough.
-fn subs_beside(summons: &BTreeMap<String, Summon>, main: &String, element: Element, aura_slots: bool, may: impl Fn(&Summon) -> bool)
-    -> [Vec<String>; 2]
-{
-    let mut left: Vec<_> = summons.iter().filter(|(id, s)| *id != main && may(s)).map(|(id, _)| id.clone()).collect();
-    left.sort_by_key(|id| (Reverse(summons[id].atk as i64), id.clone()));
-    let stat_subs: Vec<_> = left.drain(..left.len().min(4)).collect();
-    let mut auras = Vec::new();
-    if aura_slots {
-        let worth = |id: &String, (stat, group): (&str, &str)| summons[id].sub.iter()
+/// What an aura slot can be filled for.
+const AURA_KINDS: [(&str, &str); 5] = [("aura_boost", "normal"), ("aura_boost", "omega"), ("advantage", ""), ("hp", ""), ("damage_cap", "")];
+
+/// The summons that can go beside a main one, by ATK, with what decides who does.
+struct Beside<'a> {
+    summons: Vec<(&'a String, [i64; 5], [f64; 2])>,
+    aura_slots: bool,
+}
+
+impl<'a> Beside<'a> {
+    fn new(summons: &'a BTreeMap<String, Summon>, element: Element, aura_slots: bool) -> Self {
+        let mut all: Vec<_> = summons.iter().collect();
+        all.sort_by_key(|(id, s)| (Reverse(s.atk as i64), id.as_str()));
+        let worth = |s: &Summon| AURA_KINDS.map(|(stat, group)| s.sub.iter()
             .filter(|b| b.stat == stat && (group.is_empty() || b.group == group) && engine::applies_to_element(b, element))
-            .map(|b| (b.value * 100.) as i64).max().unwrap_or(0);
-        let mut take = |kind, more_than: i64| {
-            let id = left.iter().min_by_key(|id| (Reverse(worth(id, kind)), Reverse(summons[*id].atk as i64), id.as_str())).cloned();
-            if let Some(id) = id.filter(|id| worth(id, kind) > more_than) {
-                left.retain(|x| *x != id);
-                auras.push(id);
-            }
-        };
-        for kind in [("aura_boost", "normal"), ("aura_boost", "omega"), ("advantage", "")] {
-            take(kind, stat_subs.iter().map(|id| worth(id, kind)).max().unwrap_or(0));
-        }
-        // One more HP aura than caps, because the strongest of a kind may already sit in a stat slot.
-        // A summon that adds nothing readable isn't a reason to fill the slot.
-        for kind in [("hp", ""), ("damage_cap", ""), ("hp", "")] { take(kind, 0); }
+            .map(|b| (b.value * 100.) as i64).max().unwrap_or(0));
+        Self { summons: all.into_iter().map(|(id, s)| (id, worth(s), boosts(s, element))).collect(), aura_slots }
     }
-    [stat_subs, auras]
+
+    /// The stat subs and aura candidates, from those whose boosts to weapon skills `may` be used. Stat slots are filled
+    /// first, and stay open if there aren't enough.
+    fn subs(&self, main: &String, may: impl Fn([f64; 2]) -> bool) -> [Vec<String>; 2] {
+        let mut left = self.summons.iter().filter(|(id, _, boosts)| *id != main && may(*boosts));
+        let stat_subs: Vec<_> = left.by_ref().take(4).collect();
+        let mut auras: Vec<&String> = Vec::new();
+        if self.aura_slots {
+            let mut left: Vec<_> = left.collect();
+            let mut take = |kind: usize, more_than: i64| {
+                // The first of the strongest, which has the most ATK.
+                let Some(at) = (0..left.len()).max_by_key(|n| (left[*n].1[kind], Reverse(*n))).filter(|n| left[*n].1[kind] > more_than) else { return };
+                auras.push(left.remove(at).0);
+            };
+            for kind in 0..3 { take(kind, stat_subs.iter().map(|s| s.1[kind]).max().unwrap_or(0)); }
+            // One more HP aura than caps, because the strongest of a kind may already sit in a stat slot.
+            // A summon that adds nothing readable isn't a reason to fill the slot.
+            for kind in [3, 4, 3] { take(kind, 0); }
+        }
+        [stat_subs.into_iter().map(|s| s.0.clone()).collect(), auras.into_iter().cloned().collect()]
+    }
 }
 
 /// Reserves worth asking for: the strongest passives, three at most. Everyone else can only fill
@@ -726,7 +736,8 @@ fn prepare(rules: &Rules, pool: &mut Pool, element: Element, request: &Request, 
         most_boosts: ([0.; 2], true),
         least_boosts: [0.; 2],
         quick: false,
-        explain: true,
+        // Only the chosen team is explained.
+        explain: false,
     };
     catalog.measure_subs();
     Ok(Prepared { catalog, inventory, support, jobs, refused, reserves_pruned })
@@ -914,16 +925,19 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
         return Ok(Err(Box::new(Refusal { identity, reason: Reason::WeaponSkills(*uid), assets: reviewed(assets, outcomes) })));
     }
     let mut pool = collect(rules, &assets, element, request);
-    let Prepared { catalog, mut inventory, support, jobs, refused, reserves_pruned } = match packages(rules, request).and_then(|jobs| prepare(rules, &mut pool, element, request, jobs)) {
+    let Prepared { catalog, inventory, support, jobs, refused, reserves_pruned } = match packages(rules, request).and_then(|jobs| prepare(rules, &mut pool, element, request, jobs)) {
         Ok(p) => p,
         Err(reason) => return Ok(Err(Box::new(Refusal { identity, reason, assets: reviewed(assets, pool.outcomes) }))),
     };
     // One search per package keeps each within its own budget. Priorities are comparable.
     let (mut chosen, mut failed, mut open): (Option<(Build, Pruned)>, _, _) = (None, Vec::new(), false);
-    for job in jobs {
-        let id = job.id.clone();
-        inventory.jobs = vec![job];
-        match catalog.build_or_recover(&inventory, &request.raid, request.plan != Plan::Normal, request.plan) {
+    let found = spread(&jobs, |job| {
+        let inventory = Inventory { jobs: vec![job.clone()], ..inventory.clone() };
+        catalog.build_or_recover(&inventory, &request.raid, request.plan != Plan::Normal, request.plan)
+    });
+    for (job, found) in jobs.into_iter().zip(found) {
+        let id = job.id;
+        match found {
             Ok(b) if chosen.as_ref().is_none_or(|old| b.0.priority > old.0.priority) => chosen = Some(b),
             Ok(_) => {}
             Err(miss) => {
@@ -933,7 +947,9 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
         }
     }
     if let Some((build, _)) = &mut chosen {
-        catalog.polish(&inventory, &request.raid, request.plan != Plan::Normal, request.plan, build);
+        let ca = request.plan != Plan::Normal;
+        catalog.polish(&inventory, &request.raid, ca, request.plan, build);
+        build.evaluation = catalog.explain_build(&inventory, &request.raid, ca, request.plan, build).map(Box::new);
     }
     let picked = chosen.iter().flat_map(|(b, _)| &b.selections.summons).map(|s| &s.id);
     let listed: BTreeSet<&String> = picked.chain(catalog.subs.keys()).chain(catalog.subs.values().chain(catalog.weaker_subs.values().flatten()).flatten().flatten()).collect();

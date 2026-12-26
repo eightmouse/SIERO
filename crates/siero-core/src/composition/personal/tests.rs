@@ -699,6 +699,60 @@ fn passives_of_characters_raise_normal_and_omega_skills_wherever_they_stand() {
     assert_eq!(front.3, one.3);
 }
 
+/// A skill that needs a boost of 280% looks at each kind of weapon skill alone. The encounter's 60% count for
+/// its own family only, as gbf.wiki says of the Omega III raids. Character passives count too.
+#[test]
+fn a_skill_that_needs_280_percent_counts_from_exactly_there() {
+    use crate::composition::evaluation::{Domain, Reason as Why, Status};
+    let element: Element = serde_json::from_value(json!(ELEMENTS[1].0)).unwrap();
+    let omega = engine::omega_family(element).unwrap();
+    // Boosts from auras, the passive, the family that the encounter boosts, and whether the skill counts.
+    for (boosts, passive, family, counts) in [
+        ([0, 219], 0, Some(omega), false),
+        ([0, 220], 0, Some(omega), true),
+        ([200, 200], 0, Some(omega), false),
+        ([220, 0], 0, Some(omega), false),
+        ([0, 200], 20, Some(omega), true),
+        ([0, 200], 0, Some(omega), false),
+        ([0, 220], 0, None, false),
+        ([280, 0], 0, Some(omega), true),
+        ([279, 0], 0, Some(omega), false),
+    ] {
+        let mut skills: Vec<_> = ["c1", "c2", "c3"].map(|id| (id, json!({"triple": true, "echo": true, "debuffs": ["atk down"]}))).into();
+        if passive > 0 { skills[0].1.as_object_mut().unwrap().extend(json!({"family_passive": passive, "family": omega}).as_object().unwrap().clone()); }
+        let aura = |id: &str, group: &str, value: i32, names: &str| if value == 0 { String::new() } else {
+            format!("DELETE FROM effects WHERE source_id='{id}:main';
+                UPDATE summons SET aura='{value}% boost to {names} weapon skills.' WHERE id='{id}';
+                INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,certainty)
+                VALUES ('summon_aura','{id}:main','aura_boost','{group}','{{\"value\":{value}}}','documented');")
+        };
+        let raid = family.map_or(String::new(), |f| format!("UPDATE meta SET value=json_set(value,'$.raids.{0}.family','{1}','$.raids.{0}.boost',60) WHERE key='composition';",
+            format_args!("\"{}\"", ELEMENTS[1].2), f.replace('\'', "''")));
+        // Only s7 can lead, and s8 is lent.
+        let sql = [
+            format!("UPDATE weapon_skills SET name='{} Might'; UPDATE effects SET modifier_group='omega' WHERE source_kind='weapon_skill';
+                DELETE FROM effects WHERE source_id IN ('s1:main','s2:main','s3:main','s4:main','s5:main','s6:main');", omega.replace('\'', "''")),
+            aura("s7", "normal", boosts[0], "Water''s, Tsunami''s, and Hoarfrost''s"), aura("s8", "omega", boosts[1], "Oceansoul''s"), raid,
+            second("w1", &[("damage_amp", json!({"value": 5}), Some("boost_at_least:280"))]),
+        ].concat();
+        let (mut store, rules) = setup_with(1, &skills, &sql);
+        enough(&mut store);
+        let r = run(&rules, &store, &ask(1)).unwrap();
+        let row = |label: &str| r.build.details.iter().find(|d| d.label == label).and_then(|d| d.value).unwrap_or(0.);
+        assert_eq!(row("Omega boost from characters"), f64::from(passive));
+        let effects = &r.build.evaluation.as_ref().unwrap().effects;
+        let found: Vec<_> = effects.iter().filter(|e| e.domain == Some(Domain::DamageAmplified)).map(|e| (e.status, e.reason)).collect();
+        let expected = if counts { (Status::Active, None) } else { (Status::Inactive, Some(Why::SkillBoostTooLow)) };
+        assert_eq!(found, vec![expected; 2], "{boosts:?} {passive} {family:?}");
+    }
+    // The boost of a raid for another element never gets that far.
+    let raid = format!("$.raids.{}", ELEMENTS[1].2);
+    let (mut store, rules) = setup_with(1, &ECHO(), &format!("UPDATE meta SET value=json_set(value,'{raid}.family','{}','{raid}.boost',60)
+        WHERE key='composition';", engine::omega_family(Element::Fire).unwrap().replace('\'', "''")));
+    enough(&mut store);
+    assert_eq!(refused(&rules, &store, &ask(1)), Reason::UnsupportedEncounter);
+}
+
 /// Nine locked copies, and five hands of which w6 has the least ATK.
 fn locked(n: usize, store: &mut Store) -> Request {
     for i in 1..=6 { own(store, Kind::Character, &format!("c{i}"), json!({})); }

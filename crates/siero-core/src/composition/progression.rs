@@ -337,19 +337,42 @@ pub(super) fn unevaluated_costs(gear: &Gear, limits: &mut Caveats) {
 }
 
 impl Gear<'_> {
-    pub(super) fn adjust(&self, raw: i64, mut health: i64, team: &[Who; 4]) -> (i64, i64) {
-        // Average only the ranking proxy. Never report an averaged buff on individual actors.
-        let mut factor = 1. + self.advantage / 100.;
-        let (users, atk, hp) = self.dominion.unwrap_or_default();
-        let share = team.iter().filter(|who| who.uses(users)).count() as f64 / 4.;
-        if self.grid.limited.is_empty() {
-            factor *= 1. + share * atk / (100. + self.grid.ex);
-        } else {
-            factor *= team.iter().map(|who| {
-                self.grid.gain(self.grid.limited.iter().filter(|b| b.reaches(who.types, who.races)), if who.uses(users) { atk } else { 0. })
-            }).sum::<f64>() / 4.;
-        }
-        health += (share * hp * 100.).round() as i64;
-        ((raw as f64 * factor).round() as i64, health)
+    /// Whether `adjust` changes anything.
+    pub(super) fn adjusts(&self) -> bool { self.dominion.is_some() || self.advantage > 0. || !self.grid.limited.is_empty() }
+
+    pub(super) fn adjust(&self, raw: i64, health: i64, team: &[Share; 4]) -> (i64, i64) { self.adjustment(team).apply(raw, health) }
+
+    pub(super) fn adjustment(&self, team: &[Share; 4]) -> Adjustment {
+        Adjustment::new(self.advantage, self.dominion, self.grid.ex, !self.grid.limited.is_empty(), team)
     }
+
+    /// What the boosts for some members do for one of them.
+    pub(super) fn share(&self, who: &Who) -> Share {
+        let (users, atk, _) = self.dominion.unwrap_or_default();
+        let (uses, limited) = (who.uses(users), &self.grid.limited);
+        let gain = if limited.is_empty() { 1. } else {
+            self.grid.gain(limited.iter().filter(|b| b.reaches(who.types, who.races)), if uses { atk } else { 0. })
+        };
+        Share { gain, uses }
+    }
+}
+
+/// How much more ATK one member has than the grid's totals say, and whether the Atma or Ultima boost reaches them.
+#[derive(Clone, Copy)]
+pub(super) struct Share { pub gain: f64, pub uses: bool }
+
+/// What boosts that reach only some of the team do to the ranked ATK and HP.
+pub(super) struct Adjustment { pub factor: f64, health: i64 }
+
+impl Adjustment {
+    pub(super) fn new(advantage: f64, dominion: Option<(&str, f64, f64)>, ex: f64, limited: bool, team: &[Share; 4]) -> Self {
+        // Average only the ranking proxy. Never report an averaged buff on individual actors.
+        let mut factor = 1. + advantage / 100.;
+        let (_, atk, hp) = dominion.unwrap_or_default();
+        let share = team.iter().filter(|who| who.uses).count() as f64 / 4.;
+        if limited { factor *= team.iter().map(|who| who.gain).sum::<f64>() / 4.; } else { factor *= 1. + share * atk / (100. + ex); }
+        Self { factor, health: (share * hp * 100.).round() as i64 }
+    }
+
+    pub(super) fn apply(&self, raw: i64, health: i64) -> (i64, i64) { ((raw as f64 * self.factor).round() as i64, health + self.health) }
 }

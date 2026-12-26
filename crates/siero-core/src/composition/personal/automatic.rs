@@ -10,7 +10,6 @@ use crate::composition::assumptions::Choice;
 /// Searches for class packages, and support summons compared. More would only take longer.
 const MOST_SEARCHES: usize = 12;
 const MOST_SUPPORTS: usize = 40;
-const AT_ONCE: usize = 4;
 /// Other support summons to name.
 const MOST_OTHERS: usize = 5;
 /// Characters the packages are first compared with.
@@ -254,16 +253,6 @@ fn offers(rules: &Rules, wish: &Wish, foe: Element, considered: &Considered) -> 
     let mut list: Vec<_> = all.into_iter().zip(covered).filter(|(_, covered)| !covered).map(|(p, _)| p).collect();
     list.sort_by(|a, b| (a.open, row(&a.job.id), &a.job.id, &a.job.skills).cmp(&(b.open, row(&b.job.id), &b.job.id, &b.job.skills)));
     list
-}
-
-/// Runs over the items on a few threads and keeps their order.
-fn spread<T: Sync, R: Send>(items: &[T], run: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let size = items.len().div_ceil(AT_ONCE).max(1);
-    std::thread::scope(|scope| {
-        let run = &run;
-        let parts: Vec<_> = items.chunks(size).map(|part| scope.spawn(move || part.iter().map(run).collect::<Vec<_>>())).collect();
-        parts.into_iter().flat_map(|p| p.join().expect("a search panicked")).collect()
-    })
 }
 
 struct Scout {

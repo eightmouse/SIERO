@@ -13,7 +13,7 @@ These controls are permanent. A later change has to keep them, or explain and ag
 - The P4.0 to P4.3 replays and [P4.4.1](p441-search.md), against the pinned inputs.
 - A p95 of at most 100 ms for mixed Inventories and 250 ms with every SSR item.
 
-**Not met at the moment, found on 2026-12-26.** With one run per case and four processes side by side, p95 is 9.1 s with every SSR item and 2.5 s with mixed Inventories. One case with every SSR item took 0.1 s before the work on Inventory teams of 25 December, and its time grew with almost every step since: amplified damage, Draconic and Dark Opus skills, P5.4 and P5.5. Nobody agreed to that. `check_p51c` and `check_p53` also still expect rules that changed on purpose, such as equipment of the raid's element only, so they fail as committed. A copy that counts violations found no other broken rule. Both need correcting before the next step of P5.5.
+**Met again since 2026-12-26.** The work on Inventory teams of 25 December had broken the time limit without anyone noticing. [What it was and how it is guarded](#b-speed) is recorded with the P5.1 checks. `check_p51c` and `check_p53` follow the rules that changed on purpose that day and pass on the approved catalog and on `f06e2705`.
 
 The search is bounded, and that is accepted as documented: what each stage leaves out is under [What a refusal guarantees](#what-a-refusal-guarantees), and what never reaches the ranking under [Bounds](#bounds). `SearchLimited` says nothing about the Inventory, and a found team isn't proven to be the best one.
 
@@ -215,6 +215,27 @@ python -B -m pipeline.tools.check_p51c target/release/examples $root pipeline/ou
 It also compares all 222 credited summon effects with the clauses D2.3 separated using its own parser. D2.3 read 163 the same way. It left 59 open, such as those naming two elements, and those are complete clauses in its text too. None had a condition.
 
 With every SSR item owned (5,088 copies) and two classes, p95 was 55 to 99 ms per encounter, from snapshot to team. The build before main summons were judged per grid measured 52 to 71 ms in turn on the same machine. With nine locked weapons on top, p95 was 25 to 64 ms. Searches that fail took at most 49 ms. The ceiling for expanded Inventories is 250 ms. Mixed Inventories had a p95 of 49 ms, with a ceiling of 100 ms.
+
+<a id="b-speed"></a>
+**Speed, corrected on 2026-12-26.** Measured with the workload of `check_p51c`, one process, release build, approved catalog, Intel i5-11400H with 12 threads:
+
+| p95 | `238f13b` | Now | Limit |
+| --- | --- | --- | --- |
+| Every SSR item | 4,691 ms | 171 to 209 ms | 250 ms |
+| Half | 1,256 ms | 58 to 83 ms | |
+| Mixed | 1,290 ms | 57 to 76 ms | 100 ms |
+| Every SSR item, class and support summon picked by SIERO | 15.5 s | 0.88 to 1.17 s | None agreed. `check_p51c` fails above 1.5 s |
+
+`238f13b` had one run per case, and its last row seven encounters on Automatic. The rest had three runs. One case, Celeste on Charge Attack with every SSR item, takes about 270 to 310 ms each time: very many front lines are equal in everything but ATK there.
+
+With 8%, 25%, 60% and all of the SSR items, over all seven encounters and three strategies, medians are 3, 25, 61 and 134 ms, and 91, 171, 300 and 634 ms with class and support summon picked.
+
+- **Cause.** One answer needs about 30 whole searches, because P5.3 and P5.4 added searches per kind of main aura, for the element alone and without each equip limit. Each compared about 13,000 grids and read the text conditions of every weapon skill again for each. Trying single weapons took about 70% of the time and comparing front lines 25%. Comparing single pieces for the reasoning, which I suspected first, took 2%.
+- **Correction.** Conditions are read once per weapon and fight. A grid with one open place is added up once, and most weapons for it are ruled out from that. The explanation is written only for the team that is shown. Independent searches share up to four threads per class. No candidate, comparison or bound was removed.
+- **Same answers.** 126 requests on the approved catalog and on `f06e2705`, and 56 more on the approved one of which half let SIERO pick class and support, are equal to those of `967c3c5` in every field, the number of evaluated teams included.
+- **Guard.** `check_p51c` fails when a limit is exceeded. It has to run on a quiet computer before each milestone, and its times belong in the milestone's record.
+
+What one answer with every SSR item spends, on one thread each, in ms: reading and resolving 14, preparing 1, building grids 54 to 93, front lines 45 to 60, trying weapons 180 to 200, a last round with everything 18, comparing pieces and characters for the reasoning 12, the explanation 1.
 
 Tests compare answers with an exact search on small Inventories with eight or nine locked weapons. The exact search tries every hand, grid, character and owned main summon:
 
@@ -1457,7 +1478,10 @@ From my test of the review build `238f13b`. These points go into the existing mi
 - Double Omega, double Primal and one boosted aura with another summon are compared for the composition, its weapon skills and the encounter. None of them is the default, and neither is a popular support summon.
 - Reaching a threshold can make another summon worth more than more amplification. Being above it doesn't make more amplification useless.
 - **Today:** skills with a threshold, such as 280%, already switch on by the boost the team reaches, and every compared pair of main and support summon is judged with it. The boost is the larger of Normal and Omega. It adds the summons, sub auras, weapons up to their limits, passives of characters and the encounter's own boost.
-- **To verify:** whether the encounter's boost counts toward such a threshold, whether Odious boosts do, which weapon families have other thresholds, and what fully transcended Lucifer is chosen for.
+- **Verified on 2026-12-26:** the encounter's boost counts toward such a threshold. gbf.wiki says so for the six Omega III raids, for Omega skills of the superior element: "This counts towards weapon skills that have a conditional boost amount." Nobody checked it in the game. Normal and Omega never add up to reach it. `a_skill_that_needs_280_percent_counts_from_exactly_there` holds 279% and 280%, both kinds apart, the passive of a character and a raid without the boost.
+- SIERO counts the encounter's boost only with a weapon of the raid's family in the grid. Whether the game needs one isn't stated, so this can understate a team.
+- **Open:** the reasoning doesn't say yet when a skill is on only because of this encounter. That needs a field agreed with the interface.
+- **To verify:** whether Odious boosts count, which weapon families have other thresholds, and what fully transcended Lucifer is chosen for. Until then an Odious boost never switches a skill on.
 - **Limit today:** a grid keeps two main summons, and what a summon does besides ATK, HP and weapon skills is mostly not compared.
 
 **Sub allies (P5.5 and later)** kept apart as
@@ -1621,6 +1645,23 @@ Newer equipment isn't assumed to be better. A weapon with a meaningful improveme
 - Replacements that only work together are never offered one by one.
 - Sources and encounter requirements are verified.
 - Whatever SIERO can't evaluate about a suggestion is said with it.
+
+## Mechanics recorded for later
+
+Recorded on 2026-12-26 for the coverage work. None of them is evaluated, and an unfinished investigation is no evidence that a strategy doesn't exist.
+
+| What | Today |
+| --- | --- |
+| Effects of Lucifer's transcendence | Counts at 5 stars, marked as less than the player has |
+| Auras of the six Odious summons | No effect in the catalog, so nothing is credited and no Odious threshold is reached |
+| Exalto, Stamina and Enmity of Odious weapons | Not counted |
+| Evokers in reserve, and what they do when they move to the front | Listed as a status of the character. Never credited in front |
+| Strategies that replace a front character on purpose, such as against Hexachromatic Hierarch | Not supported until their mechanics are verified |
+
+**Proven Teams with `f06e2705`.** Compared with `efaa9e52` on five made-up collections and all 50 raids with recorded teams, 3,890 teams in 250 lists: 88 lists have another order and 20 another first team. No team uses other equipment, and 298 have other members. Every change comes from the 23 corrected characters, or from raid needs that Data Engineering's build derives again from them. Without either, no score moves by more than 0.0002. Two things are worth knowing:
+
+- A need is one that a raid's teams bring at least 1.25 times as often as others. Some lie right at that edge, so a small correction can add or remove one, which moves a score by up to 3 points.
+- A stand-in is chosen by likeness to the missing character. In one raid the new stand-in for Nier lost a damage cap boost that the old one happened to bring.
 
 ## Qualification
 
