@@ -57,6 +57,10 @@ const ENUMS = {
   "domains[].coverage": "Coverage", "domains[].reason": "Reason",
   "assets[].kind": "SourceKind", "assets[].coverage": "Coverage", "assets[].gaps[]": "AssetGap", "assets[].standing": "Standing",
   "checks[].kind": "CheckKind", "checks[].unit": "Unit", "checks[].state": "CheckState",
+  "needs_coverage": "NeedsCoverage", "needs[].fit": "NeedFit", "needs[].combine": "Combine", "needs[].within": "Within", "needs[].limits[]": "NeedLimit",
+  "needs[].triggers[].kind": "TriggerKind", "needs[].goals[].kind": "GoalKind", "needs[].goals[].unit": "Unit",
+  "needs[].answers[].source.kind": "SourceKind", "needs[].answers[].unit": "Unit", "needs[].answers[].limits[]": "AnswerLimit",
+  "needs[].answers[].conditions[].kind": "NeedConditionKind",
   "notices[].code": "NoticeCode", "notices[].subjects[].kind": "SourceKind",
   "reference.moment": "Moment", "coverage": "Coverage", "outside[]": "Outside",
 };

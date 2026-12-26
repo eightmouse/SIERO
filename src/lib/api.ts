@@ -1,3 +1,4 @@
+import type { Need, NeedsCoverage } from "./encounter";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { CODES } from "./presentation";
 import type { InventoryStorage } from "./inventory";
@@ -54,7 +55,10 @@ export interface Generated {
     reference: Reference;
     notices: { code: keyof typeof CODES.NoticeCode; subjects: { kind: string; position: number | null }[]; value: number | null }[];
     /** What the raid asks for or does. `clause` is the game's or the review's wording. */
-    checks: { kind: string; clause: string | null }[];
+    checks: { kind: string; clause: string | null; state?: string }[];
+    /** What the raid asks for and when, with the skills that fit. Older engines have neither. */
+    needs?: Need[];
+    needs_coverage?: NeedsCoverage;
     effects: {
       domain?: string | null; status?: string; reason: string | null; stated?: { value: number } | null;
       conditions?: { kind: string; subject?: string | null }[];

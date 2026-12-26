@@ -4,6 +4,7 @@
   import { appraisal, brief, limitations, preview } from "./appraisal";
   import { raidById } from "../../lib/raids.svelte";
   import { needName } from "../../lib/needs";
+  import { general } from "../../lib/encounter";
   import { kindOf } from "../../lib/stats";
   import { condition, effect as effectWords, say } from "../../lib/words";
   import { registered } from "../../lib/owned.svelte";
@@ -13,12 +14,13 @@
   import { VERDICT } from "../../lib/personal";
   import { othersFor } from "../../lib/worth";
   import Others from "./Others.svelte";
+  import RaidNeeds from "./RaidNeeds.svelte";
   import { NEEDS, SLIP, WHY, ALT_ART, PARTY, weaponArt, summonArt } from "../../lib/sample";
   import type { DisplaySlot } from "../../lib/api";
 
   let modal = $state<HTMLDialogElement>();
   let entry = $state(0);
-  let section = $state<"limits" | "plan" | "effects" | "others">("limits");
+  let section = $state<"limits" | "plan" | "effects" | "others" | "needs">("limits");
   let hint = $state<number | null>(null);
   async function openReport(page: typeof section, index = 0) {
     entry = index;
@@ -28,7 +30,7 @@
     if (!modal) return;
     modal.showModal();
     modal.querySelector(".paper")?.scrollTo(0, 0);
-    if (page === "effects" || page === "others") modal.querySelector<HTMLElement>("details[open] summary")?.focus();
+    if (page === "effects" || page === "others" || page === "needs") modal.querySelector<HTMLElement>("details[open] summary")?.focus();
   }
 
   const build = $derived(generated());
@@ -174,16 +176,16 @@
     <div class="stamp" class:hidden={stamp === "waiting"} class:down={stamp === "down"}><div>{#if real}<small>RECORDED</small>TEAM<small>◆</small>{:else if build}<small>APPRAISED</small>SIERO<small>◆</small>{:else}<small>APPRAISED</small>FULL<br />AUTO<small>OK</small>{/if}</div></div>
   </div>
 
-  <div class="panel rn"><div class="pnh"><b>What this raid needs</b><span>{build ? "All skills together, not one turn" : real ? "From its recorded teams" : "Tiamat Omega"}</span></div>
+  <div class="panel rn"><div class="pnh"><b>What this raid needs</b><span>{build ? (report?.timed.length ? "Each skill counted once" : "All skills together, not one turn") : real ? "From its recorded teams" : "Tiamat Omega"}</span></div>
     {#if report}
       <div class="needs checks">
         {#each report.needs as need, i}
-          {@const missing = need.status === "Not enough in the team" || need.status === "Charge attacks off"}
-          <button class="nd" class:warn={need.status === "Not checked"} class:missing data-kind="encounter"
+          {@const missing = need.mark === "missing" || need.status === "Not enough in the team" || need.status === "Charge attacks off"}
+          <button class="nd" class:warn={need.mark === "warn" || need.status === "Not checked"} class:missing data-kind="encounter"
             aria-describedby={"need-" + i} aria-haspopup="dialog"
             onmouseenter={() => hint = i} onmouseleave={() => hint = null}
-            onfocus={() => hint = i} onblur={() => hint = null} onclick={() => openReport("plan")}>
-            <i aria-hidden="true">{missing ? "!" : need.status === "Not checked" ? "?" : "◆"}</i>
+            onfocus={() => hint = i} onblur={() => hint = null} onclick={() => need.need === undefined ? openReport("plan") : openReport("needs", need.need)}>
+            <i aria-hidden="true">{missing ? "!" : need.mark === "warn" || need.status === "Not checked" ? "?" : "◆"}</i>
             <span><b>{need.label}</b>{need.status}</span>
           </button>
         {:else}No raid conditions reported.{/each}
@@ -262,7 +264,7 @@
     </button>
     <dialog bind:this={modal} aria-labelledby="appraisal-heading" closedby="any" onclose={() => section = "limits"}
       onkeydown={e => e.stopPropagation()}>
-      <header><h2 id="appraisal-heading">{section === "effects" ? selected.heading : section === "others" ? selected.alternatives : section === "limits" ? "Appraisal limitations" : "How SIERO judged it"}</h2>
+      <header><h2 id="appraisal-heading">{section === "effects" ? selected.heading : section === "others" ? selected.alternatives : section === "needs" ? "What this raid needs" : section === "limits" ? "Appraisal limitations" : "How SIERO judged it"}</h2>
         <button aria-label="Close" onclick={() => modal?.close()}>×</button></header>
       <div class="paper" role="region" aria-label="Appraisal notes">
         {#if section === "effects"}
@@ -277,6 +279,8 @@
           {/each}
         {:else if section === "others"}
           {#if others}<Others {others} name={selected.name} strategy={build.strategy} {entry} />{/if}
+        {:else if section === "needs"}
+          <RaidNeeds needs={report.timed} coverage={build.evaluation?.needs_coverage} {entry} />
         {:else}
           <b>{raidById(build.raid_id)?.name} · {build.strategy}</b>
           {#if section === "limits"}
@@ -284,7 +288,8 @@
           {:else}
             <p>SIERO looked at these points. It can't show yet how much each one counted.</p>
             <h3>Raid requirements</h3>
-            {#each report.needs as need}<p>{need.message}</p>{/each}
+            {#each report.needs.filter((n) => !n.rest) as need}<p>{need.message}</p>{/each}
+            {#each general([], build.evaluation?.needs_coverage) as text}<p>{text}</p>{/each}
             {#each build.details.filter((d) => d.group === "Encounter") as d}
               <p>{d.label}: <b>{d.value === null ? "not checked" : `${d.value} ${d.unit}`}</b>{d.condition ? `. ${condition(d.condition)}` : ""}</p>
             {/each}

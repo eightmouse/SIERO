@@ -1,4 +1,5 @@
 import type { Evidence, Generated } from "../../lib/api";
+import { brief as inShort, asks, briefly, fits, front, lacking, more, replaced, type Need } from "../../lib/encounter";
 import { CODES } from "../../lib/presentation";
 import { aura, effect, say, skillBoost, tool } from "../../lib/words";
 
@@ -45,6 +46,9 @@ export function preview(item: Evidence) {
   return [badge, [label, ...rest.map(effect)].join(" · ").replace(/^./, c => c.toUpperCase())];
 }
 
+/** A tile under "What this raid needs". `need` is the entry its window opens with. */
+export type Tile = { label: string; status: string; message: string; checks?: string[]; need?: number; mark?: "missing" | "warn"; /** Stands for others and says nothing by itself. */ rest?: boolean };
+
 /** Preserve engine order. The complete label and source are available on activation. */
 export function brief(item: Evidence) {
   const [badge, full] = preview(item);
@@ -72,14 +76,14 @@ function warningSummary(warnings: string[]) {
 }
 
 // P3 reports prose. Recognize its known labels only, never infer a successful check.
-function requirement(message: string, build: Generated) {
-  const check = (label: string, status = "Not checked") => ({ label, status, message: say(message) });
+function requirement(message: string, build: Generated): Tile {
+  const check = (label: string, status = "Not checked", ...checks: string[]) => ({ label, status, message: say(message), checks });
   const hit = message.match(/^Hit check (\d+)\./);
   const debuff = message.match(/^Debuff check (\d+)\./);
   if (hit || debuff) {
     const short = hit ? "Listed skill hits alone fall short of the hit check." : "Recognized debuff families fall short of this check.";
     return check(hit ? hit[1] + " hits" : debuff![1] + " debuffs",
-      build.limits.includes(short) ? "Not enough in the team" : "In this team");
+      build.limits.includes(short) ? "Not enough in the team" : "In this team", hit ? "skill_hits" : "debuffs");
   }
   if (message.startsWith("Multi-target attacks")) {
     const guard = build.evidence.some(e => e.kind === "skill" &&
@@ -87,7 +91,8 @@ function requirement(message: string, build: Generated) {
     return check("Protection or healing", guard ? "In this team" : "Not checked");
   }
   const brings = message.match(/^Encounter tools include (.+?) \(/);
-  if (brings) return check(tool(brings[1]), "In this team");
+  if (brings) return check(tool(brings[1]), "In this team", "skill_hits_in_one_turn", "debuffs_in_one_turn", "dispels_in_one_turn",
+    "charge_attacks_or_skills_in_one_turn", "normal_or_skill_hits_in_one_turn");
   if (message.startsWith("Skill damage is reduced")) return check("Skill DMG reduced", "While active");
   if (message.includes("The encounter adds")) return check("Weapon skills", "Raid boost");
   return check("Raid condition");
@@ -134,7 +139,7 @@ export function appraisal(build: Generated) {
     id, name, k: name.toUpperCase(), v, full: v, target: id, na: false,
     evidence: messages.filter(e => e.kind === (id === "grid" ? "equipment" : "summon")),
   });
-  const needs = messages.filter(e => e.kind === "encounter").map(e => requirement(e.message, build));
+  const needs: Tile[] = messages.filter(e => e.kind === "encounter").map(e => requirement(e.message, build));
   // What the raid does and SIERO doesn't evaluate. A raid without a check has nothing else to show here.
   for (const c of build.evaluation?.checks ?? []) if (c.kind === "other_raid_effect" && c.clause) {
     const clause = c.clause[0].toUpperCase() + c.clause.slice(1);
@@ -148,14 +153,26 @@ export function appraisal(build: Generated) {
     else if (limit.startsWith("CA check ") || limit.startsWith("CA disabled.")) {
       const target = limit.match(/^CA check (\d+) damage remains unverified\.$/);
       const label = target ? Number(target[1]).toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 3 }) + " C.A. DMG" : "C.A. DMG";
-      needs.push({ label, status: limit.startsWith("CA disabled.") ? "Charge attacks off" : "Not checked", message: say(limit) });
+      needs.push({ label, status: limit.startsWith("CA disabled.") ? "Charge attacks off" : "Not checked", message: say(limit), checks: ["charge_attack_damage"] });
     } else if (limit.startsWith("Unsupported timing") || limit.startsWith("Unverified condition")) warnings.push("Raid condition not checked");
     else if (limit.startsWith("Encounter effects outside")) warnings.push("Raid effects not checked");
     else if (!/^(Tool availability only|Only a shortlist|Some candidates lack|No summon calls|Wiki test inventory|Listed skill hits alone|Recognized debuff families)/.test(limit)) warnings.push(limit);
   }
+  // What the engine knows with its timing comes first and stands in for the check it links to.
+  const known = build.evaluation?.needs ?? [], shown = front(known), rest = more(known, shown);
+  const covered = new Set([...replaced(shown)].map((i) => build.evaluation!.checks[i]?.kind));
+  // A strategy without charge attacks can't do it at all. The check knows that, the need doesn't.
+  const off = (n: Need) => n.check !== null && build.evaluation!.checks[n.check]?.state === "unavailable";
+  const timed: Tile[] = shown.map((n) => ({
+    label: asks(n), status: [briefly(n), off(n) ? "Charge attacks off" : fits(n)].filter(Boolean).join(" · "),
+    message: [inShort(n), off(n) && "Charge attacks are off in this strategy."].filter(Boolean).join(" "), need: known.indexOf(n),
+    mark: lacking(n) || off(n) ? "missing" : n.fit === "enough_listed" ? undefined : "warn",
+  }));
+  const others = needs.filter((t) => !t.checks?.some((c) => covered.has(c)));
+  if (rest) others.push({ label: rest.label, status: rest.status, message: "Open it to see what SIERO knows about them.", need: rest.first, mark: "warn", rest: true });
   return {
     rows: [...rows, equipment("grid", "Grid", build.selections.weapons[0].name),
       equipment("sum", "Summons", build.selections.summons[0].name)],
-    needs, warnings: warningSummary(warnings), plan: messages.filter(e => e.kind === "strategy" || e.kind === "synergy").map(e => ({ kind: e.kind, message: say(e.message) })),
+    needs: [...timed, ...others], timed: known, warnings: warningSummary(warnings), plan: messages.filter(e => e.kind === "strategy" || e.kind === "synergy").map(e => ({ kind: e.kind, message: say(e.message) })),
   };
 }

@@ -63,6 +63,7 @@ const proof = (text: string) => text === "CA route enabled" ? "this strategy use
     .replace(/^(\d+) triple attack sources$/, (_, n) => `${many(n, "ally", "allies")} with guaranteed TA`)
     .replace(/^(\d+) listed skill hits across the kit$/, (_, n) => `${many(n, "skill hit")}, all skills together`);
 
+const signed = (n: string) => (n.startsWith("-") ? n.replace("-", "−") : `+${n}`);
 const SENTENCES: Rule[] = [
   // The raid
   [/^Hit check (\d+)\. Listed multi-hit skills total (\d+) hits across the kit\.$/, (_, goal, n) => `This raid asks for ${many(goal, "hit")}. The team's DMG skills have ${n} in total, all skills together.`],
@@ -83,7 +84,7 @@ const SENTENCES: Rule[] = [
   [/^The party multiattack buff supplements the individual triple attack sources\.$/, "Multiattack up for all allies adds to the members' own guaranteed TA."],
   [/^The hit and debuff tools give stronger evidence for a mixed plan than the available attack synergies\.$/, "Skill hits and debuffs suit this team better than focusing on normal or charge attacks."],
   [/^(.+) and (.+) complement each other through (.+)\. Overlap is unverified\.$/, (_, a, b, how) => `${a} and ${b} work well together: ${how === "charge support and CA tools" ? "charge bar and charge attack effects" : "bonus DMG and multiattack"}. SIERO hasn't checked whether their effects overlap.`],
-  [/^Grid multiattack bonuses add ([\d.]+) DA and ([\d.]+) TA percentage points\.$/, (_, da, ta) => `The grid adds ${da}% DA rate and ${ta}% TA rate.`],
+  [/^Grid multiattack bonuses add (-?[\d.]+) DA and (-?[\d.]+) TA percentage points\.$/, (_, da, ta) => `The grid changes the DA rate by ${signed(da)}% and the TA rate by ${signed(ta)}%.`],
   // Equipment
   [/^(.+) can wield (.+)\. Grid at full HP includes (\S+) Omega ATK and (\S+) EX ATK\.$/, (_, job, weapon, omega, ex) => `${job} can equip ${weapon}. At full HP, the grid has ${omega} Ω ATK and ${ex} EX ATK.`],
   [/^(Main|Support) (.+) supplies (\+\d+%) (.+)\.$/, (_, slot, name, n, what) => `${name}'s ${slot === "Main" ? "main" : "support"} aura: ${aura(what)} ${n}.`],
