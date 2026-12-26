@@ -202,3 +202,23 @@ class ChargeAttackNumbersTest(unittest.TestCase):
                          [(450.0, 1000.0, "target:self"), (1000.0, 3000.0, "target:self;battle:Rampage mode")])
         with self.assertRaises(ValueError):
             self.forms(body.replace("Rampage", "Calm"), "3040267000")
+
+
+class SubAllyTest(unittest.TestCase):
+    def test_back_row_effects_are_marked(self):
+        from pipeline.siero_pipeline.character_effects import support_effects
+        up = "All allies gain {{status|ATK Up|a=10%}}."
+        got = support_effects(up + "<br />'''When Sub Ally:''' All allies gain {{status|DEF Up|a=20%}}.")
+        self.assertEqual([(e["stat"], e.get("back_row")) for e in got], [("atk_up", None), ("def_up", "sub_ally")])
+        got = support_effects("'''When Switching to Main Ally:''' Gain {{status|DEF Up|a=20%}}.")
+        self.assertEqual([e.get("back_row") for e in got], ["switched_in"])
+
+    def test_a_repeated_heading_in_a_level_up_note_adds_nothing(self):
+        from pipeline.siero_pipeline.character_effects import support_effects
+        head = "'''When Sub Ally:'''<br />"
+        note = "\n|des1=Skill upgrades to:<br/>" + head + "Boost to specs."
+        self.assertEqual(support_effects(head + note), [])
+
+    def test_a_cap_is_not_bonus_damage(self):
+        got = statuses("All allies gain {{status|Skill DMG Cap Boosted|a=6%}}.")
+        self.assertNotEqual(got[0]["stat"], "echo")
