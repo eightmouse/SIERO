@@ -1188,6 +1188,11 @@ impl Catalog {
                 else if taken.insert(format!("debuff {name}")) { usable(e, Some(1.)) }
                 else { e.set(Status::Unevaluated, Some(Reason::SameStatusCountedOnce)) });
         }
+        for name in &s.unproven {
+            let mut e = new(Domain::Debuffs, RecipientKind::Foe);
+            e.detail = detail(DetailKind::Status, name);
+            effects.push(e.set(Status::Unevaluated, Some(Reason::UnlockNotProven)));
+        }
         // The front row's passives count once the team is known. The reviewed P4 teams leave them out.
         let front = source.position.filter(|_| source.kind == SourceKind::Character).map(|n| c.gear.front[n]).filter(|id| !id.is_empty());
         if let Some(id) = front {

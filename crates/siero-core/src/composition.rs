@@ -57,6 +57,9 @@ pub struct Selections {
 #[derive(Default, Debug, Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Skill {
+    /// Debuffs its text gives only after an unlock nothing can confirm, see `unlocks`. Never a tool.
+    #[serde(skip)]
+    unproven: Vec<String>,
     grant: Option<interactions::Grant>,
     observations: Vec<interactions::Observation>,
     source: String,
@@ -506,6 +509,7 @@ impl Catalog {
             return Err("Mechanics snapshot mismatch. Recompile the offline facts for this pack.".into());
         }
         immunities(game, &mut facts)?;
+        unlocks(game, &mut facts)?;
         Ok(facts)
     }
 
@@ -614,16 +618,42 @@ fn debuff_bit(name: &str) -> u16 { DEBUFFS.iter().position(|&n| n == name).map_o
 /// version of SIERO that doesn't know it has to read the catalog too.
 const IMMUNITIES: &str = "raid_immunities";
 
+/// The `meta` row with effects that need more than the skill itself, such as a Fate Episode.
+const UNLOCKS: &str = "unlock_requirements";
+
+/// A `meta` row that adds to the facts, if there is a readable one of the same build.
+fn beside<T: serde::de::DeserializeOwned>(game: &Connection, key: &str, facts: &Facts) -> Result<Option<T>> {
+    #[derive(Deserialize)]
+    struct Head { version: u32, built_at: String }
+    let json: Option<String> = rusqlite::OptionalExtension::optional(game.query_row("SELECT value FROM meta WHERE key=?1", [key], |r| r.get(0)))
+        .map_err(|e| e.to_string())?;
+    Ok(json.filter(|j| serde_json::from_str::<Head>(j).is_ok_and(|h| h.version == 1 && h.built_at == facts.built_at))
+        .and_then(|j| serde_json::from_str(&j).ok()))
+}
+
+/// Notes the debuffs that need an unlock the Inventory can't record, so that the result can say why
+/// they don't count. The facts don't list them as the skill's own.
+fn unlocks(game: &Connection, facts: &mut Facts) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Row { skills: BTreeMap<String, Vec<Requirement>> }
+    #[derive(Deserialize)]
+    struct Requirement { debuffs: Vec<String> }
+    let Some(row) = beside::<Row>(game, UNLOCKS, facts)? else { return Ok(()) };
+    for s in facts.actors.values_mut().flat_map(|a| &mut a.skills) {
+        let later = row.skills.get(&s.source).into_iter().flatten().flat_map(|r| &r.debuffs);
+        s.unproven = later.filter(|name| !s.debuffs.contains(name)).cloned().collect();
+    }
+    Ok(())
+}
+
 /// Marks what the foes of raids that ask for debuffs are confirmed immune to. A status that varies
 /// or isn't stated stays a possible tool. Without a readable row of this build nothing changes.
 fn immunities(game: &Connection, facts: &mut Facts) -> Result<()> {
     #[derive(Deserialize)]
-    struct Row { version: u32, built_at: String, raids: BTreeMap<String, Stated> }
-    #[derive(Deserialize)]
     struct Stated { immune: Vec<String> }
-    let json: Option<String> = rusqlite::OptionalExtension::optional(game.query_row("SELECT value FROM meta WHERE key=?1", [IMMUNITIES], |r| r.get(0)))
-        .map_err(|e| e.to_string())?;
-    let Some(row) = json.and_then(|j| serde_json::from_str::<Row>(&j).ok()).filter(|r| r.version == 1 && r.built_at == facts.built_at) else { return Ok(()) };
+    #[derive(Deserialize)]
+    struct Row { raids: BTreeMap<String, Stated> }
+    let Some(row) = beside::<Row>(game, IMMUNITIES, facts)? else { return Ok(()) };
     for (id, raid) in &mut facts.raids {
         let asks = raid.debuffs.is_some() || raid.window.as_ref().is_some_and(|w| w.focus == Focus::Debuff);
         if let Some(stated) = row.raids.get(id).filter(|_| asks) {

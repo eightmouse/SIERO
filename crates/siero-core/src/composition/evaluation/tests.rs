@@ -1,7 +1,7 @@
 use super::*;
 use crate::composition::assumptions::Rules;
 use crate::composition::personal::{tests::*, Progression, Recommendation, Request};
-use crate::inventory::{Kind, Store};
+use crate::inventory::{Items, Kind, Store};
 use serde_json::json;
 
 type Seen = BTreeSet<(Status, Option<Reason>)>;
@@ -179,6 +179,35 @@ fn unsupported_stated_and_effective_values_stay_apart() {
     assert!(seen.contains(&(Status::Inactive, Some(Reason::ChargeAttacksOff))));
     let [da] = find(&r.build, SourceKind::Weapon, Domain::DoubleAttackRate)[..] else { panic!() };
     assert_eq!((da.counted, da.status), (Some(10.), Status::Active));
+}
+
+/// c3's skill gives ATK Down by itself, and Petrified only after a Fate Episode.
+#[test]
+fn a_debuff_that_needs_a_fate_episode_is_named_and_never_counted() {
+    let team = |row: Option<&str>| {
+        let db = game(1);
+        if let Some(row) = row { db.execute("INSERT INTO meta VALUES ('unlock_requirements',?1)", [row]).unwrap(); }
+        let rules = Rules::load(&db).unwrap();
+        let mut store = Store::temporary(Items::load(&db).unwrap()).unwrap();
+        enough(&mut store);
+        let build = answer(&rules, &store, &ask(1)).0.build;
+        assert!(build.selections.characters[..3].iter().any(|c| c.id == "c3"));
+        build
+    };
+    let row = |built: &str| format!(r#"{{"version":1,"built_at":"{built}","skills":{{"c3:skill:1":[{{"debuffs":["petrified","atk down"],"fate_episode":6,"item":"Yupei","level":10,"text":"After"}}]}}}}"#);
+    let shown = |build: &Build| -> Vec<_> {
+        find(build, SourceKind::Character, Domain::Debuffs).iter().filter(|e| e.source.id == "c3")
+            .map(|e| (e.detail.as_ref().unwrap().value.clone(), e.status, e.reason, e.counted)).collect()
+    };
+    let counts = ("atk down".to_string(), Status::Conditional, None, Some(1.));
+    let (plain, noted) = (team(None), team(Some(&row("fixture"))));
+    assert_eq!(shown(&plain), [counts.clone()]);
+    // What the skill has by itself keeps counting, once, and the other one is only named.
+    assert_eq!(shown(&noted), [counts.clone(), ("petrified".into(), Status::Unevaluated, Some(Reason::UnlockNotProven), None)]);
+    // Team and ranking are the same as without it.
+    assert_eq!((&plain.selections, &plain.priority), (&noted.selections, &noted.priority));
+    // A row of another build says nothing about this one.
+    assert_eq!(shown(&team(Some(&row("older")))), [counts]);
 }
 
 #[test]
