@@ -482,6 +482,7 @@ export default {
     "evaluation.needs[].goals[].kind",
     "evaluation.needs[].goals[].listed",
     "evaluation.needs[].goals[].reached",
+    "evaluation.needs[].goals[].skill",
     "evaluation.needs[].goals[].status",
     "evaluation.needs[].goals[].times",
     "evaluation.needs[].goals[].unit",

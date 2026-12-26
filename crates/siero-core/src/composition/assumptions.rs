@@ -774,11 +774,12 @@ impl Rules {
     pub(super) fn abilities(&self, class: &str, skills: &[String], front: &[(usize, String, String, Option<Setting<u32>>)]) -> Vec<super::needs::Has> {
         use evaluation::{Source, SourceKind};
         let Some(timing) = &self.timing else { return vec![] };
+        let base = |s: &Skill| super::needs::Base { hits: s.hits, debuffs: s.debuffs.iter().cloned().collect(), dispel: s.dispel };
         let mut list = Vec::new();
         if let Some(found) = self.facts.classes.get(class) {
             for s in found.own.iter().chain(skills.iter().filter_map(|name| found.options.get(name))) {
                 let source = Source { kind: SourceKind::Class, position: None, id: class.into(), name: found.name.clone(), ability: Some(s.name.clone()) };
-                list.push(super::needs::Has { key: s.source.clone(), source, level: None, unlocked: true, assumed: true });
+                list.push(super::needs::Has { key: s.source.clone(), source, level: None, unlocked: true, assumed: true, base: Some(base(s)) });
             }
         }
         for (position, id, name, level) in front {
@@ -792,6 +793,7 @@ impl Rules {
                 };
                 list.push(super::needs::Has {
                     key: key.clone(), level: level.map(|l| (l.value, matches!(l.basis, Basis::Confirmed))), unlocked: proven, assumed: proven,
+                    base: self.facts.actors.get(id).and_then(|a| a.skills.iter().find(|s| s.source == *key)).map(base),
                     source: Source { kind: SourceKind::Character, position: Some(*position), id: id.clone(), name: name.clone(), ability: Some(ability.clone()) },
                 });
             }

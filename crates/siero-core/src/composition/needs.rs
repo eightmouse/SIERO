@@ -130,7 +130,7 @@ pub struct Need {
     /// The index in `checks` of the same requirement.
     pub check: Option<usize>,
     pub fit: NeedFit,
-    /// Whether the abilities with conditions would close the gap.
+    /// Whether the abilities with conditions would close the gap. `None` if there are none.
     pub with_conditions: Option<bool>,
     /// Whether it still fits without any single ability.
     pub spare: Option<bool>,
@@ -150,6 +150,8 @@ pub struct Trigger {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Goal {
     pub kind: GoalKind,
+    /// The type of skill for `skill_use`: damage, debuff, buff or healing.
+    pub skill: Option<String>,
     pub amount: Option<f64>,
     pub unit: Option<Unit>,
     pub times: Option<f64>,
@@ -193,6 +195,34 @@ pub(super) struct Has {
     pub unlocked: bool,
     /// Whether the ranking takes it as there.
     pub assumed: bool,
+    pub base: Option<Base>,
+}
+
+/// The part of an ability without any condition, as the composition facts read it.
+pub(super) struct Base { pub hits: u16, pub debuffs: Vec<String>, pub dispel: bool }
+
+/// The name the composition facts use for a status.
+fn plain(status: &str) -> String {
+    let name = status.split(" (").next().unwrap_or_default().to_lowercase().replace(" lowered", " down");
+    name.replace("double attack rate", "da").replace("triple attack rate", "ta").replace("debuff resistance", "debuff res.")
+}
+impl Base {
+    /// The share of this part alone.
+    fn of(&self, aim: &Aim, full: &Share) -> Option<Share> {
+        use GoalKind as G;
+        let amount = |n: f64| (n > 0.).then(|| Share { amount: n, ..Share::default() });
+        match aim.kind {
+            G::HitCount | G::SkillHits => amount(f64::from(self.hits)),
+            G::Dispel => amount(if self.dispel { 1. } else { 0. }),
+            G::SkillUse => amount(1.),
+            G::DebuffsLanded | G::SpecificDebuff => {
+                let known = |s: &String| self.debuffs.iter().any(|d| plain(s).contains(d.as_str()));
+                let statuses: BTreeSet<_> = full.statuses.iter().filter(|s| known(s)).cloned().collect();
+                (!statuses.is_empty()).then(|| Share { amount: statuses.len() as f64, statuses, immune: full.immune.clone(), unsure: full.unsure })
+            }
+            _ => None,
+        }
+    }
 }
 
 fn compared(kind: GoalKind) -> Option<Unit> {
@@ -243,7 +273,8 @@ fn share(skill: &Skill, aim: &Aim, immunity: &BTreeMap<String, Immunity>) -> Opt
             }
         } else {
             any = true;
-            s.amount += g.amount.unwrap_or(1.);
+            // One use is one skill, whatever types it has.
+            s.amount = if aim.kind == G::SkillUse { 1. } else { s.amount + g.amount.unwrap_or(1.) };
         }
     }
     any.then(|| { if !s.statuses.is_empty() { s.amount = s.statuses.len() as f64; } s })
@@ -307,7 +338,14 @@ fn open(raid: &Raid) -> Vec<Open<'_>> {
                 let names: BTreeSet<String> = o.immunity.keys().chain(immunity.keys()).cloned().collect();
                 for n in names {
                     let (a, b) = (o.immunity.get(&n).copied(), immunity.get(&n).copied());
-                    if a != b { o.immunity.insert(n, Immunity::Varies); }
+                    // A phase that states nothing doesn't lift an immunity, and doesn't confirm that there is none.
+                    let both = match (a, b) {
+                        _ if a == b => continue,
+                        (Some(Immunity::Immune), None) | (None, Some(Immunity::Immune)) => Immunity::Immune,
+                        (Some(_), Some(_)) => Immunity::Varies,
+                        _ => Immunity::Unknown,
+                    };
+                    o.immunity.insert(n, both);
                 }
                 continue;
             }
@@ -320,8 +358,8 @@ fn open(raid: &Raid) -> Vec<Open<'_>> {
     list
 }
 
-/// One ability with what it gives to each goal.
-struct Entry<'a> { has: &'a Has, skill: &'a Skill, shares: Vec<Option<Share>>, counts: bool, order: u8, limits: Vec<AnswerLimit> }
+/// One ability with what it gives to each goal. `full` also has the parts whose conditions weren't read.
+struct Entry<'a> { has: &'a Has, skill: &'a Skill, shares: Vec<Option<Share>>, full: Vec<Option<Share>>, counts: bool, order: u8, limits: Vec<AnswerLimit> }
 
 impl Entry<'_> {
     fn amount(&self) -> f64 { self.shares.iter().flatten().map(|s| s.amount).fold(0., f64::max) }
@@ -338,13 +376,18 @@ impl Entry<'_> {
 fn entries<'a>(evidence: &'a Evidence, team: &'a [Has], o: &Open) -> Vec<Entry<'a>> {
     let mut list: Vec<Entry> = team.iter().filter_map(|has| {
         let skill = evidence.skills.get(&has.key)?;
-        let shares: Vec<_> = o.ask.goals.iter().map(|g| share(skill, g, &o.immunity)).collect();
-        if shares.iter().all(Option::is_none) { return None; }
+        let full: Vec<_> = o.ask.goals.iter().map(|g| share(skill, g, &o.immunity)).collect();
+        if full.iter().all(Option::is_none) { return None; }
         let read = skill.conditions.as_ref().filter(|c| c.state == State::Present);
-        let (conditional, helps) = (skill.conditions.as_ref().is_some_and(|c| !c.list.is_empty()), shares.iter().flatten().any(|s| s.amount > 0.));
+        let (conditional, helps) = (read.is_some_and(|c| !c.list.is_empty()), full.iter().flatten().any(|s| s.amount > 0.));
+        // Unread conditions mostly belong to an extra part. The part the facts read has none.
+        let base = has.base.as_ref().filter(|_| read.is_none()).map(|b| o.ask.goals.iter().zip(&full)
+            .map(|(g, f)| b.of(g, f.as_ref()?)).collect::<Vec<_>>()).filter(|list| list.iter().any(Option::is_some));
+        let (known, shares) = (read.is_some() || base.is_some(), base.unwrap_or_else(|| full.clone()));
         let mut limits = Vec::new();
         let mut add = |on: bool, limit| if on { limits.push(limit); };
-        let cooldown = skill.cooldown.as_ref().filter(|c| c.state == State::Present);
+        // These hold even if the number of turns wasn't read.
+        let cooldown = skill.cooldown.as_ref();
         add(!helps, AnswerLimit::FoeImmune);
         add(shares.iter().flatten().any(|s| s.unsure), AnswerLimit::ImmunityNotKnown);
         add(conditional, AnswerLimit::HasCondition);
@@ -354,9 +397,10 @@ fn entries<'a>(evidence: &'a Evidence, team: &'a [Has], o: &Open) -> Vec<Entry<'
         add(cooldown.is_some_and(|c| c.once), AnswerLimit::OneUse);
         add(cooldown.is_some_and(|c| c.linked), AnswerLimit::LinkedCooldown);
         add(has.level.is_some_and(|l| !l.1), AnswerLimit::LevelAssumed);
-        let order = if !helps { 3 } else if conditional { 1 } else if read.is_none() || !has.assumed { 2 } else { 0 };
-        let mut e = Entry { has, skill, shares, counts: order == 0, order, limits };
-        if e.cooldown().is_none() { e.limits.insert(0, AnswerLimit::CooldownNotKnown); }
+        let order = if !helps { 3 } else if conditional { 1 } else if !known || !has.assumed { 2 } else { 0 };
+        let mut e = Entry { has, skill, shares, full, counts: order == 0, order, limits };
+        let single = cooldown.is_some_and(|c| c.once && c.state == State::Present);
+        if e.cooldown().is_none() && !single { e.limits.insert(0, AnswerLimit::CooldownNotKnown); }
         Some(e)
     }).collect();
     list.sort_by_key(|e| (e.order, Reverse((e.amount() * 100.) as i64), e.cooldown().unwrap_or(u32::MAX), e.has.source.kind, e.has.source.position, e.has.key.clone()));
@@ -386,30 +430,31 @@ fn need(evidence: &Evidence, team: &[Has], o: &Open, checks: &[Check]) -> Need {
     let goals = &o.ask.goals;
     let combine = o.ask.combine.unwrap_or(if goals.len() > 1 { Combine::NotStated } else { Combine::Any });
     let list = entries(evidence, team, o);
-    let totals = |uses: &dyn Fn(usize, &Entry) -> bool| -> Vec<(Option<f64>, Option<bool>)> {
+    let totals = |full: bool, uses: &dyn Fn(usize, &Entry) -> bool| -> Vec<(Option<f64>, Option<bool>)> {
         goals.iter().enumerate().map(|(g, aim)| {
             if compared(aim.kind).is_none() { return (None, None); }
-            let sum = together(list.iter().enumerate().filter(|(n, e)| uses(*n, e)).filter_map(|(_, e)| e.shares[g].as_ref()));
+            let sum = together(list.iter().enumerate().filter(|(n, e)| uses(*n, e)).filter_map(|(_, e)| if full { &e.full } else { &e.shares }[g].as_ref()));
             (Some(sum), aim.amount.or((aim.kind == GoalKind::SpecificDebuff).then_some(1.)).map(|n| sum >= n))
         }).collect()
     };
-    let result = |uses: &dyn Fn(usize, &Entry) -> bool| met(combine, &totals(uses).iter().map(|t| t.1).collect::<Vec<_>>());
-    let now = totals(&|_, e| e.counts);
-    let fits = result(&|_, e| e.counts);
+    let result = |full: bool, uses: &dyn Fn(usize, &Entry) -> bool| met(combine, &totals(full, uses).iter().map(|t| t.1).collect::<Vec<_>>());
+    let now = totals(false, &|_, e| e.counts);
+    // Whether it would be enough if every unread part worked. Only then can't it be said.
+    let open = result(true, &|_, e| e.counts || e.order == 2) == Some(true);
     let fit = if goals.is_empty() { NeedFit::NotRead }
         else if goals.iter().all(|g| compared(g.kind).is_none()) { NeedFit::NotCalculated }
         else if list.iter().any(|e| e.counts) {
-            match fits { Some(true) => NeedFit::EnoughListed, Some(false) => NeedFit::Short, None => NeedFit::SomeListed }
+            match result(false, &|_, e| e.counts) { Some(true) => NeedFit::EnoughListed, Some(false) if !open => NeedFit::Short, _ => NeedFit::SomeListed }
         }
-        else if list.iter().any(|e| e.order == 1) { NeedFit::OnlyWithConditions }
         else if list.iter().any(|e| e.order == 2) { NeedFit::SomeListed }
+        else if list.iter().any(|e| e.order == 1) { NeedFit::OnlyWithConditions }
         else { NeedFit::NoneListed };
     let enough = fit == NeedFit::EnoughListed;
     // Both follow the whole need: whether it stays enough without one ability.
     let essential: Vec<Option<bool>> = (0..list.len())
-        .map(|n| (enough && list[n].counts).then(|| result(&|m, e| e.counts && m != n) != Some(true))).collect();
+        .map(|n| (enough && list[n].counts).then(|| result(false, &|m, e| e.counts && m != n) != Some(true))).collect();
     let spare = enough.then(|| !essential.contains(&Some(true)));
-    let with_conditions = matches!(fit, NeedFit::Short | NeedFit::OnlyWithConditions).then(|| result(&|_, e| e.counts || e.order == 1)).flatten();
+    let with_conditions = (matches!(fit, NeedFit::Short | NeedFit::OnlyWithConditions) && list.iter().any(|e| e.order == 1)).then(|| result(true, &|_, e| e.order < 3)).flatten();
 
     let has = |kinds: &[GoalKind]| goals.iter().any(|g| kinds.contains(&g.kind));
     let mut limits = vec![NeedLimit::TimingNotVerified];
@@ -424,15 +469,17 @@ fn need(evidence: &Evidence, team: &[Has], o: &Open, checks: &[Check]) -> Need {
         key: o.key.clone(), within: o.ask.within.unwrap_or(Within::NotStated), triggers: o.triggers.clone(), answers_to: o.answers_to.clone(),
         clause: o.ask.text.clone(), combine, check: check(o, checks), fit, with_conditions, spare, limits,
         goals: goals.iter().zip(&now).map(|(g, (listed, reached))| Goal {
-            kind: g.kind, amount: g.amount, unit: unit(g.kind), times: g.times, status: g.status.clone(), listed: *listed, reached: *reached,
+            kind: g.kind, skill: g.skill.clone(), amount: g.amount, unit: unit(g.kind), times: g.times, status: g.status.clone(), listed: *listed, reached: *reached,
         }).collect(),
         answers: list.iter().zip(&essential).map(|(e, essential)| {
-            let cooldown = e.skill.cooldown.as_ref().filter(|c| c.state == State::Present);
+            let cooldown = e.skill.cooldown.as_ref();
+            // An unread cooldown can confirm these, and never rule them out.
+            let stated = |is: fn(&Cooldown) -> bool| cooldown.filter(|c| c.state == State::Present || is(c)).map(is);
             // The goal it gives most to.
             let best = e.shares.iter().zip(goals).filter_map(|(s, g)| Some((s.as_ref()?, g))).reduce(|a, b| if b.0.amount > a.0.amount { b } else { a });
             Answer {
                 key: e.has.key.clone(), source: e.has.source.clone(), amount: best.as_ref().map(|b| b.0.amount), unit: best.and_then(|b| compared(b.1.kind)),
-                cooldown: e.cooldown(), ready_in: cooldown.and_then(|c| c.initial_wait), once: cooldown.map(|c| c.once), linked: cooldown.map(|c| c.linked),
+                cooldown: e.cooldown(), ready_in: cooldown.and_then(|c| c.initial_wait), once: stated(|c| c.once), linked: stated(|c| c.linked),
                 conditions: e.skill.conditions.as_ref().map_or(vec![], |c| c.list.clone()), counts: e.counts, essential: *essential, also_for: vec![],
                 immune_statuses: e.shares.iter().flatten().flat_map(|s| s.immune.iter().cloned()).collect::<BTreeSet<_>>().into_iter().collect(),
                 limits: e.limits.clone(),

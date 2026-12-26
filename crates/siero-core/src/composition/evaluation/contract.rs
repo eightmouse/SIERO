@@ -9,7 +9,7 @@ fn need() -> needs::Need {
         with_conditions: Some(true), spare: Some(true), limits: vec![NeedLimit::TimingNotVerified],
         triggers: vec![needs::Trigger { kind: TriggerKind::Other, value: Some(1.), from: Some(1.), to: Some(1.), phase: Some(1), text: text() }],
         goals: vec![needs::Goal {
-            kind: GoalKind::Other, amount: Some(1.), unit: Some(Unit::Hits), times: Some(1.), status: text(), listed: Some(1.), reached: Some(true),
+            kind: GoalKind::Other, skill: text(), amount: Some(1.), unit: Some(Unit::Hits), times: Some(1.), status: text(), listed: Some(1.), reached: Some(true),
         }],
         answers: vec![needs::Answer {
             key: String::new(),
