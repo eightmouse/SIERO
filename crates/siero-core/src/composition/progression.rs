@@ -307,6 +307,17 @@ fn type_names(types: &[String]) -> String {
     format!("{} specialty", types.iter().map(|t| t[..1].to_uppercase() + &t[1..]).collect::<Vec<_>>().join(", "))
 }
 
+/// Names the chosen weapons that count without the drawback of their copy.
+pub(super) fn unknown_drawbacks(gear: &Gear, limits: &mut Caveats) {
+    let found = |w: &GridWeapon| super::worth::drawbacks(w).contains(&super::worth::Drawback::CopyDrawbackNotStated);
+    let list: Vec<_> = gear.hand_and_subs.iter().enumerate().filter(|(_, (_, w))| found(w)).map(|(n, (_, w))| (n, w.name.as_str())).collect();
+    if list.is_empty() { return; }
+    let subjects: Vec<_> = list.iter().map(|(n, _)| (evaluation::SourceKind::Weapon, *n)).collect();
+    let names: BTreeSet<_> = list.iter().map(|(_, name)| *name).collect();
+    limits.about(N::CopyDrawbackNotStated, &subjects, None,
+        format!("These weapons have a drawback that differs from copy to copy. SIERO doesn't know yours, so it isn't counted: {}.", names.into_iter().collect::<Vec<_>>().join(", ")));
+}
+
 /// Names the chosen weapons with a skill whose downside no rule evaluates.
 pub(super) fn unevaluated_costs(gear: &Gear, limits: &mut Caveats) {
     let (mut subjects, mut names) = (Vec::new(), Vec::new());

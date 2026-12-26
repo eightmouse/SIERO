@@ -2340,6 +2340,7 @@ impl Catalog {
         self.explain_configured(gear, job.class, &front, &mut details, &mut decisions);
         self.explain_limited(gear, job.class, &front, &mut details);
         let mut limits = Caveats::default();
+        progression::unknown_drawbacks(gear, &mut limits);
         progression::unevaluated_costs(gear, &mut limits);
         limits.push(N::ToolAvailabilityOnly, "Tool availability only. No timing, landed debuff, damage threshold or clear is guaranteed.");
         if let Some(w) = &raid.window {

@@ -210,7 +210,10 @@ codes! {
         FrontLinesNotAllCompared, EquipmentNotAllCompared, CandidatesLeftOut, SkillHitsShort, DebuffsShort,
         ChargeAttackDamageUnverified, ChargeAttackCheckUnavailable, LimitedUtility, NoPartyChargeSupplier, OneTripleAttacker,
         NoAttackPairing, OutsideMechanics, FriendSummonNeeded, BaseAbilitiesOnly, SubSummonsShortlisted, NoReadableSkill,
-        ReservesShortlisted, TranscendenceNotRecorded, TranscendenceLeftOut, AuraTextUnclear, SubAuraSlotsEmpty, WeaponCostNotEvaluated, WikiTestInventory,
+        ReservesShortlisted, TranscendenceNotRecorded, TranscendenceLeftOut, AuraTextUnclear, SubAuraSlotsEmpty, WeaponCostNotEvaluated,
+        /// Weapons that count without the drawback their copy has.
+        CopyDrawbackNotStated,
+        WikiTestInventory,
         ConfirmedTestInventory,
         /// Free text that came with a confirmed test inventory.
         StatedWithInput,
@@ -226,7 +229,10 @@ codes! {
         /// The skill an anklet gives, unless the player states it.
         AnkletSkillLeftOut,
         /// A weapon skill without values that only adds something. Its effect is `nothing_read`.
-        SkillLeftOut, PlusMarksNotEvaluated, AwakeningNotEvaluated, ExtrasNotEvaluated,
+        SkillLeftOut,
+        /// The drawback this copy was rolled with. SIERO doesn't know which it is.
+        CopyDrawbackNotStated,
+        PlusMarksNotEvaluated, AwakeningNotEvaluated, ExtrasNotEvaluated,
     }
     CheckKind {
         Guard, SkillHits, Debuffs, ChargeAttackDamage, SkillDamageReduced, WeaponSkillBoost,
@@ -1318,7 +1324,9 @@ impl Catalog {
         list.extend(c.front.iter().enumerate().map(|(i, p)| piece(SourceKind::Character, Some(i), p.id, &p.actor.name)));
         list.extend(c.reserve.iter().enumerate().filter(|(_, id)| !id.is_empty()).map(|(i, id)| piece(SourceKind::Reserve, Some(3 + i), id, &self.facts.actors[*id].name)));
         list.extend(c.gear.hand_and_subs.iter().enumerate().map(|(i, (copy, w))| AssetCoverage {
-            copy_uid: (self.facts.interactions || self.personal).then(|| copy.uid.to_string()), ..piece(SourceKind::Weapon, Some(i), &copy.id, &w.name)
+            copy_uid: (self.facts.interactions || self.personal).then(|| copy.uid.to_string()),
+            gaps: super::worth::drawbacks(w).contains(&super::worth::Drawback::CopyDrawbackNotStated).then_some(AssetGap::CopyDrawbackNotStated).into_iter().collect(),
+            ..piece(SourceKind::Weapon, Some(i), &copy.id, &w.name)
         }));
         list.extend((0..c.gear.summons.len()).map(|slot| {
             let s = self.summon_source(c, slot);

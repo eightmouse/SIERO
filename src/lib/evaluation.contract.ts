@@ -9,6 +9,7 @@ export default {
       "transcendence_left_out",
       "anklet_skill_left_out",
       "skill_left_out",
+      "copy_drawback_not_stated",
       "plus_marks_not_evaluated",
       "awakening_not_evaluated",
       "extras_not_evaluated"
@@ -180,6 +181,7 @@ export default {
       "aura_text_unclear",
       "sub_aura_slots_empty",
       "weapon_cost_not_evaluated",
+      "copy_drawback_not_stated",
       "wiki_test_inventory",
       "confirmed_test_inventory",
       "stated_with_input"
@@ -511,6 +513,10 @@ export default {
       "plan_resource",
       "attack",
       "hp"
+    ],
+    "Drawback": [
+      "copy_drawback_not_stated",
+      "cost_not_evaluated"
     ],
     "EquipRule": [
       "ultima",

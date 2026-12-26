@@ -10,7 +10,7 @@ use super::lending::{lending, Lending, RIVALS};
 use super::weapon_stages::{Skills, NO_KEY};
 use super::evaluation::SourceKind;
 use super::runtime::Candidate;
-use super::worth::{Change, Finished, Judged, ToolChange, Verdict};
+use super::worth::{drawbacks, Change, Drawback, Finished, Judged, ToolChange, Verdict};
 use super::*;
 use crate::inventory::{Kind, Snapshot};
 use std::cmp::Reverse;
@@ -162,7 +162,15 @@ pub struct TeamWorth {
 pub struct PieceWorth {
     /// With an empty place. Missing for the main weapon and the main summon.
     pub without: Option<Judged>,
+    /// The request requires this copy, so nothing may take its place. `without` and
+    /// `if_not_required` then say what would hold without that.
+    pub required: bool,
+    /// Copies the player can use instead right away. Empty if this one is `required`.
     pub alternatives: Vec<Alternative>,
+    /// The same if it weren't `required`. Otherwise empty.
+    pub if_not_required: Vec<Alternative>,
+    /// What this piece does that isn't in the numbers. The comparisons are incomplete then.
+    pub drawbacks: Vec<Drawback>,
     /// Other owned items that could go there. All of them were compared.
     pub compared: usize,
     /// Other owned items that an equip limit keeps out while the rest of the team stays.
@@ -199,6 +207,8 @@ pub struct Alternative {
     /// Only for characters.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<ToolChange>,
+    /// As in `PieceWorth`, for this copy.
+    pub drawbacks: Vec<Drawback>,
     #[serde(flatten)]
     pub judged: Judged,
 }
@@ -835,6 +845,8 @@ fn worth(rules: &Rules, catalog: &Catalog, inv: &Inventory, assets: &Assets, poo
             _ => {}
         }
     }
+    let known: Vec<(bool, Vec<Drawback>)> = weapons.iter().map(|used| (request.required_weapons.contains(&catalog.real(*used)),
+        catalog.resolved.get(used).map(drawbacks).unwrap_or_default())).collect();
     let job = Job { id: build.class_id.clone(), skills: build.skills.clone() };
     let team = Finished { raid: &request.raid, job, ca: request.plan != Plan::Normal, plan: request.plan, build, weapons, weapon_states, summon_states };
     let found = catalog.worth(inv, &team);
@@ -847,7 +859,7 @@ fn worth(rules: &Rules, catalog: &Catalog, inv: &Inventory, assets: &Assets, poo
     let alternative = |a: &Asset, name: &str, weapon_skills, judged| {
         let (p, standing) = usable(&a.state, request.progression)?;
         Some(Alternative { uid: a.candidate.uid.to_string(), item_id: a.candidate.item_id.clone(), name: name.into(), standing,
-            uncap: p.uncap, level: p.level, skill_level: p.skill_level, limits: p.limits.clone(), weapon_skills, tools: None, judged })
+            uncap: p.uncap, level: p.level, skill_level: p.skill_level, limits: p.limits.clone(), weapon_skills, tools: None, drawbacks: vec![], judged })
     };
     let mut all = TeamWorth::default();
     for (n, others) in front.into_iter().enumerate() {
@@ -865,16 +877,19 @@ fn worth(rules: &Rules, catalog: &Catalog, inv: &Inventory, assets: &Assets, poo
             let stars = inv.weapons.iter().find(|c| c.uid == uid).map_or(0, |c| c.uncap);
             let none = Skills::new();
             let weapon_skills = rules.skills_used(id, stars, pool.skills.get(&used).unwrap_or(&none), request.weapon_skills.get(&uid));
-            alternative(a, &catalog.resolved.get(&used)?.name, weapon_skills, judged)
+            let w = catalog.resolved.get(&used)?;
+            Some(Alternative { drawbacks: drawbacks(w), ..alternative(a, &w.name, weapon_skills, judged)? })
         }).collect();
-        all.weapons.insert(n, PieceWorth { without: w.without, alternatives, compared: w.compared, kept_out: w.kept_out.0,
+        let (required, drawbacks) = known[n].clone();
+        let (alternatives, if_not_required) = if required { (vec![], alternatives) } else { (alternatives, vec![]) };
+        all.weapons.insert(n, PieceWorth { without: w.without, required, alternatives, if_not_required, drawbacks, compared: w.compared, kept_out: w.kept_out.0,
             equip_limit: w.kept_out.1.into_iter().map(|(rule, uid)| Taken { rule, uid }).collect(), upgrade: upgrade((true, n), w.other_state) });
     }
     for (n, w) in summons {
         let alternatives = w.alternatives.into_iter().filter_map(|(id, judged)| {
             alternative(summon(&id)?, &catalog.summons.get(&id)?.name, vec![], judged)
         }).collect();
-        all.summons.insert(n, PieceWorth { without: w.without, alternatives, compared: w.compared, kept_out: 0, equip_limit: vec![], upgrade: upgrade((false, n), w.other_state) });
+        all.summons.insert(n, PieceWorth { without: w.without, required: false, alternatives, if_not_required: vec![], drawbacks: vec![], compared: w.compared, kept_out: 0, equip_limit: vec![], upgrade: upgrade((false, n), w.other_state) });
     }
     all
 }

@@ -384,6 +384,27 @@ They have no equip limit and pass the same rules as ordinary weapons: at their h
 
 The catalog has no effect for the supplemental skill damage of Tempering or the chain burst part of Glory, on any weapon. Both only understate a weapon.
 
+<a id="b-drawbacks"></a>
+### Drawbacks that SIERO can't rate
+
+Three cases stay apart, for generated teams, their alternatives and Proven teams:
+
+| Case | What SIERO does |
+| --- | --- |
+| A drawback with a rule: less max HP or double attack | It counts, like any other effect |
+| A drawback of the copy that nobody stated: `copy_drawback_not_stated` | The weapon counts without it, so its benefit is overstated. SIERO says so |
+| A consequence without a rule, such as damage every turn: `cost_not_evaluated` | The boost that comes with it doesn't count. SIERO says so |
+
+Every copy of an Odious weapon has a rolled drawback (befoulment): which one and how strong differ from copy to copy. Source: gbf.wiki, Befoulments, revision 1050630. The catalog can't hold it. `ROLLED_DRAWBACK` in [worth.rs](../crates/siero-core/src/composition/worth.rs) lists the series. Agreed with UI/UX and approved by the owner on 2026-12-26. All of it only adds to version 4:
+
+- `evaluation.notices` has one `copy_drawback_not_stated` per team, with every affected copy as a subject.
+- `evaluation.assets[].gaps` has the same code on each of them, so its coverage is never complete.
+- `drawbacks` on `worth` of a weapon is about the piece in the team, and on each alternative about that one. With an entry on either side the comparison is incomplete, and its result isn't settled.
+- A Proven team has `drawbacks`: per code, the item IDs of affected weapons, in the team or among `weapon_options`. It doesn't depend on whether the team gets totals. The full notice for everything left out of a Proven total stays a requirement of its own.
+- The search and the ranking are unchanged. No weapon is preferred or avoided for it.
+
+**Later:** players state the drawback of their copies, and SIERO weighs it. That belongs to the Inventory and equipment evaluation before or after the alpha, with recognition from screenshots where practical. Nothing of it is built.
+
 <a id="b-left-out-skills"></a>
 ### Skills without values that only add something
 
@@ -1458,7 +1479,7 @@ From my test of the review build `238f13b`. These points go into the existing mi
 
 - Odious weapons are considered if the player owns them. Their strength alone is no reason. Survivability, pressure of the encounter, negative modifiers and mitigation count too, and whether the team can bear the drawback.
 - If SIERO can't evaluate a material downside, it says so and doesn't present the recommendation as clearly better.
-- **Today:** cuts to max HP and to double attack count. A boost that comes with another downside isn't counted, and a notice names the weapon. **Gaps:** HP comes last in the ranking, so more ATK always wins over it, whatever the encounter does. Odious Exalto, Stamina and Enmity aren't supported.
+- **Today:** cuts to max HP and to double attack count. A boost that comes with another downside isn't counted, and a notice names the weapon. **Gaps:** HP comes last in the ranking, so more ATK always wins over it, whatever the encounter does. Odious Exalto, Stamina and Enmity aren't supported. [Drawbacks of single copies](#b-drawbacks) are said, not rated.
 - How much HP or safety an encounter asks for needs evidence and a decision on the ranking. That is a proposal for me to approve, not something to change on the side.
 
 <a id="pre-alpha-feedback"></a>
@@ -1498,6 +1519,8 @@ Required before the first public alpha. None of it is part of P5.3.
 2. **Passives of the Archangel characters.** Implemented, with the results below. The candidate with the values is built aside, and promotion stays a separate decision.
 3. **Yngwie's mode** and conditions on charge attack values in `party.rs`. The engine part is done, and a candidate has the corrected charge attacks, see below. The new ability tables aren't integrated.
 4. **Encounter needs with timing**, as far as the ability data supports them. Assessed below, not started.
+
+**Required copies.** `worth.required` is true for a weapon that `required_weapons` names. Nothing may take its place, so its `alternatives` are empty, and `if_not_required` has what would be possible without the requirement. `without` is hypothetical then as well. `upgrade` keeps the copy and still applies. An independent review found that such replacements were listed as usable ones. `a_required_copy_has_no_alternatives_that_can_be_used` keeps the case. The other counterfactuals need no such rule: a request can't require a character or an own summon, the friend's summon isn't judged, and a class is never replaced.
 
 **What the engine reports (step 1).** Agreed with UI/UX on 2026-12-26. The contract stays at version 4.
 

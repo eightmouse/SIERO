@@ -4,7 +4,38 @@
 
 use super::evaluation::{Domain, Unit};
 use super::*;
+use rusqlite::OptionalExtension;
 use std::cmp::Reverse;
+
+/// What a weapon does to the party that no number here has. A comparison with one of these on either
+/// side is incomplete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Drawback {
+    /// Every copy has a drawback of its own, rolled at random. Nobody stated which. The weapon counts without it.
+    CopyDrawbackNotStated,
+    /// The skill text names a cost that no rule evaluates. The boost that comes with it isn't counted.
+    CostNotEvaluated,
+}
+
+/// Series whose every copy has a rolled drawback (gbf.wiki, Befoulments). The catalog can't hold it.
+pub(crate) const ROLLED_DRAWBACK: [&str; 1] = ["odious"];
+
+pub(crate) fn drawbacks(w: &GridWeapon) -> Vec<Drawback> {
+    let rolled = w.series.as_deref().is_some_and(|s| ROLLED_DRAWBACK.contains(&s));
+    let cost = w.bonuses.iter().any(|b| b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p.starts_with("cost:"))));
+    [(rolled, Drawback::CopyDrawbackNotStated), (cost, Drawback::CostNotEvaluated)].into_iter().filter(|d| d.0).map(|d| d.1).collect()
+}
+
+/// The same from the catalog alone, for a weapon of any element. Skills to choose from say nothing here.
+pub(crate) fn drawbacks_of(game: &Connection, id: &str) -> rusqlite::Result<Vec<Drawback>> {
+    let series: Option<String> = game.query_row("SELECT series FROM weapons WHERE id=?1", [id], |r| r.get(0)).optional()?.flatten();
+    let mut texts = game.prepare_cached("SELECT description FROM weapon_skills WHERE weapon_id=?1 AND description IS NOT NULL")?;
+    let texts: Vec<String> = texts.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let rolled = series.is_some_and(|s| ROLLED_DRAWBACK.contains(&s.as_str()));
+    let cost = texts.iter().any(|t| crate::skill_text::cost(t).is_some());
+    Ok([(rolled, Drawback::CopyDrawbackNotStated), (cost, Drawback::CostNotEvaluated)].into_iter().filter(|d| d.0).map(|d| d.1).collect())
+}
 
 /// The team after the change, next to the one that was chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

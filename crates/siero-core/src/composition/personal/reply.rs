@@ -7,7 +7,7 @@ use crate::composition::assumptions::{Gap, SkillBasis};
 use crate::composition::runtime::{Blocker, Disposition};
 use crate::composition::lending::Lending;
 use crate::composition::weapon_stages::SkillGap;
-use crate::composition::worth::Criterion;
+use crate::composition::worth::{Criterion, Drawback};
 use crate::inventory::Field;
 
 #[derive(Debug, Serialize)]
@@ -360,6 +360,9 @@ pub fn codes() -> BTreeMap<&'static str, Vec<String>> {
         ("Verdict", every!(Verdict {
             Verdict::NoTeam => Verdict::NoTeam, Verdict::OtherStrategy => Verdict::OtherStrategy, Verdict::Weaker => Verdict::Weaker,
             Verdict::Same => Verdict::Same, Verdict::Stronger => Verdict::Stronger,
+        })),
+        ("Drawback", every!(Drawback {
+            Drawback::CopyDrawbackNotStated => Drawback::CopyDrawbackNotStated, Drawback::CostNotEvaluated => Drawback::CostNotEvaluated,
         })),
         ("Criterion", every!(Criterion {
             Criterion::RaidRoutes => Criterion::RaidRoutes, Criterion::RaidHits => Criterion::RaidHits, Criterion::RaidChecks => Criterion::RaidChecks,
