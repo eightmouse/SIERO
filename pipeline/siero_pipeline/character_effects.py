@@ -680,6 +680,14 @@ def parse_page(page: str) -> dict:
     return {"id": (_field(page, "id") or "").strip(), "skills": skills}
 
 
+# Statuses a skill's text names only as what a foe must already have. The readers take any named
+# status as applied, so each of these was read on its page and is left out by hand.
+NAMED_NOT_APPLIED = {
+    ("3040241000:skill:1", "foxflame"),    # "(Remove 1 buff from a foe with Foxflame.)"
+    ("3040241000:support:1", "foxflame"),  # "... at end of turn when a foe has Foxflame"
+}
+
+
 def write(db, wiki) -> dict[str, int]:
     load_status_list(wiki)
     rows = wiki.cargo("characters", ["_pageName=page", "id", "rarity"])
@@ -725,6 +733,8 @@ def write(db, wiki) -> dict[str, int]:
                         " VALUES (?, ?, 'ougi_cap', 'other', ?, ?, ?, ?)",
                         (kind, src, json.dumps({"value": cap}), f["condition"], certainty, f["name"]))
             for e in s["effects"]:
+                if (src, e["name"].lower()) in NAMED_NOT_APPLIED:
+                    continue
                 value = {"value": e["value"], "rate": e["rate"], "turns": e["turns"], "cooldown": s["cooldown"]}
                 if s.get("once"):
                     value["once"] = True
