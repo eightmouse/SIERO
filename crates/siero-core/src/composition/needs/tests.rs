@@ -123,6 +123,19 @@ fn an_unread_part_does_not_take_away_the_part_that_is_read() {
     assert_eq!(fit(2, "debuffs_landed", debuffs(&["ATK Lowered (Stackable)", "Poisoned"])), (NeedFit::SomeListed, true, Some(1.)));
 }
 
+/// An ability isn't called the only way while the unread part of another could be enough.
+#[test]
+fn no_ability_is_essential_if_unread_parts_could_replace_it() {
+    let mut unread = skill(hits(12), json!([]));
+    unread["conditions"] = json!({ "state": "not_calculated" });
+    let of = |amount: u32| {
+        let n = one(&evidence(goal(json!([{ "kind": "hit_count", "amount": amount }])), json!({ "a": skill(hits(14), json!([])), "b": unread })));
+        (n.fit, n.answers[0].essential, n.spare)
+    };
+    assert_eq!(of(10), (NeedFit::EnoughListed, None, None));
+    assert_eq!(of(14), (NeedFit::EnoughListed, Some(true), Some(false)));
+}
+
 #[test]
 fn statuses_the_foe_is_immune_to_do_not_count() {
     let ask = || goal(json!([{ "kind": "debuffs_landed", "amount": 2 }]));
@@ -157,6 +170,16 @@ fn unknown_is_never_a_number() {
     let (_, needs) = explain(Some(&e), RAID, &low, &[]);
     assert_eq!(needs[0].answers[1].cooldown, Some(7));
     assert!(needs[0].answers[1].limits.contains(&AnswerLimit::LevelAssumed));
+}
+
+/// "At level 90: Also removes 1 buff" is nothing a level 80 character has.
+#[test]
+fn what_comes_with_a_level_needs_that_level() {
+    let mut late = skill(hits(4), json!([]));
+    late["gives"].as_array_mut().unwrap().push(json!({ "kind": "dispel", "amount": 1, "level": 90 }));
+    let e = evidence(goal(json!([{ "kind": "dispel", "amount": 1 }])), json!({ "a": late }));
+    let fit = |level: Option<(u32, bool)>| { let mut t = team(); t[0].level = level; explain(Some(&e), RAID, &t, &[]).1[0].fit };
+    assert_eq!([fit(Some((80, true))), fit(None), fit(Some((90, true)))], [NeedFit::NoneListed, NeedFit::NoneListed, NeedFit::EnoughListed]);
 }
 
 #[test]
@@ -251,4 +274,75 @@ fn a_team_is_the_same_with_and_without_the_evidence() {
     assert!(!with["evaluation"]["needs"][0]["answers"].as_array().unwrap().is_empty());
     for a in [&mut without, &mut with] { for field in ["needs", "needs_coverage"] { a["evaluation"].as_object_mut().unwrap().remove(field).unwrap(); } }
     assert_eq!(without, with);
+}
+
+/// On a real catalog: the same answers without the evidence, and every need that says something else than
+/// the check it links to, with its reason. The checks count what the ranking's facts read.
+#[test]
+#[ignore = "needs a game pack with encounter evidence in SIERO_TIMING_PACK"]
+fn real_evidence_changes_no_answer_and_every_difference_to_a_check_has_a_reason() {
+    use super::super::evaluation::CheckState;
+    use super::super::personal::{automatic::{recommend, Wish}, tests::own};
+    use crate::inventory::Kind;
+    let db = rusqlite::Connection::open_with_flags(std::env::var_os("SIERO_TIMING_PACK").unwrap(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let (rules, mut plain) = (Rules::load(&db).unwrap(), Rules::load(&db).unwrap());
+    plain.timing = None;
+    let evidence = rules.timing.as_ref().expect("a readable row of this build");
+    let list = |sql: &str, element: &str| -> Vec<String> {
+        db.prepare(sql).unwrap().query_map([element], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    };
+    let (mut teams, mut linked, mut differ) = (0, 0, 0);
+    for (raid, _) in evidence.raids.iter().filter(|(_, r)| r.state == State::Present) {
+        let Some(element) = rules.encounter(raid) else { continue };
+        let element = serde_json::to_value(element).unwrap().as_str().unwrap().to_string();
+        let characters = list("SELECT id FROM characters WHERE rarity='SSR' AND element=?1 ORDER BY id", &element);
+        let weapons = list("SELECT id FROM weapons WHERE rarity='SSR' AND element=?1 ORDER BY id", &element);
+        let summons = list("SELECT id FROM summons WHERE rarity='SSR' AND ?1<>'' ORDER BY id", &element);
+        // Every fourth item, from four starts.
+        for start in 0..4 {
+            let mut store = Store::temporary(Items::load(&db).unwrap()).unwrap();
+            for (kind, ids, most) in [(Kind::Character, &characters, 20), (Kind::Weapon, &weapons, 30), (Kind::Summon, &summons, 25)] {
+                for id in ids.iter().skip(start).step_by(4).take(most) { own(&mut store, kind, id, json!({})); }
+            }
+            let snapshot = store.snapshot().unwrap();
+            for plan in ["auto", "normal", "charge"] {
+                let wish: Wish = serde_json::from_value(json!({ "raid": raid, "plan": plan, "progression": "current",
+                    "available": { "classes": { "unlocked": [] }, "skills": { "unlocked": [] } } })).unwrap();
+                let (with, without) = (recommend(&rules, &snapshot, &wish).unwrap(), recommend(&plain, &snapshot, &wish).unwrap());
+                let bare = |a: &super::super::personal::automatic::Answer| {
+                    let mut v = serde_json::to_value(&a.result.as_ref().map(|r| &r.build)).unwrap();
+                    if let Some(e) = v.pointer_mut("/Ok/evaluation").and_then(Value::as_object_mut) { e.remove("needs"); e.remove("needs_coverage"); }
+                    v
+                };
+                assert_eq!(bare(&with), bare(&without), "{raid} {plan}");
+                let Ok(result) = &with.result else { continue };
+                let evaluation = result.build.evaluation.as_ref().unwrap();
+                assert_eq!(evaluation.needs_coverage, NeedsCoverage::Read, "{raid}");
+                teams += 1;
+                for n in &evaluation.needs {
+                    let Some(check) = n.check.map(|i| &evaluation.checks[i]) else { continue };
+                    if check.available.is_none() || n.fit == NeedFit::NotCalculated { continue; }
+                    linked += 1;
+                    let (tools, enough) = (check.state == CheckState::ToolsAvailable, n.fit == NeedFit::EnoughListed);
+                    if tools == enough { continue; }
+                    differ += 1;
+                    println!("{raid} {plan} {}: check {:?} of {:?}, need {:?} {:?}", n.key, check.available, check.needed, n.goals[0].listed, n.fit);
+                    for a in &n.answers { println!("    {} / {:?}: {:?}, counts {}, {:?}", a.source.name, a.source.ability, a.amount, a.counts, a.limits); }
+                    // The evidence reads more wordings than the facts and knows immunities. It may never read less
+                    // and then call the team short.
+                    let immune = n.answers.iter().any(|a| !a.immune_statuses.is_empty());
+                    assert!(enough || immune || n.fit == NeedFit::SomeListed || combined(&result.build.front), "{raid} {plan} {}", n.key);
+                }
+            }
+        }
+    }
+    println!("{teams} teams, {linked} needs linked to a check, {differ} differ");
+    assert!(teams > 40 && linked > 40);
+}
+
+/// Characters with a status that the facts read as several debuffs and the evidence as one, and
+/// Societte, whose dispel the facts take for a debuff.
+fn combined(front: &[String]) -> bool {
+    ["3040196000", "3040217000", "3040241000", "3040251000", "3040255000", "3040285000", "3040372000", "3040468000", "3040537000"]
+        .iter().any(|id| front.iter().any(|f| f.contains(id)))
 }
