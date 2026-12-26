@@ -1,6 +1,6 @@
 # Encounter needs and timing (P5.5, step 4)
 
-**State: draft of 2026-12-26, agreed by the engine and the interface, with the evidence part still to be agreed by Data Engineering. Nobody builds before that.** Approved for explanations only. Rankings, choices and refusals stay exactly as they are. Ranking by damage caps and Overskills are separate work. A catalog with this evidence is a candidate until I approve it.
+**State: of 2026-12-26, agreed by Data Engineering, the engine and the interface.** Approved for explanations only. Rankings, choices and refusals stay exactly as they are. Ranking by damage caps and Overskills are separate work. A catalog with this evidence is a candidate until I approve it.
 
 It answers, for the team shown: what does this raid ask for, when, which abilities in the team fit, how soon can they be used again, and what could stop them. It says what fits. It never says that something will be ready, land or succeed.
 
@@ -16,7 +16,7 @@ One row in `meta` with the key `encounter_timing`, so the schema version stays. 
      "immunities": [{"effect": "Blind", "state": "immune"}],
      "triggers": [{"id": "atum-impossible/1/0/t1", "at": {"kind": "hp_pct", "value": 70}, "special": "Thueban"}],
      "specials": [{"name": "Thueban", "cancel": {"state": "present", "within": "before_next_action",
-       "any": [{"kind": "debuffs_landed", "amount": 5}], "text": "Land 5 debuffs"}}],
+       "combine": "any", "goals": [{"kind": "debuffs_landed", "amount": 5}], "text": "Land 5 debuffs"}}],
      "standing": []}]}},
  "skills": {"3040000000:skill:1": {
    "gives": [{"kind": "debuffs_landed", "statuses": ["atk down"]}],
@@ -27,21 +27,21 @@ One row in `meta` with the key `encounter_timing`, so the schema version stays. 
 | Part | Rule |
 | --- | --- |
 | States | `present`, `unpublished` (the checked page has no statement, never "none required"), `not_acquired`, `conflicting` (all values kept), `not_calculated` (the text is kept and not structured) |
-| `at.kind` | `battle_start`, `hp_pct`, `hp_range`, `on_cancel`, `charge_full`, `other`. A trigger belongs to a condition only through the name of the special. It is an HP threshold and never a turn |
-| `kind` of a goal | `hit_count`, `skill_damage`, `ca_damage`, `damage`, `ca_count`, `chain_burst`, `fated_chain`, `debuffs_landed`, `multiattack_count`, `skill_use`, `dispel`, `specific_debuff`, `other`, **+** `skill_hits`, `normal_hits`, `turns` |
-| `cancel.any` **+** | Goals of which any one is enough, such as "3,000,000 DMG or after 4 turns". Different kinds are never added together |
+| `at.kind` | `battle_start`, `hp_pct`, `hp_range`, `on_cancel`, `charge_full`, `other`. A trigger belongs to a condition through the special it stands on or names ("Readies Thueban"). A special marked N or OD has `charge_full`, and one without any mark has no trigger. A special can have several, also at other percentages in another phase. A trigger is never a turn |
+| `kind` of a goal | `hit_count`, `skill_damage`, `ca_damage`, `damage`, `ca_count`, `chain_burst`, `fated_chain`, `debuffs_landed`, `multiattack_count`, `skill_use`, `dispel`, `specific_debuff`, `other`, **+** `skill_hits`, `normal_hits`, `turns`, `one_hit_damage` (with `times`). `specific_debuff` has the status, `skill_use` the type of skill if the page names it |
+| `goals`, `combine` **+** | All goals of one condition, and whether `any` or `all` of them are needed, or `not_stated`. About 29 specials have several lines without saying which. Different kinds are never added together |
 | `within` **+** | `before_next_action`, `one_turn` or `not_stated` |
 | `standing` **+** | Conditions that are always open, such as those of an Essentia, in the same form as `cancel` |
-| `immunities` | `immune`, `not_immune`, `varies` or `unknown` |
-| `cooldown.steps` **+** | Turns by the level from which they hold, because some skills improve twice. `initial_wait` is the wait at the start of the battle, `once` that there is no second use, `linked` that it shares its cooldown |
+| `immunities` | For each enemy and phase: `immune`, `not_immune`, `varies` or `unknown` |
+| `cooldown.steps` **+** | Turns by the level from which they hold, because some skills improve twice. `initial_wait` is the wait at the start of the battle, `once` that there is no second use, `linked` that it shares its cooldown. A cooldown that depends on another state, or has a cast and a recast value, is left out |
 | `gives` **+** | What the skill does towards one of the goals, read like the composition facts. It also covers skills that the facts leave out because of a requirement |
-| `conditions` | Each with `kind` (`resource`, `charge_bar`, `hp`, `status`, `form`, `turn`, `position`, `chance`, `text`), its `text`, and `amount` where the text plainly states one. An empty list with `present` means that the text was understood and names none. If it wasn't understood, the state is `not_calculated` |
+| `conditions` | Each with `kind` (`resource`, `charge_bar`, `hp`, `status`, `form`, `turn`, `position`, `chance`, `text`), its `text`, and `amount` where the text plainly states one. An empty list with `present` means that the text has none of the wordings for a condition that Data Engineering looks for. That is less than a full reading. In doubt the state is `not_calculated` |
 
 - Unknown is a state or null, never 0.
 - Skills have their usual keys, `<character>:skill:<n>` and `<class>:<skill>`.
 - Strategy sections are community advice and aren't read. `raid_enemies.notes` loses status names and isn't used.
 - **First version:** the 19 supported encounters. The seven with special checks are compared with their pages by hand, the other twelve are parsed and marked by state. Further raids may be in the row, and the engine doesn't read them.
-- What a special inflicts isn't needed yet. The name of the special is.
+- A need is a condition the page states as a goal. What a special inflicts isn't one, so it isn't in the first version. Raids without such a condition, such as Tiamat, get nothing new. The check for protection and the listed raid effects stay as they are.
 
 ## Result (engine)
 
@@ -52,6 +52,7 @@ Two additions to `evaluation`, so the contract stays at version 4. `checks` keep
 | Field | Meaning |
 | --- | --- |
 | `key`, `within`, `triggers`, `answers_to`, `clause` | From the evidence |
+| `combine` | From the evidence |
 | `goals` | Each goal with `kind`, `amount` and `unit`, and also `listed`, what the abilities that count have together, and `reached` (true, false or null). Both are null if they can't be compared |
 | `check` | The index in `checks` of the same requirement, or null. Several needs may link to one check |
 | `fit` | See below |
@@ -64,9 +65,9 @@ An ability **counts** for a need if its text was understood and names no conditi
 
 | `fit` | When |
 | --- | --- |
-| `enough_listed` | At least one goal is reached if each ability that counts is used once and works |
-| `short` | Some count, and no goal is reached |
-| `some_listed` | There are abilities, but nothing that can be compared with a goal |
+| `enough_listed` | The goals are reached if each ability that counts is used once and works: one of them with `any`, all with `all` and with `not_stated` |
+| `short` | Some count, and the goals aren't reached |
+| `some_listed` | There are abilities, but it can't be said whether they are enough. Also if `combine` is `not_stated` and only some goals are reached |
 | `only_with_conditions` | None counts, and at least one has a known condition |
 | `none_listed` | No ability at all |
 | `not_calculated` | There are only damage goals. SIERO doesn't calculate damage |
@@ -78,7 +79,11 @@ Each answer has `source`, `amount` with its unit, `cooldown`, `ready_in`, `once`
 - `cooldown` is the one at the level the copy is evaluated with.
 - **Order:** abilities that count, then those with conditions, then those whose text wasn't understood. Within each, the larger amount, the shorter cooldown with unknown ones last, the MC before the front row, and the place in the team. It is an order for reading and no advice on what to use first.
 - `limits` of an answer: `cooldown_not_known`, `delayed_at_start`, `one_use`, `linked_cooldown`, `has_condition`, `conditions_not_read`, `level_assumed`, `unlock_not_confirmed`, `foe_immune`, `immunity_not_known`.
-- `limits` of a need: `timing_not_verified` always, `landing_not_verified` for debuffs, `trigger_not_stated`, and `other_ways_not_counted`, because normal attacks, charge attacks, summon calls and reserves can help too.
+- `limits` of a need: `timing_not_verified` always, `landing_not_verified` for debuffs, `trigger_not_stated`, `combination_not_stated`, `counting_not_stated`, and `other_ways_not_counted`, because normal attacks, charge attacks, summon calls and reserves can help too.
+
+`counting_not_stated` is for `hit_count` and `debuffs_landed`. No saved source says whether "Hit the foe 20 times" includes normal attacks, or whether the same debuff from two characters counts twice. SIERO counts hits of skills and different statuses, which is the careful side. Some statuses count as two debuffs, and those are counted only if the page says so.
+
+The same condition of the same special in several phases is one need with all its triggers, each with its phase.
 
 **Needs and checks can disagree.** A check has one number per raid, from the facts the ranking uses. A need has its own evidence. The interface shows the need in place of the check it links to. A test lists every pair that disagrees, with the reason, for the supported raids.
 
@@ -96,7 +101,3 @@ Each answer has `source`, `amount` with its unit, `cooldown`, `ready_in`, `once`
 - `short` and `none_listed` say that SIERO found no fitting ability, not that the raid can't be cleared.
 - Damage goals are behind "more". If a raid has only those, the short text says that SIERO doesn't calculate damage.
 - With `needs_coverage` `none`: "SIERO knows of no such conditions for this raid." With `raid_not_read` and `no_evidence` nothing new appears, and never "no requirements". Screens name no page or source.
-
-## Open questions
-
-1. **DE:** does "Hit the foe 20 times" (`hit_count`) count normal attacks? Does the same debuff from two characters count twice for "Land 5 debuffs"? Today's facts count skill hits and different statuses. If the sources don't say, both stay limits.
