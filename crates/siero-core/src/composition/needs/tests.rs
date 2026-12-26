@@ -1,0 +1,205 @@
+use super::*;
+use super::super::personal::tests::{ask, enough, game, run};
+use super::super::assumptions::Rules;
+use crate::inventory::{Items, Store};
+use serde_json::{json, Value};
+
+const RAID: &str = "raid";
+
+fn skill(gives: Value, conditions: Value) -> Value {
+    json!({ "gives": [gives], "conditions": { "state": "present", "list": conditions },
+        "cooldown": { "state": "present", "steps": [{ "level": 0, "turns": 7 }, { "level": 55, "turns": 6 }] } })
+}
+fn debuffs(statuses: &[&str]) -> Value { json!({ "kind": "debuffs_landed", "statuses": statuses }) }
+fn hits(n: u32) -> Value { json!({ "kind": "skill_hits", "amount": n }) }
+
+fn evidence(cancel: Value, skills: Value) -> Evidence {
+    let row = json!({ "version": 1, "built_at": "b", "raids": { RAID: { "state": "present", "enemies": [{ "phase": 1,
+        "immunities": [{ "effect": "Blind", "state": "immune" }, { "effect": "ATK Down", "state": "not_immune" }, { "effect": "DEF Down", "state": "not_immune" }],
+        "triggers": [{ "at": { "kind": "hp_pct", "value": 70 }, "special": "Big Hit" }],
+        "specials": [{ "name": "Big Hit", "cancel": cancel }] }] } }, "skills": skills });
+    Evidence::read(&row.to_string(), "b").expect("evidence in the agreed form")
+}
+fn goal(goals: Value) -> Value { json!({ "state": "present", "within": "before_next_action", "goals": goals, "text": "clause" }) }
+
+/// The abilities `a`, `b`, `c` of three characters.
+fn team() -> Vec<Has> {
+    ["a", "b", "c"].into_iter().enumerate().map(|(n, key)| Has {
+        key: key.into(), level: Some((80, true)), unlocked: true, assumed: true,
+        source: Source { kind: SourceKind::Character, position: Some(n), id: key.into(), name: key.into(), ability: Some(key.into()) },
+    }).collect()
+}
+fn one(e: &Evidence) -> Need {
+    let (_, mut needs) = explain(Some(e), RAID, &team(), &[]);
+    assert_eq!(needs.len(), 1);
+    needs.remove(0)
+}
+
+#[test]
+fn a_need_has_its_trigger_and_the_abilities_that_reach_it() {
+    let n = one(&evidence(goal(json!([{ "kind": "debuffs_landed", "amount": 2 }])), json!({
+        "a": skill(debuffs(&["atk down", "def down"]), json!([])), "b": skill(debuffs(&["atk down"]), json!([])), "c": skill(hits(9), json!([])),
+    })));
+    assert_eq!((n.key.as_str(), n.fit, n.triggers[0].value, n.triggers[0].phase), ("big-hit", NeedFit::EnoughListed, Some(70.), Some(1)));
+    // The same status of two characters counts once.
+    assert_eq!((n.goals[0].listed, n.goals[0].reached), (Some(2.), Some(true)));
+    assert_eq!(n.answers.iter().map(|a| (a.source.id.as_str(), a.amount, a.essential, a.cooldown)).collect::<Vec<_>>(),
+        [("a", Some(2.), Some(true), Some(6)), ("b", Some(1.), Some(false), Some(6))]);
+    assert_eq!(n.spare, Some(false));
+    assert_eq!(n.limits, [NeedLimit::TimingNotVerified, NeedLimit::LandingNotVerified, NeedLimit::CountingNotStated, NeedLimit::OtherWaysNotCounted]);
+}
+
+#[test]
+fn spare_means_that_no_single_ability_is_needed() {
+    let all = json!({ "a": skill(hits(6), json!([])), "b": skill(hits(6), json!([])), "c": skill(hits(6), json!([])) });
+    let n = one(&evidence(goal(json!([{ "kind": "hit_count", "amount": 12 }])), all.clone()));
+    assert_eq!((n.fit, n.spare), (NeedFit::EnoughListed, Some(true)));
+    assert!(n.answers.iter().all(|a| a.essential == Some(false)));
+    let n = one(&evidence(goal(json!([{ "kind": "hit_count", "amount": 20 }])), all));
+    assert_eq!((n.fit, n.spare, n.goals[0].listed, n.answers[0].essential), (NeedFit::Short, None, Some(18.), None));
+}
+
+/// `spare` and `essential` follow the whole need and not one of its goals.
+#[test]
+fn several_goals_count_together_only_as_the_source_says() {
+    let skills = json!({ "a": skill(hits(10), json!([])), "b": skill(hits(10), json!([])), "c": skill(json!({ "kind": "dispel", "amount": 1 }), json!([])) });
+    let two = |combine: &str| {
+        let mut c = goal(json!([{ "kind": "hit_count", "amount": 10 }, { "kind": "dispel", "amount": 1 }]));
+        c["combine"] = json!(combine);
+        one(&evidence(c, skills.clone()))
+    };
+    let of = |n: &Need, id: &str| n.answers.iter().find(|a| a.source.id == id).unwrap().essential;
+    let all = two("all");
+    assert_eq!((all.fit, all.spare, of(&all, "a"), of(&all, "c")), (NeedFit::EnoughListed, Some(false), Some(false), Some(true)));
+    let any = two("any");
+    assert_eq!((any.fit, any.spare, of(&any, "c")), (NeedFit::EnoughListed, Some(true), Some(false)));
+    let open = two("not_stated");
+    assert_eq!((open.fit, open.spare, of(&open, "c")), (NeedFit::EnoughListed, Some(false), Some(true)));
+    assert!(open.limits.contains(&NeedLimit::CombinationNotStated));
+
+    // A goal that isn't compared leaves the need open, unless any one is enough.
+    let damage = |combine: &str| {
+        let mut c = goal(json!([{ "kind": "hit_count", "amount": 10 }, { "kind": "damage", "amount": 3000000 }]));
+        c["combine"] = json!(combine);
+        one(&evidence(c, skills.clone())).fit
+    };
+    assert_eq!([damage("any"), damage("all"), damage("not_stated")], [NeedFit::EnoughListed, NeedFit::SomeListed, NeedFit::SomeListed]);
+}
+
+#[test]
+fn abilities_with_a_condition_or_unread_text_never_count() {
+    let costs = json!([{ "kind": "resource", "text": "Consumes 3 stacks", "amount": 3 }]);
+    let ask = || goal(json!([{ "kind": "hit_count", "amount": 10 }]));
+    let n = one(&evidence(ask(), json!({ "a": skill(hits(12), costs.clone()) })));
+    assert_eq!((n.fit, n.with_conditions, n.goals[0].listed), (NeedFit::OnlyWithConditions, Some(true), Some(0.)));
+    assert_eq!((n.answers[0].counts, n.answers[0].conditions[0].amount), (false, Some(3.)));
+    let n = one(&evidence(ask(), json!({ "a": skill(hits(12), costs), "b": skill(hits(4), json!([])) })));
+    assert_eq!((n.fit, n.with_conditions, n.answers[0].source.id.as_str()), (NeedFit::Short, Some(true), "b"));
+    // Not read is neither "no condition" nor "no ability".
+    let mut unread = skill(hits(12), json!([]));
+    unread["conditions"] = json!({ "state": "not_calculated" });
+    let n = one(&evidence(ask(), json!({ "a": unread })));
+    assert_eq!((n.fit, n.answers[0].counts), (NeedFit::SomeListed, false));
+    assert!(n.answers[0].limits.contains(&AnswerLimit::ConditionsNotRead));
+}
+
+#[test]
+fn statuses_the_foe_is_immune_to_do_not_count() {
+    let ask = || goal(json!([{ "kind": "debuffs_landed", "amount": 2 }]));
+    let n = one(&evidence(ask(), json!({ "a": skill(debuffs(&["blind", "atk down"]), json!([])), "b": skill(debuffs(&["petrified"]), json!([])) })));
+    assert_eq!((n.fit, n.answers[0].amount), (NeedFit::EnoughListed, Some(1.)));
+    let a = n.answers.iter().find(|a| a.source.id == "a").unwrap();
+    assert_eq!(a.immune_statuses, ["blind"]);
+    // Nothing is known about Petrified. It counts, and the answer says so.
+    assert!(n.answers.iter().any(|a| a.source.id == "b" && a.counts && a.limits.contains(&AnswerLimit::ImmunityNotKnown)));
+    let n = one(&evidence(ask(), json!({ "a": skill(debuffs(&["blind"]), json!([])) })));
+    assert_eq!((n.fit, n.answers.len(), n.answers[0].counts, n.answers[0].amount), (NeedFit::NoneListed, 1, false, Some(0.)));
+}
+
+#[test]
+fn unknown_is_never_a_number() {
+    let mut bare = skill(hits(12), json!([]));
+    bare["cooldown"] = json!({ "state": "not_calculated" });
+    let e = evidence(goal(json!([{ "kind": "hit_count", "amount": 10 }])), json!({ "a": bare, "b": skill(hits(1), json!([])) }));
+    let n = one(&e);
+    assert_eq!((n.answers[0].cooldown, n.answers[0].ready_in, n.answers[0].once), (None, None, None));
+    assert!(n.answers[0].limits.contains(&AnswerLimit::CooldownNotKnown));
+    let mut low = team();
+    low[1].level = Some((54, false));
+    let (_, needs) = explain(Some(&e), RAID, &low, &[]);
+    assert_eq!(needs[0].answers[1].cooldown, Some(7));
+    assert!(needs[0].answers[1].limits.contains(&AnswerLimit::LevelAssumed));
+}
+
+#[test]
+fn linked_abilities_of_one_character_count_once() {
+    let mut linked = skill(hits(6), json!([]));
+    linked["cooldown"]["linked"] = json!(true);
+    let e = evidence(goal(json!([{ "kind": "hit_count", "amount": 12 }])), json!({ "a": linked.clone(), "b": linked }));
+    assert_eq!(one(&e).fit, NeedFit::EnoughListed);
+    let mut same = team();
+    same[1].source.position = Some(0);
+    assert_eq!(explain(Some(&e), RAID, &same, &[]).1[0].fit, NeedFit::Short);
+}
+
+#[test]
+fn needs_that_cannot_be_compared_say_so() {
+    let skills = json!({ "a": skill(hits(12), json!([])) });
+    let fit = |c: Value| { let n = one(&evidence(c, skills.clone())); (n.fit, n.answers.len()) };
+    assert_eq!(fit(goal(json!([{ "kind": "damage", "amount": 3000000 }, { "kind": "turns", "amount": 4 }]))), (NeedFit::NotCalculated, 0));
+    assert_eq!(fit(json!({ "state": "not_calculated", "text": "clause" })), (NeedFit::NotRead, 0));
+}
+
+#[test]
+fn coverage_keeps_what_is_not_known_apart() {
+    let skills = || json!({});
+    let of = |e: Option<&Evidence>, raid: &str| { let (c, n) = explain(e, raid, &team(), &[]); (c, n.len()) };
+    let read = evidence(goal(json!([{ "kind": "damage", "amount": 1 }])), skills());
+    assert_eq!(of(Some(&read), RAID), (NeedsCoverage::Read, 1));
+    assert_eq!(of(Some(&read), "other"), (NeedsCoverage::RaidNotRead, 0));
+    assert_eq!(of(None, RAID), (NeedsCoverage::NoEvidence, 0));
+    assert_eq!(of(Some(&evidence(json!({ "state": "not_calculated", "text": "x" }), skills())), RAID), (NeedsCoverage::Partial, 1));
+    assert_eq!(of(Some(&evidence(json!({ "state": "unpublished" }), skills())), RAID), (NeedsCoverage::None, 0));
+    let row = json!({ "version": 1, "built_at": "b", "raids": {}, "skills": {} }).to_string();
+    assert!(Evidence::read(&row, "b").is_some() && Evidence::read(&row, "another build").is_none());
+}
+
+#[test]
+fn phases_of_one_condition_are_one_need_and_always_open_ones_say_so() {
+    let special = |hp: u32, phase: u32, immune: &str| json!({ "phase": phase, "immunities": [{ "effect": "ATK Down", "state": immune }],
+        "triggers": [{ "at": { "kind": "hp_pct", "value": hp }, "special": "Big Hit" }, { "at": { "kind": "charge_full" }, "special": "Big Hit" }],
+        "specials": [{ "name": "Big Hit", "cancel": goal(json!([{ "kind": "debuffs_landed", "amount": 1 }])) }] });
+    let mut second = special(35, 2, "immune");
+    second["standing"] = json!([{ "state": "present", "within": "one_turn", "goals": [{ "kind": "skill_hits", "amount": 10 }], "text": "s" }]);
+    let row = json!({ "version": 1, "built_at": "b", "raids": { RAID: { "state": "present", "enemies": [special(70, 1, "not_immune"), second] } },
+        "skills": { "a": { "gives": [debuffs(&["atk down"]), hits(10)], "conditions": { "state": "present" } } } });
+    let (_, needs) = explain(Evidence::read(&row.to_string(), "b").as_ref(), RAID, &team(), &[]);
+    let at: Vec<_> = needs[0].triggers.iter().map(|t| (t.kind, t.value, t.phase)).collect();
+    assert_eq!(at, [(TriggerKind::HpPct, Some(70.), Some(1)), (TriggerKind::ChargeFull, None, Some(1)), (TriggerKind::HpPct, Some(35.), Some(2)), (TriggerKind::ChargeFull, None, Some(2))]);
+    assert!(needs[0].answers[0].limits.contains(&AnswerLimit::ImmunityNotKnown));
+    assert_eq!((needs.len(), needs[1].key.as_str(), needs[1].triggers[0].kind, &needs[1].answers_to), (2, "standing", TriggerKind::Standing, &None));
+    assert_eq!((&needs[0].answers[0].also_for[..], &needs[1].answers[0].also_for[..]), (&["standing".to_string()][..], &["big-hit".to_string()][..]));
+}
+
+/// The evidence explains the team and never changes it.
+#[test]
+fn a_team_is_the_same_with_and_without_the_evidence() {
+    let answer = |with: bool| -> Value {
+        let db = game(1);
+        let raid = ask(1).raid;
+        if with {
+            let skills: serde_json::Map<String, Value> = (1..=7).flat_map(|c| (1..=2).map(move |s| (format!("c{c}:skill:{s}"), skill(hits(30), json!([]))))).collect();
+            let row = json!({ "version": 1, "built_at": "fixture", "raids": { &raid: { "state": "present", "enemies": [{ "specials": [
+                { "name": "Big Hit", "cancel": goal(json!([{ "kind": "hit_count", "amount": 20 }])) }] }] } }, "skills": skills });
+            db.execute("INSERT INTO meta VALUES (?1,?2)", [KEY, &row.to_string()]).unwrap();
+        }
+        let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+        enough(&mut store);
+        serde_json::to_value(run(&rules, &store, &ask(1)).unwrap().build.clone()).unwrap()
+    };
+    let (mut without, mut with) = (answer(false), answer(true));
+    assert_eq!((&without["evaluation"]["needs_coverage"], &with["evaluation"]["needs_coverage"]), (&json!("no_evidence"), &json!("read")));
+    assert!(!with["evaluation"]["needs"][0]["answers"].as_array().unwrap().is_empty());
+    for a in [&mut without, &mut with] { for field in ["needs", "needs_coverage"] { a["evaluation"].as_object_mut().unwrap().remove(field).unwrap(); } }
+    assert_eq!(without, with);
+}

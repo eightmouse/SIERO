@@ -309,8 +309,12 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
         required_weapons: wish.required_weapons.clone(), weapon_skills: weapon_skills.clone(),
     };
     let answer = |request: Request, compared, same: Vec<String>, other_supports| -> Result<Answer> {
-        let result = super::recommend(rules, snapshot, &request)?;
+        let mut result = super::recommend(rules, snapshot, &request)?;
         let confirmed = &considered.confirmed;
+        let needs = result.as_mut().ok().and_then(|r| r.build.evaluation.as_mut()).map(|e| &mut e.needs);
+        for a in needs.into_iter().flatten().flat_map(|n| &mut n.answers).filter(|a| a.source.kind == SourceKind::Class) {
+            if confirmed.skill(&a.key) == Unlock::NotConfirmed { a.limits.push(evaluation::AnswerLimit::UnlockNotConfirmed); }
+        }
         let class = |id: &String| UsedClass { id: id.clone(), unlock: confirmed.class(id) };
         let package = match (&result, &request.jobs[..]) {
             (Ok(_), [job]) => {

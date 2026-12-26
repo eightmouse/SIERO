@@ -22,7 +22,7 @@ pub const VERSION: u32 = 4;
 macro_rules! codes {
     ($($(#[$doc:meta])* $name:ident { $($(#[$about:meta])* $code:ident),+ $(,)? })+) => {
         $($(#[$doc])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
         #[serde(rename_all = "snake_case")]
         pub enum $name { $($(#[$about])* $code),+ })+
         /// Every code by enum name.
@@ -249,6 +249,59 @@ codes! {
         /// Not a requirement. The raid changes how something works.
         RaidEffect,
     }
+    /// How much of the raid's conditions `needs` holds.
+    NeedsCoverage {
+        Read,
+        /// Some condition wasn't understood.
+        Partial,
+        /// The source was read and names no condition.
+        None,
+        RaidNotRead,
+        /// This catalog has none for any raid, or the team is a sample.
+        NoEvidence,
+    }
+    /// Whether the abilities of the team fit a need, if each is used once and works.
+    NeedFit {
+        EnoughListed, Short,
+        /// There are abilities, and it can't be said whether they are enough.
+        SomeListed,
+        OnlyWithConditions, NoneListed,
+        /// No goal is of a kind that is compared with abilities.
+        NotCalculated,
+        /// Only the wording is known.
+        NotRead,
+    }
+    GoalKind {
+        HitCount, SkillDamage, CaDamage, Damage, CaCount, ChainBurst, FatedChain, DebuffsLanded, MultiattackCount, SkillUse, Dispel,
+        SpecificDebuff, SkillHits, NormalHits, Turns,
+        /// That much with a single hit, `times` times.
+        OneHitDamage,
+        Other,
+    }
+    TriggerKind {
+        BattleStart, HpPct, HpRange, OnCancel, ChargeFull,
+        /// Always open.
+        Standing,
+        Other,
+    }
+    Within { BeforeNextAction, OneTurn, NotStated }
+    Combine { Any, All, NotStated }
+    NeedConditionKind { Resource, ChargeBar, Hp, Status, Form, Turn, Position, Chance, Text }
+    NeedLimit {
+        /// Whether anything is ready when it is needed isn't known. Always there.
+        TimingNotVerified,
+        LandingNotVerified, TriggerNotStated,
+        /// Whether one goal is enough or all are needed.
+        CombinationNotStated,
+        /// What exactly the raid counts, such as normal attacks for hits.
+        CountingNotStated,
+        /// Normal and charge attacks, summon calls and sub allies.
+        OtherWaysNotCounted,
+    }
+    AnswerLimit {
+        CooldownNotKnown, DelayedAtStart, OneUse, LinkedCooldown, HasCondition, ConditionsNotRead, LevelAssumed, UnlockNotConfirmed,
+        FoeImmune, ImmunityNotKnown,
+    }
     /// Mechanics no result covers.
     Outside {
         CharacterAtk, CharacterHp, DamageForecast, EnemyDefense, EnemyActions, SummonCalls, ChargeAttackEffects,
@@ -444,6 +497,9 @@ pub struct Evaluation {
     pub domains: Vec<DomainCoverage>,
     pub assets: Vec<AssetCoverage>,
     pub checks: Vec<Check>,
+    /// What the raid asks for and when. Only an explanation. See docs/encounter-needs.md.
+    pub needs_coverage: NeedsCoverage,
+    pub needs: Vec<super::needs::Need>,
     /// Over the selected pieces. `outside` always comes on top.
     pub coverage: Coverage,
     pub counts: Counts,
@@ -965,6 +1021,7 @@ impl Catalog {
                 charge_attacks: c.ca,
             },
             effects, domains, assets: self.pieces(c), checks: checks(c, &summary),
+            needs_coverage: NeedsCoverage::NoEvidence, needs: vec![],
             coverage: Coverage::None, counts: Counts::default(), unassigned: 0, list_complete: false,
             notices: c.notices.clone(),
             outside: vec![

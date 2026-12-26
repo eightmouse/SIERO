@@ -47,7 +47,7 @@ One row in `meta` with the key `encounter_timing`, so the schema version stays. 
 
 Two additions to `evaluation`, so the contract stays at version 4. `checks` keeps its meaning.
 
-`needs_coverage` is `read`, `partial` if any condition on the page is `not_calculated` or `conflicting`, `none` if the page was read and names no condition, `raid_not_read` if there is no entry for this raid or it is `not_acquired`, or `no_evidence` if the catalog has no such row. A need whose goal isn't structured is listed with its `clause`. `needs` is the list:
+`needs_coverage` is `read`, `partial` if any condition on the page is `not_calculated` or `conflicting`, `none` if the page was read and names no condition, `raid_not_read` if there is no entry for this raid or it is `not_acquired`, or `no_evidence` if the catalog has no such row. Sample teams, which aren't built from an Inventory, always have `no_evidence`. A need whose goal isn't structured is listed with its `clause`. `needs` is the list:
 
 | Field | Meaning |
 | --- | --- |
@@ -58,7 +58,7 @@ Two additions to `evaluation`, so the contract stays at version 4. `checks` keep
 | `check` | The index in `checks` of the same requirement, or null. Several needs may link to one check |
 | `fit` | See below |
 | `with_conditions` | Only for `short` and `only_with_conditions`: whether the goal would be reached if the abilities with conditions counted too. Null if that can't be said |
-| `spare` | True if a goal is still reached without any single one of the abilities, null if that can't be said. This is what "more than one way" means |
+| `spare` | True if `fit` stays `enough_listed` without any single one of the abilities, false if it doesn't, null if `fit` is something else. This is what "more than one way" means |
 | `answers` | The abilities of the MC and the front row |
 | `limits` | What holds for the whole need |
 
@@ -78,7 +78,8 @@ An ability **counts** for a need if its text was understood and names no conditi
 
 Each answer has `source`, `amount` with its unit, `cooldown`, `ready_in`, `once`, `linked`, `conditions`, `counts`, `essential`, `also_for`, `immune_statuses` and `limits`.
 
-- `essential` is true if no goal is reached without this ability while one is with it, and null if that can't be said.
+- `essential` is true if `fit` is `enough_listed` with this ability and not without it, and null if `fit` is something else or the ability doesn't count.
+- Of several abilities of one character with a linked cooldown only the first counts, because they can't be used in the same turn.
 - `also_for` has the keys of the other needs of this raid that the ability also answers.
 - `cooldown` is the one at the level the copy is evaluated with.
 - **Order:** abilities that count, then those with conditions, then those whose text wasn't understood, then those the foe is immune to. Within each, the larger amount, the shorter cooldown with unknown ones last, the MC before the front row, and the place in the team. It is an order for reading and no advice on what to use first.

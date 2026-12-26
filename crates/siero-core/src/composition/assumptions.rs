@@ -10,6 +10,7 @@ use super::runtime::{Blocker, Candidate, Disposition, Observation, Resolution, R
 use super::*;
 use crate::inventory::{Field, Kind, SkillLevel, Transcendence};
 use super::weapon_stages::{Grand, Opus, SkillGap, Skills, Sword};
+use rusqlite::OptionalExtension;
 use std::collections::{HashMap, HashSet};
 
 #[cfg(test)]
@@ -285,6 +286,10 @@ const LOWER_STAGES: std::ops::RangeInclusive<u32> = 3..=4;
 pub struct Rules {
     pub catalog: RuntimeCatalog,
     pub(super) facts: Facts,
+    /// Only explains finished teams.
+    pub(super) timing: Option<super::needs::Evidence>,
+    /// Name and unlock of the abilities in `timing`.
+    timed: HashMap<String, (String, Ability)>,
     kits: HashMap<String, Kit>,
     arms: HashMap<String, std::result::Result<Arm, Vec<Unsupported>>>,
     stones: HashMap<String, std::result::Result<Stone, Vec<Unsupported>>>,
@@ -376,6 +381,13 @@ impl Rules {
                 _ => Ability::Not(AbilityGap::Ambiguous),
             })).collect();
             (id.clone(), Kit { element: actor.element, abilities })
+        }).collect();
+        let timing: Option<String> = game.query_row("SELECT value FROM meta WHERE key=?1", [super::needs::KEY], |r| r.get(0)).optional()?;
+        let timing = timing.and_then(|json| super::needs::Evidence::read(&json, &facts.built_at));
+        let timed = timing.iter().flat_map(|t| t.skills()).filter_map(|key| {
+            let list = texts.get(key)?;
+            let unclear = list.len() != 1 || UNRESOLVED_FORMS.iter().any(|id| key.starts_with(id));
+            Some((key.clone(), (list[0].0.clone(), if unclear { Ability::Not(AbilityGap::Ambiguous) } else { unlock(&list[0].1) })))
         }).collect();
 
         // The consumer rule of P4.1: one active base skill, and only documented points.
@@ -633,6 +645,7 @@ impl Rules {
             }
         }
         Ok(Self {
+            timing, timed,
             hp, lower_hp, elements,
             catalog: RuntimeCatalog::load(game)?, races: races(game)?, specialties: specialties(game)?,
             facts, kits, arms, stones, summons, unread_subs, staged: stages::load(), swords, opus, anklets, choices, index, left_out,
@@ -756,6 +769,36 @@ impl Rules {
 
     /// A class package, only from skills the caller confirms as unlocked. `unlocked` holds the
     /// engine's source keys.
+    /// The abilities of a finished team's MC and front row that the evidence of `timing` covers.
+    /// `front` has the position, ID, name and level of each character.
+    pub(super) fn abilities(&self, class: &str, skills: &[String], front: &[(usize, String, String, Option<Setting<u32>>)]) -> Vec<super::needs::Has> {
+        use evaluation::{Source, SourceKind};
+        let Some(timing) = &self.timing else { return vec![] };
+        let mut list = Vec::new();
+        if let Some(found) = self.facts.classes.get(class) {
+            for s in found.own.iter().chain(skills.iter().filter_map(|name| found.options.get(name))) {
+                let source = Source { kind: SourceKind::Class, position: None, id: class.into(), name: found.name.clone(), ability: Some(s.name.clone()) };
+                list.push(super::needs::Has { key: s.source.clone(), source, level: None, unlocked: true, assumed: true });
+            }
+        }
+        for (position, id, name, level) in front {
+            let own = format!("{id}:skill:");
+            for key in timing.skills().filter(|k| k.starts_with(&own)) {
+                let Some((ability, unlock)) = self.timed.get(key) else { continue };
+                let proven = match unlock {
+                    Ability::From(n) if level.is_none_or(|l| *n > l.value) => continue,
+                    Ability::From(_) => true,
+                    Ability::Not(_) => false,
+                };
+                list.push(super::needs::Has {
+                    key: key.clone(), level: level.map(|l| (l.value, matches!(l.basis, Basis::Confirmed))), unlocked: proven, assumed: proven,
+                    source: Source { kind: SourceKind::Character, position: Some(*position), id: id.clone(), name: name.clone(), ability: Some(ability.clone()) },
+                });
+            }
+        }
+        list
+    }
+
     pub fn job(&self, class: &str, skills: &[String], unlocked: &BTreeSet<String>) -> std::result::Result<Job, Vec<JobGap>> {
         let Some(found) = self.facts.classes.get(class) else { return Err(vec![JobGap::UnknownClass]) };
         let mut why = Vec::new();
