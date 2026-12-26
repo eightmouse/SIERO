@@ -1,6 +1,6 @@
 # Encounter needs and timing (P5.5, step 4)
 
-**State: of 2026-12-26, agreed by Data Engineering, the engine and the interface.** Approved for explanations only. Rankings, choices and refusals stay exactly as they are. Ranking by damage caps and Overskills are separate work. A catalog with this evidence is a candidate until I approve it.
+**State: 2026-12-26, agreed by Data Engineering, the engine and the interface.** Approved for explanations only. Rankings, choices and refusals stay exactly as they are. Ranking by damage caps and Overskills are separate work. A catalog with this evidence is a candidate until I approve it.
 
 It answers, for the team shown: what does this raid ask for, when, which abilities in the team fit, how soon can they be used again, and what could stop them. It says what fits. It never says that something will be ready, land or succeed.
 
@@ -51,9 +51,10 @@ Two additions to `evaluation`, so the contract stays at version 4. `checks` keep
 
 | Field | Meaning |
 | --- | --- |
-| `key`, `within`, `triggers`, `answers_to`, `clause` | From the evidence |
+| `key`, `within`, `answers_to`, `clause` | From the evidence |
+| `triggers` | Each has `kind` as in the evidence, or `standing` for a condition that is always open. `value` is the HP percentage, `from` and `to` are the ends of an `hp_range`, `phase` is given where known, and `other` has its `text`. Several are separate occasions, never conditions that must hold together. An empty list means that SIERO doesn't know when it comes |
 | `combine` | From the evidence |
-| `goals` | Each goal with `kind`, `amount` and `unit`, and also `listed`, what the abilities that count have together, and `reached` (true, false or null). Both are null if they can't be compared |
+| `goals` | Each goal with `kind`, `amount` and `unit`, the `status` of a `specific_debuff`, and also `listed`, what the abilities that count have together, and `reached` (true, false or null). Both are null if they can't be compared |
 | `check` | The index in `checks` of the same requirement, or null. Several needs may link to one check |
 | `fit` | See below |
 | `with_conditions` | Only for `short` and `only_with_conditions`: whether the goal would be reached if the abilities with conditions counted too. Null if that can't be said |
@@ -61,7 +62,7 @@ Two additions to `evaluation`, so the contract stays at version 4. `checks` keep
 | `answers` | The abilities of the MC and the front row |
 | `limits` | What holds for the whole need |
 
-An ability **counts** for a need if its text was understood and names no condition. A status the foe is immune to never counts, and an ability that only has such statuses doesn't either. One with a condition, or one whose text wasn't understood, never counts. It is listed as a further possibility.
+An ability **counts** for a need if its text was understood and names no condition. One with a condition, or one whose text wasn't understood, never counts. It is listed as a further possibility.
 
 | `fit` | When |
 | --- | --- |
@@ -69,15 +70,18 @@ An ability **counts** for a need if its text was understood and names no conditi
 | `short` | Some count, and the goals aren't reached |
 | `some_listed` | There are abilities, but it can't be said whether they are enough. Also if `combine` is `not_stated` and only some goals are reached |
 | `only_with_conditions` | None counts, and at least one has a known condition |
-| `none_listed` | No ability at all |
-| `not_calculated` | There are only damage goals. SIERO doesn't calculate damage |
+| `none_listed` | No ability that could help, although abilities can meet this kind of goal. Answers whose statuses the foe is all immune to may still be listed |
+| `not_calculated` | No goal is of a kind that SIERO compares with abilities. Those are `hit_count`, `skill_hits`, `debuffs_landed`, `specific_debuff`, `dispel` and `skill_use`. The kinds of the goals say why, such as damage |
+| `not_read` | The condition has no structured goal, only its `clause` |
 
-Each answer has `source`, `amount` with its unit, `cooldown`, `ready_in`, `once`, `linked`, `conditions`, `counts`, `essential`, `also_for` and `limits`.
+**Immunity.** A status the foe is `immune` to never counts. `amount` is what counts, and the answer names the rest in `immune_statuses`. If nothing is left, the ability has `foe_immune`, doesn't count and stands last. With `varies` and `unknown` the status counts, and the answer has `immunity_not_known`. If phases of one need differ, that is `varies`.
+
+Each answer has `source`, `amount` with its unit, `cooldown`, `ready_in`, `once`, `linked`, `conditions`, `counts`, `essential`, `also_for`, `immune_statuses` and `limits`.
 
 - `essential` is true if no goal is reached without this ability while one is with it, and null if that can't be said.
 - `also_for` has the keys of the other needs of this raid that the ability also answers.
 - `cooldown` is the one at the level the copy is evaluated with.
-- **Order:** abilities that count, then those with conditions, then those whose text wasn't understood. Within each, the larger amount, the shorter cooldown with unknown ones last, the MC before the front row, and the place in the team. It is an order for reading and no advice on what to use first.
+- **Order:** abilities that count, then those with conditions, then those whose text wasn't understood, then those the foe is immune to. Within each, the larger amount, the shorter cooldown with unknown ones last, the MC before the front row, and the place in the team. It is an order for reading and no advice on what to use first.
 - `limits` of an answer: `cooldown_not_known`, `delayed_at_start`, `one_use`, `linked_cooldown`, `has_condition`, `conditions_not_read`, `level_assumed`, `unlock_not_confirmed`, `foe_immune`, `immunity_not_known`.
 - `limits` of a need: `timing_not_verified` always, `landing_not_verified` for debuffs, `trigger_not_stated`, `combination_not_stated`, `counting_not_stated`, and `other_ways_not_counted`, because normal attacks, charge attacks, summon calls and reserves can help too.
 
