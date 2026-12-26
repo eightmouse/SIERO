@@ -850,12 +850,20 @@ impl Loadout<'_> {
 const AT_ONCE: usize = 4;
 /// Runs over the items on a few threads and keeps their order.
 fn spread<T: Sync, R: Send>(items: &[T], run: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let size = items.len().div_ceil(AT_ONCE).max(1);
-    std::thread::scope(|scope| {
-        let run = &run;
-        let parts: Vec<_> = items.chunks(size).map(|part| scope.spawn(move || part.iter().map(run).collect::<Vec<_>>())).collect();
-        parts.into_iter().flat_map(|p| p.join().expect("a search panicked")).collect()
-    })
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    // Each takes the next item, because some take far longer than others.
+    let work = || std::iter::from_fn(|| {
+        let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Some((n, run(items.get(n)?)))
+    }).collect::<Vec<_>>();
+    let mut found = std::thread::scope(|scope| {
+        let others: Vec<_> = (1..items.len().min(AT_ONCE)).map(|_| scope.spawn(work)).collect();
+        let mut found = work();
+        for other in others { found.extend(other.join().expect("a search panicked")); }
+        found
+    });
+    found.sort_by_key(|(n, _)| *n);
+    found.into_iter().map(|(_, r)| r).collect()
 }
 
 fn pairs<T: Copy>(items: &[T]) -> impl Iterator<Item = [T; 2]> + '_ {
@@ -2293,18 +2301,31 @@ impl Catalog {
         leave.insert(of(&|_, _| true));
         leave.remove(&BTreeSet::new());
         let mut tried = BTreeSet::new();
+        let mut ahead = BTreeMap::new();
         // Without those the best team doesn't use, and again whenever that is a new set.
         loop {
             let used: BTreeSet<u32> = best.0.selections.weapons.iter().filter_map(|w| Some(self.real(w.copy_uid?))).collect();
             let unused = of(&|uid, _| !used.contains(&uid));
-            let Some(out) = [unused].into_iter().chain(leave.iter().cloned()).find(|out| !out.is_empty() && !tried.contains(out)) else { break };
             // With the main summon that is best so far. All of them were compared above.
-            let mut rest = Inventory { mains: vec![best.0.selections.summons[0].id.clone()], ..inv.clone() };
-            rest.weapons.retain(|w| !out.contains(&w.uid));
-            if let Ok(other) = self.attempt(&rest, raid_id, ca, Search::Bounded, plan, None) {
+            let main = best.0.selections.summons[0].id.clone();
+            let mut left = BTreeSet::new();
+            let next: Vec<_> = [unused].into_iter().chain(leave.iter().cloned()).filter(|out| !out.is_empty() && !tried.contains(out) && left.insert(out.clone()))
+                .map(|out| (main.clone(), out)).collect();
+            let Some(now) = next.first() else { break };
+            // The next few at once. If one of them changes what is best, the others only count if they still come up.
+            if !ahead.contains_key(now) {
+                let batch: Vec<_> = next.iter().filter(|key| !ahead.contains_key(*key)).take(AT_ONCE).cloned().collect();
+                let found = spread(&batch, |(main, out)| {
+                    let mut rest = Inventory { mains: vec![main.clone()], ..inv.clone() };
+                    rest.weapons.retain(|w| !out.contains(&w.uid));
+                    self.attempt(&rest, raid_id, ca, Search::Bounded, plan, None).ok()
+                });
+                ahead.extend(batch.into_iter().zip(found));
+            }
+            if let Some(other) = ahead.remove(now).flatten() {
                 if other.0.priority > best.0.priority { best = other; }
             }
-            tried.insert(out);
+            tried.insert(now.1.clone());
         }
         best
     }
