@@ -3,8 +3,9 @@
  * The contract is in docs/p5-contract.md. Nothing is worked out here, and nothing here is about damage: `attack` is the
  * change of the ATK estimate SIERO ranks by. Only one piece was changed each time, so nothing here speaks for a new team.
  */
-import { DIFFERS, RESOURCE, type EquipRule, type Fate, type Limit, type Personal, type Setting, type UsedSkill } from "./personal";
+import { DIFFERS, RESOURCE, VERDICT, type EquipRule, type Fate, type Limit, type Personal, type Setting, type UsedSkill } from "./personal";
 import { CODES } from "./presentation";
+import type { Drawback } from "./drawbacks";
 
 type Domain = keyof typeof CODES.Domain;
 export type Result = "no_team" | "other_strategy" | "weaker" | "same" | "stronger";
@@ -24,6 +25,8 @@ export interface Judged { result: Result; /** Only for another strategy. */ stra
 export interface Alternative extends Judged {
   uid: string; item_id: string; name: string; standing: Extract<Fate, { outcome: "selected" }>["standing"];
   uncap: Setting; level: Setting | null; skill_level: Setting | null; limits: Limit[]; weapon_skills?: UsedSkill[];
+  /** Drawbacks the comparison leaves out. With one on either side it is incomplete. */
+  drawbacks?: Drawback[];
   /** Only for characters: the tools the team gains and loses. One kind can be in both, as with other debuffs. */
   tools?: { gains: Domain[]; loses: Domain[] };
 }
@@ -45,6 +48,12 @@ export interface Worth {
   compared: number;
   /** Other items an equip limit keeps out. */
   kept_out: number;
+  /** Drawbacks of this piece that are left out. */
+  drawbacks?: Drawback[];
+  /** The request keeps this copy in the team. Then no alternative can be used as it is. */
+  required?: boolean;
+  /** Only for a required copy: what could take its place if it didn't have to stay. */
+  if_not_required?: Alternative[];
   equip_limit: { rule: EquipRule; uid: string }[];
   upgrade: Upgrade | null;
 }
@@ -81,12 +90,18 @@ export function outcome(j: { result: Result | null; strategy?: string | null; ch
 
 /** The team without the piece. */
 export function without(w: Worth, kind: "weapon" | "summon"): string {
+  if (w.required) return w.without ? `It has to stay in the team. Only to compare: without it, ${outcome(w.without)}` : "It has to stay in the team.";
   return w.without ? `Without it, ${outcome(w.without)}` : `Every team needs a main ${kind}, so SIERO only compared it with others.`;
 }
 
+/** What was compared with the piece. For a copy that has to stay, none of it can be used as it is. */
+export const othersOf = (w: Worth) => (w.required ? w.if_not_required ?? [] : w.alternatives);
+/** The verdict on an alternative. It isn't settled while a drawback on either side is left out. */
+export const verdict = (w: Worth, a: Alternative) => `${VERDICT[a.result]}${w.drawbacks?.length || a.drawbacks?.length ? ", not settled" : ""}`;
+
 /** How much was compared for the place. It never says that nothing better exists. */
 export function comparedWith(w: Worth, kind: "weapon" | "summon"): string {
-  const n = w.alternatives.length;
+  const n = othersOf(w).length;
   // Fewer than three are listed only when the rest gives no team.
   const more = !n ? " SIERO finds no working team with any of them." : n >= w.compared ? "" : n < 3 ? ` SIERO finds no working team with the ${w.compared - n === 1 ? "other one" : `other ${w.compared - n}`}.` : ` These are the best ${n}.`;
   const kept = w.kept_out ? `${w.kept_out} ${w.compared ? "more " : ""}${w.kept_out === 1 ? "is" : "are"} kept out by an equip limit.` : "";

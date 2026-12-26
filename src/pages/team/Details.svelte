@@ -13,9 +13,10 @@
   import { contributor, isActive, kindOf, ORDER, SOURCES, type StatFamily } from "../../lib/stats";
   import { condition } from "../../lib/words";
   import { openCount, type OpenPlaces } from "../../lib/personal";
+  import { words, type Uncounted } from "../../lib/drawbacks";
 
   export interface Row { group: string; label: string; value: number | string | null; unit?: string; condition?: string | null }
-  let { rows, totals = {}, caption, element, generated, gap, weapons, open }: {
+  let { rows, totals = {}, caption, element, generated, gap, weapons, open, drawbacks }: {
     rows: Row[];
     /** The engine's totals of the weapon skill enhancements, where it reports them. */
     totals?: { normal?: number | null; omega?: number | null };
@@ -26,6 +27,8 @@
     weapons: string[];
     /** Places the team leaves open. */
     open: OpenPlaces[];
+    /** Drawbacks the numbers leave out. */
+    drawbacks: Uncounted[];
   } = $props();
 
   const WEAK: Record<string, string> = { fire: "wind", water: "fire", earth: "water", wind: "earth", light: "dark", dark: "light" };
@@ -121,6 +124,7 @@
         {/if}
       </div>
     {/if}
+    {#each drawbacks as d (d.code)}<p class="partly"><b>{d.code === "copy_drawback_not_stated" ? "A drawback isn't counted." : "Some boosts aren't counted."}</b> {words(d)}</p>{/each}
     {#each cells.filter((c) => c.incomplete) as c (c.key)}<p class="partly"><b>{c.short} is incomplete.</b> {c.incomplete}</p>{/each}
     {#if !cells.length}
       <p class="empty">{generated ? "No weapon skill boosts counted at full HP." : gap}</p>

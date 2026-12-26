@@ -15,6 +15,7 @@
   import { assumption, below, restsOnProgress, SKILL_BASIS, type Registered } from "../../lib/personal";
 
   import Worth from "./Worth.svelte";
+  import { ofBuild } from "../../lib/drawbacks";
 
   const real = $derived(team());
   import { isAssumed, openOf } from "./basis";
@@ -182,6 +183,8 @@
     }
     return [...by.values()];
   });
+  /** Weapons whose drawback the numbers leave out. */
+  const costly = $derived(new Set(build ? ofBuild(build).filter((d) => d.code === "copy_drawback_not_stated").flatMap((d) => d.names) : []));
   /** Whether another piece of the player's would do better in this entry's place. */
   const beaten = (members: Item[]) => (builder.personal?.copies ?? []).some((c) =>
     c.outcome === "selected" && members.some((m) => m.kind === c.kind && m.slot === c.position) && !!c.worth?.alternatives.some((a) => a.result === "stronger"));
@@ -249,6 +252,7 @@
               {#if elementOf(g.item.id)}<ElementMark el={elementOf(g.item.id)} size={15} />{:else}<i class="noel"></i>{/if}
               <b>{g.item.name}</b>{#if g.members.length > 1}<em>×{g.members.length}</em>{/if}
               {#if beaten(g.members)}<i class="better" title="One of your other weapons would do better here">↑</i>{/if}
+              {#if costly.has(g.item.name)}<i class="cost" title="Its drawback isn't counted">!</i>{/if}
               {#if g.members.some((m) => m.role === "Main hand")}<small title="Main hand">M</small>{/if}
             </button>
           {/each}
@@ -263,7 +267,7 @@
             </button>
           {/each}
         </div>
-        <p class="hint">Select an entry to see what it contributes to this team.</p>
+        <p class="hint" class:costly={costly.size}>{#if costly.size}<i class="cost">!</i> Its drawback isn't counted.{" "}{/if}Select an entry to see what it contributes to this team.</p>
       </div>
     {:else if real}
       <div class="pnh"><b>What changed from the recorded grid</b><span>{changes.length ? `${changes.length} piece${changes.length === 1 ? "" : "s"}` : "nothing"}</span></div>
@@ -345,6 +349,8 @@
   .wlist em { flex: none; font-style: normal; font-weight: 850; color: var(--accent-text); font-variant-numeric: tabular-nums; }
   .wlist small { flex: none; margin-left: auto; min-width: 17px; padding: 1px 4px; border-radius: 4px; text-align: center; font-size: 9px; font-weight: 850;
     color: #382919; background: linear-gradient(180deg, var(--gold-2), var(--gold)); }
+  .cost { flex: none; width: 13px; font-style: normal; font-weight: 900; text-align: center; color: var(--gold-ink); }
+  :global(:root[data-style$="dark"]) .cost { color: var(--gold-2); }
   .better { flex: none; margin-left: auto; font-style: normal; font-weight: 900; color: var(--accent-text); } .better + small { margin-left: 0; }
   .noel { flex: none; width: 15px; height: 15px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--edge-2); }
   .slist button { gap: 7px; padding: 0 8px 0 5px; font-size: 12px; }
@@ -357,7 +363,7 @@
   .dense .wlist { grid-auto-rows: 25px; gap: 4px 8px; }
   .dense .slist { grid-auto-rows: 24px; gap: 4px 6px; }
   .dense .wlist button { font-size: 12px; }
-  .dense .hint { display: none; }
+  .dense .hint:not(.costly) { display: none; }
   .wlist button:hover, .slist button:hover, .wlist button[aria-pressed="true"], .slist button[aria-pressed="true"] { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold); }
   .wlist button[aria-pressed="true"], .slist button[aria-pressed="true"] { background: color-mix(in srgb, var(--gold) 16%, var(--card-2)); }
   .wlist button:focus-visible, .slist button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }

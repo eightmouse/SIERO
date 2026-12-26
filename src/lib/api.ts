@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { CODES } from "./presentation";
 import type { InventoryStorage } from "./inventory";
+import type { Drawback } from "./drawbacks";
 
 export interface Status {
   pack_version: string | null;
@@ -225,6 +226,8 @@ export interface ProvenTeam {
   elements: Record<string, string>;
   /** what the grid adds up to: [group, label, value, fill 0-100] */
   grid_stats: [string, string, string, number][];
+  /** weapons of the team and of its options with a drawback the numbers leave out, by id */
+  drawbacks?: { code: Drawback; weapons: string[] }[];
   /** each party character's kit lines behind their job, by id */
   kit: Record<string, string[]>;
 }

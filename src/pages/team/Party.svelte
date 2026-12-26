@@ -2,6 +2,7 @@
   import { art } from "../../lib/art";
   import { portrait } from "../../lib/fit";
   import { ui, toast, go } from "../../lib/state.svelte";
+  import { ofBuild } from "../../lib/drawbacks";
   import { PARTY, HEADLINE, NUMBERS } from "../../lib/sample";
   import { asRecorded, builder, team, current, generated, haveUnlocks, lackUnlock, openUnlocks } from "../../lib/current.svelte";
   import { answers, canAnswer, lockedText } from "../../lib/account.svelte";
@@ -51,7 +52,7 @@
     { v: String(build.selections.characters.length), u: "", t: "Characters", s: `3 active · ${build.selections.characters.length - 3} sub all${build.selections.characters.length === 4 ? "y" : "ies"}` },
     { v: String(build.selections.weapons.length), u: "", t: "Weapons", s: vacant("weapon") || "including main hand" },
     { v: String(build.selections.summons.length), u: "", t: "Summons", s: vacant("summon") || "including friend support" },
-    { v: String(build.limits.length), u: "", t: "Limitations", s: "see Reasoning", hot: true },
+    { v: String(build.limits.length), u: "", t: "Limitations", s: ofBuild(build).some((d) => d.code === "copy_drawback_not_stated") ? "a drawback isn't counted" : "see Reasoning", hot: true },
   ] : reference ? [
     { v: `${reference.slots.filter((s) => s.how === "Kept").length}`, u: `/${reference.slots.length}`, t: "Characters", s: "as recorded" },
     { v: `${reference.weapons.filter((s) => s.how === "Kept").length}`, u: `/${reference.weapons.length}`, t: "Weapons", s: "as recorded" },

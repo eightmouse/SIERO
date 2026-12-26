@@ -103,7 +103,7 @@ export function limitations(build: Generated) {
     const notice = build.evaluation?.notices[i];
     const entry = notice && CODES.NoticeCode[notice.code];
     if (!notice || !entry || entry === "pending" || !("words" in entry)) return say(sentence);
-    const names = notice.subjects.map(nameOf).filter(Boolean).join(", ");
+    const names = [...new Set(notice.subjects.map(nameOf).filter(Boolean))].join(", ");
     const text = entry.words.replace("{name}", names || "{name}").replace("{value}", String(notice.value ?? "{value}"));
     return text.includes("{") ? say(sentence) : text;
   });
@@ -141,7 +141,8 @@ export function appraisal(build: Generated) {
     needs.push({ label: clause, status: "Not checked", message: `${clause}. SIERO doesn't check whether this team can handle it.` });
   }
   const warnings: string[] = [];
-  for (const limit of build.limits) {
+  for (const [i, limit] of build.limits.entries()) {
+    if (build.evaluation?.notices[i]?.code === "copy_drawback_not_stated") { warnings.unshift("A drawback isn't counted"); continue; }
     const delayed = limit.match(/^(.+) has (\d+) initially unavailable skill/);
     if (delayed) warnings.push(delayed[1] + " · " + delayed[2] + (delayed[2] === "1" ? " skill not counted" : " skills not counted"));
     else if (limit.startsWith("CA check ") || limit.startsWith("CA disabled.")) {

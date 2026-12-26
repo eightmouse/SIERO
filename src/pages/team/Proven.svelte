@@ -14,6 +14,7 @@
   import { needName } from "../../lib/needs";
   import { registered } from "../../lib/owned.svelte";
   import ElementMark from "../../lib/components/ElementMark.svelte";
+  import { ofProven, words } from "../../lib/drawbacks";
 
   // the raid's teams and the chosen one are shared with Party and Grid (current.svelte.ts)
   const teams = $derived(current.teams);
@@ -110,6 +111,7 @@
             </button>
           {/each}
         </div>
+        {#each ofProven(team) as d (d.code)}<p class="left">{words(d)}</p>{/each}
       </div>
       <div class="sect"><span class="lbl">Summons</span>
         <div class="sums">
@@ -144,7 +146,7 @@
             <span class="olbl">Other options in the test inventory</span>
             <div class="opts">
               {#each options as o}
-                <div class="oo"><div><b>{o.name}</b><span>{because(o.why)}</span></div><button onclick={() => swapIn(sel.kind, sel.i, o)}>Use</button></div>
+                <div class="oo"><div><b>{o.name}</b><span>{because(o.why)}</span>{#if sel.kind === "weapons" && team.drawbacks?.some((d) => d.weapons.includes(o.id))}<span>It has a drawback SIERO doesn't count.</span>{/if}</div><button onclick={() => swapIn(sel.kind, sel.i, o)}>Use</button></div>
               {/each}
               {#if swapped}<button class="undo" onclick={() => swapIn(sel.kind, sel.i, null)}>↺ Back to SIERO's pick</button>{/if}
             </div>
@@ -198,6 +200,7 @@
   .board { left: 286px; top: 0; width: 560px; bottom: 24px; display: flex; flex-direction: column; }
   .board .pnh span { text-transform: none; letter-spacing: 0; font-size: 11px; font-weight: 700; }
   .sect { padding: 12px 18px 6px; }
+  .left { margin-top: 7px; padding-left: 8px; border-left: 2px solid var(--gold); font-size: 11.5px; font-weight: 600; line-height: 1.4; color: var(--ink-2); }
   .lbl { display: block; margin-bottom: 7px; font-size: 9.5px; font-weight: 850; letter-spacing: .16em; text-transform: uppercase; color: var(--ink-2); }
 
   .party { display: flex; gap: 8px; }

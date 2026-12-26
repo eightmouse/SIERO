@@ -46,7 +46,7 @@ export const STAT_KINDS: StatKind[] = [
     incomplete: { generated: capNote(""), proven: capNote("sub summons, ") } },
   { id: "amplify", short: "DMG amplified", family: "cap", labels: ["Amplification", "Amplify"] },
   { id: "echo", short: "Bonus DMG", family: "cap", labels: ["Bonus damage (upper bound)", "Echo"], qualifier: "≤" },
-  { id: "supp", short: "Supplemental DMG", family: "cap", labels: ["Supplemental damage", "Supplemental"] },
+  { id: "supp", short: "Supplemental DMG", family: "cap", wide: true, labels: ["Supplemental damage", "Supplemental"] },
   { id: "equip", short: "Equip. ATK", family: "other", labels: ["Equipment ATK"] },
 ];
 

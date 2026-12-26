@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import contract from "../src/lib/evaluation.contract.ts";
 import { CODES, FIELDS, LABELS, NAMED_LABELS } from "../src/lib/presentation.ts";
-import { refusalWords, WORDED } from "../src/lib/personal.ts";
+import { ABOUT } from "../src/lib/drawbacks.ts";
+import { refusalWords, WORDED as PERSONAL } from "../src/lib/personal.ts";
 import { contributor, kindOf } from "../src/lib/stats.ts";
 import { worded } from "../src/lib/words.ts";
 
@@ -24,6 +25,7 @@ same("group", Object.keys(contract.codes), Object.keys(CODES));
 for (const [name, codes] of Object.entries(contract.codes)) same(name, codes, Object.keys(CODES[name] ?? {}));
 
 // A reply about the player's Inventory has its own codes and words.
+const WORDED = { ...PERSONAL, Drawback: ABOUT };
 for (const [name, words] of Object.entries(WORDED)) same(`Inventory ${name}`, contract.personal[name], Object.keys(words));
 /** Read by the interface, but without a table of words. Refusal is checked below. A new group has to be put in one of the two. */
 const READ = ["Basis", "ClassGap", "Field", "Lending", "Open", "Origin", "Outcome", "Place", "Refusal", "SkillGap", "Standing", "Unlock", "Unusable"];

@@ -158,6 +158,52 @@ await onEmptyData(async () => { try {
   assert(boosted, "No team here has a character that boosts weapon skills");
   passed(`boosts from characters are listed and explained in ${boosted} teams`);
   passed(`the total of the damage cap is marked incomplete in ${capped} teams`);
+
+  // Every copy of an Odious weapon has a drawback of its own, which nobody stated.
+  const known = await app.run(`(async () => {
+    const go = (c, a) => __TAURI_INTERNALS__.invoke(c, a), odious = (await go("inventory_catalog")).filter((i) => i.kind === "weapon" && i.name.endsWith(" Verboten"));
+    for (const i of odious) for (const expectedCopies of [0, 1]) await go("inventory_add", { kind: i.kind, itemId: i.id, expectedCopies });
+    return odious.length;
+  })()`);
+  assert(known > 0, "No Odious weapon in the catalog");
+  await app.stop();
+  app = await start(9663, 9661);
+  await build(raids[0]);
+  assert((await texts(".num")).some((t) => t.includes("a drawback isn't counted")), "Party doesn't mention the drawback");
+  await press("button", "Grid"); await wait(700);
+  const marked = (await texts(".wlist button")).filter((t) => t.includes("Verboten"));
+  assert(marked.length, "No Odious weapon in the team");
+  for (const t of await texts(".wlist button")) assert.equal(/!/.test(t), t.includes("Verboten"), `The mark of ${t}`);
+  assert(await press(".wlist button", "Verboten")); await wait(400);
+  const [odd] = await texts(".epop");
+  assert.match(odd, /Its drawback differs from copy to copy/); assert.match(odd, /not settled/); assert.doesNotMatch(odd, /Weaker(?!, not settled)/);
+  await app.picture("drawback-weapon");
+  await app.run("document.body.click()"); await wait(200);
+  assert(await press(".statsbtn")); await wait(400);
+  const said = (await texts(".details .partly")).filter((t) => t.includes("differs from copy to copy"));
+  assert.equal(said.length, 1, "Details says it once");
+  for (const name of new Set(marked.map((t) => t.match(/[A-Z][A-Za-z' -]+ Verboten/)[0]))) assert.equal(said[0].split(name).length, 2, `${name} is named once`);
+  assert(await app.run("document.querySelector('.details').getBoundingClientRect().bottom <= innerHeight"), "Details leaves the window");
+  await app.picture("drawback-details");
+  assert(await press(".statsbtn")); await wait(200);
+  passed(`${marked.length} Odious weapons in the team are marked, their drawback is named once, and no comparison looks settled`);
+
+  assert(await press(".nav button", "Raids")); await wait(500);
+  await app.run(`document.querySelector('.bs[data-id="belmervolk-impossible"]').click()`); await wait(500);
+  assert(await press(".nav button", "Team")); await wait(700);
+  assert(await press("button", "Proven teams"), "No Proven teams");
+  await until(20, "No recorded team", async () => (await texts(".list .opt")).length > 0);
+  let recorded = 0;
+  for (let i = 0; i < (await texts(".list .opt")).length; i++) {
+    await app.run(`document.querySelectorAll(".list .opt")[${i}].click()`); await wait(400);
+    const names = await app.run("[...document.querySelectorAll('.board .wt:not(.Open)')].map((b) => b.title)"), notes = await texts(".board .left");
+    const own = names.filter((n) => n.endsWith("Verboten")), note = notes.find((t) => t.includes("differs from copy to copy"));
+    assert.equal(!!note, own.length > 0, `Recorded team ${i + 1}`);
+    if (note && !recorded++) await app.picture("drawback-proven");
+    for (const name of own) assert(note.includes(name), name);
+  }
+  assert(recorded, "No recorded team here has an Odious weapon");
+  passed(`${recorded} recorded teams name their Odious weapons the same way`);
   assert.deepEqual(app.errors, []);
   await app.stop();
   app = null;

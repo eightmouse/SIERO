@@ -8,6 +8,7 @@
   import Reasoning from "./team/Reasoning.svelte";
   import Proven from "./team/Proven.svelte";
   import Details from "./team/Details.svelte";
+  import { ofBuild, ofProven } from "../lib/drawbacks";
   import { raidById, raidThumb, encounters, PLAN_LABEL } from "../lib/raids.svelte";
   import { builder, generate, generated, gridGap, isCurrent, isOutdated, openSkills, referenceTeam, current, sourceNow } from "../lib/current.svelte";
   import { loadInventory } from "../lib/owned.svelte";
@@ -96,7 +97,7 @@
     </nav>
   </div>
   {#if statsOpen && (details || reference || !builder.show)}
-    <Details rows={details ?? stats.map((s) => ({ group: s.group, label: s.label, value: s.value }))} totals={boosts} generated={!!details} gap={reference ? gridGap(reference) : ""} weapons={listed} open={details ? builder.personal?.open_places ?? [] : []}
+    <Details rows={details ?? stats.map((s) => ({ group: s.group, label: s.label, value: s.value }))} totals={boosts} drawbacks={details && build ? ofBuild(build) : reference ? ofProven(reference) : []} generated={!!details} gap={reference ? gridGap(reference) : ""} weapons={listed} open={details ? builder.personal?.open_places ?? [] : []}
       element={(details ? build?.element : reference?.element) ?? (real ? "" : "fire")}
       caption={details ? basis(build?.evaluation?.reference) : real ? "Proven · pack levels, keys excluded" : "what the grid and summons add up to"} />
   {/if}
