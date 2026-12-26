@@ -17,6 +17,7 @@ import json
 import re
 from pathlib import Path
 
+from . import ability_variants
 from .build_util import clean
 
 # m= codes on ATK boosts -> modifier group
@@ -690,9 +691,9 @@ NAMED_NOT_APPLIED = {
 
 def write(db, wiki) -> dict[str, int]:
     load_status_list(wiki)
-    rows = wiki.cargo("characters", ["_pageName=page", "id", "rarity"])
-    pages = sorted({r["page"] for r in rows if (r.get("rarity") or "").upper() in {"SSR", "SR"} and r.get("page")})
-    texts = wiki.wikitext(pages)
+    texts = ability_variants.character_pages(wiki)
+    pages = sorted(texts)
+    forms = ability_variants.styles(texts)
     known = {r[0] for r in db.execute("SELECT id FROM characters")}
     counts = {"characters": 0, "effects": 0, "modelled": 0}
     parsed_all = []
@@ -714,24 +715,37 @@ def write(db, wiki) -> dict[str, int]:
         if cid not in known:
             continue
         counts["characters"] += 1
+        # A character with two styles: `effects` holds the default style only, so that two styles
+        # never add up. Every style is also kept under its own key, which nothing evaluates yet.
+        number = ability_variants.style_id(text)
+        styled = len(forms.get(cid, {})) > 1
+        default = not styled or number == 1
+
+        def add(kind, src, stat, group, value, condition, duration, certainty, note):
+            if default:
+                db.execute("INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json,"
+                           " condition, duration, certainty, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           (kind, src, stat, group, value, condition, duration, certainty, note))
+            if styled:
+                _, track, ix = src.split(":")
+                db.execute("INSERT INTO character_form_effects (character_id, style_id, kind, ix, stat, modifier_group,"
+                           " value_json, condition, duration, certainty, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           (cid, number, track, int(ix), stat, group, value, condition, duration, certainty, note))
+
         for s in parsed["skills"]:
             kind = {"skill": "character_skill", "ougi": "ougi", "support": "support_skill"}[s["kind"]]
             src = f"{cid}:{s['kind']}:{s['ix']}"
             for f in s.get("forms", []):
                 if not f["multiplier"]:
                     continue
-                db.execute(
-                    "INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition, certainty, note)"
-                    " VALUES (?, ?, 'ougi_multiplier', 'other', ?, ?, 'documented', ?)",
-                    (kind, src, json.dumps({"value": f["multiplier"]}), f["condition"], f["name"]))
+                add(kind, src, "ougi_multiplier", "other", json.dumps({"value": f["multiplier"]}), f["condition"],
+                    None, "documented", f["name"])
                 cap, certainty = f["cap"], "documented"
                 if not cap and cap_per_pct:
                     cap, certainty = round(f["multiplier"] * cap_per_pct, -4), "estimated"
                 if cap:
-                    db.execute(
-                        "INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition, certainty, note)"
-                        " VALUES (?, ?, 'ougi_cap', 'other', ?, ?, ?, ?)",
-                        (kind, src, json.dumps({"value": cap}), f["condition"], certainty, f["name"]))
+                    add(kind, src, "ougi_cap", "other", json.dumps({"value": cap}), f["condition"], None,
+                        certainty, f["name"])
             for e in s["effects"]:
                 if (src, e["name"].lower()) in NAMED_NOT_APPLIED:
                     continue
@@ -747,12 +761,11 @@ def write(db, wiki) -> dict[str, int]:
                     # No reader knows about the back row yet: keep what it would do, count it as unread.
                     value.update({"while": e["back_row"], "as": stat, "as_group": group})
                     stat, group = "status", "other"
-                db.execute(
-                    "INSERT INTO effects (source_kind, source_id, stat, modifier_group, value_json, condition, duration, certainty, note)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (kind, src, stat, group, json.dumps(value), f"target:{e['target']}",
-                     int(e["turns"]) if e["turns"] and e["turns"] > 0 else None,
-                     "estimated" if e.get("estimated") else "documented", e["name"]))
+                add(kind, src, stat, group, json.dumps(value), f"target:{e['target']}",
+                    int(e["turns"]) if e["turns"] and e["turns"] > 0 else None,
+                    "estimated" if e.get("estimated") else "documented", e["name"])
+                if not default:
+                    continue
                 counts["effects"] += 1
                 counts["modelled"] += stat not in ("status", "noted")
                 counts["noted"] = counts.get("noted", 0) + (stat == "noted")
