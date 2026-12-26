@@ -219,6 +219,12 @@ class SubAllyTest(unittest.TestCase):
         note = "\n|des1=Skill upgrades to:<br/>" + head + "Boost to specs."
         self.assertEqual(support_effects(head + note), [])
 
+    def test_a_status_only_the_back_row_spends_is_marked(self):
+        from pipeline.siero_pipeline.character_effects import support_effects
+        text = ("MC starts with {{status|Dodge All 3}}.<br />'''When Sub Ally:'''<br />"
+                "MC dodges (Consumes 1 {{status|Dodge All 1}}).")
+        self.assertEqual(support_effects(text)[0]["back_row"], "sub_ally")
+
     def test_a_cap_is_not_bonus_damage(self):
         got = statuses("All allies gain {{status|Skill DMG Cap Boosted|a=6%}}.")
         self.assertNotEqual(got[0]["stat"], "echo")

@@ -531,6 +531,12 @@ def support_effects(desc: str) -> list[dict]:
         if not cuts or cuts[-1][1] != when:
             cuts.append((m.start(), when))
     out = effects_by_mode(desc[:cuts[0][0]] if cuts else desc)
+    # A status given up front that only a back-row section spends does nothing in front either.
+    for e in out if cuts else []:
+        stem = re.sub(r"\s+\d+$", "", e["name"])
+        for (start, when), end in zip(cuts, [c[0] for c in cuts[1:]] + [len(desc)]):
+            if re.search(r"(?i)consum\w+ \d+ \{\{status\|" + re.escape(stem) + r"\b", desc[start:end]):
+                e["back_row"] = when
     for (start, when), end in zip(cuts, [c[0] for c in cuts[1:]] + [len(desc)]):
         out += [dict(e, back_row=when) for e in effects_by_mode(desc[start:end])]
     return out
