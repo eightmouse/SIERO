@@ -178,6 +178,15 @@ The team engine reads the snapshot through `composition::runtime`, which checks 
 
 An import uses the same add and update rules, as one all-or-nothing edit (`inventory_import`), after the player confirms it. `expected_copies` and `revision` keep an old review from overwriting newer edits. Nothing in the Inventory depends on it. It is in development: [Screenshot import](screenshot-import.md).
 
+## Later: drawbacks of Odious weapons
+
+Not built, decided on 26 December 2026. An Odious weapon can have a drawback that belongs to the single copy. The Inventory has no field for it, so SIERO can only say that it left the drawback out.
+
+- A copy gets a field for its drawback, with "not stated" as a state of its own. Not stated never means that the copy has none.
+- The engine then weighs the drawback of that copy against what the weapon gives, by encounter and strategy. That is part of the [equipment evaluation](p5-contract.md).
+- Reading it from a screenshot is to be examined first, because the recognizer is frozen and doesn't read it.
+- It needs a new version of the player file, which needs my approval of its own.
+
 ## Acceptance
 
 - Registering a character or a copy takes one action and asks for no progression.
