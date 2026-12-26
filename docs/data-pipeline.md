@@ -167,3 +167,22 @@ those effects are stored as `status` (read, not evaluated), with `while` (`sub_a
 `switched_in`), `as` and `as_group` in `value_json` keeping what they would do. No reader may treat
 them as active for a character who started in front. Support skills beyond the third slot, where the
 Evokers keep their switch-in effects, are not parsed.
+
+## Encounter timing evidence
+
+`build_pack` writes one `meta` row, `encounter_timing`, for explanations of what a raid asks for and
+when. The contract is `docs/encounter-needs.md`. No schema change, nothing downloaded, and the
+`composition` row is unaffected.
+
+- Raids come from the saved rendered pages in `raid-pages/` (`encounter_pages.py`): the conditions on
+  omens, their HP and charge triggers, the one turn conditions that weaken an Essentia, and each
+  foe's immunities. Strategy sections aren't read.
+- A condition with any line that isn't wholly understood is `not_calculated` and keeps only its text.
+  Several lines without a stated "or" are `not_stated`, never read as alternatives. A raid is
+  `present`, `unpublished` (the page states no condition), `not_calculated` or `not_acquired`.
+- Skills (`encounter_skills.py`) come from the cached character pages and the class rows: what each
+  reaches towards, its cooldown by level and its requirements. Conditions are an empty list only
+  where no wording for one is found, which is less than a full reading.
+- A class skill's shown text mixes in status help text, so its conditions are either none or
+  `not_calculated`.
+- A trigger is an HP threshold or a full charge bar, never a turn.

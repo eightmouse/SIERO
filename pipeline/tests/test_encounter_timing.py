@@ -1,0 +1,88 @@
+"""The page reader and the skill reader on small pages written for the purpose."""
+from pipeline.siero_pipeline.encounter_pages import condition, goal, raid_entry
+from pipeline.siero_pipeline.encounter_skills import conditions, cooldown, gives
+
+CANCEL = '<dd><span class="tooltip"><span class="text-color--aura2">CANCEL</span><span class="tooltiptext">Cancelled before the foe\'s next action.</span></span> <i>{}</i></dd>'
+
+
+def page(cancel: str, trigger: str = "Readies Thueban.", tr: str = "TR 70% ", standing: str = "") -> str:
+    return f"""<table><tbody><tr><th>Phase</th><th>Name</th></tr>
+<tr><td><b>Phase 1</b></td><td>Atum</td><td>120</td><td>570</td><td>◇◇</td><td>No</td></tr>
+<tr><td><span class="battle-resist--debuff battle-resist--debuff--resist-immune"><a title="Paralyzed"></a></span></td></tr>
+<tr><th>Special Attacks</th><th>Triggers and Notes</th></tr>
+<tr><td><p><b>Thueban</b> <span class="text-color--cb-n">N</span> <span class="text-color--cb-tr">{tr}</span></p>
+<dl><dd>Damage.</dd>{CANCEL.format(cancel)}</dl></td>
+<td>{standing}<ul><li><b>50% Trigger</b></li></ul><dl><dd>{trigger}</dd></dl></td></tr></tbody></table>"""
+
+
+def test_a_condition_with_its_triggers_and_immunities():
+    entry, report = raid_entry(page("Land 5 debuffs"), "atum")
+    enemy = entry["enemies"][0]
+    assert entry["state"] == "present" and report["placed"] == report["marks"] == 1
+    assert enemy["phase"] == 1 and enemy["boss"] and enemy["immunities"] == [{"effect": "Paralyzed", "state": "immune"}]
+    assert [t["at"] for t in enemy["triggers"]] == [{"kind": "hp_pct", "value": 70}, {"kind": "charge_full"}, {"kind": "hp_pct", "value": 50}]
+    assert enemy["specials"][0]["cancel"] == {"state": "present", "within": "before_next_action", "combine": "any",
+                                              "goals": [{"kind": "debuffs_landed", "amount": 5}], "text": "Land 5 debuffs"}
+
+
+def test_several_lines_are_not_alternatives_unless_the_page_says_so():
+    assert condition(["Hit the foe 30 times", "Use a buff-removing effect"], "not_stated")["combine"] == "not_stated"
+    assert condition(["Triple Attack 18 times or", "Charge Attack 18 times"], "not_stated")["combine"] == "any"
+    either = condition(["Deal 3,000,000 DMG or after 4 turns"], "not_stated")
+    assert either["combine"] == "any" and either["goals"][1] == {"kind": "turns", "amount": 4}
+
+
+def test_one_line_that_is_not_understood_leaves_no_goals():
+    part = condition(["Hit the foe 30 times", "Deal DMG with 6 different elements."], "not_stated")
+    assert part["state"] == "not_calculated" and part["goals"] == []
+    assert raid_entry(page("Debuff 15 / 18 times"), "atum")[0]["state"] == "not_calculated"
+
+
+def test_goal_channels_stay_apart():
+    assert goal("Deal 2,000,000 or more Skill damage in one hit 9 times") == {
+        "kind": "one_hit_damage", "amount": 2000000, "times": 9, "channel": "skill"}
+    assert goal("Hit the foe 3 times with Normal Attack damage")["kind"] == "normal_hits"
+    assert goal("Use a debuff skill 2 times")["skill_type"] == "debuff"
+
+
+def test_a_standing_condition_is_a_goal_only_if_it_weakens_the_foe():
+    good = "<ul><li><b>After taking skill DMG 10 or more times within 1 turn:</b></li></ul><dl><dd>Essentia lvl lowers by 1.</dd></dl>"
+    bad = good.replace("lvl lowers by 1", "lvl rises by 1")
+    assert raid_entry(page("Land 5 debuffs", standing=good), "a")[0]["enemies"][0]["standing"][0]["goals"] == [{"kind": "skill_hits", "amount": 10}]
+    assert raid_entry(page("Land 5 debuffs", standing=bad), "a")[0]["enemies"][0]["standing"] == []
+
+
+def test_cooldown_steps_waits_and_unknowns():
+    steps = cooldown('11 turns<br /><span class="skill-upgrade-text">Lvl 55:</span><br />10 turns', "")
+    assert steps["steps"] == [{"level": 0, "turns": 11}, {"level": 55, "turns": 10}] and steps["state"] == "present"
+    assert cooldown("5T", "")["steps"] == [{"level": 0, "turns": 5}]
+    other = cooldown("7 turns<br />Yupei Lvl 1:<br />5 turns", "")
+    assert other["state"] == "not_calculated" and other["steps"] == []
+    once = cooldown("-", "Restore HP. (Can't recast.)")
+    assert once["once"] and once["steps"] == []
+    assert cooldown("", "")["state"] == "not_calculated"
+
+
+def test_conditions_are_none_only_where_no_wording_is_found():
+    assert conditions("Remove 1 buff from a foe.") == {"state": "present", "list": []}
+    needs = conditions("Can only be used when charge bar is at least 25%.")
+    assert needs["state"] == "present" and needs["list"][0]["kind"] == "charge_bar" and needs["list"][0]["amount"] == 25
+    assert conditions("Deal more damage if the foe is in Break.")["state"] == "not_calculated"
+
+
+def test_gives_reads_what_is_inflicted_and_not_what_is_gained():
+    reach = gives("{{InfoDes|num=0|des=4-hit, 100% Fire damage to a foe.<br />Inflict {{status|ATK Down|a=20%}}.<br />Gain {{status|ATK Up}}.}}", "red")
+    assert reach == [{"kind": "debuffs_landed", "statuses": ["ATK Down"]}, {"kind": "skill_damage"},
+                     {"kind": "skill_hits", "amount": 4}, {"kind": "skill_use", "skill_type": "damage"}]
+
+
+def test_a_dispel_is_read_without_naming_the_foe_and_a_delay_is_no_debuff():
+    reach = gives("{{InfoDes|num=0|des=Remove 1 buff.<br />Inflict {{status|Delay}}.}}", None)
+    assert reach == [{"kind": "dispel", "amount": 1}]
+    assert gives("{{InfoDes|num=0|des=Remove 1 buff from caster.}}", None) == []
+
+
+def test_a_text_followed_by_a_reference_keeps_its_condition():
+    text = '{{InfoDes|num=0|des=Can only be used on turn 3. Remove 1 buff from a foe.}}<ref name="x" />'
+    assert conditions(text)["list"][0]["kind"] == "turn"
+    assert gives(text, None) == [{"kind": "dispel", "amount": 1}]
