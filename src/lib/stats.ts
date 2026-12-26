@@ -57,7 +57,7 @@ export const STAT_KINDS: StatKind[] = [
  */
 const SEPARATE: [RegExp, StatKind][] = [
   [/ · chain cap$/, { id: "cap", short: "Chain burst DMG cap", family: "cap", labels: [] }],
-  [/^Sub · .+ · advantage$/, { id: "elemental", short: "Superior element DMG", family: "atk", labels: [] }],
+  [/^Sub · .+ · advantage$/, { id: "elemental", short: "Superior element DMG", family: "atk", wide: true, labels: [] }],
 ];
 
 /** ATK for characters of some races, "Medusiana Floatie · primal normal atk". No grid total has it. */
@@ -101,19 +101,25 @@ export function isActive(value: number | string | null, kind?: StatKind): boolea
 }
 
 /** A reported contributor to an element's weapon skill enhancement. */
-export interface Contributor { group: "normal" | "omega"; from: string; value: number; condition: string }
+export interface Contributor { group: "normal" | "omega"; from: string; value: number; condition: string;
+  /** Reaches only some of the group's weapon skills, such as one series. */ limited: boolean }
 
-/** Main and support auras, weapons, the raid's weapon skill boost and passives of characters. Listed as
- *  reported, never added up: the engine does not report the total. */
+/** The order sources are listed in. */
+export const SOURCES = ["Main summon", "Support summon", "Sub summon", "Weapons", "Characters", "Sub ally", "Raid"];
+
+/** Auras of summons, weapons, the raid's weapon skill boost and passives of characters, as reported.
+ *  They are never added up here: the total comes from the engine. */
 export function contributor(row: { label: string; value: number | string | null; condition?: string | null }): Contributor | undefined {
   if (typeof row.value !== "number" || !isActive(row.value)) return undefined;
   const condition = row.condition ?? "", value = row.value;
   const weapon = row.label.match(/^(Normal|Omega) (?:skill )?boost from (weapons|characters)$/);
-  if (weapon) return { group: weapon[1].toLowerCase() as Contributor["group"], from: weapon[2] === "weapons" ? "Weapons" : "Characters", value, condition };
+  if (weapon) return { group: weapon[1].toLowerCase() as Contributor["group"], from: weapon[2] === "weapons" ? "Weapons" : "Characters", value, condition, limited: weapon[2] === "characters" };
   const aura = row.label.match(/^(Main|Support) · .+ · (normal|omega) weapon skill boost$/);
-  if (aura) return { group: aura[2] as Contributor["group"], from: aura[1] === "Main" ? "Main" : "Friend", value, condition };
-  if (row.label === "Encounter boost") return { group: "omega", from: "Raid", value, condition };
-  if (row.label === "Reserve boost") return { group: "omega", from: "Sub ally", value, condition };
+  if (aura) return { group: aura[2] as Contributor["group"], from: aura[1] === "Main" ? "Main summon" : "Support summon", value, condition, limited: false };
+  const sub = row.label.match(/^Sub · .+ · (normal|omega) weapon skills$/);
+  if (sub) return { group: sub[1] as Contributor["group"], from: "Sub summon", value, condition, limited: false };
+  if (row.label === "Encounter boost") return { group: "omega", from: "Raid", value, condition, limited: true };
+  if (row.label === "Reserve boost") return { group: "omega", from: "Sub ally", value, condition, limited: true };
   return undefined;
 }
 

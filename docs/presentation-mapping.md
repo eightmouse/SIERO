@@ -120,7 +120,7 @@ The Team Building Engineer confirmed both scopes on 23 December 2026. Either val
 | P5.3 | New or changed weapon and summon mechanics, and battle conditions from skill texts | A mechanic that becomes calculated moves from "not calculated yet" into the grid. New condition kinds need a sentence each |
 | P5.3 | More statistics from supported inputs | Each takes a place that exists, or the "—" it fills |
 | P5.4 | What one piece is worth, why it was chosen and which upgrades it needs | "Why this piece was chosen isn't reported yet" |
-| P5.3 | Details rows for a sub aura that boosts weapon skills ("Sub · Name · normal weapon skills"), in personal results only. The contract lists them since `6fe7b2f` | Planned for Details. They belong with the contributors under "Weapon skill enhancements" |
+| P5.3 | Details rows for a sub aura that boosts weapon skills ("Sub · Name · normal weapon skills"), in personal results only. The contract lists them since `6fe7b2f` | Shown in Details as "Sub summon", with the contributors under "Weapon skill enhancements" |
 | P5.7 | Characters the player doesn't own and equipment suggestions. Each kind needs its own look | Nothing. None is decided yet |
 | P5.5 | Encounter needs with timing, more skills read, raid effects as codes | Needs keep "all skills together, not one turn". `reference.moment` can name another moment later |
 | P5.6 | Results from the player's Inventory, which have more fields around the team | `standing` has its wording here and the look of the Inventory, but no place in the app yet |

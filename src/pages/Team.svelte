@@ -18,6 +18,8 @@
   const build = $derived(generated());
   const reference = $derived(!builder.show || ui.teamTab === 3 ? referenceTeam() : undefined);
   const details = $derived(ui.teamTab === 3 ? undefined : build?.details);
+  const boost = (domain: string) => build?.evaluation?.domains?.find((d) => d.domain === domain)?.total;
+  const boosts = $derived(details ? { normal: boost("normal_skill_boost"), omega: boost("omega_skill_boost") } : {});
 
   // A recorded team is compared with the registered Inventory.
   $effect(() => { if (reference && ui.screen === "team") loadInventory(); });
@@ -94,7 +96,7 @@
     </nav>
   </div>
   {#if statsOpen && (details || reference || !builder.show)}
-    <Details rows={details ?? stats.map((s) => ({ group: s.group, label: s.label, value: s.value }))} generated={!!details} gap={reference ? gridGap(reference) : ""} weapons={listed} open={details ? builder.personal?.open_places ?? [] : []}
+    <Details rows={details ?? stats.map((s) => ({ group: s.group, label: s.label, value: s.value }))} totals={boosts} generated={!!details} gap={reference ? gridGap(reference) : ""} weapons={listed} open={details ? builder.personal?.open_places ?? [] : []}
       element={(details ? build?.element : reference?.element) ?? (real ? "" : "fire")}
       caption={details ? basis(build?.evaluation?.reference) : real ? "Proven · pack levels, keys excluded" : "what the grid and summons add up to"} />
   {/if}

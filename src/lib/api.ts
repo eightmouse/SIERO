@@ -59,6 +59,7 @@ export interface Generated {
       conditions?: { kind: string; subject?: string | null }[];
       source: { kind: string; name?: string | null; ability: string | null; position: number | null };
     }[];
+    domains?: { domain: string; total: number | null }[];
   } | null;
   evaluated: number;
 }

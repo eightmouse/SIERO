@@ -110,13 +110,13 @@ async function walkthrough(matrix) {
       check(ids.join() === team.selections.characters.map(c => c.id).join(), key + " party " + ids);
       if (strategy !== "auto") continue;
       await press(".statsbtn", "i");
-      const cells = [...document.querySelectorAll(".details .cell:not(.wide)")];
+      const cells = [...document.querySelectorAll(".details .grid .cell")].filter(c => !(c.matches(".wide") && c.innerText.startsWith("Enmity")));
       check(cells.length === team.cells.length, key + " detail count " + cells.length + " for " + team.cells.length);
       for (const [label, value] of team.cells) {
         check(cells.some(c => c.title.split(" · Conditional: ")[0].replace(/ · not calculated yet$/, "") === label &&
           c.querySelector("b").textContent === value), key + " stat " + label);
       }
-      const boosts = [...document.querySelectorAll(".details .er > span:has(> b)")].map(b => b.textContent.replace("◆", ""));
+      const boosts = [...document.querySelectorAll(".details .eg li")].map(b => b.textContent.replace("◆", ""));
       check(boosts.sort().join() === team.boosts.sort().join(), key + " enhancements " + boosts);
       $(".statsbtn").click();
       await tab("Grid & summons");
@@ -191,7 +191,7 @@ async function walkthrough(matrix) {
   const value = label => rows.find(r => r.title.split(" · ")[0] === label)?.querySelector("b").textContent;
   check([...document.querySelectorAll(".details .hl b")].map(b => b.textContent).join("") === "———", "Missing totals");
   check(!value("Enmity (estimate)") && !value("Bonus damage (upper bound)"), "Inactive boost listed");
-  check(value("Equipment ATK") && value("Max HP modifier") && $(".details .er"), "Incomplete setup");
+  check(value("Equipment ATK") && value("Max HP modifier") && $(".details .eg"), "Incomplete setup");
   check(rows.length && rows.every(r => r.querySelector("b").textContent), "Empty statistic");
   const atk = value("Equipment ATK");
 

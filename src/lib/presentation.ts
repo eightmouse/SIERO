@@ -197,7 +197,7 @@ export const NAMED_LABELS: [RegExp, Disposition][] = [
   [/^(Main|Support) · .+ · (normal|omega) weapon skill boost$/, { stat: "boost" }],
   [/^(Main|Support) · .+$/, IN_TOTAL],
   [/^Sub · .+ · advantage$/, { stat: "elemental" }],
-  [/^Sub · .+ · (normal|omega) weapon skills$/, { planned: "details" }],
+  [/^Sub · .+ · (normal|omega) weapon skills$/, { stat: "boost" }],
   [/^Sub · .+ · (hp|damage cap)$/, IN_TOTAL],
   [/ · (?:sabre|dagger|spear|axe|staff|gun|melee|bow|harp|katana) atk$/, { stat: "atk" }],
   [/ · (?:sabre|dagger|spear|axe|staff|gun|melee|bow|harp|katana) ex atk$/, { stat: "ex" }],

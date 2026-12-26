@@ -118,9 +118,13 @@ await onEmptyData(async () => { try {
   let boosted = 0;
   const passives = async () => {
     assert(await press(".statsbtn")); await wait(400);
-    const listed = (await texts(".details .er")).filter((t) => t.includes("Characters"));
+    const listed = (await texts(".details .eg li")).filter((t) => t.includes("Characters"));
     assert(await app.run("document.querySelector('.details').getBoundingClientRect().bottom <= innerHeight"), "Details leaves the window");
     if (listed.length) await app.picture("details-characters");
+    // A source the window leaves out would make its list fall short of the engine's total.
+    const groups = await app.run("[...document.querySelectorAll('.details .eg')].map((g) => [...g.querySelectorAll('.cell b, li b')].map((b) => parseFloat(b.textContent.replace(/[^\\d.]/g, ''))))");
+    assert(groups.length, "No weapon skill enhancements");
+    for (const [total, ...from] of groups) assert(Math.abs(total - from.reduce((a, b) => a + b, 0)) < 0.2, `The sources ${from.join(" + ")} don't give the total ${total}`);
     assert(await press(".statsbtn")); await wait(200);
     if (!listed.length) return;
     assert(await press("button", "Reasoning")); await wait(700);

@@ -10,13 +10,16 @@
   import StatIcon from "../../lib/components/StatIcon.svelte";
   import ElementMark from "../../lib/components/ElementMark.svelte";
   import { enmitySkills, type ConditionalSkill } from "../../lib/api";
-  import { contributor, isActive, kindOf, ORDER, type StatFamily } from "../../lib/stats";
+  import { contributor, isActive, kindOf, ORDER, SOURCES, type StatFamily } from "../../lib/stats";
   import { condition } from "../../lib/words";
   import { openCount, type OpenPlaces } from "../../lib/personal";
 
   export interface Row { group: string; label: string; value: number | string | null; unit?: string; condition?: string | null }
-  let { rows, caption, element, generated, gap, weapons, open }: {
-    rows: Row[]; caption: string; element: string; generated: boolean;
+  let { rows, totals = {}, caption, element, generated, gap, weapons, open }: {
+    rows: Row[];
+    /** The engine's totals of the weapon skill enhancements, where it reports them. */
+    totals?: { normal?: number | null; omega?: number | null };
+    caption: string; element: string; generated: boolean;
     /** Why a recorded team has no totals. */
     gap: string;
     /** Equipped weapon ids whose skills the pack describes (configured copies report their own). */
@@ -46,13 +49,12 @@
     return out.sort((a, b) => rank(a) - rank(b));
   });
 
-  // What enhances this element's weapon skills, by skill group. The engine reports the
-  // contributors but not their total.
+  // What enhances this element's weapon skills, by skill group. A total with a source that reaches only
+  // some of the group's skills is the most a skill can get, so it says "up to".
   const enhancements = $derived.by(() => {
-    const order = ["Main", "Friend", "Weapons", "Raid", "Characters", "Sub ally"];
-    const found = rows.map(contributor).filter((c) => !!c).sort((a, b) => order.indexOf(a.from) - order.indexOf(b.from));
+    const found = rows.map(contributor).filter((c) => !!c).sort((a, b) => SOURCES.indexOf(a.from) - SOURCES.indexOf(b.from));
     return ([["normal", "Normal skills", "boostn"], ["omega", "Ω skills", "boosto"]] as const)
-      .map(([group, name, icon]) => ({ name, icon, from: found.filter((c) => c.group === group) })).filter((g) => g.from.length);
+      .map(([group, name, icon]) => ({ name, icon, total: totals[group], from: found.filter((c) => c.group === group) })).filter((g) => g.from.length);
   });
 
   // Enmity counts nothing at full HP, so its total alone can't say whether the build has it.
@@ -86,11 +88,15 @@
   {#if enhancements.length}
     <div class="enh">
       <span class="eh">{#if element}<ElementMark el={element} size={14} />{/if}{cap(element) || "Grid"} weapon skill enhancements</span>
-      {#each enhancements as g}
-        <div class="er"><StatIcon id={g.icon} family="other" size={16} /><i>{g.name}</i>
-          <div>{#each g.from as c}<span title={c.condition ? `Conditional: ${condition(c.condition)}` : undefined}>{c.from}{#if c.condition}<i class="cond" aria-label="conditional">◆</i>{/if}<b>{number.format(c.value)}%</b></span>{/each}</div>
-        </div>
-      {/each}
+      <div class="groups" class:one={enhancements.length === 1}>
+        {#each enhancements as g}
+          <div class="eg">
+            <div class="cell other"><StatIcon id={g.icon} family="other" size={16} /><span class="lb">{g.name}</span>
+              {#if g.total != null}{@const some = g.from.some((c) => c.limited)}<b title={some ? "The most a weapon skill can get. Sources marked ◆ reach only some of them." : "All sources together"}>{#if some}<small>up to</small>{" "}{/if}{number.format(g.total)}%</b>{/if}</div>
+            <ul>{#each g.from as c}<li title={c.condition ? condition(c.condition) : undefined}><span>{c.from}{#if c.limited}<i class="cond" aria-label="conditional">◆</i>{/if}</span><b>{number.format(c.value)}%</b></li>{/each}</ul>
+          </div>
+        {/each}
+      </div>
     </div>
   {/if}
 
@@ -122,7 +128,7 @@
   </div>
 
   <div class="foot">
-    {#if cells.some((c) => c.condition) || enhancements.some((g) => g.from.some((c) => c.condition))}<span><i class="cond">◆</i> conditional</span>{/if}
+    {#if cells.some((c) => c.condition) || enhancements.some((g) => g.from.some((c) => c.limited))}<span><i class="cond">◆</i> conditional</span>{/if}
     {#if cells.some((c) => c.text.startsWith("≈"))}<span>≈ estimate</span>{/if}
     {#if cells.some((c) => c.text.startsWith("≤"))}<span>≤ at most</span>{/if}
     <span>— not calculated yet</span>
@@ -131,7 +137,7 @@
 </div>
 
 <style>
-  .details { position: absolute; right: 478px; top: 62px; z-index: 40; width: 404px; padding: 0 0 6px; overflow: visible; background: var(--overlay); border-radius: 14px;
+  .details { position: absolute; right: 478px; top: 62px; z-index: 40; width: 452px; padding: 0 0 6px; overflow: visible; background: var(--overlay); border-radius: 14px;
     box-shadow: 0 24px 60px #0005, inset 0 1px 0 var(--hi); border: 1px solid var(--gold); animation: pop .28s var(--ease); transform-origin: 85% 0; outline: none; }
   .details::before { content: ""; position: absolute; top: -7px; right: 38px; width: 12px; height: 12px; transform: rotate(45deg); background: #2a3d68; border: 1px solid var(--gold); border-right: 0; border-bottom: 0; }
   .details:focus-visible { box-shadow: 0 24px 60px #0005, 0 0 0 2px var(--focus); }
@@ -151,16 +157,16 @@
   .eh { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 2px 0 4px; font-size: 11px; font-weight: 850; letter-spacing: .04em; color: var(--accent-text);
     background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--gold) 22%, transparent) 30%, color-mix(in srgb, var(--gold) 22%, transparent) 70%, transparent); padding: 3px 0; }
   .enh { padding: 4px 16px 2px; }
-  .er { display: flex; align-items: baseline; gap: 11px; padding: 3px 0; }
-  .er > :global(.si) { align-self: flex-start; } .er div { display: flex; flex-wrap: wrap; gap: 2px 11px; }
-  .er > i { flex: none; margin-left: -5px; font-style: normal; font-size: 12px; font-weight: 800; }
-  .er span { display: flex; align-items: baseline; gap: 4px; font-size: 11px; font-weight: 650; color: var(--ink-2); }
-  .er span .cond { margin-left: 0; }
-  .er b { font-size: 12.5px; font-weight: 850; font-variant-numeric: tabular-nums; color: var(--ink); }
+  .groups, .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 8px; padding: 6px; border-radius: 10px;
+    background: color-mix(in srgb, var(--ink) 5%, transparent); box-shadow: inset 0 0 0 1px var(--edge-2); }
+  .groups.one { grid-template-columns: minmax(0, 1fr); } .groups.one ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 8px; }
+  .eg ul { margin: 0; padding: 2px 0 0; list-style: none; }
+  .eg li { display: flex; align-items: baseline; gap: 5px; height: 18px; padding: 0 8px 0 23px; line-height: 18px; font-size: 11px; font-weight: 650; color: var(--ink-2); }
+  .eg li span { flex: 1; min-width: 0; white-space: nowrap; }
+  .eg li b { font-size: 12px; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--ink); }
 
   .boosts { padding: 2px 16px 0; }
-  .grid { display: grid; grid-auto-flow: dense; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 8px; padding: 6px; border-radius: 10px;
-    background: color-mix(in srgb, var(--ink) 5%, transparent); box-shadow: inset 0 0 0 1px var(--edge-2); }
+  .grid { grid-auto-flow: dense; }
   .cell { display: flex; align-items: center; gap: 5px; min-width: 0; height: 22px; padding: 0 8px 0 2px; border-radius: 7px; background: var(--card-2); }
   .cell .lb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 750; }
   .cell b { flex: none; font-size: 12.5px; font-weight: 850; font-variant-numeric: tabular-nums; color: var(--ink); }
