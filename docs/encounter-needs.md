@@ -35,7 +35,7 @@ One row in `meta` with the key `encounter_timing`, so the schema version stays. 
 | `immunities` | For each enemy and phase: `immune`, `not_immune`, `varies` or `unknown`. An empty list means that the page states none for this phase. For a need of several phases, an immunity stated in one of them holds, and a status that isn't stated for all of them is unknown |
 | `gives`, limit | Only what the skill's own text does. A dispel that comes through a status the skill grants isn't listed (about a dozen skills), so a missing ability is no proof that a character can't. `other_ways_not_counted` covers it |
 | `cooldown.steps` **+** | Turns by the level from which they hold, because some skills improve twice. `initial_wait` is the wait at the start of the battle, `once` that there is no second use, `linked` that it shares its cooldown. A cooldown that depends on another state, or has a cast and a recast value, is left out |
-| `gives` **+** | What the skill does towards one of the goals, read like the composition facts. It also covers skills that the facts leave out because of a requirement |
+| `gives` **+** | What the skill does towards one of the goals, read like the composition facts. It also covers skills that the facts leave out because of a requirement. `level` is the character level from which a skill does it, if not from the start ("At level 90: Also removes 1 buff"). It counts only for a character with that level. Raised numbers, such as more hits at level 95, stay at the first value |
 | `conditions` | Each with `kind` (`resource`, `charge_bar`, `hp`, `status`, `form`, `turn`, `position`, `chance`, `text`), its `text`, and `amount` where the text plainly states one. An empty list with `present` means that the text has none of the wordings for a condition that Data Engineering looks for. That is less than a full reading. In doubt the state is `not_calculated` |
 
 - Unknown is a state or null, never 0.
@@ -59,7 +59,7 @@ Two additions to `evaluation`, so the contract stays at version 4. `checks` keep
 | `check` | The index in `checks` of the same requirement, or null. Several needs may link to one check |
 | `fit` | See below |
 | `with_conditions` | Only for `short` and `only_with_conditions`: whether the goal would be reached if the abilities with conditions counted too. Null if no ability has a condition, or if that can't be said |
-| `spare` | True if `fit` stays `enough_listed` without any single one of the abilities, false if it doesn't, null if `fit` is something else. This is what "more than one way" means |
+| `spare` | True if `fit` stays `enough_listed` without any single one of the abilities, false if it doesn't, null if `fit` is something else or unread parts leave it open. This is what "more than one way" means |
 | `answers` | The abilities of the MC and the front row |
 | `limits` | What holds for the whole need |
 
@@ -81,7 +81,7 @@ Conditions that weren't read mostly belong to an extra part, such as "activates 
 
 Each answer has `source`, `amount` with its unit, `cooldown`, `ready_in`, `once`, `linked`, `conditions`, `counts`, `essential`, `also_for`, `immune_statuses` and `limits`.
 
-- `essential` is true if `fit` is `enough_listed` with this ability and not without it, and null if `fit` is something else or the ability doesn't count.
+- `essential` is true if `fit` is `enough_listed` with this ability and not without it, and null if `fit` is something else, the ability doesn't count, or unread parts of the others could be enough.
 - Of several abilities of one character with a linked cooldown only the first counts, because they can't be used in the same turn.
 - `also_for` has the keys of the other needs of this raid that the ability also answers.
 - `cooldown` is the one at the level the copy is evaluated with.
@@ -109,3 +109,13 @@ The same condition of the same special in several phases is one need with all it
 - `short` and `none_listed` say that SIERO found no fitting ability, not that the raid can't be cleared.
 - Damage goals are behind "more". If a raid has only those, the short text says that SIERO doesn't calculate damage.
 - With `needs_coverage` `none`: "SIERO knows of no such conditions for this raid." With `raid_not_read` and `no_evidence` nothing new appears, and never "no requirements". Screens name no page or source.
+
+## Where a need and its check differ
+
+The checks count what the ranking's facts read, and the needs count what the evidence reads. With the candidate `22d0c9f7` 5 of 54 linked needs differ in 77 generated teams (test `real_evidence_changes_no_answer_and_every_difference_to_a_check_has_a_reason`). The reasons are limits of the facts:
+
+- The facts miss dispels in the wording "and remove 1 buff", for 60 characters with no condition on it. So the check can say 2 of 3 where the team has more.
+- The facts count debuffs the foe is immune to, such as Petrified on Yggdrasil.
+- The facts read one skill wrongly: Societte's `3040241000:skill:1` removes a buff from a foe with Foxflame and doesn't inflict Foxflame.
+
+Correcting any of these can change teams, so it is outside this assignment and needs its own approval.

@@ -87,6 +87,8 @@ struct Gift {
     #[serde(default)]
     statuses: Vec<String>,
     skill: Option<String>,
+    /// The character level it comes with, if the ability doesn't have it from the start.
+    level: Option<u32>,
 }
 #[derive(Deserialize)]
 struct Cooldown {
@@ -132,7 +134,7 @@ pub struct Need {
     pub fit: NeedFit,
     /// Whether the abilities with conditions would close the gap. `None` if there are none.
     pub with_conditions: Option<bool>,
-    /// Whether it still fits without any single ability.
+    /// Whether it still fits without any single ability. `None` if it isn't enough or that can't be said.
     pub spare: Option<bool>,
     pub answers: Vec<Answer>,
     pub limits: Vec<NeedLimit>,
@@ -247,12 +249,12 @@ fn unit(kind: GoalKind) -> Option<Unit> {
 #[derive(Default, Clone)]
 struct Share { amount: f64, statuses: BTreeSet<String>, immune: BTreeSet<String>, unsure: bool }
 
-fn share(skill: &Skill, aim: &Aim, immunity: &BTreeMap<String, Immunity>) -> Option<Share> {
+fn share(skill: &Skill, level: Option<u32>, aim: &Aim, immunity: &BTreeMap<String, Immunity>) -> Option<Share> {
     use GoalKind as G;
     compared(aim.kind)?;
     let mut s = Share::default();
     let mut any = false;
-    for g in &skill.gives {
+    for g in skill.gives.iter().filter(|g| g.level.is_none_or(|from| level.is_some_and(|l| l >= from))) {
         let fits = match aim.kind {
             G::HitCount | G::SkillHits => matches!(g.kind, G::HitCount | G::SkillHits),
             G::DebuffsLanded | G::SpecificDebuff => matches!(g.kind, G::DebuffsLanded | G::SpecificDebuff),
@@ -376,7 +378,7 @@ impl Entry<'_> {
 fn entries<'a>(evidence: &'a Evidence, team: &'a [Has], o: &Open) -> Vec<Entry<'a>> {
     let mut list: Vec<Entry> = team.iter().filter_map(|has| {
         let skill = evidence.skills.get(&has.key)?;
-        let full: Vec<_> = o.ask.goals.iter().map(|g| share(skill, g, &o.immunity)).collect();
+        let full: Vec<_> = o.ask.goals.iter().map(|g| share(skill, has.level.map(|l| l.0), g, &o.immunity)).collect();
         if full.iter().all(Option::is_none) { return None; }
         let read = skill.conditions.as_ref().filter(|c| c.state == State::Present);
         let (conditional, helps) = (read.is_some_and(|c| !c.list.is_empty()), full.iter().flatten().any(|s| s.amount > 0.));
@@ -451,9 +453,14 @@ fn need(evidence: &Evidence, team: &[Has], o: &Open, checks: &[Check]) -> Need {
         else { NeedFit::NoneListed };
     let enough = fit == NeedFit::EnoughListed;
     // Both follow the whole need: whether it stays enough without one ability.
-    let essential: Vec<Option<bool>> = (0..list.len())
-        .map(|n| (enough && list[n].counts).then(|| result(false, &|m, e| e.counts && m != n) != Some(true))).collect();
-    let spare = enough.then(|| !essential.contains(&Some(true)));
+    let essential: Vec<Option<bool>> = (0..list.len()).map(|n| {
+        if !enough || !list[n].counts { return None; }
+        if result(false, &|m, e| e.counts && m != n) == Some(true) { return Some(false); }
+        // Unread parts of the others may be enough. Then it can't be said.
+        (result(true, &|m, e| (e.counts || e.order == 2) && m != n) != Some(true)).then_some(true)
+    }).collect();
+    let spare = if !enough { None } else if essential.contains(&Some(true)) { Some(false) }
+        else { list.iter().zip(&essential).all(|(e, s)| !e.counts || s.is_some()).then_some(true) };
     let with_conditions = (matches!(fit, NeedFit::Short | NeedFit::OnlyWithConditions) && list.iter().any(|e| e.order == 1)).then(|| result(true, &|_, e| e.order < 3)).flatten();
 
     let has = |kinds: &[GoalKind]| goals.iter().any(|g| kinds.contains(&g.kind));
