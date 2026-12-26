@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from . import ability_variants
 from .build_util import clean, integer, text, element, insert_record
 
 CHARACTER_FIELDS = ["id", "name", "title", "rarity", "element", "type", "race", "weapon", "max_evo",
@@ -29,27 +30,7 @@ def characters(db, wiki) -> dict[str, int]:
              _number(c.get("base_da")), _number(c.get("base_ta")), text(c.get("release_date"))),
         )
 
-    known = {r[0] for r in db.execute("SELECT id FROM characters")}
-    kinds = [
-        ("skill", "character_skills", ["character_id", "ix", "type", "icon", "name", "description", "cooldown", "duration", "obtain"]),
-        ("support", "character_passives", ["character_id", "ix", "icon", "name", "description", "obtain"]),
-        ("ougi", "character_ougi", ["character_id", "ix", "type", "name", "description", "obtain"]),
-    ]
-    counts = {}
-    for kind, table, fields in kinds:
-        n = 0
-        for r in wiki.cargo(table, fields, order_by="_ID"):
-            cid = text(r.get("character_id"))
-            if cid not in known or not text(r.get("name")):
-                continue
-            insert_record(db, "character_skills",
-                (cid, kind, integer(r.get("ix")) or 0, text(r.get("type")) or "", text(r.get("name")),
-                 clean(r.get("description")), text(r.get("cooldown")), text(r.get("duration")),
-                 text(r.get("icon")), clean(r.get("obtain"))),
-            )
-            n += 1
-        counts[kind] = n
-    return counts
+    return ability_variants.write(db, wiki)
 
 
 def classes(db, wiki) -> int:

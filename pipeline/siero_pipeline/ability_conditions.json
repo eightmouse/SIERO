@@ -1,0 +1,74 @@
+[
+ {
+  "character_id": "3030093000",
+  "field": "a2_effdesc",
+  "text": "Forms into adult.",
+  "selection": "in_battle"
+ },
+ {
+  "character_id": "3030135000",
+  "field": "a3_effdesc",
+  "text": "Switch out with Phoebe.",
+  "selection": "in_battle"
+ },
+ {
+  "character_id": "3030194000",
+  "field": "a3_effdesc",
+  "text": "Skill changes to Seventh Heaven",
+  "selection": "in_battle"
+ },
+ {
+  "character_id": "3030197000",
+  "field": "a3_effdesc",
+  "text": "Switch to Super Ranger Mode (All skills change.)",
+  "selection": "in_battle"
+ },
+ {
+  "character_id": "3040032000",
+  "field": "ougi_desc",
+  "text": "Swap to Sword form.",
+  "selection": "in_battle"
+ },
+ {
+  "character_id": "3040063000",
+  "field": "a1_effdesc",
+  "text": "Switch to Freeflutter stance.",
+  "selection": "in_battle"
+ },
+ {
+  "character_id": "3040098000",
+  "field": "a3_effdesc",
+  "text": "Switch to Amplified mode.",
+  "selection": "in_battle"
+ },
+ {
+  "character_id": "3040105000",
+  "field": "a1_effdesc",
+  "text": "Switch to Heavensbane mode.",
+  "selection": "in_battle"
+ },
+ {
+  "character_id": "3040134000",
+  "field": "a1_effdesc",
+  "text": "Switch to Claudia.",
+  "selection": "in_battle"
+ },
+ {
+  "character_id": "3040182000",
+  "field": "a3_effdesc",
+  "text": "Switch into Dark Mutation mode.",
+  "selection": "in_battle"
+ },
+ {
+  "character_id": "3040225000",
+  "field": "a1_effdesc",
+  "text": "Skill changes to Ars Notoria",
+  "selection": "in_battle"
+ },
+ {
+  "character_id": "3040475000",
+  "field": "a1_effdesc",
+  "text": "Switch to Dorothy.",
+  "selection": "in_battle"
+ }
+]

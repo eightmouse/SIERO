@@ -25,6 +25,8 @@ The build produces `game.coverage.json` beside the pack. It contains:
 
 Catalog counts concern source snapshots used by the build. They establish neither current live game completeness nor evaluator support. A missing effect can reflect an unsupported or non-numerical mechanic; a populated effect can still be partial or unsupported by the engine.
 
+Ability rows outside the base set, styles and their checks are described in [ability variants](ability-variants.md).
+
 ## Public catalog reconciliation
 
 The public Collection Tracker, Class List, elemental Weapon Lists and Raids pages are a complementary inventory source. The December 2026 robots check permits these page paths with a five-second crawl delay. The reconciler reads their rendered identifiers and entries without refreshing the restricted API.
