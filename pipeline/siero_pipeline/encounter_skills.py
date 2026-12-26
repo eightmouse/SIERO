@@ -17,7 +17,7 @@ COLOURS = {"red": "damage", "yellow": "buff", "blue": "debuff", "green": "healin
 # Wordings that say, or may say, that a skill needs something. One of them and the list is not empty.
 WORDING = re.compile(
     r"\b(consum\w*|requir\w*|only|can't be (?:used|recast|activated)|cannot be|usable|if|when|while|upon|after|"
-    r"until|unless|based on|at least|or (?:higher|more|above|below|lower)|on turn|turn \d|randomly|chance|"
+    r"until|unless|based on|at least|or (?:higher|more|above|below|lower)|on turn|turn \d|randomly|chance|onward|upon \w+ casts?|"
     r"charge bar (?:is|of)|\d+% (?:or \w+ )?(?:hp|charge)|hp is|changes to|switch\w*|sub ally|main weapon)\b", re.I)
 # A sentence that is wholly a requirement to use the skill, and the kind of thing it asks for.
 REQUIREMENT = re.compile(r"(?:can only be used|only usable|can be used only|requires|consumes|can't be used)\b", re.I)

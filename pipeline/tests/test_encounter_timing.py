@@ -171,3 +171,7 @@ def test_a_note_inside_a_duration_or_text_after_the_template_is_not_lost():
     assert gives(inside, None) == [{"kind": "dispel", "amount": 1}]
     after = "{{InfoDes|num=0|des=Remove 1 buff from a foe}}.<br />Inflict {{status|Blind}}."
     assert [g["kind"] for g in gives(after, None)] == ["dispel", "debuffs_landed"]
+
+
+def test_an_effect_from_a_later_cast_is_not_unconditional():
+    assert conditions("From 5th cast onward: Also remove 1 buff from all foes.")["state"] == "not_calculated"
