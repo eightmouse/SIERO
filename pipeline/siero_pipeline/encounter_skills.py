@@ -21,6 +21,17 @@ WORDING = re.compile(
     r"charge bar (?:is|of)|\d+% (?:or \w+ )?(?:hp|charge)|hp is|changes to|switch\w*|sub ally|main weapon)\b", re.I)
 # A sentence that is wholly a requirement to use the skill, and the kind of thing it asks for.
 REQUIREMENT = re.compile(r"(?:can only be used|only usable|can be used only|requires|consumes|can't be used)\b", re.I)
+# Act on the foe's gauges or on the caster's own dodge: none is a debuff that was landed.
+GAUGE = re.compile(r"delay|break |mode bar|bonus effect on dodge", re.I)
+# A damage line, and the part of one that only says how much damage it does.
+DAMAGE = re.compile(r"(?:(\d+)-hit,? )?[\d.]+%(?:\s*[~\-]\s*[\d.]+%)? (?:[\w-]+ )?(?:damage|dmg) to (?:a|all|the|random) ?(?:foes?|enem)|"
+                    r"(?:(\d+)-hit,? )(?:[\w-]+ )?(?:damage|dmg) to (?:a|all|the|random) ?(?:foes?|enem)|"
+                    r"plain (?:damage|dmg) to (?:a|all) foes?", re.I)
+SCALING = re.compile(r"\bbased on (?:how (?:high|low) [^.(]*?\bHP is|\d+% of (?:the )?[^.(]*?\bHP)", re.I)
+# Debuffs under the labels the shown text of a class skill gives them.
+LABELS = re.compile(r"\b((?:(?:Fire|Water|Earth|Wind|Light|Dark|Element) )?(?:ATK|DEF) Down|DA Down|TA Down|Debuff Res\. Down|Blind)"
+                    r"(?![a-z])( \(Stackable)?")
+
 KINDS = [("charge_bar", r"charge bar"), ("hp", r"\bhp\b"), ("resource", r"\blvl\b|consum|stock"), ("turn", r"\bturn \d|on turn"),
          ("form", r"\bform\b|\bmode\b|style"), ("position", r"sub ally|main ally"), ("chance", r"chance|random"),
          ("status", r"in effect|while .* is|status")]
@@ -29,7 +40,9 @@ KINDS = [("charge_bar", r"charge bar"), ("hp", r"\bhp\b"), ("resource", r"\blvl\
 def body(effdesc: str) -> str:
     """The skill's own text. The template around it is opened first: left closed, a text without
     templates of its own would be dropped whole, and a lost condition reads as none."""
-    text = re.sub(r"<ref[^>]*/>|<ref[^>]*>.*?</ref>|<!--.*?-->", "", effdesc or "", flags=re.S)
+    # Some pages put a non-breaking space inside a damage line.
+    text = re.sub(r"\xa0|&nbsp;", " ", effdesc or "")
+    text = re.sub(r"<ref[^>]*/>|<ref[^>]*>.*?</ref>|<!--.*?-->", "", text, flags=re.S)
     text = re.sub(r"\{\{InfoDes\|num=\d+\|", "", text)
     return re.sub(r"\|?\bdes\d*=", "\n", re.sub(r"\|level\d*=\d+", "", text)).strip()
 
@@ -61,7 +74,9 @@ def conditions(text: str) -> dict:
     """An empty list only where no wording for a condition is found. In doubt: not calculated."""
     found, doubt = [], False
     for sentence in sentences(plain(text)):
-        if not WORDING.search(sentence):
+        # How much damage a hit does may follow HP. That is no requirement for using the skill.
+        rest = SCALING.sub("", sentence) if DAMAGE.match(sentence) else sentence
+        if not WORDING.search(rest):
             continue
         if not REQUIREMENT.match(sentence):
             doubt = True
@@ -88,7 +103,7 @@ def gives(effdesc: str, colour: str | None) -> list[dict]:
         rest = re.split(r"\b(?:gains?|grants?|self-inflicts?)\b", sentence[at.end():], maxsplit=1, flags=re.I)[0]
         for match in STATUS.finditer(rest):
             # Delay, Break and mode bar cuts act on the foe's gauges; none is a debuff that was landed.
-            if not re.match(r"delay|break |mode bar", match[1], re.I) and not re.search(r"\b(?:with|while|if)\b", rest[:match.start()], re.I) \
+            if not GAUGE.match(match[1]) and not re.search(r"\b(?:with|while|if)\b", rest[:match.start()], re.I) \
                     and match[1] not in debuffs:
                 debuffs.append(match[1])
     if debuffs:
@@ -103,11 +118,10 @@ def gives(effdesc: str, colour: str | None) -> list[dict]:
             amount = int(removed[1]) if removed[1].isdigit() else 1 if removed[1].lower() in ("a", "an", "one") else None
             out.append({"kind": "dispel", **({"amount": amount} if amount else {})})
             break
-    damage = re.search(r"(?:(\d+)-hit,? )?[\d.]+%(?:\s*[~\-]\s*[\d.]+%)? (?:[\w-]+ )?(?:damage|dmg) to (?:a|all|the|random) ?(?:foes?|enem)|"
-                       r"plain damage to (?:a|all) foes?", words, re.I)
+    damage = DAMAGE.search(words)
     if damage:
         out.append({"kind": "skill_damage"})
-        out.append({"kind": "skill_hits", "amount": int(damage[1] or 1)})
+        out.append({"kind": "skill_hits", "amount": int(damage[1] or damage[2] or 1)})
     if re.search(r"\b(?:c\.a\. reactivation|instant charge)\b", words, re.I):
         out.append({"kind": "ca_count"})
     if re.search(r"\bguaranteed (?:ta|triple)", words, re.I):
@@ -169,6 +183,23 @@ def character_skills(db, wiki) -> dict[str, dict]:
     return out
 
 
+def _family(status: str) -> str:
+    return re.sub(r" \(.*\)$", "", status).lower()
+
+
+def shown_debuffs(description: str) -> list[str]:
+    """What a class skill's shown text says it inflicts, by the labels of the debuffs."""
+    found = []
+    for part in re.split(r"(?<!Self-)(?<!self-)\b[Ii]nflicts? ", description)[1:]:
+        part = re.split(r"\n(?=Gain |All |Remove |Restore |\()", part)[0]
+        for label, stackable in LABELS.findall(part):
+            name = status_name(label.replace("Debuff Res. Down", "Debuff Resistance") + (" (Stackable)" if stackable else ""))
+            if name not in found:
+                found.append(name)
+    # The link before a stackable label names the debuff without saying so. It is one debuff.
+    return [name for name in found if f"{name} (Stackable)" not in found]
+
+
 def class_skills(db) -> dict[str, dict]:
     """`<class>:<skill>`, the keys of the composition facts. What it inflicts comes from the effect rows
     already read from the class pages; the rest from the skill's shown text."""
@@ -186,8 +217,13 @@ def class_skills(db) -> dict[str, dict]:
         # Status pictures and their help text stand between the words; drop the picture marks.
         words = re.sub(r"\d+px\|link=(?:Status Effects)?", "", description or "")
         reach = [g for g in gives(words, None) if g["kind"] != "debuffs_landed"]
-        if (cid, name) in inflicted:
-            reach.insert(0, {"kind": "debuffs_landed", "statuses": list(dict.fromkeys(map(status_name, inflicted[cid, name])))})
+        # The shown labels first; an effect row adds only a status of a family they don't name.
+        statuses = shown_debuffs(description or "")
+        for status in map(status_name, inflicted.get((cid, name), [])):
+            if not GAUGE.match(status) and not any(_family(status) == _family(other) for other in statuses):
+                statuses.append(status)
+        if statuses:
+            reach.insert(0, {"kind": "debuffs_landed", "statuses": statuses})
         if reach:
             # The shown text mixes in the help text of each status, so a condition can't be quoted
             # from it. Where a wording is found, the conditions are not calculated.

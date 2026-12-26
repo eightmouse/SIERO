@@ -27,8 +27,11 @@ def status_name(name: str) -> str:
         return f" ({' / '.join(parts)})" if parts else ""
     name = re.sub(r"\s*\(([^()]*)\)", keep, name).strip()
     name = re.sub(r"\s+\d+$", "", name)
-    name = re.sub(r"\b(ATK|DEF) Lowered$", r"\1 Down", name)
-    return ALIASES.get(name.lower(), name)
+    name = re.sub(r"\b(ATK|DEF) Lowered\b", r"\1 Down", name)
+    # An element "Lowered" is that element's defence; its own label says so.
+    name = re.sub(r"^(Fire|Water|Earth|Wind|Light|Dark) Lowered\b", r"\1 DEF Down", name)
+    base, note = re.match(r"(.*?)( \(.*)?$", name).groups()
+    return ALIASES.get(base.lower(), base) + (note or "")
 
 
 class Node:

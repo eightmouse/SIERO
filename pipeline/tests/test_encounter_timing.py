@@ -1,6 +1,14 @@
 """The page reader and the skill reader on small pages written for the purpose."""
+import json
+import os
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from pipeline.siero_pipeline.encounter_timing import REVIEWED, uncovered
 from pipeline.siero_pipeline.encounter_pages import condition, goal, raid_entry, status_name
-from pipeline.siero_pipeline.encounter_skills import conditions, cooldown, gives
+from pipeline.siero_pipeline.encounter_skills import conditions, cooldown, gives, shown_debuffs
 
 CANCEL = '<dd><span class="tooltip"><span class="text-color--aura2">CANCEL</span><span class="tooltiptext">Cancelled before the foe\'s next action.</span></span> <i>{}</i></dd>'
 
@@ -96,5 +104,34 @@ def test_a_dispel_reaching_foes_counts_and_one_that_only_sets_a_skill_off_does_n
 def test_a_status_has_one_name():
     assert status_name("Blinded 2") == status_name("Blind") == "Blind"
     assert status_name("ATK Lowered (Can't be removed)") == status_name("ATK Down 3") == "ATK Down"
-    assert status_name("ATK Lowered (Stackable / Can't be removed / Local)") == "ATK Lowered (Stackable)"
+    assert status_name("ATK Lowered (Stackable / Can't be removed / Local)") == "ATK Down (Stackable)"
+    assert status_name("Double Attack Rate Lowered (Stackable)") == "DA Down (Stackable)"
     assert status_name("Supplemental DMG (Taken) 3") == "Supplemental DMG (Taken)"
+
+
+def test_uncovered_compares_hits_dispel_and_debuffs():
+    fact = {"source": "1:skill:1", "hits": 3, "dispel": True, "debuffs": ["def down", "debuff res. down"]}
+    composition = {"actors": {"1": {"skills": [fact]}}, "classes": {}}
+    gives = [{"kind": "skill_hits", "amount": 3}, {"kind": "dispel"},
+             {"kind": "debuffs_landed", "statuses": ["Dark DEF Down (Stackable)", "Debuff Resistance Lowered"]}]
+    assert uncovered(composition, {"1:skill:1": {"gives": gives}}) == []
+    assert [item[1] for item in uncovered(composition, {})] == ["debuffs", "dispel", "hits"]
+
+
+def test_every_composition_fact_of_a_built_pack_is_in_gives():
+    """Needs a built pack with the row: SIERO_ENCOUNTER_PACK, else the pack in pipeline/out."""
+    pack = Path(os.environ.get("SIERO_ENCOUNTER_PACK") or Path(__file__).parents[1] / "out" / "game.sqlite")
+    if not pack.is_file():
+        pytest.skip("no built pack")
+    with sqlite3.connect(pack.resolve().as_uri() + "?mode=ro", uri=True) as db:
+        meta = dict(db.execute("SELECT key,value FROM meta WHERE key IN ('composition','encounter_timing')"))
+    if "encounter_timing" not in meta:
+        pytest.skip("the pack has no encounter_timing row")
+    missing = uncovered(json.loads(meta["composition"]), json.loads(meta["encounter_timing"])["skills"])
+    assert [item for item in missing if item[:2] not in REVIEWED] == []
+
+
+def test_a_class_skill_names_a_stackable_debuff_once():
+    text = ("Inflict 25px|link=ATK Down10% ATK Down (Stackable / Max: 40%)ATK is lowered (Stackable)\n"
+            "Strength: 10%Duration: 180 seconds on all foes.\nGain Charge Bar +20%.")
+    assert shown_debuffs(text) == ["ATK Down (Stackable)"]
