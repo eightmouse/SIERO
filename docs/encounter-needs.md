@@ -6,47 +6,52 @@ It answers, for the team shown: what does this raid ask for, when, which abiliti
 
 ## Evidence in the catalog (Data Engineering)
 
-One row in `meta` with the key `encounter_needs`, so the schema version stays. The composition facts, which decide the ranking, don't change. An app that doesn't know the row ignores it, and without the row the app shows what it shows today. A reader ignores it if `built_at` differs from `meta.built_at`.
+One row in `meta` with the key `encounter_timing`, so the schema version stays. The composition facts, which decide the ranking, don't change. An app that doesn't know the row ignores it, and without the row the app shows what it shows today. A reader ignores it if `built_at` differs from `meta.built_at`. The form is Data Engineering's proposal of 2026-12-26 with the additions marked **+**.
 
 ```json
 {"version": 1, "built_at": "...",
  "raids": {"atum-impossible": {
-   "page": "<sha256 of the saved page>", "coverage": "read",
-   "needs": [{"key": "thueban", "kind": "debuffs", "goals": [{"kind": "debuffs", "amount": 5, "unit": "statuses"}],
-     "within": "before_next_action", "answers_to": "Thueban", "clause": "Land 5 debuffs",
-     "triggers": [{"kind": "hp", "hp": 70, "phase": 1}]}]}},
- "abilities": {"3040000000:skill:1": {
-   "gives": [{"kind": "debuffs", "statuses": ["atk down"], "foes": "one"}],
-   "conditions_read": true, "cooldown": [{"level": 0, "turns": 7}, {"level": 55, "turns": 6}],
-   "ready_in": null, "once": false, "linked": false, "conditions": []}}}
+   "page": {"title": "...", "sha256": "...", "observed_at": "..."}, "state": "present",
+   "enemies": [{"phase": 1, "name": "Atum", "boss": true,
+     "immunities": [{"effect": "Blind", "state": "immune"}],
+     "triggers": [{"id": "atum-impossible/1/0/t1", "at": {"kind": "hp_pct", "value": 70}, "special": "Thueban"}],
+     "specials": [{"name": "Thueban", "cancel": {"state": "present", "within": "before_next_action",
+       "any": [{"kind": "debuffs_landed", "amount": 5}], "text": "Land 5 debuffs"}}],
+     "standing": []}]}},
+ "skills": {"3040000000:skill:1": {
+   "gives": [{"kind": "debuffs_landed", "statuses": ["atk down"]}],
+   "cooldown": {"state": "present", "steps": [{"level": 0, "turns": 7}, {"level": 55, "turns": 6}], "initial_wait": null, "once": false, "linked": false},
+   "conditions": {"state": "present", "list": []}}}}
 ```
 
-**Raids.** The supported encounters come first. Saved pages only, no new downloads.
-
-| Field | Rule |
+| Part | Rule |
 | --- | --- |
-| `coverage` | `read`: every condition on the page is in `needs`. `partial`: some text wasn't understood. `none`: the page has no such condition. A raid without an entry wasn't read. The four are never mixed up |
-| `goals` | One goal, or several of which any one is enough ("30 hits of normal attacks or 30 hits of skills"). Different kinds are never added together |
-| `kind` | `damage`, `charge_attack_damage`, `hits`, `skill_hits`, `skill_uses`, `normal_hits`, `charge_attacks`, `debuffs`, `dispels`, `turns` |
-| `within` | `before_next_action`, `one_turn`, or `not_stated` |
-| `triggers` | Separate occasions ("at 70% and at 30%"), never conditions that must hold together. `hp` with the percentage and the phase, `standing` (always open, such as an Essentia), `phase_start`, `charge_diamonds`, `turn`, or `not_stated`. A trigger is written only if the page links it to this condition by name. Phenex has none on Atum's page, so it is `not_stated` |
-| `clause` | The page's own short wording |
+| States | `present`, `unpublished` (the checked page has no statement, never "none required"), `not_acquired`, `conflicting` (all values kept), `not_calculated` (the text is kept and not structured) |
+| `at.kind` | `battle_start`, `hp_pct`, `hp_range`, `on_cancel`, `charge_full`, `other`. A trigger belongs to a condition only through the name of the special. It is an HP threshold and never a turn |
+| `kind` of a goal | `hit_count`, `skill_damage`, `ca_damage`, `damage`, `ca_count`, `chain_burst`, `fated_chain`, `debuffs_landed`, `multiattack_count`, `skill_use`, `dispel`, `specific_debuff`, `other`, **+** `skill_hits`, `normal_hits`, `turns` |
+| `cancel.any` **+** | Goals of which any one is enough, such as "3,000,000 DMG or after 4 turns". Different kinds are never added together |
+| `within` **+** | `before_next_action`, `one_turn` or `not_stated` |
+| `standing` **+** | Conditions that are always open, such as those of an Essentia, in the same form as `cancel` |
+| `immunities` | `immune`, `not_immune`, `varies` or `unknown` |
+| `cooldown.steps` **+** | Turns by the level from which they hold, because some skills improve twice. `initial_wait` is the wait at the start of the battle, `once` that there is no second use, `linked` that it shares its cooldown |
+| `gives` **+** | What the skill does towards one of the goals, read like the composition facts. It also covers skills that the facts leave out because of a requirement |
+| `conditions` | Each with `kind` (`resource`, `charge_bar`, `hp`, `status`, `form`, `turn`, `position`, `chance`, `text`), its `text`, and `amount` where the text plainly states one. An empty list with `present` means that the text was understood and names none. If it wasn't understood, the state is `not_calculated` |
 
-**Abilities.** Under the keys the facts already use (`<character>:skill:<n>`, `<class>:<skill>`), for everything that gives one of the kinds above. Protection is left out: no condition here asks for it, and the check for it stays as it is.
-
-- `cooldown` lists the turns by the level from which they hold. `ready_in` is the cooldown at the start of the battle, `once` means that it can't be used again, and `linked` that it shares its cooldown with others.
-- `conditions` lists what the ability needs, as `{kind, text, amount}`: `resource`, `charge_bar`, `hp`, `status`, `form`, `turn`, `position`, `chance` or `text`. Skills that the ranking leaves out for such a requirement belong here too, **with** the requirement.
-- Unknown is null, or a missing entry. It is never 0, "no cooldown" or "no condition". `conditions_read` says whether the text was understood. Only with it does an empty `conditions` list mean that there is none.
+- Unknown is a state or null, never 0.
+- Skills have their usual keys, `<character>:skill:<n>` and `<class>:<skill>`.
+- Strategy sections are community advice and aren't read. `raid_enemies.notes` loses status names and isn't used.
+- **First version:** the 19 supported encounters. The seven with special checks are compared with their pages by hand, the other twelve are parsed and marked by state. Further raids may be in the row, and the engine doesn't read them.
+- What a special inflicts isn't needed yet. The name of the special is.
 
 ## Result (engine)
 
 Two additions to `evaluation`, so the contract stays at version 4. `checks` keeps its meaning.
 
-`needs_coverage` is `read`, `partial` or `none` from the evidence, `raid_not_read` if the catalog has no entry for this raid, or `no_evidence` if it has none at all. `needs` is the list:
+`needs_coverage` is `read`, `partial` if any condition on the page is `not_calculated` or `conflicting`, `none` if the page was read and names no condition, `raid_not_read` if there is no entry for this raid or it is `not_acquired`, or `no_evidence` if the catalog has no such row. A need whose goal isn't structured is listed with its `clause`. `needs` is the list:
 
 | Field | Meaning |
 | --- | --- |
-| `key`, `kind`, `within`, `triggers`, `answers_to`, `clause` | From the evidence |
+| `key`, `within`, `triggers`, `answers_to`, `clause` | From the evidence |
 | `goals` | Each goal with `kind`, `amount` and `unit`, and also `listed`, what the abilities that count have together, and `reached` (true, false or null). Both are null if they can't be compared |
 | `check` | The index in `checks` of the same requirement, or null. Several needs may link to one check |
 | `fit` | See below |
@@ -55,7 +60,7 @@ Two additions to `evaluation`, so the contract stays at version 4. `checks` keep
 | `answers` | The abilities of the MC and the front row |
 | `limits` | What holds for the whole need |
 
-An ability **counts** for a need if its text was understood and names no condition. One with a condition, or one whose text wasn't understood, never counts. It is listed as a further possibility.
+An ability **counts** for a need if its text was understood and names no condition. A status the foe is immune to never counts, and an ability that only has such statuses doesn't either. One with a condition, or one whose text wasn't understood, never counts. It is listed as a further possibility.
 
 | `fit` | When |
 | --- | --- |
@@ -72,7 +77,7 @@ Each answer has `source`, `amount` with its unit, `cooldown`, `ready_in`, `once`
 - `also_for` has the keys of the other needs of this raid that the ability also answers.
 - `cooldown` is the one at the level the copy is evaluated with.
 - **Order:** abilities that count, then those with conditions, then those whose text wasn't understood. Within each, the larger amount, the shorter cooldown with unknown ones last, the MC before the front row, and the place in the team. It is an order for reading and no advice on what to use first.
-- `limits` of an answer: `cooldown_not_known`, `delayed_at_start`, `one_use`, `linked_cooldown`, `has_condition`, `conditions_not_read`, `level_assumed`, `unlock_not_confirmed`.
+- `limits` of an answer: `cooldown_not_known`, `delayed_at_start`, `one_use`, `linked_cooldown`, `has_condition`, `conditions_not_read`, `level_assumed`, `unlock_not_confirmed`, `foe_immune`, `immunity_not_known`.
 - `limits` of a need: `timing_not_verified` always, `landing_not_verified` for debuffs, `trigger_not_stated`, and `other_ways_not_counted`, because normal attacks, charge attacks, summon calls and reserves can help too.
 
 **Needs and checks can disagree.** A check has one number per raid, from the facts the ranking uses. A need has its own evidence. The interface shows the need in place of the check it links to. A test lists every pair that disagrees, with the reason, for the supported raids.
@@ -94,5 +99,4 @@ Each answer has `source`, `amount` with its unit, `cooldown`, `ready_in`, `once`
 
 ## Open questions
 
-1. **DE:** does "Hit the foe 20 times" count normal attacks? Does the same debuff from two characters count twice for "Land 5 debuffs"? Today's facts count skill hits and different statuses. If the sources don't say, both stay limits.
-2. **DE:** can every trigger be tied to its condition by name in the saved pages of the supported raids?
+1. **DE:** does "Hit the foe 20 times" (`hit_count`) count normal attacks? Does the same debuff from two characters count twice for "Land 5 debuffs"? Today's facts count skill hits and different statuses. If the sources don't say, both stay limits.
