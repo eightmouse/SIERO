@@ -8,7 +8,7 @@ import pytest
 
 from pipeline.siero_pipeline.encounter_timing import REVIEWED, uncovered
 from pipeline.siero_pipeline.encounter_pages import condition, goal, raid_entry, status_name
-from pipeline.siero_pipeline.encounter_skills import BY_WEAPON, conditions, cooldown, gives, shown_debuffs
+from pipeline.siero_pipeline.encounter_skills import BY_WEAPON, conditions, cooldown, gives, page_of, shown_debuffs
 
 CANCEL = '<dd><span class="tooltip"><span class="text-color--aura2">CANCEL</span><span class="tooltiptext">Cancelled before the foe\'s next action.</span></span> <i>{}</i></dd>'
 
@@ -175,3 +175,18 @@ def test_a_note_inside_a_duration_or_text_after_the_template_is_not_lost():
 
 def test_an_effect_from_a_later_cast_is_not_unconditional():
     assert conditions("From 5th cast onward: Also remove 1 buff from all foes.")["state"] == "not_calculated"
+
+
+# Two pages of one ID are two styles; the one the catalog shows is read.
+USUAL = "{{Character\n|a1_name=Jinx of the Tiger\n}}"
+OTHER = "{{Character\n|style_id=2\n|a1_name=Luck Goes Up\n}}"
+
+
+def test_the_named_style_is_read():
+    assert page_of([USUAL, OTHER], 1, "Jinx of the Tiger") == USUAL
+    assert page_of([USUAL, OTHER], 1, "Luck Goes Up") == OTHER
+
+
+def test_a_shared_name_reads_the_usual_style():
+    other = USUAL.replace("{{Character\n", "{{Character\n|style_id=2\n")
+    assert page_of([other, USUAL], 1, "Jinx of the Tiger") == USUAL
