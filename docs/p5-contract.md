@@ -117,6 +117,17 @@ python -B -m pipeline.tools.check_p51 target/release/examples/resolve.exe "$root
 
 At this checkpoint 19,160 copies gave 10,846 profiles on each of the development and pinned packs, and none held anything the oracle refuses. SIERO is stricter in two places: the level 100 abilities, and 157 weapon states with documented lower skill levels in series the engine doesn't support. Loading the rules took about 0.3 s, once. Reading and resolving 4,349 copies took 9.2 ms at the median and 9.9 ms at p95.
 
+**Repeated on 2026-12-26 for the corrected engine.** The check had not run since that checkpoint and failed on all three packs, because the engine has learned two states since that the Python rules don't know. Neither was a wrong value. The check now compares each with a source of its own instead of accepting it:
+
+| New state | Copies or profiles | Compared with |
+| --- | --- | --- |
+| The ten Grand weapons at skill levels 1 and 10, [accepted](#c-weapon-progression) with P5.3 C | 20 on every pack | ATK and every effect in the reviewed D2.2 evidence, pinned by digest |
+| Weapons and summons at 3 to 5 stars below their highest, `2e8baac` and `660e625` | 394 and 171 with `f06e2705`, none on the other packs | ATK, every skill and every counted aura effect the pack has for those stars |
+
+- All 19,160 copies pass on the approved catalog, `f06e2705` and the pinned P4 pack. Nothing else in the check changed.
+- A weapon must have exactly the values the pack lists. Only a skill for another element than the weapon's may be missing.
+- Six controls each change one value in a copy of the pack: weapon ATK, a skill value, an HP cut, a sub aura, summon ATK and a Grand weapon's ATK. The check fails on all six.
+
 ## P5.1c personal recommendations
 
 [`personal::recommend`](../crates/siero-core/src/composition/personal.rs) takes the loaded `Rules`, a snapshot and a `Request`. It resolves the snapshot, keeps the usable copies that [can help the encounter's element](#b-any-element) and runs the shared search on them. Nothing else can enter: the search gets no catalog weapons or summons, no sample collection and no recorded teams. The confirmed P4 path is separate and unchanged.
@@ -258,6 +269,7 @@ What one answer with every SSR item spends, on one thread each, in ms: reading a
 A run five minutes earlier gave a p95 of 935 and 957 ms, and 1,541 and 1,615 ms at most.
 
 - **Celeste on Charge Attack** is accepted for now at 1.5 to 1.6 s, and it counts like every other case. Its three answers are the slowest of 63 and p95 is the fourth slowest, so p95 is in effect the slowest answer of all other cases. The check therefore prints this case and fails when its median exceeds 1,800 ms. That number is my guard, about a tenth above the slowest answer so far, and no requirement.
+- **Only teams count.** Every one of these answers has to be a complete team for the encounter and strategy that was asked for, with class and support summon picked and only items that can be used. Otherwise the check stops before it looks at any time. As controls, the same 21 requests without weapons are all refused, in at most 39 ms, and none of them would count. Neither would an answer for another encounter or strategy. A repetition with this rule gave a p95 of 883 ms on the approved catalog and 922 ms on `f06e2705`, with Celeste at 1,504 and 1,512 ms at the median.
 - **Samples:** 7 encounters × 3 strategies × 3 runs, 63 answers per catalog. The runs of one case follow each other.
 - **Inventory:** every SSR character once, every SSR weapon and summon once or twice, drawn with a fixed seed per encounter. No progression, class, skill or support summon is stated.
 - **Timed:** from the Inventory snapshot to the finished reply, in a release build. Starting the process, loading the catalog and drawing the screen aren't included.

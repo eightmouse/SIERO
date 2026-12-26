@@ -37,6 +37,7 @@ LIMITS = {"everything": 250, "mixed": 100, PICKED: 1000}
 # That case is an accepted, temporary exception at 1.5 to 1.6 s. A p95 hardly shows it, so its median is held here.
 # The number is a guard, about a tenth above the slowest answer measured, and no requirement.
 SLOW_CASE, SLOW_LIMIT = ("celeste-ater-omega-impossible", "charge"), 1800
+STRATEGIES = {"auto": {"Charge Attack", "Normal Attack"}, "charge": {"Charge Attack"}, "normal": {"Normal Attack"}}
 KINDS = {"character": "characters", "weapon": "weapons", "summon": "summons"}
 
 
@@ -45,6 +46,29 @@ def run(binary, pack, cases, runs=1):
     if out.returncode:
         raise SystemExit(out.stderr[-2000:])
     return [json.loads(line) for line in out.stdout.splitlines()]
+
+
+def teamless(asked, answer, elements):
+    """Why this answer to (encounter, strategy, copies) is no complete team for that request, or None. A refusal is
+    quick, so its time says nothing about generating a team."""
+    raid, plan, copies = asked
+    team, request = answer["team"], answer["personal"]["request"]
+    if team is None or answer["refusal"] is not None:
+        return "refused"
+    if (team["raid_id"], request["raid"]) != (raid, raid) or team["element"] != dict((r, e) for e, r in RAIDS)[raid]:
+        return "another encounter"
+    if request["plan"] != plan or team["strategy"] not in STRATEGIES[plan]:
+        return "another strategy"
+    chosen, owned = team["selections"], {k: Counter(c["id"] for c in copies if c["kind"] == k) for k in KINDS}
+    support = answer["personal"]["support"]
+    # With every item owned nothing may stay open except the sub aura slots.
+    if len(chosen["characters"]) != 5 or len(chosen["weapons"]) != 10 or len(chosen["summons"]) < 6 or not team["evaluated"]:
+        return "an incomplete team"
+    if not support or chosen["summons"][1]["id"] != support["id"] or answer["personal"]["package"]["class"]["id"] != team["class_id"]:
+        return "no class or support summon picked"
+    used = dict(character=chosen["characters"], weapon=chosen["weapons"], summon=chosen["summons"][:1] + chosen["summons"][2:])
+    if any(Counter(p["id"] for p in used[k]) - owned[k] for k in KINDS) or any(elements[p["id"]] != team["element"] for p in used["character"]):
+        return "items that can't be used"
 
 
 def stats(db, table, i, uncap):
@@ -166,9 +190,24 @@ def main():
                         jobs=[dict(id=j, skills=s) for j, s in JOBS.items()])))
     answers = run(args.folder / "recommend", args.pack, cases, args.runs)
     app_cases = [(raid, plan, copies) for _, raid, style, plan, _, copies in labels if style == "everything"]
-    app_times = [found["times"] for found in run(args.folder / "recommend", args.pack, [
+    ask = lambda asked, runs: run(args.folder / "recommend", args.pack, [
         dict(copies=copies, wish=dict(raid=raid, plan=plan, progression="obtainable", sub_aura_slots=True, available={}))
-        for raid, plan, copies in app_cases], args.runs)]
+        for raid, plan, copies in asked], runs)
+    app_answers = ask(app_cases, args.runs)
+    app_times = [found["times"] for found in app_answers]
+    elements = dict(db.execute("SELECT id,element FROM characters"))
+    check = lambda asked, found: [teamless(a, f["answer"], elements) for a, f in zip(asked, found, strict=True)]
+    wrong = [f"{raid} {plan}: {why}" for (raid, plan, _), why in zip(app_cases, check(app_cases, app_answers)) if why]
+    if wrong or any(len(times) != args.runs for times in app_times):
+        raise SystemExit(f"The app's request gave no complete team, so its times don't count: {wrong}")
+    # The other way round: refusals, and teams for another encounter or strategy, must never count as answers.
+    no_weapons = [(raid, plan, [c for c in copies if c["kind"] != "weapon"]) for raid, plan, copies in app_cases]
+    refused = ask(no_weapons, 1)
+    assert check(no_weapons, refused) == ["refused"] * len(app_cases)
+    assert check(app_cases[3:] + app_cases[:3], app_answers) == ["another encounter"] * len(app_cases)
+    assert set(check([(r, {"auto": "charge", "charge": "normal", "normal": "auto"}[p], c) for r, p, c in app_cases], app_answers)) == {"another strategy"}
+    print(f"The app's request gave a complete team in all {len(app_cases)} cases. Without weapons it was refused in all of them, "
+          f"in at most {max(f['times'][0] for f in refused) / 1000:.0f} ms, and none of those would count")
 
     # Community teams must not matter. Remove them and ask again.
     with tempfile.TemporaryDirectory() as tmp:

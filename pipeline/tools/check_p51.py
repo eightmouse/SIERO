@@ -6,9 +6,18 @@
 Every SSR item the Inventory can hold goes through several states, one Inventory per state. SIERO may withhold what the
 oracle accepts, and every such case is counted by reason. It must never give a number, an
 ability or a stage that the oracle refuses. Reads the pack and writes nothing.
+
+The oracle knows equipment at its highest stars only, and weapons with a single skill. SIERO learned two
+more states since, and each is compared with a source of its own, value by value:
+
+- Ten Grand weapons at lower skill levels (P5.3 C, accepted on 2026-12-24): the reviewed D2.2 evidence, which
+  has to lie in d22-validated beside the D2.1 folder.
+- Weapons and summons at 3 to 5 stars below their highest (2e8baac, 660e625): the catalog's values for those stars.
 """
 import argparse
+import hashlib
 import json
+import re
 import sqlite3
 import subprocess
 from collections import Counter, defaultdict
@@ -16,6 +25,7 @@ from pathlib import Path
 
 from ..siero_pipeline import d21
 from ..siero_pipeline import progression as oracle
+from . import weapon_stages
 
 
 def accepts(rule, *args):
@@ -27,6 +37,73 @@ def accepts(rule, *args):
 
 def name(gap):
     return gap if isinstance(gap, str) else ",".join(gap)
+
+
+def reviewed_grand(root, db):
+    """The skills of the ten Grand weapons as D2.2 states them, by weapon."""
+    raw = (root / "d22-validated" / "evidence.json").read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == weapon_stages.EVIDENCE, "not the reviewed evidence"
+    evidence, found = json.loads(raw)["weapons"], {}
+    for i, *row in db.execute("SELECT id,name,element,max_uncap,atk_max,hp_max FROM weapons WHERE series='grand'"):
+        weapon = weapon_stages.grand(evidence[i], row) if i in evidence else None
+        if weapon:
+            found[i] = (row[3], weapon["skills"])
+    assert len(found) == 10
+    return found
+
+
+def same_grand(weapon, reviewed, uncap):
+    atk, skills = reviewed
+    stated = Counter((stat, "normal", dict(map(tuple, values)).get(weapon["skill_level"])) for s in skills for stat, values in s["effects"].items())
+    return uncap == 4 and weapon["atk"] == atk and stated == values_of(weapon["bonuses"])
+
+
+def values_of(effects):
+    return Counter((e["stat"], e["group"], e["value"] if e["value"] is None else round(e["value"], 6)) for e in effects)
+
+
+def lower_stars(db, kind, i, uncap, top, mechanics):
+    """What is wrong with a state below the highest stars, against the catalog's rows for those stars. None if nothing."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='equipment_stats'").fetchone():
+        return "a catalog without values per star"
+    row = db.execute("SELECT atk FROM equipment_stats WHERE kind=? AND id=? AND uncap=?", (kind, i, uncap)).fetchone()
+    if not (3 <= uncap < top and row and row[0] == mechanics["atk"]):
+        return f"ATK {mechanics['atk']}, catalog {row}"
+    if kind == "summon":
+        for part in ("main", "sub"):
+            listed = Counter((s, g, json.loads(v).get("value")) for s, g, v in db.execute(
+                "SELECT stat,modifier_group,value_json FROM effects WHERE source_kind='summon_aura_uncap' AND source_id=?", (f"{i}:{part}:{uncap}",)))
+            # The Arcarum sub auras have their value in the text for those stars only.
+            text = db.execute("SELECT text FROM summon_auras WHERE id=? AND uncap=? AND role=?", (i, uncap, part)).fetchone()
+            against = re.fullmatch(r"(\d+)% boost to \w+ allies' damage (?:dealt )?against \w+ foes\.?", (text or [""])[0])
+            if against:
+                listed["advantage", "other", float(against[1])] += 1
+            if values_of(mechanics[part]["effects"]) - listed:
+                return f"{part} aura {mechanics[part]['effects']}, catalog {dict(listed)}"
+        return None
+    # A slot's last unlocked skill replaces the ones before it. SSR weapons reach level 100, 150 and 200.
+    level, sl = {3: 100, 4: 150, 5: 200}[uncap], mechanics["skill_level"]
+    if sl > {3: 10, 4: 15, 5: 20}[uncap]:
+        return f"skill level {sl}"
+    slots = dict(db.execute("SELECT slot,unlock_level FROM weapon_skills WHERE weapon_id=? AND unlock_level<=? ORDER BY unlock_level", (i, level)))
+    element = db.execute("SELECT element FROM weapons WHERE id=?", (i,)).fetchone()[0]
+    listed, foreign = Counter(), Counter()
+    for slot, unlock in slots.items():
+        for stat, group, text, condition in db.execute(
+                "SELECT stat,modifier_group,value_json,condition FROM effects WHERE source_kind='weapon_skill' AND source_id=?", (f"{i}:{slot}:{unlock}",)):
+            v = json.loads(text)
+            value = dict(zip(v["levels"], v["values"])).get(sl) if "levels" in v else v.get("value", v.get("coefficient"))
+            of = re.search(r"element:([a-z|]+)", condition or "")
+            (listed if not of or element in of[1].split("|") else foreign)[stat, group, value] += 1
+        # Two effects are only in the skill's text: a cut to max HP, and the EX ATK of Revans weapons.
+        text = db.execute("SELECT description FROM weapon_skills WHERE weapon_id=? AND slot=? AND unlock_level=?", (i, slot, unlock)).fetchone()[0] or ""
+        for cut in re.findall(r"(\d+)% cut to \w+ allies' max HP", text):
+            listed["hp", "other", -float(cut)] += 1
+        for ex in re.findall(r"(\d+)% ATKMultiplier: EX boost", text):
+            listed["atk", "ex", float(ex)] += 1
+    mine = values_of(mechanics["bonuses"])
+    # A skill for another element than the weapon's may be left out, and nothing else.
+    return None if mine == listed or mine == listed + foreign else f"skills {dict(mine)}, catalog {dict(listed)}, for another element {dict(foreign)}"
 
 
 def main():
@@ -75,6 +152,7 @@ def main():
             assert asset["candidate"]["item_id"] == c["id"], "Unexpected order"
             pairs.append((c, asset["state"]))
 
+    grands = reviewed_grand(args.d21.parent, db)
     counts, wrong, checked = Counter(), [], Counter()
     for c, state in pairs:
         kind, i = c["kind"], c["id"]
@@ -102,10 +180,22 @@ def main():
                     ok, found = accepts(oracle.attack, db, entry, dict(id=i, uncap=uncap, skill_level=sl),
                                         dict(atk=int(item["atk"]), active_slot=1), competing)
                     good = ok and [b["value"] for b in item["bonuses"]] == [found["percent"]] and found["atk"] == item["atk"]
+                if not good and uncap < c["top"]:
+                    good = not (why_not := lower_stars(db, kind, i, uncap, c["top"], item))
+                    counts["below the highest stars", "weapon, same values as the catalog" if good else "WRONG"] += 1
+                    sl = why_not or sl
+                elif not good and i in grands:
+                    good = same_grand(item, grands[i], uncap)
+                    counts["Grand weapons at a lower skill level", "same values as D2.2" if good else "WRONG"] += 1
                 if not good:
                     wrong.append((kind, i, c["changes"], sl))
             elif kind == "summon":
-                if not accepts(oracle.stone, entry, uncap, "pack", None)[0]:
+                if uncap < c["top"]:
+                    why_not = lower_stars(db, kind, i, uncap, c["top"], p["mechanics"]["summon"])
+                    counts["below the highest stars", "WRONG" if why_not else "summon, same values as the catalog"] += 1
+                    if why_not:
+                        wrong.append((kind, i, c["changes"], why_not))
+                elif not accepts(oracle.stone, entry, uncap, "pack", None)[0]:
                     wrong.append((kind, i, c["changes"], uncap))
             else:
                 kit = p["mechanics"]["character"]
@@ -130,6 +220,9 @@ def main():
         mine = isinstance(state, dict) and "resolved" in state and "Ok" in state["resolved"]["current"]
         label = ("selectable skills" if isinstance(state, str) else
                  "unsupported series or skills" if "unsupported" in state else "gap")
+        if mine and not ok and c["id"] in grands:
+            counts["lower skill level (copies)", "SIERO only: a Grand weapon, compared above"] += 1
+            continue
         counts["lower skill level (copies)", "both resolve" if ok and mine else f"oracle only: {label}" if ok else "neither" if not mine else "WRONG"] += 1
     print(f"{stamp}: {len(pairs)} copies, profiles checked {dict(checked)}")
     for (kind, why), n in sorted(counts.items()):
