@@ -30,8 +30,9 @@ RAIDS = [("fire", "tiamat-aura-omega-impossible"), ("water", "atum-impossible"),
          ("earth", "leviathan-mare-omega-impossible"), ("wind", "yggdrasil-arbos-omega-impossible"),
          ("light", "celeste-ater-omega-impossible"), ("dark", "luminiera-credo-omega-impossible")]
 JOBS = {"100301_sw": ["Armor Break II", "Rage IV", "Dispel"], "150301_sw": ["Unpredictable", "Bleak Disorder", "Dispel"]}
-# The p95 that P5.1 accepted, in ms.
-LIMITS = {"everything": 250, "mixed": 100}
+# The p95 that P5.1 accepted, in ms. The last is no requirement. It guards what the app does, which also picks the
+# class and the support summon: 0.9 s on 2026-12-26, after 15 s had gone unnoticed.
+LIMITS = {"everything": 250, "mixed": 100, "everything, class and support picked": 1500}
 KINDS = {"character": "characters", "weapon": "weapons", "summon": "summons"}
 
 
@@ -42,18 +43,17 @@ def run(binary, pack, cases, runs=1):
     return [json.loads(line) for line in out.stdout.splitlines()]
 
 
-def equipment(db, stage, pieces):
-    """ATK and HP of (table, id) pairs at the stars they count with, read from the catalog alone.
+def stats(db, table, i, uncap):
+    """ATK and HP at these stars, if the catalog has values per star."""
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='equipment_stats'").fetchone():
+        return db.execute("SELECT atk,hp FROM equipment_stats WHERE kind=? AND id=? AND uncap=? AND atk IS NOT NULL", (table[:-1], i, uncap)).fetchone()
 
-    A catalog without values per star has only those of the highest one."""
-    stages = db.execute("SELECT 1 FROM sqlite_master WHERE name='equipment_stats'").fetchone()
-    total = [0, 0]
-    for table, i in pieces:
-        row = stages and db.execute("SELECT atk,hp FROM equipment_stats WHERE kind=? AND id=? AND uncap=? AND atk IS NOT NULL",
-                                    (table[:-1], i, stage[table, i])).fetchone()
-        row = row or db.execute(f"SELECT atk_max,hp_max FROM {table} WHERE id=?", (i,)).fetchone()
-        total = [a + b for a, b in zip(total, row)]
-    return total
+
+def equipment(db, pieces):
+    """ATK and HP of (table, id, stars) together, read from the catalog alone. Without values per star it has only
+    those of the highest one."""
+    rows = [stats(db, *p) or db.execute(f"SELECT atk_max,hp_max FROM {p[0]} WHERE id=?", (p[1],)).fetchone() for p in pieces]
+    return [sum(r[0] for r in rows), sum(r[1] for r in rows)]
 
 
 def auras(folder, root, pack, db):
@@ -161,6 +161,9 @@ def main():
                         raid=raid, plan=plan, progression=progression, unlocked=unlocked, sub_aura_slots=True, support=friend[el],
                         jobs=[dict(id=j, skills=s) for j, s in JOBS.items()])))
     answers = run(args.folder / "recommend", args.pack, cases, args.runs)
+    picked_too = run(args.folder / "recommend", args.pack, [
+        dict(copies=copies, wish=dict(raid=raid, plan=plan, progression=progression, sub_aura_slots=True, available={}))
+        for _, raid, style, plan, progression, copies in labels if (style, plan) == ("everything", "auto")], args.runs)
 
     # Community teams must not matter. Remove them and ask again.
     with tempfile.TemporaryDirectory() as tmp:
@@ -210,8 +213,11 @@ def main():
             transcended = mine["changes"].get("transcendence") not in (None, "none")
             if progression == "current":
                 assert sel["standing"] in ("confirmed", "assumed", "lowered"), where
-                assert not low or c["kind"] == "character", where
                 profile = state["current"]["Ok"]
+                if low and c["kind"] != "character":
+                    # Since 25 December a copy at 3 or 4 stars counts there, if the catalog has its values.
+                    assert profile["uncap"]["value"] == mine["changes"]["uncap"] >= 3, (where, mine)
+                    assert stats(db, KINDS[c["kind"]], mine["id"], mine["changes"]["uncap"]), (where, mine)
             else:
                 assert not low or sel["standing"] == "upgrade", where
                 profile = state["potential"] or state["current"]["Ok"]
@@ -227,7 +233,7 @@ def main():
             if c["kind"] == "character":
                 levels[mine["id"]] = profile["level"]["value"]
             else:
-                stage[KINDS[c["kind"]], mine["id"]] = profile["uncap"]["value"]
+                stage[c["kind"], sel["position"]] = profile["uncap"]["value"]
         s = build["selections"]
         # Since 25 December a place can stay open, and the result has to name each one. With enough items only the
         # two sub aura slots can, if no summon is left whose sub aura counts.
@@ -243,8 +249,9 @@ def main():
                 assert (kind, n) == ("summon", 1) or picked[kind][n] == pick["id"], where
         rows = {r["label"]: r["value"] for r in build["details"]}
         # Ten weapons, the main summon and four stat subs. Not the lent one or the two aura slots.
-        pieces = [("weapons", p["id"]) for p in s["weapons"]] + [("summons", p["id"]) for n, p in enumerate(s["summons"]) if n in (0, 2, 3, 4, 5)]
-        assert [rows["Equipment ATK"], rows["Equipment HP"]] == equipment(db, stage, pieces), where
+        pieces = [("weapons", p["id"], stage["weapon", n]) for n, p in enumerate(s["weapons"])]
+        pieces += [("summons", p["id"], stage["summon", n]) for n, p in enumerate(s["summons"]) if n in (0, 2, 3, 4, 5)]
+        assert [rows["Equipment ATK"], rows["Equipment HP"]] == equipment(db, pieces), where
         combined = prod(1 + rows[k] / 100 for k in (
             "Normal ATK", "Omega ATK", "EX ATK", "Odious ATK", "Elemental ATK", "Stamina", "Enmity (estimate)"))
         assert isclose(rows["Combined ATK modifier"], (combined - 1) * 100, abs_tol=1e-6), where
@@ -263,6 +270,7 @@ def main():
         print(f"  refused, {style}: {n} x {why}")
     print("Standing of the selected copies:", {" ".join(k): n for k, n in sorted(standing.items())})
     print(f"Same answers without the {removed} recorded teams, and in a second process.")
+    slow["everything, class and support picked"] = [t for found in picked_too for t in found["times"]]
     late = []
     for style, times in slow.items():
         times.sort()

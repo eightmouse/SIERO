@@ -94,9 +94,9 @@ def main():
         if omega not in summons[:1] + summons[2:6]:
             pieces = [("weapons", w["id"]) for w in weapons] + [("summons", s) for n, s in enumerate(summons) if n in (0, 2, 3, 4, 5)]
             # Everything is owned at its highest stars, up to 5. The Grand weapons are at 4.
-            stage = {(t, i): 4 if i == GRAND[el][0] else min(5, db.execute(f"SELECT max_uncap FROM {t} WHERE id=?", (i,)).fetchone()[0])
-                     for t, i in pieces}
-            assert [rows["Equipment ATK"], rows["Equipment HP"]] == equipment(db, stage, pieces), where
+            pieces = [(t, i, 4 if i == GRAND[el][0] else min(5, db.execute(f"SELECT max_uncap FROM {t} WHERE id=?", (i,)).fetchone()[0]))
+                      for t, i in pieces]
+            assert [rows["Equipment ATK"], rows["Equipment HP"]] == equipment(db, pieces), where
         chosen[name, "teams"] += 1
         chosen[name, "with a sword"] += bool(swords)
         chosen[name, "with a Grand weapon"] += any(w["id"] in {g for g, _ in GRAND.values()} for w in weapons)
