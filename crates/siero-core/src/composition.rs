@@ -13,6 +13,7 @@ pub mod assumptions;
 pub mod aura;
 pub mod desktop;
 pub mod evaluation;
+mod needs;
 pub mod lending;
 use evaluation::NoticeCode as N;
 pub mod personal;

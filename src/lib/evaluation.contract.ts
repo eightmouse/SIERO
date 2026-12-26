@@ -1,6 +1,18 @@
 // Written by the engine. Don't edit it. See docs/p5-contract.md.
 export default {
   "codes": {
+    "AnswerLimit": [
+      "cooldown_not_known",
+      "delayed_at_start",
+      "one_use",
+      "linked_cooldown",
+      "has_condition",
+      "conditions_not_read",
+      "level_assumed",
+      "unlock_not_confirmed",
+      "foe_immune",
+      "immunity_not_known"
+    ],
     "AssetGap": [
       "class_passives_not_listed",
       "aura_not_listed",
@@ -41,6 +53,11 @@ export default {
       "not_evaluated",
       "unavailable",
       "raid_effect"
+    ],
+    "Combine": [
+      "any",
+      "all",
+      "not_stated"
     ],
     "ConditionKind": [
       "element",
@@ -145,6 +162,25 @@ export default {
       "confirmed_detail",
       "other"
     ],
+    "GoalKind": [
+      "hit_count",
+      "skill_damage",
+      "ca_damage",
+      "damage",
+      "ca_count",
+      "chain_burst",
+      "fated_chain",
+      "debuffs_landed",
+      "multiattack_count",
+      "skill_use",
+      "dispel",
+      "specific_debuff",
+      "skill_hits",
+      "normal_hits",
+      "turns",
+      "one_hit_damage",
+      "other"
+    ],
     "Influence": [
       "required",
       "ranking",
@@ -152,6 +188,41 @@ export default {
     ],
     "Moment": [
       "whole_kit"
+    ],
+    "NeedConditionKind": [
+      "resource",
+      "charge_bar",
+      "hp",
+      "status",
+      "form",
+      "turn",
+      "position",
+      "chance",
+      "text"
+    ],
+    "NeedFit": [
+      "enough_listed",
+      "short",
+      "some_listed",
+      "only_with_conditions",
+      "none_listed",
+      "not_calculated",
+      "not_read"
+    ],
+    "NeedLimit": [
+      "timing_not_verified",
+      "landing_not_verified",
+      "trigger_not_stated",
+      "combination_not_stated",
+      "counting_not_stated",
+      "other_ways_not_counted"
+    ],
+    "NeedsCoverage": [
+      "read",
+      "partial",
+      "none",
+      "raid_not_read",
+      "no_evidence"
     ],
     "NoticeCode": [
       "tool_availability_only",
@@ -271,6 +342,15 @@ export default {
       "battle_start",
       "unknown"
     ],
+    "TriggerKind": [
+      "battle_start",
+      "hp_pct",
+      "hp_range",
+      "on_cancel",
+      "charge_full",
+      "standing",
+      "other"
+    ],
     "Unit": [
       "percent",
       "percent_per_weapon",
@@ -285,6 +365,11 @@ export default {
       "buffs",
       "weapons",
       "allies"
+    ],
+    "Within": [
+      "before_next_action",
+      "one_turn",
+      "not_stated"
     ]
   },
   "fields": [
@@ -370,6 +455,50 @@ export default {
     "evaluation.effects[].status",
     "evaluation.effects[].timing",
     "evaluation.list_complete",
+    "evaluation.needs[].answers[].also_for[]",
+    "evaluation.needs[].answers[].amount",
+    "evaluation.needs[].answers[].conditions[].amount",
+    "evaluation.needs[].answers[].conditions[].kind",
+    "evaluation.needs[].answers[].conditions[].text",
+    "evaluation.needs[].answers[].cooldown",
+    "evaluation.needs[].answers[].counts",
+    "evaluation.needs[].answers[].essential",
+    "evaluation.needs[].answers[].immune_statuses[]",
+    "evaluation.needs[].answers[].limits[]",
+    "evaluation.needs[].answers[].linked",
+    "evaluation.needs[].answers[].once",
+    "evaluation.needs[].answers[].ready_in",
+    "evaluation.needs[].answers[].source.ability",
+    "evaluation.needs[].answers[].source.id",
+    "evaluation.needs[].answers[].source.kind",
+    "evaluation.needs[].answers[].source.name",
+    "evaluation.needs[].answers[].source.position",
+    "evaluation.needs[].answers[].unit",
+    "evaluation.needs[].answers_to",
+    "evaluation.needs[].check",
+    "evaluation.needs[].clause",
+    "evaluation.needs[].combine",
+    "evaluation.needs[].fit",
+    "evaluation.needs[].goals[].amount",
+    "evaluation.needs[].goals[].kind",
+    "evaluation.needs[].goals[].listed",
+    "evaluation.needs[].goals[].reached",
+    "evaluation.needs[].goals[].skill",
+    "evaluation.needs[].goals[].status",
+    "evaluation.needs[].goals[].times",
+    "evaluation.needs[].goals[].unit",
+    "evaluation.needs[].key",
+    "evaluation.needs[].limits[]",
+    "evaluation.needs[].spare",
+    "evaluation.needs[].triggers[].from",
+    "evaluation.needs[].triggers[].kind",
+    "evaluation.needs[].triggers[].phase",
+    "evaluation.needs[].triggers[].text",
+    "evaluation.needs[].triggers[].to",
+    "evaluation.needs[].triggers[].value",
+    "evaluation.needs[].with_conditions",
+    "evaluation.needs[].within",
+    "evaluation.needs_coverage",
     "evaluation.notices[].code",
     "evaluation.notices[].subjects[].kind",
     "evaluation.notices[].subjects[].position",

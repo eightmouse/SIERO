@@ -2,6 +2,25 @@
 use super::*;
 use serde_json::{json, Value};
 
+fn need() -> needs::Need {
+    let text = || Some("text".to_string());
+    needs::Need {
+        key: "key".into(), within: Within::OneTurn, answers_to: text(), clause: text(), combine: Combine::Any, check: Some(0), fit: NeedFit::Short,
+        with_conditions: Some(true), spare: Some(true), limits: vec![NeedLimit::TimingNotVerified],
+        triggers: vec![needs::Trigger { kind: TriggerKind::Other, value: Some(1.), from: Some(1.), to: Some(1.), phase: Some(1), text: text() }],
+        goals: vec![needs::Goal {
+            kind: GoalKind::Other, skill: text(), amount: Some(1.), unit: Some(Unit::Hits), times: Some(1.), status: text(), listed: Some(1.), reached: Some(true),
+        }],
+        answers: vec![needs::Answer {
+            key: String::new(),
+            source: Source { kind: SourceKind::Character, position: Some(0), id: "id".into(), name: "name".into(), ability: text() },
+            amount: Some(1.), unit: Some(Unit::Hits), cooldown: Some(1), ready_in: Some(1), once: Some(true), linked: Some(true),
+            conditions: vec![needs::NeedCondition { kind: NeedConditionKind::Text, text: text(), amount: Some(1.) }],
+            counts: true, essential: Some(true), also_for: vec!["key".into()], immune_statuses: vec!["text".into()], limits: vec![AnswerLimit::OneUse],
+        }],
+    }
+}
+
 /// One of everything. A new field doesn't compile until it is added here.
 fn sample() -> desktop::Recommendation {
     let source = Source { kind: SourceKind::Weapon, position: Some(0), id: "id".into(), name: "name".into(), ability: Some("skill".into()) };
@@ -33,6 +52,7 @@ fn sample() -> desktop::Recommendation {
             kind: CheckKind::Guard, needed: amount, available: amount, unit: Some(Unit::Hits), state: CheckState::NotEvaluated,
             required: true, clause: Some("clause".into()), effects: vec![0], by: vec![],
         }],
+        needs_coverage: NeedsCoverage::Read, needs: vec![need()],
         coverage: Coverage::Partial, counts: Counts::default(), unassigned: 0, list_complete: false,
         notices: vec![Notice { code: NoticeCode::LimitedUtility, subjects: vec![subject], value: amount }], outside: vec![Outside::CharacterHp],
     };
