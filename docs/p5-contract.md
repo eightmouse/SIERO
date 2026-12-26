@@ -1420,7 +1420,7 @@ Findings come from reliable sources and become verified mechanical contracts. [D
 
 From my review of the P5.4 build on 2026-12-25. A backlog, like the one above. None of it asks for a preference: an Archangel or an Ultima is chosen only if what it does makes the team better. The numbers are from invented Inventories on candidate e3352b76.
 
-**Archangel characters: missing coverage ([done in P5.5](#p55-scope), except for the promotion of the catalog)**
+**Archangel characters: missing coverage ([done in P5.5](#p55-scope))**
 
 What I found then:
 
@@ -1597,9 +1597,9 @@ Required before the first public alpha. None of it is part of P5.3.
 ### P5.5: scope and order
 
 1. **Owned character alternatives.** Engine and interface, no catalog change. Each front character is replaced by every other owned one, and the finished team is ranked again as in P5.4: class, equipment, summons and the other characters stay. The proposed fields are below.
-2. **Passives of the Archangel characters.** Implemented, with the results below. The candidate with the values is built aside, and promotion stays a separate decision.
-3. **Yngwie's mode** and conditions on charge attack values in `party.rs`. The engine part is done, and a candidate has the corrected charge attacks, see below. The new ability tables aren't integrated.
-4. **Encounter needs with timing**, as far as the ability data supports them. Assessed below, not started.
+2. **Passives of the Archangel characters.** Implemented, with the results below. In the approved catalog since 2026-12-26.
+3. **Yngwie's mode** and conditions on charge attack values in `party.rs`. The engine part is done, and a candidate has the corrected charge attacks, see below. The new ability tables are a [separate proposal](ability-table-integration.md).
+4. **Encounter needs with timing**, as far as the ability data supports them. Approved on 2026-12-26 for explanations only: [contract](encounter-needs.md).
 
 **Required copies.** `worth.required` is true for a weapon that `required_weapons` names. Nothing may take its place, so its `alternatives` are empty, and `if_not_required` has what would be possible without the requirement. `without` is hypothetical then as well. `upgrade` keeps the copy and still applies. An independent review found that such replacements were listed as usable ones. `a_required_copy_has_no_alternatives_that_can_be_used` keeps the case. The other counterfactuals need no such rule: a request can't require a character or an own summon, the friend's summon isn't judged, and a class is never replaced.
 
