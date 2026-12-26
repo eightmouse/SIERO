@@ -8,12 +8,11 @@ supported encounter runs with one copy or more of every SSR item and the pieces 
 import argparse
 import sqlite3
 from collections import Counter
-from math import isclose
 from pathlib import Path
 
 import json
 
-from .check_p51c import JOBS, KINDS, RAIDS, run
+from .check_p51c import JOBS, KINDS, RAIDS, equipment, run
 
 # A Grand weapon per element, and its effects at skill levels 10 and 15.
 GRAND = {
@@ -71,7 +70,8 @@ def main():
         uids = [int(w["copy_uid"]) for w in weapons]
         assert len(set(uids)) == 10 and set(locked) <= set(uids), where
         swords = {small, big} & set(uids)
-        assert len(swords) <= (name != "silent"), where
+        # A copy without stated skills can be used since 25 December, with skills SIERO assumes and names.
+        assert len(swords) <= 1, where
 
         def of(uid):
             return [e for e in effects if e["source"]["kind"] == "weapon" and e["source"]["position"] == uids.index(uid)]
@@ -83,8 +83,8 @@ def main():
                 assert all(e["source"]["ability"] for e in of(uid)), where
         if name == "sword":
             seen = sorted((e["domain"], e["stated"]["value"], e["status"], e["counted"]) for e in of(big))
-            # The main character's class uses sabres. Only the first slot has a place in the ranking.
-            assert seen == [("chain_burst_cap", 50, "unsupported", None), ("damage_amplified", 25, "unsupported", None),
+            # The main character's class uses sabres. Amplified damage counts since 25 December.
+            assert seen == [("chain_burst_cap", 50, "unsupported", None), ("damage_amplified", 25, "active", 25),
                             ("specialty_atk", 35, "active", 35), ("specialty_hp", 20, "active", 20)], (where, seen)
         # The borrowed Omega summon at 3 stars lends its 100% and no stats, whatever the owned copy has.
         lent = [e for e in effects if e["source"]["kind"] == "support_summon"]
@@ -92,9 +92,11 @@ def main():
         summons = [s["id"] for s in build["selections"]["summons"]]
         rows = {r["label"]: r["value"] for r in build["details"]}
         if omega not in summons[:1] + summons[2:6]:
-            pieces = [("weapons", w["id"]) for w in weapons] + [("summons", summons[n]) for n in (0, 2, 3, 4, 5)]
-            for stat, label in (("atk", "Equipment ATK"), ("hp", "Equipment HP")):
-                assert isclose(rows[label], sum(db.execute(f"SELECT {stat}_max FROM {t} WHERE id=?", (i,)).fetchone()[0] for t, i in pieces)), where
+            pieces = [("weapons", w["id"]) for w in weapons] + [("summons", s) for n, s in enumerate(summons) if n in (0, 2, 3, 4, 5)]
+            # Everything is owned at its highest stars, up to 5. The Grand weapons are at 4.
+            stage = {(t, i): 4 if i == GRAND[el][0] else min(5, db.execute(f"SELECT max_uncap FROM {t} WHERE id=?", (i,)).fetchone()[0])
+                     for t, i in pieces}
+            assert [rows["Equipment ATK"], rows["Equipment HP"]] == equipment(db, stage, pieces), where
         chosen[name, "teams"] += 1
         chosen[name, "with a sword"] += bool(swords)
         chosen[name, "with a Grand weapon"] += any(w["id"] in {g for g, _ in GRAND.values()} for w in weapons)

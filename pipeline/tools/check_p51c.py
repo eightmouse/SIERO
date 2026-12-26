@@ -6,7 +6,8 @@
 The evidence root holds d21-final and d23-checkpoint. Seven encounters, three strategies and
 several Inventories run without an app or a player's file. Teams are checked here again from the
 pack and the D2.1 and D2.3 evidence, not from what the engine says about itself. This covers
-legality and evidence. It doesn't measure how good a team is.
+legality, evidence and the time limits of P5.1, which need a quiet computer. It doesn't measure
+how good a team is.
 """
 import argparse
 import json
@@ -29,6 +30,8 @@ RAIDS = [("fire", "tiamat-aura-omega-impossible"), ("water", "atum-impossible"),
          ("earth", "leviathan-mare-omega-impossible"), ("wind", "yggdrasil-arbos-omega-impossible"),
          ("light", "celeste-ater-omega-impossible"), ("dark", "luminiera-credo-omega-impossible")]
 JOBS = {"100301_sw": ["Armor Break II", "Rage IV", "Dispel"], "150301_sw": ["Unpredictable", "Bleak Disorder", "Dispel"]}
+# The p95 that P5.1 accepted, in ms.
+LIMITS = {"everything": 250, "mixed": 100}
 KINDS = {"character": "characters", "weapon": "weapons", "summon": "summons"}
 
 
@@ -37,6 +40,20 @@ def run(binary, pack, cases, runs=1):
     if out.returncode:
         raise SystemExit(out.stderr[-2000:])
     return [json.loads(line) for line in out.stdout.splitlines()]
+
+
+def equipment(db, stage, pieces):
+    """ATK and HP of (table, id) pairs at the stars they count with, read from the catalog alone.
+
+    A catalog without values per star has only those of the highest one."""
+    stages = db.execute("SELECT 1 FROM sqlite_master WHERE name='equipment_stats'").fetchone()
+    total = [0, 0]
+    for table, i in pieces:
+        row = stages and db.execute("SELECT atk,hp FROM equipment_stats WHERE kind=? AND id=? AND uncap=? AND atk IS NOT NULL",
+                                    (table[:-1], i, stage[table, i])).fetchone()
+        row = row or db.execute(f"SELECT atk_max,hp_max FROM {table} WHERE id=?", (i,)).fetchone()
+        total = [a + b for a, b in zip(total, row)]
+    return total
 
 
 def auras(folder, root, pack, db):
@@ -98,6 +115,7 @@ def main():
     items = {k: {r[0]: r for r in db.execute(f"SELECT id,element,rarity,max_uncap{',weapon_type' if k == 'weapon' else ''} FROM {t}"
                                              f" WHERE rarity='SSR'{' AND weapon_type<>' + repr('boost') if k == 'weapon' else ''} ORDER BY id")}
              for k, t in KINDS.items()}
+    dark_opus = {i for i, in db.execute("SELECT id FROM weapons WHERE series='dark opus'")}
     unlocked = [s["source"] for j, names in JOBS.items()
                 for s in facts["classes"][j]["own"] + [facts["classes"][j]["options"][n] for n in names]]
     friend = {}
@@ -174,48 +192,64 @@ def main():
         for c in copies:
             count[c["kind"]] += 1
             by_uid[c["kind"], count[c["kind"]]] = c
-        build, picked, levels = result["build"], defaultdict(dict), {}
+        build, picked, levels, stage = result["build"], defaultdict(dict), {}, {}
         for a in result["assets"]:
             if not isinstance(a["outcome"], dict):
                 continue
             c, sel = a["asset"]["candidate"], a["outcome"]["selected"]
             mine = by_uid[c["kind"], c["uid"]]
             assert mine["id"] == c["item_id"], where
-            assert items[c["kind"]][mine["id"]][1] == el, where
+            # Weapons and summons of another element are allowed since 25 December. Characters aren't.
+            assert c["kind"] != "character" or items["character"][mine["id"]][1] == el, where
             assert sel["position"] not in picked[c["kind"]], where
             picked[c["kind"]][sel["position"]] = mine["id"]
             standing[progression, sel["standing"]] += 1
             state = a["asset"]["state"]["resolved"]
             top = min(items[c["kind"]][mine["id"]][3], 5)
             low = mine["changes"].get("uncap", top) < top
+            transcended = mine["changes"].get("transcendence") not in (None, "none")
             if progression == "current":
-                assert sel["standing"] in ("confirmed", "assumed"), where
+                assert sel["standing"] in ("confirmed", "assumed", "lowered"), where
                 assert not low or c["kind"] == "character", where
                 profile = state["current"]["Ok"]
             else:
                 assert not low or sel["standing"] == "upgrade", where
                 profile = state["potential"] or state["current"]["Ok"]
-            assert mine["changes"].get("transcendence") in (None, "none"), where
+            # Since 25 December a transcended character, summon or Dark Opus counts as it was at 5 stars, and the
+            # result has to say so. The skills of an unstated Dark Opus are assumed, which its standing puts first.
+            assert transcended == ("transcendence_left_out" in profile["limits"]), (where, mine, profile["limits"])
+            if transcended:
+                opus = c["kind"] == "weapon"
+                assert profile["uncap"]["value"] == 5 and (not opus or mine["id"] in dark_opus), (where, mine)
+                assert sel["standing"] in ("lowered", "assumed" if opus else "lowered"), (where, mine, sel)
             if items[c["kind"]][mine["id"]][3] == 6 and mine["changes"].get("transcendence") != "none":
                 assert sel["standing"] != "confirmed", where
             if c["kind"] == "character":
                 levels[mine["id"]] = profile["level"]["value"]
+            else:
+                stage[KINDS[c["kind"]], mine["id"]] = profile["uncap"]["value"]
         s = build["selections"]
-        assert (len(s["characters"]), len(s["weapons"]), len(s["summons"])) == (5, 10, 8), where
+        # Since 25 December a place can stay open, and the result has to name each one. With enough items only the
+        # two sub aura slots can, if no summon is left whose sub aura counts.
+        sizes = (len(s["characters"]), len(s["weapons"]), len(s["summons"]))
+        named = Counter()
+        for place in result["open_places"]:
+            named[place["kind"]] += place["count"]
+        assert sum(named.values()) == 23 - sum(sizes) and all(n <= m for n, m in zip(sizes, (5, 10, 8))), (where, sizes, named)
+        assert style == "few" or set(named) <= {"sub_aura"}, (where, named)
         assert s["summons"][1]["id"] == friend[el]["id"] and 1 not in picked["summon"], where
         for kind, key in (("character", "characters"), ("weapon", "weapons"), ("summon", "summons")):
             for n, pick in enumerate(s[key]):
                 assert (kind, n) == ("summon", 1) or picked[kind][n] == pick["id"], where
         rows = {r["label"]: r["value"] for r in build["details"]}
         # Ten weapons, the main summon and four stat subs. Not the lent one or the two aura slots.
-        for stat, label in (("atk", "Equipment ATK"), ("hp", "Equipment HP")):
-            pieces = [("weapons", p["id"]) for p in s["weapons"]] + [("summons", s["summons"][n]["id"]) for n in (0, 2, 3, 4, 5)]
-            assert rows[label] == sum(db.execute(f"SELECT {stat}_max FROM {t} WHERE id=?", (i,)).fetchone()[0] for t, i in pieces), (where, label)
+        pieces = [("weapons", p["id"]) for p in s["weapons"]] + [("summons", p["id"]) for n, p in enumerate(s["summons"]) if n in (0, 2, 3, 4, 5)]
+        assert [rows["Equipment ATK"], rows["Equipment HP"]] == equipment(db, stage, pieces), where
         combined = prod(1 + rows[k] / 100 for k in (
             "Normal ATK", "Omega ATK", "EX ATK", "Odious ATK", "Elemental ATK", "Stamina", "Enmity (estimate)"))
         assert isclose(rows["Combined ATK modifier"], (combined - 1) * 100, abs_tol=1e-6), where
         names = [p["name"] for p in s["characters"]]
-        assert len(set(names)) == 5 and items["weapon"][s["weapons"][0]["id"]][4] in facts["classes"][build["class_id"]]["weapons"], where
+        assert len(set(names)) == len(names) and items["weapon"][s["weapons"][0]["id"]][4] in facts["classes"][build["class_id"]]["weapons"], where
         for e in build["evidence"]:
             if e["kind"] != "skill" or e["actor_id"] in facts["classes"]:
                 continue
@@ -229,10 +263,15 @@ def main():
         print(f"  refused, {style}: {n} x {why}")
     print("Standing of the selected copies:", {" ".join(k): n for k, n in sorted(standing.items())})
     print(f"Same answers without the {removed} recorded teams, and in a second process.")
+    late = []
     for style, times in slow.items():
         times.sort()
+        if style in LIMITS and times[int(len(times) * .95)] > LIMITS[style] * 1000:
+            late.append(style)
         print(f"{style}: median {times[len(times) // 2] / 1000:.1f} ms, p95 {times[int(len(times) * .95)] / 1000:.1f} ms, "
               f"worst {times[-1] / 1000:.1f} ms over {len(times)} answers")
+    if late:
+        raise SystemExit(f"p95 is over its limit of {', '.join(f'{LIMITS[s]} ms ({s})' for s in late)}")
 
 
 if __name__ == "__main__":
