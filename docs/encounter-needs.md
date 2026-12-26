@@ -112,10 +112,11 @@ The same condition of the same special in several phases is one need with all it
 
 ## Where a need and its check differ
 
-The checks count what the ranking's facts read, and the needs count what the evidence reads. With the candidate `22d0c9f7` 5 of 54 linked needs differ in 77 generated teams (test `real_evidence_changes_no_answer_and_every_difference_to_a_check_has_a_reason`). The reasons are limits of the facts:
+The checks count what the ranking's facts read, and the needs count what the evidence reads. With the candidates `22d0c9f7` and `b39f3dfb` 5 of 54 linked needs differ in 77 generated teams (test `real_evidence_changes_no_answer_and_every_difference_to_a_check_has_a_reason`). The reasons are limits of the facts:
 
 - The facts miss dispels in the wording "and remove 1 buff", for 60 characters with no condition on it. So the check can say 2 of 3 where the team has more.
 - The facts count debuffs the foe is immune to, such as Petrified on Yggdrasil.
 - The facts read one skill wrongly: Societte's `3040241000:skill:1` removes a buff from a foe with Foxflame and doesn't inflict Foxflame.
+- The facts count debuffs of three skills that come only with a Fate Episode: `3040525000:skill:3`, `3040528000:skill:1` and `3040571000:skill:2`.
 
 Correcting any of these can change teams, so it is outside this assignment and needs its own approval.

@@ -341,8 +341,9 @@ fn real_evidence_changes_no_answer_and_every_difference_to_a_check_has_a_reason(
 }
 
 /// Characters with a status that the facts read as several debuffs and the evidence as one, and
-/// Societte, whose dispel the facts take for a debuff.
+/// four whose debuff the facts misread: Societte's is a dispel, and three come only with a Fate Episode.
 fn combined(front: &[String]) -> bool {
-    ["3040196000", "3040217000", "3040241000", "3040251000", "3040255000", "3040285000", "3040372000", "3040468000", "3040537000"]
+    ["3040196000", "3040217000", "3040241000", "3040251000", "3040255000", "3040285000", "3040372000", "3040468000", "3040537000",
+        "3040525000", "3040528000", "3040571000"]
         .iter().any(|id| front.iter().any(|f| f.contains(id)))
 }
