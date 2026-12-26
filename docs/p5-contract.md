@@ -13,6 +13,8 @@ These controls are permanent. A later change has to keep them, or explain and ag
 - The P4.0 to P4.3 replays and [P4.4.1](p441-search.md), against the pinned inputs.
 - A p95 of at most 100 ms for mixed Inventories and 250 ms with every SSR item.
 
+**Not met at the moment, found on 2026-12-26.** With one run per case and four processes side by side, p95 is 9.1 s with every SSR item and 2.5 s with mixed Inventories. One case with every SSR item took 0.1 s before the work on Inventory teams of 25 December, and its time grew with almost every step since: amplified damage, Draconic and Dark Opus skills, P5.4 and P5.5. Nobody agreed to that. `check_p51c` and `check_p53` also still expect rules that changed on purpose, such as equipment of the raid's element only, so they fail as committed. A copy that counts violations found no other broken rule. Both need correcting before the next step of P5.5.
+
 The search is bounded, and that is accepted as documented: what each stage leaves out is under [What a refusal guarantees](#what-a-refusal-guarantees), and what never reaches the ranking under [Bounds](#bounds). `SearchLimited` says nothing about the Inventory, and a found team isn't proven to be the best one.
 
 ## P5.1a runtime boundary
