@@ -27,7 +27,12 @@ GAUGE = re.compile(r"delay|break |mode bar|bonus effect on dodge", re.I)
 DAMAGE = re.compile(r"(?:(\d+)-hit,? )?[\d.]+%(?:\s*[~\-]\s*[\d.]+%)? (?:[\w-]+ )?(?:damage|dmg) to (?:a|all|the|random) ?(?:foes?|enem)|"
                     r"(?:(\d+)-hit,? )(?:[\w-]+ )?(?:damage|dmg) to (?:a|all|the|random) ?(?:foes?|enem)|"
                     r"plain (?:damage|dmg) to (?:a|all) foes?", re.I)
-SCALING = re.compile(r"\bbased on (?:how (?:high|low) [^.(]*?\bHP is|\d+% of (?:the )?[^.(]*?\bHP)", re.I)
+SCALING = re.compile(r"\bbased on (?:how (?:high|low) [^.(]*?\bHP is|\d+% of (?:the )?[^.(]*?\bHP|\d+% of (?:the )?damage dealt)", re.I)
+GROWS = re.compile(r"\bincreases? upon each cast(?: \[[^\]]*\])?\.?$", re.I)
+# "Axe: Inflict DA Down": what the skill does depends on the MC's weapon.
+BY_WEAPON = re.compile(r"(?:^|\n)\s*\(?(?:Sabre|Sword|Dagger|Spear|Lance|Axe|Staff|Gun|Melee|Bow|Harp|Katana)(?: [\w/ ]+)?:", re.I)
+UPGRADE_NOTE = re.compile(r"\{\{InfoSkillUpgrade\|text=", re.I)
+AT_LEVEL = re.compile(r"(?=(?:^|<br\s*/?>|\n)\s*'*\(?At (?:level|lvl) \d+)", re.I)
 # Debuffs under the labels the shown text of a class skill gives them.
 LABELS = re.compile(r"\b((?:(?:Fire|Water|Earth|Wind|Light|Dark|Element) )?(?:ATK|DEF) Down|DA Down|TA Down|Debuff Res\. Down|Blind)"
                     r"(?![a-z])( \(Stackable)?")
@@ -50,7 +55,9 @@ def body(effdesc: str) -> str:
 def _named(match: re.Match) -> str:
     parts = match[1].split("|")
     named = parts[0].strip().lower() in ("status", "characterskill", "characterskill2", "itm", "tt")
-    return parts[1] if named and len(parts) > 1 else ""
+    if not named or len(parts) < 2:
+        return ""
+    return re.sub(r"\s+\d+$", "", parts[1]) if parts[0].strip().lower() == "status" else parts[1]
 
 
 def plain(text: str) -> str:
@@ -73,10 +80,16 @@ def sentences(text: str) -> list[str]:
 def conditions(text: str) -> dict:
     """An empty list only where no wording for a condition is found. In doubt: not calculated."""
     found, doubt = [], False
-    for sentence in sentences(plain(text)):
+    text = "\n".join(part for _, part in stretches(text))
+    # The words of a status name ("Water Switch") are no requirement of the skill.
+    without_names = sentences(plain(STATUS.sub("STATUS", text)))
+    shown = sentences(plain(text))
+    if len(without_names) != len(shown):
+        without_names = shown
+    for sentence, bare in zip(shown, without_names):
         # How much damage a hit does may follow HP. That is no requirement for using the skill.
-        rest = SCALING.sub("", sentence) if DAMAGE.match(sentence) else sentence
-        if not WORDING.search(rest):
+        rest = SCALING.sub("", bare) if DAMAGE.match(bare) or bare.startswith("Restore ") else bare
+        if GROWS.search(rest) or not WORDING.search(rest):
             continue
         if not REQUIREMENT.match(sentence):
             doubt = True
@@ -90,9 +103,10 @@ def conditions(text: str) -> dict:
     return {"state": "not_calculated" if doubt else "present", "list": found}
 
 
-def gives(effdesc: str, colour: str | None) -> list[dict]:
-    """Towards which goals the skill's text reaches, whether or not it has a requirement."""
-    text = body(effdesc)
+def _reach(text: str) -> list[dict]:
+    """What one stretch of a skill's text does."""
+    # A status template's numbers hold full stops ("Debuff Res. Down"), which would end the sentence.
+    text = STATUS.sub(lambda m: "{{status|" + m[1] + "}}", re.sub(r"\{\{InfoSkillUpgrade\|[^{}]*\}\}", "", body(text)))
     out: list[dict] = []
     debuffs: list[str] = []
     # Statuses named by their template in a sentence that inflicts them on a foe.
@@ -126,6 +140,75 @@ def gives(effdesc: str, colour: str | None) -> list[dict]:
         out.append({"kind": "ca_count"})
     if re.search(r"\bguaranteed (?:ta|triple)", words, re.I):
         out.append({"kind": "multiattack_count"})
+    return out
+
+
+def _without_note(text: str) -> str:
+    """Up to a note about an unlock that isn't a level. A note inside a status's duration isn't one."""
+    for match in UPGRADE_NOTE.finditer(text):
+        if text.count("{{", 0, match.start()) == text.count("}}", 0, match.start()):
+            return text[:match.start()]
+    return text
+
+
+def _arguments(template: str) -> tuple[dict[str, str], str]:
+    """The named arguments of the first template, keeping the templates inside whole, and what follows it."""
+    parts, depth, start, i = [], 0, 0, 0
+    while i < len(template):
+        pair = template[i:i + 2]
+        if pair in ("{{", "[["):
+            depth, i = depth + 1, i + 2
+            continue
+        if pair in ("}}", "]]"):
+            depth, i = depth - 1, i + 2
+            if depth == 0:
+                break
+            continue
+        if template[i] == "|" and depth == 1:
+            parts.append(template[start:i])
+            start = i + 1
+        i += 1
+    parts.append(template[start:i - 2 if template[i - 2:i] == "}}" else i])
+    return {k.strip(): v for k, _, v in (p.partition("=") for p in parts[1:]) if _}, template[i:]
+
+
+def stretches(effdesc: str) -> list[tuple[int | None, str]]:
+    """The text by the character level it holds from. None is from the start. What a note adds after a
+    Fate Episode or the like isn't tied to a level and is left out."""
+    text = (effdesc or "").strip()
+    arguments, after = _arguments(text) if text.startswith("{{InfoDes") else ({}, "")
+    parts = [(None, arguments.get("des", text)), (None, after)]
+    for n in range(1, 5):
+        level = re.match(r"\s*(\d+)", arguments.get(f"level{n}", ""))
+        if level and arguments.get(f"des{n}", "").strip():
+            parts.append((int(level[1]), arguments[f"des{n}"]))
+    out = []
+    for level, part in parts:
+        for piece in AT_LEVEL.split(_without_note(part)):
+            stated = re.match(r"(?:<br\s*/?>|\s)*'*\(?At (?:level|lvl) (\d+)", piece, re.I)
+            out.append((int(stated[1]) if stated else level, piece))
+    return sorted((item for item in out if item[1].strip()), key=lambda item: item[0] or 0)
+
+
+def gives(effdesc: str, colour: str | None) -> list[dict]:
+    """Towards which goals the skill's text reaches, whether or not it has a requirement. An effect that
+    only comes with a level says so; raised numbers stay at the first value."""
+    out: list[dict] = []
+    for level, text in stretches(effdesc):
+        kinds = {g["kind"] for g in out}
+        listed = {_family(s) for g in out for s in g.get("statuses", [])}
+        for found in _reach(text):
+            if found["kind"] == "debuffs_landed":
+                # "Also inflict" adds to what is there. Without it a later stretch restates the debuff.
+                named = {s for g in out for s in g.get("statuses", [])}
+                adds = re.search(r"\bAlso inflict", text)
+                new = [s for s in found["statuses"] if (s not in named if adds else _family(s) not in listed)]
+                if not new:
+                    continue
+                found = {**found, "statuses": new}
+            elif found["kind"] in kinds:
+                continue
+            out.append({**found, "level": level} if level and level > 1 else found)
     if colour in COLOURS:
         out.append({"kind": "skill_use", "skill": COLOURS[colour]})
     return out
@@ -225,10 +308,13 @@ def class_skills(db) -> dict[str, dict]:
         if statuses:
             reach.insert(0, {"kind": "debuffs_landed", "statuses": statuses})
         if reach:
+            # "At level 30" here is the class's level, which `level` doesn't mean. Listed, not counted.
+            by_class_level = any("level" in g for g in reach)
+            reach = [{k: v for k, v in g.items() if k != "level"} for g in reach]
             # The shown text mixes in the help text of each status, so a condition can't be quoted
             # from it. Where a wording is found, the conditions are not calculated.
             needs = conditions(words)
-            if needs["state"] != "present" or needs["list"]:
+            if needs["state"] != "present" or needs["list"] or BY_WEAPON.search(description or "") or by_class_level:
                 needs = {"state": "not_calculated", "list": []}
             out[f"{cid}:{name}"] = {"gives": reach, "cooldown": cooldown(shown, description or ""), "conditions": needs}
     return out

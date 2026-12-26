@@ -24,6 +24,9 @@ REVIEWED = {
     ("3040372000:skill:1", "debuffs"): _COMBINED + "Henpecked",
     ("3040468000:skill:1", "debuffs"): _COMBINED + "Corrosion",
     ("3040537000:skill:2", "debuffs"): _COMBINED + "Gloomy Fog",
+    ("3040525000:skill:3", "debuffs"): "comes after a Fate Episode, not with a level",
+    ("3040528000:skill:1", "debuffs"): "comes after a Fate Episode, not with a level",
+    ("3040571000:skill:2", "debuffs"): "comes after a Fate Episode, not with a level",
     ("3040241000:skill:1", "debuffs"): "the page names Foxflame as what a foe must have, not as inflicted",
 }
 

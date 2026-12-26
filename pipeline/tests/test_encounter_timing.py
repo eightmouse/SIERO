@@ -8,7 +8,7 @@ import pytest
 
 from pipeline.siero_pipeline.encounter_timing import REVIEWED, uncovered
 from pipeline.siero_pipeline.encounter_pages import condition, goal, raid_entry, status_name
-from pipeline.siero_pipeline.encounter_skills import conditions, cooldown, gives, shown_debuffs
+from pipeline.siero_pipeline.encounter_skills import BY_WEAPON, conditions, cooldown, gives, shown_debuffs
 
 CANCEL = '<dd><span class="tooltip"><span class="text-color--aura2">CANCEL</span><span class="tooltiptext">Cancelled before the foe\'s next action.</span></span> <i>{}</i></dd>'
 
@@ -135,3 +135,39 @@ def test_a_class_skill_names_a_stackable_debuff_once():
     text = ("Inflict 25px|link=ATK Down10% ATK Down (Stackable / Max: 40%)ATK is lowered (Stackable)\n"
             "Strength: 10%Duration: 180 seconds on all foes.\nGain Charge Bar +20%.")
     assert shown_debuffs(text) == ["ATK Down (Stackable)"]
+
+
+def test_an_effect_that_comes_with_a_level_says_so_and_raised_numbers_do_not():
+    text = ("{{InfoDes|num=2|des=4-hit Water damage to random foes.|des1=Damage increased.|level1=75|level2=95"
+            "|des2=Number of hits increased to 6.<br />Also removes 1 buff from all foes.}}")
+    assert gives(text, None) == [{"kind": "skill_damage"}, {"kind": "skill_hits", "amount": 4},
+                                 {"kind": "dispel", "amount": 1, "level": 95}]
+    inline = "{{InfoDes|num=0|des=Inflict {{status|Blind}}.<br />At level 90: Also inflict {{status|Charm}}.}}"
+    assert gives(inline, None) == [{"kind": "debuffs_landed", "statuses": ["Blind"]},
+                                   {"kind": "debuffs_landed", "statuses": ["Charm"], "level": 90}]
+    episode = ("{{InfoDes|num=0|des=10-hit Wind damage to random foes.}}<br />"
+               "{{InfoSkillUpgrade|text=After a Fate Episode:}}<br />Also remove 1 buff from all foes.")
+    assert [g["kind"] for g in gives(episode, None)] == ["skill_damage", "skill_hits"]
+
+
+def test_a_full_stop_inside_a_status_does_not_hide_the_next_one():
+    text = ("{{InfoDes|num=0|des=Inflict {{status|Dark Lowered (Stackable)}} and "
+            "{{status|Corrosion|a=10% Debuff Res. Down / 20,000 DMG}}.}}")
+    assert gives(text, None)[0]["statuses"] == ["Dark DEF Down (Stackable)", "Corrosion"]
+
+
+def test_words_that_only_name_a_status_or_a_size_are_no_condition():
+    for text in ("All Earth allies gain {{status|Water DMG Lowered}} and {{status|Water Switch}}.",
+                 "Restore Earth allies' HP based on 10% of damage dealt.",
+                 "{{status|Degradative Spinel}} effect specs increase upon each cast [Max: Lvl 5]."):
+        assert conditions(text) == {"state": "present", "list": []}, text
+    assert conditions("When {{status|Sync 4}} is 80% or above: Deals double damage.")["list"][0]["text"].startswith("When Sync is")
+    assert BY_WEAPON.search("Inflict ATK Down.\nAxe: Inflict DA Down.")
+
+
+def test_a_note_inside_a_duration_or_text_after_the_template_is_not_lost():
+    inside = ("{{InfoDes|num=0|des=Gain {{status|Double Strike|t=2T {{InfoSkillUpgrade|text=Lvl 95:}} 4T}}."
+              "<br />Remove 1 buff from a foe.}}")
+    assert gives(inside, None) == [{"kind": "dispel", "amount": 1}]
+    after = "{{InfoDes|num=0|des=Remove 1 buff from a foe}}.<br />Inflict {{status|Blind}}."
+    assert [g["kind"] for g in gives(after, None)] == ["dispel", "debuffs_landed"]

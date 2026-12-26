@@ -185,6 +185,9 @@ when. The contract is `docs/encounter-needs.md`. No schema change, nothing downl
   where no wording for one is found, which is less than a full reading.
 - A class skill's shown text mixes in status help text, so its conditions are either none or
   `not_calculated`.
+- An effect that only comes with a character level has `level`; raised numbers stay at the first value.
+  What a Fate Episode or another unlock adds is left out. A class skill's level-gated effects are
+  listed with conditions `not_calculated`, because a class level isn't a character level.
 - A trigger is an HP threshold or a full charge bar, never a turn.
 - A status has one name in immunities, goals and gives (`status_name`): levels and removal notes are
   dropped, stackable forms stay apart.
