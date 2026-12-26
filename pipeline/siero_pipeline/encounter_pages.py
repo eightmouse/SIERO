@@ -13,6 +13,24 @@ BLOCKS = {"p", "div", "li", "ul", "ol", "dl", "dd", "dt", "tr", "table", "br", "
 BEFORE_ACTION = "before the foe's next action"
 
 
+ALIASES = {"blinded": "Blind", "charmed": "Charm", "paralysis": "Paralyzed", "poison": "Poisoned", "burn": "Burned",
+           "double attack rate lowered": "DA Down", "triple attack rate lowered": "TA Down",
+           "debuff resistance": "Debuff Resistance Lowered"}
+
+
+def status_name(name: str) -> str:
+    """One name for a status, so that immunities, goals and gives match. Levels and removal notes are
+    dropped. A stackable or damage taken status stays its own."""
+    def keep(match: re.Match) -> str:
+        parts = [p.strip() for p in match[1].split("/")
+                 if not re.fullmatch(r"\s*(?:can't be [\w ]+|unremovable|local|global)\s*", p, re.I)]
+        return f" ({' / '.join(parts)})" if parts else ""
+    name = re.sub(r"\s*\(([^()]*)\)", keep, name).strip()
+    name = re.sub(r"\s+\d+$", "", name)
+    name = re.sub(r"\b(ATK|DEF) Lowered$", r"\1 Down", name)
+    return ALIASES.get(name.lower(), name)
+
+
 class Node:
     def __init__(self, tag, attrs=None, parent=None):
         self.tag, self.attrs, self.parent, self.children = tag, dict(attrs or {}), parent, []
@@ -140,7 +158,7 @@ def goal(line: str) -> dict | None:
     if use:
         out = {"kind": "skill_use", "amount": number(use[2] or use[3])}
         if use[1] or use[4]:
-            out["skill_type"] = use[1] or use[4]
+            out["skill"] = use[1] or use[4]
         return out
     for pattern, kind in GOALS:
         match = re.fullmatch(pattern, text)
@@ -151,7 +169,7 @@ def goal(line: str) -> dict | None:
             return out
     status = re.fullmatch(r"inflict ([a-z][a-z .\-()']+?)", text)
     if status and "debuff" not in status[1]:
-        return {"kind": "specific_debuff", "status": line.strip().rstrip(".")[len("inflict "):]}
+        return {"kind": "specific_debuff", "status": status_name(line.strip().rstrip(".")[len("inflict "):])}
     return None
 
 
@@ -326,7 +344,7 @@ def standing_of(notes: Node) -> tuple[list[dict], list[str]]:
                 made = [{"kind": kind, "amount": number(match[group])} for kind, group in goals]
                 for item in made:
                     if item["kind"] == "skill_use":
-                        item["skill_type"] = "damage"
+                        item["skill"] = "damage"
                 out.append({"state": "present", "within": "one_turn", "combine": combine, "goals": made, "text": clause})
                 break
         else:
@@ -343,7 +361,7 @@ def immunities_of(row: Node) -> list[dict]:
         state = next((c.rsplit("-", 1)[1] for c in span.classes if c.startswith("battle-resist--debuff--resist-")), "")
         link = next((n for n in span.walk() if n.tag == "a" and n.attrs.get("title")), None)
         if link is not None:
-            out.append({"effect": link.attrs["title"], "state": IMMUNITY.get(state, "unknown")})
+            out.append({"effect": status_name(link.attrs["title"]), "state": IMMUNITY.get(state, "unknown")})
     return out
 
 

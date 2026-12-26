@@ -10,6 +10,7 @@ import json
 import re
 
 from .character_effects import _field
+from .encounter_pages import status_name
 
 STATUS = re.compile(r"\{\{status\|([^|}]+)(?:\|[^{}]*)?\}\}", re.I)
 COLOURS = {"red": "damage", "yellow": "buff", "blue": "debuff", "green": "healing"}
@@ -91,7 +92,7 @@ def gives(effdesc: str, colour: str | None) -> list[dict]:
                     and match[1] not in debuffs:
                 debuffs.append(match[1])
     if debuffs:
-        out.append({"kind": "debuffs_landed", "statuses": debuffs})
+        out.append({"kind": "debuffs_landed", "statuses": list(dict.fromkeys(map(status_name, debuffs)))})
     words = plain(text)
     for sentence in sentences(words):
         removed = re.search(r"\bremoves? (\d+|a|an|one|all) (?:[a-z']+ )?buffs?\b", sentence, re.I)
@@ -112,7 +113,7 @@ def gives(effdesc: str, colour: str | None) -> list[dict]:
     if re.search(r"\bguaranteed (?:ta|triple)", words, re.I):
         out.append({"kind": "multiattack_count"})
     if colour in COLOURS:
-        out.append({"kind": "skill_use", "skill_type": COLOURS[colour]})
+        out.append({"kind": "skill_use", "skill": COLOURS[colour]})
     return out
 
 
@@ -186,7 +187,7 @@ def class_skills(db) -> dict[str, dict]:
         words = re.sub(r"\d+px\|link=(?:Status Effects)?", "", description or "")
         reach = [g for g in gives(words, None) if g["kind"] != "debuffs_landed"]
         if (cid, name) in inflicted:
-            reach.insert(0, {"kind": "debuffs_landed", "statuses": inflicted[cid, name]})
+            reach.insert(0, {"kind": "debuffs_landed", "statuses": list(dict.fromkeys(map(status_name, inflicted[cid, name])))})
         if reach:
             # The shown text mixes in the help text of each status, so a condition can't be quoted
             # from it. Where a wording is found, the conditions are not calculated.

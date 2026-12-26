@@ -1,5 +1,5 @@
 """The page reader and the skill reader on small pages written for the purpose."""
-from pipeline.siero_pipeline.encounter_pages import condition, goal, raid_entry
+from pipeline.siero_pipeline.encounter_pages import condition, goal, raid_entry, status_name
 from pipeline.siero_pipeline.encounter_skills import conditions, cooldown, gives
 
 CANCEL = '<dd><span class="tooltip"><span class="text-color--aura2">CANCEL</span><span class="tooltiptext">Cancelled before the foe\'s next action.</span></span> <i>{}</i></dd>'
@@ -42,7 +42,7 @@ def test_goal_channels_stay_apart():
     assert goal("Deal 2,000,000 or more Skill damage in one hit 9 times") == {
         "kind": "one_hit_damage", "amount": 2000000, "times": 9, "channel": "skill"}
     assert goal("Hit the foe 3 times with Normal Attack damage")["kind"] == "normal_hits"
-    assert goal("Use a debuff skill 2 times")["skill_type"] == "debuff"
+    assert goal("Use a debuff skill 2 times")["skill"] == "debuff"
 
 
 def test_a_standing_condition_is_a_goal_only_if_it_weakens_the_foe():
@@ -73,7 +73,7 @@ def test_conditions_are_none_only_where_no_wording_is_found():
 def test_gives_reads_what_is_inflicted_and_not_what_is_gained():
     reach = gives("{{InfoDes|num=0|des=4-hit, 100% Fire damage to a foe.<br />Inflict {{status|ATK Down|a=20%}}.<br />Gain {{status|ATK Up}}.}}", "red")
     assert reach == [{"kind": "debuffs_landed", "statuses": ["ATK Down"]}, {"kind": "skill_damage"},
-                     {"kind": "skill_hits", "amount": 4}, {"kind": "skill_use", "skill_type": "damage"}]
+                     {"kind": "skill_hits", "amount": 4}, {"kind": "skill_use", "skill": "damage"}]
 
 
 def test_a_dispel_is_read_without_naming_the_foe_and_a_delay_is_no_debuff():
@@ -91,3 +91,10 @@ def test_a_text_followed_by_a_reference_keeps_its_condition():
 def test_a_dispel_reaching_foes_counts_and_one_that_only_sets_a_skill_off_does_not():
     assert gives("Remove all buffs from all other allies and foes.", None) == [{"kind": "dispel"}]
     assert gives("Auto-activates when a Fire ally removes a foe's buff.", None) == []
+
+
+def test_a_status_has_one_name():
+    assert status_name("Blinded 2") == status_name("Blind") == "Blind"
+    assert status_name("ATK Lowered (Can't be removed)") == status_name("ATK Down 3") == "ATK Down"
+    assert status_name("ATK Lowered (Stackable / Can't be removed / Local)") == "ATK Lowered (Stackable)"
+    assert status_name("Supplemental DMG (Taken) 3") == "Supplemental DMG (Taken)"

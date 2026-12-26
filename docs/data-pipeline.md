@@ -186,3 +186,5 @@ when. The contract is `docs/encounter-needs.md`. No schema change, nothing downl
 - A class skill's shown text mixes in status help text, so its conditions are either none or
   `not_calculated`.
 - A trigger is an HP threshold or a full charge bar, never a turn.
+- A status has one name in immunities, goals and gives (`status_name`): levels and removal notes are
+  dropped, stackable forms stay apart.
