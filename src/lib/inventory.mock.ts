@@ -7,7 +7,7 @@
  * ?import=list,too_small answers the pictures of an import in that order, with the made-up answers in
  * scripts/import-examples.json. "failed" and "not_a_picture" fail. ?import=none is a build without the recognizer.
  */
-import { UNKNOWN, type Added, type CatalogItem, type Copy, type Field, type InventoryError, type InventoryList, type InventoryStorage, type Kind, type Progression, type AccountAnswers, type Imported, type ImportError, type ImportPage, type Reading, type TakenOver } from "./inventory";
+import { UNKNOWN, type Added, type CatalogItem, type Copy, type Field, type InventoryError, type InventoryList, type InventoryStorage, type Kind, type Progression, type AccountAnswers, type Imported, type ImportError, type ImportPage, type Reading, type TakenOver, type WeaponSkillLevelTarget } from "./inventory";
 import examples from "../../scripts/import-examples.json";
 import type { Entry } from "./import-plan";
 import { nothingSaid, type AccountRecord } from "./account-record";
@@ -117,9 +117,7 @@ export async function inventoryUpdate(kind: Kind, uid: string, seen: string, con
   const p: Progression = { ...row.progression, ...confirmed };
   const found = (await inventoryCatalog()).find((i) => i.kind === kind && i.id === row.item_id);
   if (!found) return fail({ code: "not_in_catalog" });
-  const bad = (n: unknown, max: number) => n !== null && (!Number.isInteger(n) || (n as number) < 0 || (n as number) > max);
-  if (bad(p.uncap, Math.min(5, found.max_uncap))) fail({ code: "invalid", field: "uncap" });
-  if (p.transcendence !== null && p.transcendence !== "none" && (p.uncap !== 5 || found.max_uncap < 6)) fail({ code: "invalid", field: "transcendence" });
+  validateProgression(p, found);
   writable();
   // A level belongs to the uncap it was recorded at.
   const moved = p.uncap !== row.progression.uncap || p.transcendence !== row.progression.transcendence;
@@ -129,6 +127,38 @@ export async function inventoryUpdate(kind: Kind, uid: string, seen: string, con
   bump(row);
   revision++;
   return out(row);
+}
+
+function validateProgression(p: Progression, item: CatalogItem) {
+  const bad = (n: unknown, max: number) => n !== null && (!Number.isInteger(n) || (n as number) < 0 || (n as number) > max);
+  if (bad(p.uncap, Math.min(5, item.max_uncap))) fail({ code: "invalid", field: "uncap" });
+  if (p.transcendence !== null && p.transcendence !== "none" && (p.uncap !== 5 || item.max_uncap < 6)) fail({ code: "invalid", field: "transcendence" });
+}
+
+export async function inventoryUpdateWeaponSkillLevels(itemId: string, targets: WeaponSkillLevelTarget[], skillLevel: Progression["skill_level"]): Promise<Copy[]> {
+  await open();
+  if (!targets.length || new Set(targets.map(({ uid }) => uid)).size !== targets.length) {
+    return fail({ code: "invalid", field: "targets" });
+  }
+  if (typeof skillLevel === "number" && (!Number.isInteger(skillLevel) || skillLevel < 1 || skillLevel > 50)) {
+    return fail({ code: "invalid", field: "skill_level" });
+  }
+  const item = (await inventoryCatalog()).find((i) => i.kind === "weapon" && i.id === itemId);
+  if (!item) return fail({ code: "not_in_catalog" });
+  const selected = targets.map(({ uid, revision }) => {
+    const row = find("weapon", uid, revision);
+    if (row.item_id !== itemId) return fail({ code: "invalid", field: "targets" });
+    validateProgression({ ...row.progression, skill_level: skillLevel }, item);
+    return row;
+  });
+  writable();
+  for (const row of selected) {
+    row.progression.skill_level = skillLevel;
+    row.unverified = row.unverified.filter((field) => field !== "skill_level");
+    bump(row);
+  }
+  revision++;
+  return selected.map(out);
 }
 
 export async function inventoryRemove(kind: Kind, uid: string, seen: string): Promise<Copy> {

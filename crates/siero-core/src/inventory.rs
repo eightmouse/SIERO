@@ -197,6 +197,17 @@ pub enum SkillLevel {
     Sp,
 }
 
+impl SkillLevel {
+    pub fn from_json(value: &Value) -> Result<Option<Self>> {
+        match value {
+            Value::Null => Ok(None),
+            value if value.as_str() == Some("sp") => Ok(Some(Self::Sp)),
+            value => value.as_i64().filter(|n| (1..=MAX_SKILL_LEVEL).contains(n))
+                .map(|n| Some(Self::Level(n))).ok_or(Error::Invalid { field: "skill_level" }),
+        }
+    }
+}
+
 impl Serialize for SkillLevel {
     fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
         match self {
@@ -278,12 +289,7 @@ impl Change {
                     })
                 }
                 Field::Level => change.level = Some(number(v, field, 1, MAX_LEVEL)?),
-                Field::SkillLevel => {
-                    change.skill_level = Some(match v.as_str() {
-                        Some("sp") => Some(SkillLevel::Sp),
-                        _ => number(v, field, 1, MAX_SKILL_LEVEL)?.map(SkillLevel::Level),
-                    })
-                }
+                Field::SkillLevel => change.skill_level = Some(SkillLevel::from_json(v)?),
                 Field::Plus => change.plus = Some(number(v, field, 0, MAX_PLUS)?),
             }
         }
@@ -569,6 +575,33 @@ impl Store {
         self.write(|store, tx| {
             let now = store.expect(tx, kind, uid, revision)?;
             store.save(tx, &now, change)
+        })
+    }
+
+    /// Updates selected copies of one weapon in a single Inventory revision.
+    pub fn update_weapon_skill_levels(
+        &mut self, item_id: &str, targets: &[(i64, i64)], level: Option<SkillLevel>,
+    ) -> Result<Vec<Copy>> {
+        let mut seen = HashSet::new();
+        if targets.is_empty() || targets.iter().any(|(uid, _)| !seen.insert(*uid)) {
+            return Err(Error::Invalid { field: "targets" });
+        }
+        if matches!(level, Some(SkillLevel::Level(n)) if !(1..=MAX_SKILL_LEVEL).contains(&n)) {
+            return Err(Error::Invalid { field: "skill_level" });
+        }
+        let kind = Kind::Weapon;
+        let change = Change { skill_level: Some(level), ..Change::default() };
+        self.write(|store, tx| {
+            let item = store.items.find(kind, item_id)?;
+            let copies = targets.iter().map(|&(uid, revision)| {
+                let copy = store.expect(tx, kind, uid, revision)?;
+                if copy.item_id != item_id {
+                    return Err(Error::Invalid { field: "targets" });
+                }
+                change.apply(copy.progression).check(item)?;
+                Ok(copy)
+            }).collect::<Result<Vec<_>>>()?;
+            copies.iter().map(|copy| store.save(tx, copy, change)).collect()
         })
     }
 

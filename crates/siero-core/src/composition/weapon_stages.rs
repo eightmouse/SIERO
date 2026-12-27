@@ -311,7 +311,12 @@ impl Opus {
 
     /// The highest skill level with values that isn't above this one.
     pub fn skill_level(&self, stars: u32, most: u32) -> Option<u32> {
-        self.stages.range((stars, 0)..=(stars, most)).next_back().map(|(k, _)| k.1)
+        self.skill_levels(stars, most).next()
+    }
+
+    /// Reviewed levels at these stars, highest first.
+    pub fn skill_levels(&self, stars: u32, most: u32) -> impl Iterator<Item = u32> + '_ {
+        self.stages.range((stars, 0)..=(stars, most)).rev().map(|(key, _)| key.1)
     }
 
     /// The stage of these stars with the highest skill level. All have the same slots.

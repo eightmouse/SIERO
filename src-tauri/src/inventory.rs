@@ -2,8 +2,9 @@
 //!
 //! They are async so that a slow disk never holds up the window.
 
+use serde::Deserialize;
 use serde_json::Value;
-use siero_core::inventory::{number_from, slot_from, Account, Added, CatalogItem, Change, Copy, Error, Kind, Listing, Result, Store, Taken, Which};
+use siero_core::inventory::{number_from, slot_from, Account, Added, CatalogItem, Change, Copy, Error, Kind, Listing, Result, SkillLevel, Store, Taken, Which};
 use tauri::State;
 
 use crate::AppState;
@@ -38,6 +39,24 @@ pub async fn inventory_update(state: App<'_>, kind: String, uid: Value, revision
     let (kind, change) = (Kind::parse(&kind)?, Change::from_json(&changes)?);
     let (uid, revision) = (number_from(&uid, "uid")?, number_from(&revision, "revision")?);
     with(&state, |store| store.update(kind, uid, revision, change))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WeaponSkillLevelTarget {
+    uid: Value,
+    revision: Value,
+}
+
+#[tauri::command]
+pub async fn inventory_update_weapon_skill_levels(
+    state: App<'_>, item_id: String, targets: Vec<WeaponSkillLevelTarget>, skill_level: Value,
+) -> Result<Vec<Copy>> {
+    let level = SkillLevel::from_json(&skill_level)?;
+    let copies = targets.into_iter().map(|target| {
+        Ok((number_from(&target.uid, "uid")?, number_from(&target.revision, "revision")?))
+    }).collect::<Result<Vec<_>>>()?;
+    with(&state, |store| store.update_weapon_skill_levels(&item_id, &copies, level))
 }
 
 #[tauri::command]

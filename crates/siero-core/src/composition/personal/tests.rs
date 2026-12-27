@@ -1757,6 +1757,40 @@ fn a_sword_counts_only_with_the_skills_the_player_states() {
     assert_eq!(ars.build.priority, bare.build.priority);
 }
 
+#[test]
+fn actual_ultima_claw_keys_change_evaluation_with_the_same_skill_level_default() {
+    let db = game(ELEMENTS.iter().position(|e| e.0 == "fire").unwrap());
+    db.execute_batch("INSERT INTO weapons(id,name,series,rarity,element,weapon_type,max_uncap,atk_max)
+        VALUES ('1040608100','Ultima Claw','ultima','SSR','fire','melee',5,3702);
+        INSERT INTO weapon_skills(weapon_id,slot,name,icon) VALUES ('1040608100',1,'Rubell','i');
+        INSERT INTO weapon_skill_options(weapon_id,ix,key,name) VALUES ('1040608100',1,'a1','Luctor Dominion');
+        UPDATE characters SET specialty='Melee';").unwrap();
+    let rules = Rules::load(&db).unwrap();
+    let mut store = Store::temporary(Items::load(&db).unwrap()).unwrap();
+    enough(&mut store);
+    let copy = own(&mut store, Kind::Weapon, "1040608100", json!({"uncap":5}));
+    let uid = copy.uid as u32;
+    let request = Request { required_weapons: vec![uid], ..fire() };
+    let assumed = run(&rules, &store, &request).unwrap_or_else(|r| panic!("{:?}", r.reason));
+    let actual = run(&rules, &store, &Request {
+        weapon_skills: stated(&[(uid, &[(1, "none"), (2, "none"), (3, "none")])]), ..request
+    }).unwrap_or_else(|r| panic!("{:?}", r.reason));
+    let effects = |result: &Recommendation| result.build.evaluation.as_ref().unwrap().effects.iter()
+        .filter(|e| e.source.kind == SourceKind::Weapon && e.source.id == "1040608100")
+        .filter_map(|e| e.counted).collect::<Vec<_>>();
+    assert_ne!(effects(&assumed), effects(&actual));
+    assert!(assumed.build.priority[9] > actual.build.priority[9]);
+    assert!(actual.weapon_skills[&uid].iter().all(|skill| skill.basis == SkillBasis::Confirmed));
+    for result in [&assumed, &actual] {
+        let row = result.assets.iter().find(|row| row.asset.candidate.kind == Kind::Weapon
+            && row.asset.candidate.uid == copy.uid).unwrap();
+        let State::Resolved { current: Ok(profile), .. } = &row.asset.state else { panic!("expected an evaluable Claw") };
+        assert_eq!(profile.skill_level, Some(Setting { value: 20, basis: Basis::Assumed { unverified: None } }));
+    }
+    let row = store.snapshot().unwrap().copies.into_iter().find(|c| c.uid == copy.uid && c.kind == Kind::Weapon).unwrap();
+    assert_eq!(row.progression.skill_level, None);
+}
+
 /// The skills of the other nine types have their own names and users, with the values of the swords.
 #[test]
 fn an_ultima_of_another_type_counts_for_users_of_that_type() {
