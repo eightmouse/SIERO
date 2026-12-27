@@ -47,7 +47,7 @@ The catalog check registered 4,349 identities in memory. Of these, 270 weapons h
 
 ## P5.1b progression assumptions
 
-Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p5.5-2`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
+Load [Rules](../crates/siero-core/src/composition/assumptions.rs) once from the game pack and pass it a `Resolution`. A resolution made against another pack stamp is refused. `Assets` carries the policy version (`POLICY`, now `p17-1`), Inventory revision, pack stamp, facts version, and every candidate with its original observations. Raise the policy version whenever the same snapshot and pack could resolve differently.
 
 Each copy has one state:
 
@@ -66,9 +66,9 @@ Each copy has one state:
 
 ### Rules
 
-- **Nothing recorded:** assume the highest supported state. That is the catalog maximum up to 5 stars, the level cap where a reviewed rule states it (weapons 100, 150 and 200 at 3, 4 and 5 stars, characters 80 and 100 at 4 and 5), and the matching weapon skill level.
+- **Nothing recorded:** assume the highest supported state. That is the catalog maximum up to 5 stars, the level cap where a reviewed rule states it (weapons 100, 150 and 200 at 3, 4 and 5 stars, characters 80 and 100 at 4 and 5), and a reviewed weapon skill level available at the resolved uncap and with the evaluated configuration. The default does not establish the game cap or write a value to Inventory.
 - **Confirmed lower:** it stays. If no reviewed value exists for that state, `current` lists the gap and only `potential` has numbers.
-- **Unconfirmed:** a value that differs from the assumption is a gap, neither used nor replaced. One that equals it is still `Assumed`. An unconfirmed level or skill level that is too high for a confirmed uncap is ignored.
+- **Unconfirmed:** a value that differs from the assumption is a gap, neither used nor replaced. One that equals it is still `Assumed`. An old item level known to be impossible at a confirmed uncap can be ignored. An unconfirmed weapon skill level must agree with the allowed default to count.
 - **Transcendence:** a transcended character or summon counts at 5 stars, marked as [less than the player has](#b-transcended-copies). A transcended weapon is unusable, except a [Dark Opus](#b-dark-opus). Unknown is reported as `TranscendenceUnknown`. If an unconfirmed stage or a level above the 5-star cap suggests it, there is no current profile and no potential, because 5 stars could be a step down.
 - **Characters:** abilities follow the level and are base effects only. An ability counts when its text states an unlock level below 100 and no other condition. No source says whether level 100 abilities also need a Fate Episode, so they are `UnlockNotProven`. The confirmed P4 path accepts those once the player confirms level 100.
 - **Weapons:** a lower skill level works only for a single documented ATK skill with an exact point at that level. No interpolation.

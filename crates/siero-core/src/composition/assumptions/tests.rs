@@ -209,6 +209,38 @@ fn unconfirmed_values_are_neither_used_nor_silently_replaced() {
 }
 
 #[test]
+fn weapon_defaults_use_an_evaluable_level_at_the_resolved_stage() {
+    let (_, mut rules) = setup();
+    let Ok(arm) = &rules.arms["w"] else { panic!("expected a supported fixture weapon") };
+    let mut weapon = arm.item.clone();
+    weapon.skill_level = 10;
+    let mut opus = weapon_stages::Opus::new(Element::Fire);
+    opus.add_top(4, weapon, &BTreeMap::new());
+    rules.opus.insert("w".into(), opus);
+
+    let at = |changes, unverified| {
+        let snapshot = seen(Kind::Weapon, "w", changes, unverified);
+        let candidate = rules.catalog.resolve(&snapshot).candidates.remove(0);
+        let state = rules.state(&candidate, Some(&Skills::new()));
+        let State::Resolved { current, potential, .. } = state else { panic!("{state:?}") };
+        (snapshot, current, potential)
+    };
+    let (snapshot, current, potential) = at(json!({"uncap":4}), &[]);
+    assert_eq!(snapshot.copies[0].progression.skill_level, None);
+    assert_eq!(current.unwrap().skill_level, Some(set(10, ASSUMED)));
+    assert!(potential.is_none());
+    let (_, current, _) = at(json!({"uncap":4,"skill_level":10}), &[]);
+    assert_eq!(current.unwrap().skill_level, Some(set(10, Basis::Confirmed)));
+    let (_, current, _) = at(json!({"uncap":4,"skill_level":15}), &[Field::SkillLevel]);
+    assert_eq!(current.unwrap_err(), [Gap::Unconfirmed(Field::SkillLevel)]);
+    let (_, current, potential) = at(json!({"uncap":4,"skill_level":15}), &[]);
+    assert_eq!(current.unwrap_err(), [Gap::NoValuesAtSkillLevel(15)]);
+    assert!(potential.is_none());
+    let (_, current, _) = at(json!({"uncap":3}), &[]);
+    assert_eq!(current.unwrap_err(), [Gap::NoValuesAtUncap(3)]);
+}
+
+#[test]
 fn confirmed_contradictions_resolve_to_nothing() {
     for (kind, id, changes, field) in [
         (Kind::Weapon, "w", json!({"uncap":3,"level":101}), Field::Level),

@@ -17,7 +17,8 @@ use std::collections::{HashMap, HashSet};
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.5-2";
+pub const POLICY: &str = "p17-1";
+const ATMA_ULTIMA_SKILL_LEVELS: [u32; 3] = [20, 15, 10];
 
 /// Series that personal teams can use on top of the ordinary ones. The
 /// general rules read their skills: conditions, limits, and costs that nothing rates. A weapon with
@@ -1038,7 +1039,9 @@ impl Rules {
         // The supported maximum could be a step down from a transcended copy.
         // The skill that comes with the last star may not be stated yet.
         let reachable = opus.zip(skills).is_none_or(|(o, s)| o.gaps(top, s).is_empty());
-        let potential = (reachable && (!maybe_beyond || catalog_max <= HIGHEST_STAGE)).then(|| self.potential(c, top, skills))
+        let potential = (reachable && (!maybe_beyond || catalog_max <= HIGHEST_STAGE))
+            .then(|| self.potential(c, top, skills))
+            .flatten()
             .filter(|best| !current.as_ref().is_ok_and(|now| now.same_state(best)));
         State::Resolved { uid, current: current.map(Box::new), potential: potential.map(Box::new) }
     }
@@ -1121,17 +1124,22 @@ impl Rules {
         let skill_level = (c.kind == Kind::Weapon).then(|| {
             let cap = engine::skill_level_for_uncap(stars);
             match skill(seen.skill_level) {
-                // Older than the confirmed uncap and impossible for it.
-                Some(Observation::Unverified(n)) if n < cap || (n > cap && !stars_confirmed) => {
-                    gaps.push(Gap::Unconfirmed(Field::SkillLevel));
-                    None
-                }
-                // The values below the skill level of a Dark Opus, Atma or Ultima weapon understate it.
+                // The reviewed lower values for these families can understate a confirmed level.
                 Some(Observation::Confirmed(n)) if n < cap && (opus.is_some_and(|o| o.has(stars)) || self.swords.contains_key(&c.item_id)) => {
-                    let value = opus.map_or_else(|| [20, 15, 10].into_iter().find(|l| *l <= n), |o| o.skill_level(stars, n)).unwrap_or(n);
+                    let value = opus.map_or_else(|| ATMA_ULTIMA_SKILL_LEVELS.into_iter().find(|l| *l <= n), |o| o.skill_level(stars, n)).unwrap_or(n);
                     Some(Setting { value, basis: if value == n { Basis::Confirmed } else { Basis::Lowered { from: n } } })
                 }
-                Some(other) => Some(fill(other, cap)),
+                Some(Observation::Confirmed(n)) => Some(Setting { value: n, basis: Basis::Confirmed }),
+                Some(observation) if known => {
+                    let default = self.default_skill_level(&c.item_id, stars, skills);
+                    match (observation, default) {
+                        (Observation::Absent, Some(n)) => Some(fill(observation, n)),
+                        (Observation::Unverified(n), Some(default)) if n == default => Some(fill(observation, n)),
+                        (Observation::Unverified(_), _) => { gaps.push(Gap::Unconfirmed(Field::SkillLevel)); None }
+                        _ => { gaps.push(Gap::NoValuesAtSkillLevel(cap)); None }
+                    }
+                }
+                Some(_) => None,
                 None => { gaps.push(Gap::Unconfirmed(Field::SkillLevel)); None }
             }
         }).flatten();
@@ -1143,15 +1151,36 @@ impl Rules {
     }
 
     /// The highest supported state, saying which confirmed values it would raise.
-    fn potential(&self, c: &Candidate, top: u32, skills: Option<&Skills>) -> Profile {
+    fn potential(&self, c: &Candidate, top: u32, skills: Option<&Skills>) -> Option<Profile> {
         let seen = &c.observations;
-        let skill_level = (c.kind == Kind::Weapon).then(|| {
-            let cap = engine::skill_level_for_uncap(top);
-            // An unverified SP has no number to show. The candidate keeps it.
-            skill(seen.skill_level).map_or(Setting { value: cap, basis: Basis::Assumed { unverified: None } }, |s| raise(s, cap))
-        });
+        let skill_level = if c.kind == Kind::Weapon {
+            let default = self.default_skill_level(&c.item_id, top, skills)?;
+            let observed = skill(seen.skill_level).unwrap_or(Observation::Absent);
+            if matches!(observed, Observation::Confirmed(n) if n > default) {
+                return None;
+            }
+            Some(raise(observed, default))
+        } else {
+            None
+        };
         let level = level_cap(c.kind, top).map(|cap| raise(number(seen.level), cap));
-        self.profile(c, raise(number(seen.uncap), top), level, skill_level, skills)
+        Some(self.profile(c, raise(number(seen.uncap), top), level, skill_level, skills))
+    }
+
+    /// An evaluable default for the resolved stage and configuration. The uncap ceiling
+    /// bounds the search. It does not establish that this copy has values at that level.
+    fn default_skill_level(&self, id: &str, stars: u32, skills: Option<&Skills>) -> Option<u32> {
+        let cap = engine::skill_level_for_uncap(stars);
+        if let (Some(opus), Some(skills)) = (self.opus.get(id), skills) {
+            return opus.skill_levels(stars, cap).find(|&level| opus.at(stars, skills, level).is_some());
+        }
+        if let (Some((sword, _)), Some(skills)) = (self.swords.get(id), skills) {
+            return ATMA_ULTIMA_SKILL_LEVELS.into_iter()
+                .find(|&level| level <= cap && sword.at(skills, level).is_some());
+        }
+        let Ok(arm) = self.arms.get(id)? else { return None };
+        let reviewed = arm.lower.get(&stars).unwrap_or(&arm.item).skill_level;
+        (reviewed <= cap).then_some(reviewed)
     }
 
     /// Only for a state whose values are known to exist.

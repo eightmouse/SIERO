@@ -51,6 +51,8 @@ export interface Progression {
 
 export type Field = keyof Progression;
 
+export interface WeaponSkillLevelTarget { uid: string; revision: string }
+
 export interface Copy {
   kind: Kind;
   /** Unique within its kind. Text, like every revision: a JavaScript number would round a large one. */
@@ -121,7 +123,7 @@ export type InventoryError =
   /** The file is still at version 3, which has no place for answers. Copies work, and the next start tries again. */
   | { code: "upgrade_failed"; reason: string }
   | { code: "changed"; rows: Copy[] }
-  | { code: "invalid"; field: "ids" | "version" | "unlocked" | "open" | "slot" | "skill" | "kind" | "entries" | "expected_copies" | "uid" | "revision" | "changes" | Field }
+  | { code: "invalid"; field: "ids" | "version" | "unlocked" | "open" | "slot" | "skill" | "kind" | "entries" | "expected_copies" | "uid" | "revision" | "changes" | "targets" | Field }
   | { code: "not_saved" | "storage_unavailable"; reason: string };
 
 /** What the player said about their account. `empty`: the answers from before file version 4 weren't taken over yet. */
@@ -138,6 +140,8 @@ export interface InventoryCommands {
   inventoryAdd(kind: Kind, itemId: string, expectedCopies: number): Promise<Added>;
   /** Saves and confirms the fields sent. One left out keeps its value. null makes a value unknown. */
   inventoryUpdate(kind: Kind, uid: string, revision: string, changes: Partial<Progression>): Promise<Copy>;
+  /** Changes only the skill level of each selected copy, or saves nothing. */
+  inventoryUpdateWeaponSkillLevels(itemId: string, targets: WeaponSkillLevelTarget[], skillLevel: Progression["skill_level"]): Promise<Copy[]>;
   inventoryRemove(kind: Kind, uid: string, revision: string): Promise<Copy>;
   inventoryRestore(kind: Kind, uid: string): Promise<Copy>;
   /** Whether this build can read screenshots. */
@@ -166,6 +170,7 @@ const app: InventoryCommands = {
   inventoryList: () => invoke("inventory_list"),
   inventoryAdd: (kind, itemId, expectedCopies) => invoke("inventory_add", { kind, itemId, expectedCopies }),
   inventoryUpdate: (kind, uid, revision, changes) => invoke("inventory_update", { kind, uid, revision, changes }),
+  inventoryUpdateWeaponSkillLevels: (itemId, targets, skillLevel) => invoke("inventory_update_weapon_skill_levels", { itemId, targets, skillLevel }),
   inventoryRemove: (kind, uid, revision) => invoke("inventory_remove", { kind, uid, revision }),
   inventoryRestore: (kind, uid) => invoke("inventory_restore", { kind, uid }),
   importAvailable: () => invoke("import_available"),
@@ -197,6 +202,8 @@ export const inventoryCatalog: InventoryCommands["inventoryCatalog"] = async () 
 export const inventoryList: InventoryCommands["inventoryList"] = async () => (await commands()).inventoryList();
 export const inventoryAdd: InventoryCommands["inventoryAdd"] = async (...a) => (await commands()).inventoryAdd(...a);
 export const inventoryUpdate: InventoryCommands["inventoryUpdate"] = async (...a) => (await commands()).inventoryUpdate(...a);
+export const inventoryUpdateWeaponSkillLevels: InventoryCommands["inventoryUpdateWeaponSkillLevels"] =
+  async (...a) => (await commands()).inventoryUpdateWeaponSkillLevels(...a);
 export const inventoryRemove: InventoryCommands["inventoryRemove"] = async (...a) => (await commands()).inventoryRemove(...a);
 export const inventoryRestore: InventoryCommands["inventoryRestore"] = async (...a) => (await commands()).inventoryRestore(...a);
 export const importAvailable: InventoryCommands["importAvailable"] = async () => (await commands()).importAvailable();

@@ -70,6 +70,7 @@ Types and wrappers are in `src/lib/inventory.ts`. All commands run off the main 
 | `inventory_list()` | Storage state, Inventory revision and every active copy |
 | `inventory_add(kind, item_id, expected_copies)` | Registers one copy with everything unknown. Also returns the values of the copy of that item removed last, if any were known, to offer with their `unverified` marks. They are never applied by themselves |
 | `inventory_update(kind, uid, revision, changes)` | Saves and confirms the fields in `changes`, also when the value is the same. A field left out keeps its value and its `unverified` mark. `null` means unknown. A stage or `started` needs `uncap: 5` in the same call. Contradictions are refused, never adjusted |
+| `inventory_update_weapon_skill_levels(item_id, targets, skill_level)` | Saves or clears the skill level of the selected copies of one weapon in one transaction. Each target supplies its UID and revision. Duplicate, wrong-item, stale and invalid targets leave all copies unchanged. Returns updated rows in the input order |
 | `inventory_remove(kind, uid, revision)` | Removes that one copy |
 | `inventory_restore(kind, uid)` | Undoes a removal: same `uid`, same values, new revision. Works after a restart |
 

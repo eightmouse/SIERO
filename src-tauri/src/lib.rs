@@ -578,7 +578,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![status, raids, review, item_info, enmity_skills, catalog, proven_teams, team_needs, encounter_profiles, build_team, team_choices, inventory_team, window_material, window_tint, open_link,
             inventory::inventory_catalog, inventory::inventory_list, inventory::inventory_add,
-            inventory::inventory_update, inventory::inventory_remove, inventory::inventory_restore,
+            inventory::inventory_update, inventory::inventory_update_weapon_skill_levels, inventory::inventory_remove, inventory::inventory_restore,
             inventory::account_read, inventory::account_take_over, inventory::account_set_unlocks,
             inventory::account_set_sub_aura_slots, inventory::account_set_weapon_skill,
             import::import_available, import::import_read, import::import_fields, import::import_close, import::inventory_import,
