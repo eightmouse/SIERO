@@ -13,9 +13,13 @@ SIERO builds teams. It is not an account tracker, so the ordinary Inventory asks
 | Kind | The player enters |
 | --- | --- |
 | Characters | Ownership. Nothing else |
-| Weapons, summons | Each physical copy and, for a copy that needs it, its uncap and transcendence |
+| Weapons, summons | Each physical copy, with optional uncap and transcendence. A weapon’s skill level can also be set or cleared |
 
-Level, skill level, SP and plus marks have no input. The fields stay, for values recorded earlier and for those read from a screenshot.
+Level and plus marks can come from saved observations or screenshot import. In a weapon copy, **Edit** lets the player confirm a skill level or SP, or clear it to **Not specified**.
+
+**Edit skill levels together** previews copies of the same weapon. Confirmed skill levels start unchecked. One save applies the change to the checked copies and preserves each copy’s other fields and selectable skills. If a copy has changed in the meantime, review the current copies and select them again. A refused edit saves nothing.
+
+The selected equipment copy shows its registered progression in the item panel. Generic artwork is labelled, and a neutral plate is used where the picture could imply the wrong elemental variant.
 
 Five things are kept apart:
 
@@ -27,7 +31,7 @@ Five things are kept apart:
 | Unknown | `null` |
 | Assumed progression, required upgrades | Not in the Inventory. Never stored or sent |
 
-For recommendations, an unknown progression is meant to count as the highest one SIERO supports, which can be lower than the game's own maximum. That is a policy for the team engine to apply and label as assumed. It is not implemented. The screen says what will be assumed without naming a star count or stage, and never shows it as the player's own value. A character's lower observation does not exclude the character. It can only lead to "requires at least X".
+For recommendations, the engine may evaluate a supported value when a field is unknown. A weapon’s assumed skill level depends on the supported values for that weapon, stage, and configuration. See the team’s progression details for what was used. The Inventory keeps the original observation, including a blank value.
 
 ## Fields
 

@@ -1,7 +1,7 @@
 /** What the interface knows of the player's Inventory: the catalog, the registered copies and the edits. */
 import { untrack } from "svelte";
-import { inventoryAdd, inventoryCatalog, inventoryImport, inventoryList, inventoryRemove, inventoryRestore, inventoryUpdate,
-  type Added, type CatalogItem, type Copy, type InventoryError, type Field, type Imported, type InventoryStorage, type Kind, type Previous, type Progression } from "./inventory";
+import { inventoryAdd, inventoryCatalog, inventoryImport, inventoryList, inventoryRemove, inventoryRestore, inventoryUpdate, inventoryUpdateWeaponSkillLevels,
+  type Added, type CatalogItem, type Copy, type InventoryError, type Field, type Imported, type InventoryStorage, type Kind, type Previous, type Progression, type WeaponSkillLevelTarget } from "./inventory";
 import type { Entry } from "./import-plan";
 import { readAccount, weaponRemoved } from "./account.svelte";
 
@@ -131,6 +131,15 @@ export const saveCopy = (item: Item, copy: Copy, confirmed: Partial<Progression>
   return row;
 });
 
+/** Apply all returned rows together, producing one local Inventory change. */
+export const saveWeaponSkillLevels = (item: Item, targets: WeaponSkillLevelTarget[], level: Progression["skill_level"]): Promise<Result<Copy[]>> =>
+  run(item, async () => {
+    const rows = await inventoryUpdateWeaponSkillLevels(item.id, targets, level);
+    const updated = new Map(rows.map((row) => [row.uid, row]));
+    put(item.kind, item.id, copiesOf(item).map((copy) => updated.get(copy.uid) ?? copy));
+    return rows;
+  });
+
 export const removeCopy = (item: Item, copy: Copy): Promise<Result<Copy>> => run(item, async () => {
   const row = await inventoryRemove(copy.kind, copy.uid, copy.revision);
   put(item.kind, item.id, copiesOf(item).filter((c) => c.uid !== copy.uid));
@@ -205,9 +214,9 @@ export function state(item: Item, { uncap, transcendence: t }: Pick<Progression,
 }
 
 /** Stored values this screen doesn't ask for, in words. `open` marks ones nobody confirmed for the copy as it is now. */
-export function also(copy: Copy): { text: string; open: boolean } | null {
+export function also(copy: Copy, includeSkillLevel = true): { text: string; open: boolean } | null {
   const { uncap, transcendence, level, skill_level, plus } = copy.progression;
-  const parts: [Field, string][] = [["level", level === null ? "" : `Lvl ${level}`], ["skill_level", skill_level === null ? "" : `Skill ${skill_level === "sp" ? "SP" : skill_level}`], ["plus", plus === null ? "" : `+${plus}`]];
+  const parts: [Field, string][] = [["level", level === null ? "" : `Lvl ${level}`], ["skill_level", !includeSkillLevel || skill_level === null ? "" : `Skill ${skill_level === "sp" ? "SP" : skill_level}`], ["plus", plus === null ? "" : `+${plus}`]];
   // A character's uncap isn't asked for either.
   if (copy.kind === "character") parts.unshift(["uncap", uncap === null ? "" : `${uncap}★`], ["transcendence", transcendence === null || transcendence === "none" ? "" : transcendence === "started" ? "Transcended" : `Transcendence stage ${transcendence}`]);
   const there = parts.filter(([, text]) => text);

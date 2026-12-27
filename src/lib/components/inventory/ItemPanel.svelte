@@ -5,6 +5,7 @@
   import { addCopy, also, canEdit, copiesOf, highest, offerOf, owned, possible, removeCopy, saveCopy, state as stateOf, type Failure, type Item } from "../../owned.svelte";
   import ElementMark from "../ElementMark.svelte";
   import ScrollRail from "../ScrollRail.svelte";
+  import GroupSkillEditor from "./GroupSkillEditor.svelte";
   import CopyEditor from "./CopyEditor.svelte";
   import SwordSkills from "./SwordSkills.svelte";
   import Picture from "./Picture.svelte";
@@ -16,7 +17,32 @@
 
   const copies = $derived(copiesOf(item));
   let open = $state<string | null>(untrack(() => copies[copies.length - 1]?.uid ?? null));
+  const selectedIndex = $derived(item.kind === "character" || item.gone ? -1 : copies.findIndex((copy) => copy.uid === open));
+  const selectedCopy = $derived(copies[selectedIndex]);
+  const selectedStage = $derived(selectedCopy ? stateOf(item, possible(item, selectedCopy.progression)) : "");
+  const stageUnverified = $derived(selectedCopy?.unverified.some((field) => field === "uncap" || field === "transcendence"));
+  // The shipped art has no verified stage renditions. Ultima and Atma files can
+  // also repeat across elements, so a neutral plate is safer for those copies.
+  const pictureMode = $derived(!selectedCopy ? "catalog" : item.series === "ultima" ? "neutral" : "generic");
   let working = $state(false);
+  let grouping = $state(false);
+  let batchNotice = $state("");
+  let groupButton = $state<HTMLButtonElement>();
+  let groupHost = $state<HTMLDivElement>();
+
+  async function openGroup() {
+    grouping = true;
+    batchNotice = "";
+    await tick();
+    groupHost?.querySelector("input")?.focus();
+  }
+
+  async function closeGroup(count?: number) {
+    grouping = false;
+    if (count !== undefined) batchNotice = `Saved skill level for ${count} ${count === 1 ? "copy" : "copies"}.`;
+    await tick();
+    groupButton?.focus();
+  }
   let body = $state<HTMLDivElement>();
   const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
@@ -55,10 +81,13 @@
 </script>
 
 <div class="top" style:--c={item.element && item.element !== "any" ? `var(--${item.element})` : "var(--gold)"}>
-  <span class="pic {item.kind}"><Picture {item} /></span>
+  <span class="pic {item.kind}"><Picture {item} mode={pictureMode} /></span>
   <div class="who">
     <h3>{item.name}</h3>
     {#if item.title}<p>{item.title}</p>{/if}
+    {#if selectedCopy}
+      <p class="stage-caption" aria-live="polite">Copy {selectedIndex + 1} · {selectedStage}{stageUnverified ? " (not confirmed)" : ""}</p>
+    {/if}
     <div class="tags">
       {#if !item.gone}<span class="tag">{item.rarity}</span>{/if}
       {#if item.element}<span class="tag">{#if item.element !== "any"}<ElementMark el={item.element} size={13} />{cap(item.element)}{:else}Any element{/if}</span>{/if}
@@ -86,7 +115,15 @@
         <div class="own"><b>✓ In your Inventory</b><button class="remove" aria-disabled={working} onclick={() => remove(copies[0])}>Remove from Inventory</button></div>
         {#if more}<p class="also">Also recorded: {more.text}{more.open ? " (not confirmed)" : ""}</p>{/if}
       {:else}
-      <div class="ch"><b>Your copies · {copies.length}</b>{#if !item.gone}<p>Leave a copy <i>Not specified</i> and SIERO assumes the highest progression it supports. Teams that use it say so.</p>{/if}</div>
+      <div class="ch"><b>Your copies · {copies.length}</b>{#if !item.gone}<p>Leave any field <i>Not specified</i> if you’re unsure. See the team’s progression details for values SIERO used.</p>{/if}</div>
+      {#if item.kind === "weapon" && !item.gone && copies.length > 1}
+        <button class="group-button" bind:this={groupButton} aria-expanded={grouping}
+          disabled={!canEdit() || grouping || working} onclick={openGroup}>Edit skill levels together</button>
+      {/if}
+      <p class="batch-notice" role="status">{batchNotice}</p>
+      {#if grouping}
+        <div bind:this={groupHost}><GroupSkillEditor {item} {copies} oncancel={() => closeGroup()} onsaved={closeGroup} /></div>
+      {:else}
       {#each copies as copy, i (copy.uid)}
         {@const p = item.gone ? copy.progression : possible(item, copy.progression)}
         {@const isOpen = open === copy.uid }
@@ -99,7 +136,7 @@
               <div class="offer"><p>A copy you removed earlier was <b>{stateOf(item, offer.previous.progression)}</b>. Is this the same one?</p>
                 <div><button class="btn dark" onclick={() => reuse(copy, offer!.previous.progression)}>Yes, use that</button><button class="btn" onclick={() => { offer = null; keepFocus(); }}>No</button></div></div>
             {/if}
-            {@const more = also(copy)}
+            {@const more = also(copy, item.gone)}
             <CopyEditor {item} {copy} removing={working} onremove={() => remove(copy)} />
             {#if item.kind === "weapon"}<SwordSkills {copy} />{/if}
             {#if more}<p class="also">Also recorded: {more.text}{more.open ? " (not confirmed)" : ""}</p>{/if}
@@ -107,6 +144,7 @@
         </div>
       {/each}
       {#if !item.gone}<button class="btn add" disabled={!canEdit()} onclick={add}>+ Add another copy</button>{/if}
+      {/if}
       {/if}
     {:else}
       <p class="quiet">Not in your Inventory.</p>
@@ -134,6 +172,9 @@
   .also { margin-top: 8px; font-size: 10.5px; font-weight: 600; line-height: 1.4; color: var(--ink-3); }
   .guess { font-style: italic; }
   .ch { margin: 12px 0 4px; } .ch b { font-size: 12px; font-weight: 850; } .ch p { margin-top: 3px; font-size: 10.5px; font-weight: 550; line-height: 1.4; color: var(--ink-2); }
+  .group-button { margin: 4px 0; color: var(--accent-text); font-size: 11px; font-weight: 800; text-decoration: underline; }
+  .group-button:disabled { opacity: .55; }
+  .batch-notice:not(:empty) { margin: 4px 0; font-size: 11px; color: var(--ink-2); }
   .copy + .copy { border-top: 1px solid var(--edge-2); }
   .line { width: 100%; display: flex; align-items: center; gap: 9px; padding: 8px 0; text-align: left; }
   .line > b { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; font-size: 10.5px; font-weight: 850; color: var(--accent-text); background: color-mix(in srgb, var(--gold) 20%, transparent); }
