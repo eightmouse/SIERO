@@ -143,7 +143,7 @@
       {#if builder.result}
         <h4>Assumed progression{#if sum.assumed.length}<em>{sum.assumed.length}</em>{/if}</h4>
         {#if sum.assumed.length}
-          <p>You haven't confirmed the progression of these pieces, so SIERO assumed the values below. If a copy is lower, the team is weaker than shown.</p>
+          <p>You haven't confirmed the progression of these pieces, so SIERO assumed the values below. Using a different progression value may change the recommendation or its numbers.</p>
           <ul class="pieces">{#each sum.assumed as c (c.kind + c.uid)}<li><span>{named(c)}</span><small>{assumption(c) || "Not confirmed"}</small></li>{/each}</ul>
         {:else}<p>None. You confirmed every piece this team uses.</p>{/if}
         {#if sum.lowered.length}

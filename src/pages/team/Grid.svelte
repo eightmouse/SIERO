@@ -7,6 +7,7 @@
   import { blade } from "../../lib/fit";
   import { ui, toast } from "../../lib/state.svelte";
   import { MAIN_WEAPON, GRID, GRID_ADDS, SUMMON_GROUPS, weaponArt, summonArt, type Weapon } from "../../lib/sample";
+  import { skillBoostChecks } from "./skillBoostChecks";
   import { weaponOrder } from "./weaponOrder";
   import { because, builder, team, current, generated, openSkills } from "../../lib/current.svelte";
   const build = $derived(generated());
@@ -20,11 +21,19 @@
   const real = $derived(team());
   import { isAssumed, openOf } from "./basis";
   let { more }: { /** Opens what the team rests on. */ more: () => void } = $props();
-  /** An Inventory piece only gets a tag when its progression was assumed. */
+  // Keep the engine's selected slot identity even when identical weapons are grouped visually.
   const assumed = (kind: "weapon" | "summon", at: number) => !!build && isAssumed(builder.personal, kind, at);
   /** Weapons whose skills SIERO picked and the player hasn't confirmed. */
   const picks = $derived(build ? openSkills() : []);
   const toCheck = (at: number) => picks.some((w) => w.position === at);
+  const countedUpgrade = (copy: Extract<Registered, { outcome: "selected" }>) =>
+    copy.standing === "upgrade" || copy.worth?.upgrade?.counted === true;
+  const countsUpgrade = (kind: "weapon" | "summon", position: number) => !!build &&
+    !!builder.personal?.copies.some((copy) => copy.outcome === "selected" && copy.kind === kind &&
+      copy.position === position && countedUpgrade(copy));
+  const cue = (kind: "weapon" | "summon", position: number) =>
+    kind === "weapon" && toCheck(position) ? "Check skills" :
+      countsUpgrade(kind, position) ? "Counts upgrade" : assumed(kind, position) ? "Assumed" : "";
   const tagOf = (s: DisplaySlot) => (build ? (builder.personal ? "" : "Test") : s.how === "Kept" ? "Kept" : s.how === "Swapped" ? "Swap" : "Open");
   const idOf = (s: DisplaySlot) => (s.how === "Open" ? "" : s.id);
   const nameOf = (s: DisplaySlot) => (s.how === "Open" ? s.wiki : s.name);
@@ -39,15 +48,16 @@
   const vacant = $derived({ weapon: build ? openOf(builder.personal, "weapon") : 0, summon: build ? openOf(builder.personal, "summon") : 0, sub_aura: build ? openOf(builder.personal, "sub_aura") : 0 });
   const grid: W[] = $derived(real ? [...order.slice(1).map(slot => {
     const s = real!.weapons[slot];
-    return { id: idOf(s), name: nameOf(s), tag: toCheck(slot) ? "Check skills" : assumed("weapon", slot) ? "Assumed" : tagOf(s), assumed: assumed("weapon", slot) || toCheck(slot), img: `weapon_b_${idOf(s)}.png`,
+    const label = cue("weapon", slot);
+    return { id: idOf(s), name: nameOf(s), tag: label || tagOf(s), assumed: !!label, img: `weapon_b_${idOf(s)}.png`,
       open: s.how === "Open", swap: s.how === "Swapped" };
   }), ...Array.from({ length: vacant.weapon }, (): W => ({ name: "Open", open: true, vacant: true }) as W)] : GRID);
   /** Where the summons start among the pieces. */
   const first = $derived(build ? order.length : grid.length + 1);
   const summons = $derived(real ? [
-    { label: "Main & support", size: "big" as const, items: real.summons.slice(0, 2).map((s, i) => ({ id: idOf(s), role: i ? "SUPPORT" : "MAIN", name: nameOf(s).replace(" (friend summon)", ""), note: i ? "a friend's summon" : assumed("summon", 0) ? "assumed" : tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })) },
-    { label: "Sub summons", size: "" as const, items: [...real.summons.slice(2, 6).map((s, i) => ({ id: idOf(s), role: "SUB", name: nameOf(s), note: assumed("summon", i + 2) ? "assumed" : tagOf(s) === "Kept" ? "as recorded" : tagOf(s).toLowerCase() })), ...Array.from({ length: vacant.summon }, () => ({ id: "", role: "SUB", name: "Open", note: "your choice" }))] },
-    { label: "Extra subs", size: "ex" as const, items: [...real.summons.slice(6).map((s, i) => ({ id: idOf(s), role: "EXTRA", name: nameOf(s), note: assumed("summon", i + 6) ? "assumed" : "" })), ...Array.from({ length: vacant.sub_aura }, () => ({ id: "", role: "EXTRA", name: "Open", note: "your choice" }))] },
+    { label: "Main & support", size: "big" as const, items: real.summons.slice(0, 2).map((s, i) => ({ id: idOf(s), role: i ? "SUPPORT" : "MAIN", name: nameOf(s).replace(" (friend summon)", ""), note: i ? "a friend's summon" : (cue("summon", 0) || (tagOf(s) === "Kept" ? "as recorded" : tagOf(s))).toLowerCase() })) },
+    { label: "Sub summons", size: "" as const, items: [...real.summons.slice(2, 6).map((s, i) => ({ id: idOf(s), role: "SUB", name: nameOf(s), note: (cue("summon", i + 2) || (tagOf(s) === "Kept" ? "as recorded" : tagOf(s))).toLowerCase() })), ...Array.from({ length: vacant.summon }, () => ({ id: "", role: "SUB", name: "Open", note: "your choice" }))] },
+    { label: "Extra subs", size: "ex" as const, items: [...real.summons.slice(6).map((s, i) => ({ id: idOf(s), role: "EXTRA", name: nameOf(s), note: cue("summon", i + 6).toLowerCase() })), ...Array.from({ length: vacant.sub_aura }, () => ({ id: "", role: "EXTRA", name: "Open", note: "your choice" }))] },
   ].filter((g) => g.items.length) : SUMMON_GROUPS);
   // for a real team: every piece that differs from the recorded one, and why
   const changes = $derived(real?.reference ? [...real.weapons, ...real.summons].filter((s) => s.how !== "Kept") : []);
@@ -122,6 +132,8 @@
   const weaponGroups = $derived(groupsOf("weapon"));
   const summonGroups = $derived(groupsOf("summon"));
   const chosenGroup = $derived(items.filter((item) => sameGroup(item, chosen)));
+  const boostChecks = $derived(chosen?.kind === "weapon"
+    ? skillBoostChecks(build?.evaluation, chosenGroup.map((piece) => piece.slot)) : []);
   const isChosen = (i: number) => !!build && sameGroup(items[i], chosen);
   const positions = (members: Item[]) => {
     const grid = members.filter((m) => m.role !== "Main hand").map((m) => +m.role.replace("Grid ", ""));
@@ -156,12 +168,20 @@
   /** A summon in one of the four ordinary sub places without a sub aura that counts. The engine lists each one that does. */
   const statsOnly = $derived(!!build && chosen?.kind === "summon" && chosen.slot >= 2 && chosen.slot <= 5 && !explanation.shared.length);
   /** Which of the player's copies fill the chosen entry, and what was assumed about them. */
-  const used = $derived((builder.personal?.copies ?? []).flatMap((c) =>
-    c.outcome === "selected" && c.kind === chosen?.kind && chosenGroup.some((m) => m.slot === c.position)
-      ? [below(c) && `Counts at ${below(c)}.${c.limits.includes("transcendence_left_out") ? " What transcendence adds isn't included." : ""}`,
-        // One counted with an upgrade says so where the upgrade is explained. What it has now is known.
-        restsOnProgress(c) && !c.worth?.upgrade?.counted && `Assumed: ${assumption(c) || "progression not confirmed"}. You haven't confirmed this copy.`].filter((line) => !!line) : [])
-    .filter((line, i, all) => all.indexOf(line) === i));
+  const used = $derived((builder.personal?.copies ?? []).flatMap((copy) => {
+    if (!build || copy.outcome !== "selected" || copy.kind !== chosen?.kind) return [];
+    const member = chosenGroup.find((piece) => piece.slot === copy.position);
+    if (!member) return [];
+    const lower = below(copy);
+    const lines = [
+      lower && `Counts at ${lower}.${copy.limits.includes("transcendence_left_out") ? " What transcendence adds isn't included." : ""}`,
+      restsOnProgress(copy) && !countedUpgrade(copy) &&
+        `Assumed: ${assumption(copy) || "progression not confirmed"}. You haven't confirmed this copy.`,
+      copy.standing === "upgrade" && !copy.worth?.upgrade?.counted &&
+        `The team counts this copy with an upgrade${assumption(copy) ? ` to ${assumption(copy)}` : ""}.`,
+    ].filter((line): line is string => typeof line === "string" && line.length > 0);
+    return lines.length ? [{ uid: copy.uid, role: member.role, lines }] : [];
+  }));
   /** The skills the player chooses in the game, for each copy of the chosen entry: theirs, or picked by SIERO. */
   const chosenSkills = $derived((builder.personal?.copies ?? []).flatMap((c) => {
     if (!build || c.outcome !== "selected" || c.kind !== "weapon" || chosen?.kind !== "weapon" || !c.weapon_skills?.length || !chosenGroup.some((m) => m.slot === c.position)) return [];
@@ -207,7 +227,7 @@
       <div class="tl wt main" class:chosen={isChosen(0)} class:marked={!!(real ? elementOf(main.id) : main.element)} data-tip={main.id ? `weapon:${main.id}` : undefined}><div class="fc"><div class="in">
         {@render inspect(0)}
         {#if main.id && main.img}<img class="wflat main" src={art(main.img)} alt="" />{:else if main.id}<img class="wf" src={art(weaponArt(main.id))} alt="" use:blade={{ angle: 64, inset: 22 }} />{/if}
-        <span class="tg">MAIN</span><b class="nm">{main.name}<small>{main.note}{build && toCheck(order[0]) ? " · check skills" : build && assumed("weapon", 0) ? " · assumed" : ""}</small></b>
+        <span class="tg">MAIN</span><b class="nm">{main.name}<small>{main.note}{cue("weapon", 0) ? " · " + cue("weapon", 0).toLowerCase() : ""}</small></b>
         {#if main.maxUncap}<span class="stars">{#each Array(main.maxUncap) as _, k}<i class:on={k < main.uncap}>★</i>{/each}</span>{/if}
         <span class="el"><ElementMark el={real ? elementOf(main.id) : main.element} size={18} /></span>
         {#if main.sl}<span class="sl">SL {main.sl}</span>{/if}
@@ -298,7 +318,7 @@
               {#if s.id || !build}{@render inspect(index)}{/if}
               {#if s.id}<img src={art(summonArt(s.id))} alt="" />{/if}<span class="shd"></span><span class="sheen"></span>
               <span class="sel" hidden={!s.id || !!real && !elementOf(s.id)}><ElementMark el={real ? elementOf(s.id) : "fire"} size={g.size === "ex" ? 15 : 17} /></span>
-              <span class="lab"><small>{s.role}</small><b>{s.name}</b><span class:guess={s.note === "assumed"}>{s.note}</span></span>
+              <span class="lab"><small>{s.role}</small><b>{s.name}</b><span class:guess={s.note === "assumed" || s.note === "counts upgrade"}>{s.note}</span></span>
             </div></div></div>
           {/each}
         </div></div>
@@ -310,12 +330,23 @@
     <div id="equip-pop" class="epop" class:above={popAt.above} role="dialog" tabindex="-1" aria-label="{chosen.name}: contribution" bind:this={popEl}
       style:left="{popAt.x}px" style:top="{popAt.y}px" style:max-height="{Math.min(430, popAt.above ? popAt.y : room - popAt.y)}px" onclick={(e) => e.stopPropagation()}>
       <strong>{chosen.name}{chosenGroup.length > 1 ? ` ×${chosenGroup.length}` : ""}<span>{chosen.kind === "weapon" ? positions(chosenGroup) : chosen.role === "Support" ? "Friend support" : chosen.role}</span></strong>
-      {#each used as line}<p class="quiet">{line}</p>{/each}
+      {#each used as copy (copy.uid)}
+        {#each copy.lines as line}<p class="quiet">{#if chosenGroup.length > 1}<b>{copy.role}.</b>{" "}{/if}{line}</p>{/each}
+      {/each}
       {#each chosenSkills as c (c.uid)}
         <b class="lbl">Its skills</b>
         {#each c.skills as s (s.slot)}<p class="copy"><b>Skill {s.slot}</b> {s.name}<span>{" · " + s.is}</span></p>{/each}
         {#if c.open}<p class="quiet">Your weapon may have other skills. <button class="check" onclick={more}>Check them</button></p>{/if}
       {/each}
+      {#if boostChecks.length}
+        <b class="lbl">Weapon skill boost thresholds</b>
+        {#each boostChecks as check}
+          <p class="copy"><b>{#if chosenGroup.length > 1}{chosenGroup.find((piece) => piece.slot === check.position)?.role}{" · "}{/if}{check.ability ?? "Weapon effect"}</b>
+            <span> · {check.status} · Needs {format.format(check.threshold)}% skill boost{check.amount !== null ? ` · ${format.format(check.amount)}% counted` : ""}</span>
+          </p>
+          {#if check.influence}<p class="quiet">{check.influence}</p>{/if}
+        {/each}
+      {/if}
       {#each worths as w}<Worth worth={w.worth} kind={chosen.kind === "weapon" ? "weapon" : "summon"} label={worths.length > 1 ? positions(w.members) : ""} />{/each}
       <b class="lbl">Counted in this build</b>
       {#each explanation.shared as message}<p>{message}</p>{/each}

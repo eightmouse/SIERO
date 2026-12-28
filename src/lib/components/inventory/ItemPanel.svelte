@@ -23,7 +23,7 @@
   const stageUnverified = $derived(selectedCopy?.unverified.some((field) => field === "uncap" || field === "transcendence"));
   // The shipped art has no verified stage renditions. Ultima and Atma files can
   // also repeat across elements, so a neutral plate is safer for those copies.
-  const pictureMode = $derived(!selectedCopy ? "catalog" : item.series === "ultima" ? "neutral" : "generic");
+  const pictureMode = $derived(item.series === "ultima" ? "neutral" : selectedCopy ? "generic" : "catalog");
   let working = $state(false);
   let grouping = $state(false);
   let batchNotice = $state("");
