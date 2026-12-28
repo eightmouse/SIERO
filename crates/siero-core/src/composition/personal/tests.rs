@@ -753,6 +753,51 @@ fn a_skill_that_needs_280_percent_counts_from_exactly_there() {
     assert_eq!(refused(&rules, &store, &ask(1)), Reason::UnsupportedEncounter);
 }
 
+/// Two stronger stat summons have less skill boost. The third is worth keeping only
+/// when its aura switches on the weapon's team-wide amplification.
+#[test]
+fn a_main_summon_that_activates_a_weapon_threshold_survives_the_shortlist() {
+    use evaluation::{Domain, Reason as Why, Status};
+    for (last_aura, wins, status, reason) in [
+        (140, true, Status::Active, None),
+        (139, false, Status::Inactive, Some(Why::SkillBoostTooLow)),
+    ] {
+        let mut sql = "DELETE FROM effects WHERE source_kind='summon_aura';
+            UPDATE effects SET modifier_group='omega' WHERE source_kind='weapon_skill';
+            UPDATE summons SET atk_max=2500;
+            UPDATE summons SET atk_max=3900 WHERE id='s1';
+            UPDATE summons SET atk_max=3600 WHERE id='s2';
+            UPDATE summons SET atk_max=100 WHERE id='s3';".to_string();
+        for (id, value) in [("s1", 134), ("s2", 138), ("s3", last_aura), ("s8", 140)] {
+            sql.push_str(&format!("UPDATE summons SET aura='{value}% boost to Oceansoul''s weapon skills.' WHERE id='{id}';
+                INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,certainty)
+                VALUES ('summon_aura','{id}:main','aura_boost','omega','{{\"value\":{value}}}','documented');"));
+        }
+        sql.push_str(&second("w1", &[("damage_amp", json!({"value":30}), Some("advantage;boost_at_least:280;unique:test amplification"))]));
+        let skills = ["c1", "c2", "c3"].map(|id| (id, json!({"triple":true, "echo":true, "debuffs":["atk down"]})));
+        let (mut store, rules) = setup_with(1, &skills, &sql);
+        enough(&mut store);
+        let request = Request { required_weapons: (1..=9).collect(), sub_aura_slots: false, ..ask(1) };
+        let snapshot = store.snapshot().unwrap();
+        let element = rules.encounter(&request.raid).unwrap();
+        let assets = rules.resolve(rules.catalog.resolve(&snapshot)).unwrap();
+        let mut pool = collect(&rules, &assets, element, &request);
+        let class = packages(&rules, &request).unwrap();
+        let Prepared { mut catalog, mut inventory, jobs, .. } = prepare(&rules, &mut pool, element, &request, class)
+            .unwrap_or_else(|why| panic!("{why:?}"));
+        inventory.jobs = jobs;
+        catalog.explain = true;
+        let build = |search| catalog.build_for(&inventory, &request.raid, true, search, request.plan).unwrap();
+        let bounded = build(Search::Bounded);
+        let exact = build(Search::Exhaustive);
+        assert_eq!(exact.selections.summons[0].id == "s3", wins, "{last_aura}");
+        assert_eq!(bounded.selections.summons[0].id == "s3", wins, "{last_aura}");
+        assert_eq!(bounded.priority, exact.priority);
+        let effects = bounded.evaluation.unwrap().effects;
+        assert!(effects.iter().any(|e| e.domain == Some(Domain::DamageAmplified) && e.status == status && e.reason == reason));
+    }
+}
+
 /// Nine locked copies, and five hands of which w6 has the least ATK.
 fn locked(n: usize, store: &mut Store) -> Request {
     for i in 1..=6 { own(store, Kind::Character, &format!("c{i}"), json!({})); }
