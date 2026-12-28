@@ -1027,15 +1027,18 @@ fn sub_boosts_of(values: [f64; 2]) -> impl Iterator<Item = Bonus> {
     SUB_BOOSTS.into_iter().zip(values).filter(|(_, v)| *v > 0.).map(|(group, v)| bonus("aura_boost", group, v))
 }
 
+fn needs_skill_boost(b: &Bonus) -> bool {
+    b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p.starts_with("boost_at_least:")))
+}
+
 /// This weapon as an upper bound counts it: what it gives, and what it takes away only if every
 /// grid in question has it (`certain`). A penalty that depends on the rest of the grid isn't
 /// certain, and boosts could only make one larger, so it counts without them. Everything the
 /// evaluator adds up only grows with more of such weapons.
 fn at_best(w: &GridWeapon, certain: bool) -> Cow<'_, GridWeapon> {
     if w.bonuses.iter().all(|b| b.value >= 0.) { return Cow::Borrowed(w); }
-    let depends = |b: &Bonus| b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p.starts_with("boost_at_least:")));
     let mut w = w.clone();
-    w.bonuses.retain(|b| b.value >= 0. || (certain && !depends(b)));
+    w.bonuses.retain(|b| b.value >= 0. || (certain && !needs_skill_boost(b)));
     for b in w.bonuses.iter_mut().filter(|b| b.value < 0.) {
         b.condition = Some(b.condition.take().map_or("fixed".into(), |c| format!("{c};fixed")));
     }
@@ -1055,7 +1058,7 @@ fn stops_bar(w: &GridWeapon) -> bool {
 /// a penalty, or a skill that needs a certain boost: others only give more of what they already give.
 fn boosts_can_decide(w: &GridWeapon) -> bool {
     w.bonuses.iter().any(|b| b.stat == "double_attack_rate"
-        && (b.value < 0. || b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p.starts_with("boost_at_least:")))))
+        && (b.value < 0. || needs_skill_boost(b)))
 }
 /// Double attack before its limits, which hide how far a grid is from having any.
 struct DoubleAttack(f64);
@@ -1269,12 +1272,19 @@ impl Catalog {
         let boost = grids.added(most, grid);
         let subs = self.most_boosts.0;
         let charge = Grids::charge(grid);
+        let threshold_amplification = grid.iter().any(|k| k.threshold_amplification);
         let mut options: Vec<_> = setups.iter_mut().filter_map(|setup| {
             let route = |g: &engine::Breakdown| Route { attack: has_attack(g), charge, double: g.double_attack > BASE_DOUBLE_ATTACK };
             let g = grids.read(grid, &mut setup.least, [0; 2]);
             let own = route(&g);
             let most = if boost != [0; 2] || subs != [0.; 2] { route(&grids.read(grid, &mut setup.most, boost)) } else { own };
-            most.attack.then_some(((own, most), g.raw_per_hit * g.expected_hits, setup))
+            let mut attack = g.raw_per_hit * g.expected_hits;
+            // The ordinary ATK proxy can hide a main aura that switches an equipped
+            // weapon's amplification on. Compare the team-wide part this setup earns.
+            if threshold_amplification {
+                attack *= 1. + (g.amplify - g.normal_amplify) / 100.;
+            }
+            most.attack.then_some(((own, most), attack, setup))
         }).collect();
         options.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.2.main.cmp(b.2.main)));
         let mut seen = BTreeSet::new();

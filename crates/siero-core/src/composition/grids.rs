@@ -8,6 +8,8 @@ use crate::engine::{Fight, LimitedAt, Open, Ready, ReadyAura, Work};
 pub(super) struct Known<'a> {
     pub piece: Piece<'a>,
     pub ready: Ready<'a>,
+    /// The main aura can switch a team-wide damage amplifier on.
+    pub threshold_amplification: bool,
     /// Its equip limits, one bit each.
     limits: u32,
     /// The families of this element that it has, one bit each. The last is the Omega family.
@@ -66,6 +68,7 @@ impl<'a, 'r> Grids<'a, 'r> {
         let (copy, w) = piece;
         Known {
             piece, ready: Ready::lean(w, &self.ctx),
+            threshold_amplification: w.bonuses.iter().any(|b| b.stat == "damage_amp" && needs_skill_boost(b)),
             limits: equip_limits(w).iter().fold(0, |bits, l| bits | 1 << *l as u32),
             families: self.families.iter().enumerate().filter(|(_, f)| w.families.iter().any(|own| own == *f)).fold(0, |bits, (n, _)| bits | 1 << n),
             charge: [true, false].map(|main| self.catalog.supports_ca(w, main)), stops_bar: stops_bar(w),
