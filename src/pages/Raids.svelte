@@ -13,6 +13,8 @@
   import { inApp, type Raid, type RaidStates } from "../lib/api";
   import ScrollRail from "../lib/components/ScrollRail.svelte";
   import { builder, generate, sampleAllowed, sourceNow, type Source } from "../lib/current.svelte";
+  import { choices, loadChoices } from "../lib/account.svelte";
+  onMount(() => { if (inApp) void loadChoices(); });
   onMount(loadProfiles);
   const profiles = $derived(encounters.profiles);
   const message = $derived(encounters.message);
@@ -153,6 +155,10 @@
                 <option value="inventory">Your Inventory</option><option value="sample">Test inventory</option>
               </select></label>
             {/if}
+            {#if profile && sourceNow() === "inventory" && choices.data?.full_auto_filter}
+              <label class="fa"><input type="checkbox" bind:checked={builder.fullAuto} disabled={builder.pending || !!ui.reveal} />Full Auto filter</label>
+              <p>Skip reviewed character skills that may need manual input. Timing and clears are unverified.</p>
+            {/if}
             {#if profile?.plans.length}
               <label>Strategy <select bind:value={builder.plan} disabled={builder.pending || !!ui.reveal}>
                 {#each profile.plans as plan}<option value={plan}>{planLabel[plan]}</option>{/each}
@@ -255,6 +261,8 @@
   .dfoot { flex: none; padding: 10px 18px 18px; box-shadow: 0 -1px 0 var(--edge-2); }
   .dfoot .btn { width: 100%; justify-content: center; }
   .dfoot .btn:active, .dfoot .btn:disabled { transform: scale(.98); box-shadow: inset 0 2px 6px #0003; cursor: progress; }
+  .ready label.fa { display: flex; align-items: center; cursor: pointer; }
+  .fa input { appearance: auto; width: 15px; height: 15px; }
   .ready label { display: grid; gap: 5px; margin-top: 10px; font-weight: 800; color: var(--ink-2); }
   select { width: 100%; padding: 8px 12px; border: 1px solid var(--gold); border-radius: 10px;
     background: var(--tile); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer;

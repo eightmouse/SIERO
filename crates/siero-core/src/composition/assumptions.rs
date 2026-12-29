@@ -13,11 +13,12 @@ use super::weapon_stages::{Grand, Opus, SkillGap, Skills, Sword};
 use rusqlite::OptionalExtension;
 use std::collections::{HashMap, HashSet};
 
+mod review;
 #[cfg(test)]
 mod tests;
 
 /// Raise this whenever the same snapshot and pack could resolve differently.
-pub const POLICY: &str = "p5.5-2";
+pub const POLICY: &str = "p5.5-3";
 
 /// Series that personal teams can use on top of the ordinary ones. The
 /// general rules read their skills: conditions, limits, and costs that nothing rates. A weapon with
@@ -284,6 +285,7 @@ const LOWER_STAGES: std::ops::RangeInclusive<u32> = 3..=4;
 
 /// Everything resolution needs, read once from the pack.
 pub struct Rules {
+    review: review::Review,
     pub catalog: RuntimeCatalog,
     pub(super) facts: Facts,
     /// Only explains finished teams.
@@ -645,11 +647,33 @@ impl Rules {
             }
         }
         Ok(Self {
+            review: review::Review::load(game, &facts)?,
             timing, timed,
             hp, lower_hp, elements,
             catalog: RuntimeCatalog::load(game)?, races: races(game)?, specialties: specialties(game)?,
             facts, kits, arms, stones, summons, unread_subs, staged: stages::load(), swords, opus, anklets, choices, index, left_out,
         })
+    }
+
+    pub fn has_full_auto_filter(&self) -> bool {
+        !self.review.excluded.is_empty()
+    }
+
+    /// Only the inventory builder opts in. Keep both the ranking and timing explanation
+    /// from counting excluded actions. No account or shared pack rows are changed.
+    pub fn into_full_auto(mut self) -> Result<Self> {
+        if !self.has_full_auto_filter() {
+            return Err("This pack has no matching Full Auto skill review.".into());
+        }
+        let excluded = &self.review.excluded;
+        for actor in self.facts.actors.values_mut() {
+            actor.skills.retain(|s| !excluded.contains(&s.source));
+        }
+        for kit in self.kits.values_mut() {
+            kit.abilities.retain(|(key, _)| !excluded.contains(key));
+        }
+        self.timed.retain(|key, _| !excluded.contains(key));
+        Ok(self)
     }
 
     /// Every selectable skill the catalog lists for a weapon, for later comparison. Never a default.
@@ -1096,7 +1120,10 @@ impl Rules {
         let level = match (number(seen.level), level_cap(c.kind, stars)) {
             (Observation::Confirmed(n), _) if level_beyond(c, top) => { gaps.push(Gap::NoValuesAtLevel(n)); None }
             (Observation::Unverified(_), _) if level_beyond(c, top) => { gaps.push(Gap::Unconfirmed(Field::Level)); None }
-            // Nothing says at which level the pack's summon values were taken.
+            (Observation::Confirmed(n), _) if c.kind == Kind::Summon && stars_confirmed && known
+                && self.review.levels.get(&c.item_id).and_then(|levels| levels.get(&stars)) == Some(&n)
+                => Some(Setting { value: n, basis: Basis::Confirmed }),
+            // Without matching evidence, a stat row alone does not establish the level.
             (Observation::Confirmed(n), _) if c.kind == Kind::Summon => { gaps.push(Gap::NoValuesAtLevel(n)); None }
             (Observation::Unverified(_), _) if c.kind == Kind::Summon => { gaps.push(Gap::Unconfirmed(Field::Level)); None }
             (Observation::Absent, _) if c.kind == Kind::Summon => None,

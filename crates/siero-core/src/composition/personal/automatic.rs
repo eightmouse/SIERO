@@ -537,6 +537,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
 /// What the player can be asked about. It says nothing about what an account has.
 #[derive(Debug, Serialize)]
 pub struct Choices {
+    pub full_auto_filter: bool,
     pub classes: Vec<ClassChoice>,
     pub skills: Vec<SkillChoice>,
     pub supports: Vec<SupportChoice>,
@@ -594,6 +595,7 @@ pub fn choices(rules: &Rules) -> Choices {
     }).collect();
     supports.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
     Choices {
+        full_auto_filter: rules.has_full_auto_filter(),
         classes, skills: skills.into_values().collect(), supports,
         weapon_skills: rules.stated_skills().map(|(id, list)| (id.into(), list.into_iter().cloned().collect())).collect(),
     }

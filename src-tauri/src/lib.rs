@@ -23,6 +23,7 @@ struct AppState {
     mechanics: Option<String>,
     /// Rules for teams from the player's own Inventory, read from the pack once.
     rules: OnceLock<Rules>,
+    full_auto_rules: OnceLock<Rules>,
     /// Weapon pictures filed under another number than their catalog ID.
     pictures: std::collections::BTreeMap<String, String>,
     /// Set only in a private review build.
@@ -50,26 +51,28 @@ async fn encounter_profiles(state: State<'_, AppState>) -> Result<std::collectio
 }
 
 /// Reads the rules on first use. The lock on the pack is not held while a team is being built.
-fn rules(state: &AppState) -> Result<&Rules, String> {
-    if state.rules.get().is_none() {
+fn rules(state: &AppState, full_auto: bool) -> Result<&Rules, String> {
+    let cache = if full_auto { &state.full_auto_rules } else { &state.rules };
+    if cache.get().is_none() {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        if state.rules.get().is_none() {
-            let _ = state.rules.set(Rules::load(db.game()).map_err(|e| e.to_string())?);
+        if cache.get().is_none() {
+            let rules = Rules::load(db.game())?;
+            let _ = cache.set(if full_auto { rules.into_full_auto()? } else { rules });
         }
     }
-    state.rules.get().ok_or_else(|| "The rules couldn't be read.".into())
+    cache.get().ok_or_else(|| "The rules couldn't be read.".into())
 }
 
 /// The classes, class skills, support summons and weapon skills the player can state.
 #[tauri::command]
 async fn team_choices(state: State<'_, AppState>) -> Result<automatic::Choices, String> {
-    Ok(automatic::choices(rules(&state)?))
+    Ok(automatic::choices(rules(&state, false)?))
 }
 
 /// A team from the registered Inventory. A refusal is a normal answer, and nothing is filled in.
 #[tauri::command]
-async fn inventory_team(state: State<'_, AppState>, wish: automatic::Wish) -> Result<Reply, String> {
-    let rules = rules(&state)?;
+async fn inventory_team(state: State<'_, AppState>, wish: automatic::Wish, full_auto: Option<bool>) -> Result<Reply, String> {
+    let rules = rules(&state, full_auto.unwrap_or(false))?;
     // Edits stay possible while the team is being built.
     let snapshot = state.inventory.lock().map_err(|e| e.to_string())?.snapshot().map_err(|e| e.to_string())?;
     automatic::recommend(rules, &snapshot, &wish).map(|answer| Reply::new(rules, answer)).map_err(|e| e.to_string())
@@ -566,6 +569,7 @@ pub fn run() {
                 review,
                 mechanics,
                 rules: OnceLock::new(),
+                full_auto_rules: OnceLock::new(),
                 db: Mutex::new(db),
                 inventory: Mutex::new(inventory),
                 recognizer,

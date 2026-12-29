@@ -46,7 +46,8 @@ SUMMON_FIELDS = [
 
 
 def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permission: str | None = None,
-          snapshot_time: dt.datetime | None = None, raid_pages: Path | None = None) -> dict[str, int]:
+          snapshot_time: dt.datetime | None = None, raid_pages: Path | None = None,
+          inventory_review: Path | None = None) -> dict[str, int]:
     started = time.monotonic()
     if snapshot_time is not None and (not wiki.offline or snapshot_time.utcoffset() != dt.timedelta(0)):
         raise ValueError("Snapshot replay requires offline inputs and a UTC build time")
@@ -150,6 +151,9 @@ def build(out: Path, wiki: Wiki, *, art_dir: Path | None = None, network_permiss
     facts = compile_facts(db, raid_raw)
     db.execute("INSERT INTO meta VALUES (?, ?)",
                ("composition", json.dumps(facts, ensure_ascii=False, sort_keys=True)))
+    if inventory_review is not None:
+        from .inventory_review import embed
+        embed(db, facts, json.loads(inventory_review.read_text(encoding="utf-8")))
     raid_immunities.embed(db, raid_pages or wiki.cache_dir / "raid-pages", facts["raids"], facts["built_at"])
     db.execute("INSERT INTO meta VALUES (?, ?)", ("unlock_requirements", json.dumps(
         unlock_requirements(db, facts["built_at"]), ensure_ascii=False, sort_keys=True)))
@@ -191,6 +195,7 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=OUT_DIR / "game.sqlite")
     parser.add_argument("--cache", type=Path, default=CACHE_DIR)
     parser.add_argument("--raid-pages", type=Path, help="rendered raid pages with their index.json (default: raid-pages in the cache)")
+    parser.add_argument("--inventory-review", type=Path, help="reviewed summon levels and Full Auto exclusions (JSON)")
     parser.add_argument("--art", type=Path, default=ROOT / "design" / "art")
     parser.add_argument("--refresh", action="store_true", help="ignore cached wiki responses (requires source permission)")
     parser.add_argument("--network-permission", help="documented permission from the wiki operators for API acquisition")
@@ -198,7 +203,8 @@ def main() -> None:
     if args.refresh and not args.network_permission:
         parser.error("The wiki disallows automated API requests; refresh requires documented operator permission")
     counts = build(args.out, Wiki(args.cache, use_cache=not args.refresh, offline=not bool(args.network_permission)),
-                   art_dir=args.art, network_permission=args.network_permission, raid_pages=args.raid_pages)
+                   art_dir=args.art, network_permission=args.network_permission, raid_pages=args.raid_pages,
+                   inventory_review=args.inventory_review)
     print(f"Wrote {args.out}")
     for table, n in counts.items():
         print(f"  {table:<20} {n:>10}")

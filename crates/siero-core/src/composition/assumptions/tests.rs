@@ -532,6 +532,55 @@ fn a_summon_below_its_highest_uncap_has_the_aura_of_that_uncap() {
     assert_eq!(at("p", 3).unwrap_err(), [Gap::NoValuesAtUncap(3)]);
 }
 
+#[test]
+fn exact_summon_levels_require_the_same_stage_stats_and_confirmed_level() {
+    let db = game();
+    db.execute_batch("
+        UPDATE summons SET hp_max=700 WHERE id='s';
+        INSERT INTO equipment_stats VALUES ('summon','s',4,2500,700);
+    ").unwrap();
+    let set_review = |hp: u32| {
+        let data = json!({"built_at":"fixture", "levels":[["s",4,150,2500,hp]], "excluded":[]});
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('inventory_review_v1',?1)", [data.to_string()]).unwrap();
+    };
+    let at = |level: u32, unverified: &[Field]| {
+        let rules = Rules::load(&db).unwrap();
+        let snapshot = seen(Kind::Summon, "s", json!({"uncap":4,"level":level}), unverified);
+        let State::Resolved { current, .. } = run(&rules, &snapshot).assets.remove(0).state else { panic!() };
+        current
+    };
+    assert!(at(150, &[]).is_err());
+    set_review(700);
+    assert_eq!(at(150, &[]).unwrap().level, Some(set(150, Basis::Confirmed)));
+    assert!(at(149, &[]).is_err());
+    assert!(at(150, &[Field::Level]).is_err());
+    assert!(at(150, &[Field::Uncap]).is_err());
+    set_review(701);
+    assert!(at(150, &[]).is_err());
+}
+
+#[test]
+fn reviewed_actions_are_opt_in_and_bound_to_the_same_pack() {
+    let db = game();
+    let set_review = |built: &str, key: &str, name: &str| {
+        let data = json!({"built_at":built, "levels":[], "excluded":[[key,name]]});
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('inventory_review_v1',?1)", [data.to_string()]).unwrap();
+        Rules::load(&db).unwrap()
+    };
+    assert!(!Rules::load(&db).unwrap().has_full_auto_filter());
+    for (built, key, name) in [("old", "a:skill:1", "One"), ("fixture", "a:skill:1", "Changed"),
+                               ("fixture", "a:support:1", "One")] {
+        assert!(set_review(built, key, name).into_full_auto().is_err());
+    }
+    let rules = set_review("fixture", "a:skill:1", "One");
+    assert_eq!(rules.facts.actors["a"].skills.len(), 3);
+    let filtered = rules.into_full_auto().unwrap();
+    assert_eq!(filtered.facts.actors["a"].skills.len(), 2);
+    assert!(filtered.kits["a"].abilities.iter().all(|(key, _)| key != "a:skill:1"));
+    assert_eq!(filtered.facts.actors["b"].skills.len(), 4);
+    assert_eq!(Rules::load(&db).unwrap().facts.actors["a"].skills.len(), 3);
+}
+
 /// One Opus that opens its second skill at level 120 and its third at 200, and transcends after that.
 #[test]
 fn an_opus_counts_with_the_stated_skills_of_its_stars() {

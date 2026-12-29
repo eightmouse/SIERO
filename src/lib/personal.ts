@@ -14,7 +14,7 @@ export interface SkillChoice { key: string; name: string; /** false: it can neve
 export interface SupportChoice { id: string; name: string; element: string; uncaps: number[]; lending: Lending }
 /** `from_uncap`: the stars from which a copy has this slot. 0 when no limit is known. `optional`: a copy counts without it. */
 export interface WeaponSkill { slot: number; from_uncap: number; key: string; upgrade: number; unlock_level: number; name: string; optional: boolean }
-export interface Choices { classes: ClassChoice[]; skills: SkillChoice[]; supports: SupportChoice[]; weapon_skills: Record<string, WeaponSkill[]> }
+export interface Choices { full_auto_filter?: boolean; classes: ClassChoice[]; skills: SkillChoice[]; supports: SupportChoice[]; weapon_skills: Record<string, WeaponSkill[]> }
 
 export interface Known { unlocked: string[]; locked: string[] }
 export type Standing = "confirmed" | "not_confirmed";
@@ -97,7 +97,7 @@ export interface Personal {
 export interface Reply { team: Generated | null; refusal: Refusal | null; personal: Personal }
 
 export const teamChoices = () => invoke<Choices>("team_choices");
-export const inventoryTeam = (wish: Wish) => invoke<Reply>("inventory_team", { wish });
+export const inventoryTeam = (wish: Wish, fullAuto = false) => invoke<Reply>("inventory_team", { wish, fullAuto });
 
 /** The name of a code, whether it stands alone or carries data. */
 export const codeOf = (code: string | object): string => (typeof code === "string" ? code : Object.keys(code)[0] ?? "");

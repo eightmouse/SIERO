@@ -308,13 +308,24 @@ mod tests {
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../pipeline/out");
         let db = Connection::open_with_flags(dir.join("game.sqlite"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let json: String = db.query_row("SELECT value FROM meta WHERE key='composition'", [], |r| r.get(0)).unwrap();
+        let raid = "tiamat-aura-omega-impossible";
+        assert!(recommend(&db, &json, raid, Plan::Auto).unwrap().build.evaluation.is_some());
+        let owned = sample_collection(&db).unwrap();
         // The order of a weapon's skills differs from load to load.
         for _ in 0..8 {
-            let result = recommend(&db, &json, "tiamat-aura-omega-impossible", Plan::Auto).unwrap();
-            let evaluation = result.build.evaluation.unwrap();
+            // The top grid varies by pack. Include a copy explicitly to test both skills on every load.
+            let mut catalog = Catalog::load(&db, &json, Element::Fire).unwrap();
+            catalog.explain = true;
+            let mut inventory = sample(&catalog, &owned).unwrap();
+            let uid = inventory.weapons.iter().find(|w| w.id == "1040911400").unwrap().uid;
+            inventory.locked_subs.push(uid);
+            let mut result = catalog.build_for(&inventory, raid, true, Search::Bounded, Plan::Auto).unwrap();
+            complete(&db, &mut result, Element::Fire, true).unwrap();
+            let evaluation = result.evaluation.unwrap();
             let atk: Vec<_> = evaluation.effects.iter()
                 .filter(|e| e.source.id == "1040911400" && e.domain == Some(evaluation::Domain::NormalAtk)).collect();
-            assert!(!atk.is_empty(), "choose another team with this weapon");
+            assert!(atk.iter().any(|e| e.credit.is_some()), "Might must count");
+            assert!(atk.iter().any(|e| e.credit.is_none()), "Bloodshed must be withheld");
             for e in atk {
                 let name = if e.credit.is_some() { "Inferno's Might" } else { "Inferno's Bloodshed" };
                 assert_eq!(e.source.ability.as_deref(), Some(name));

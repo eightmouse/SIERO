@@ -18,7 +18,7 @@ import { inventoryTeam, type Personal, type Refusal, type Support } from "./pers
 
 export type Source = "inventory" | "sample";
 /** Identity of a generated result: the encounter, the strategy and the pieces it was built from. */
-const keyOf = (raid: string, plan: Plan, source = sourceNow()) => `${raid}\u0000${plan}\u0000${source}`;
+const keyOf = (raid: string, plan: Plan, source = sourceNow()) => `${raid}\u0000${plan}\u0000${source}\u0000${source === "inventory" && builder.fullAuto}`;
 /** An answer to a question about the player's Inventory: a team, or a refusal. */
 interface Kept { result: Generated | null; refusal: Refusal | null; personal: Personal | null; asked: string }
 const built = new Map<string, Kept>();
@@ -38,6 +38,7 @@ export const builder = $state({
    *  keeps its sample design. */
   show: inApp,
   plan: "auto" as Plan,
+  fullAuto: false,
   /** The encounter and strategy the result, decline or pending build belongs to. */
   for: "",
 });
@@ -137,7 +138,7 @@ async function ask(raid: string, plan: Plan): Promise<Kept> {
   // Without it, the class and skills of a team have no names.
   if (!choices.data) throw new Error("The class list couldn't be loaded, so SIERO can't build a team right now. Try again.");
   const asked = question(raid, plan);
-  const { team, refusal, personal } = await inventoryTeam(wish(raid, plan));
+  const { team, refusal, personal } = await inventoryTeam(wish(raid, plan), builder.fullAuto);
   return { result: team, refusal, personal, asked };
 }
 
@@ -220,7 +221,7 @@ export function followRaid() {
   // A strategy change keeps the raid's proven teams but never its other strategy's result.
   $effect(() => {
     const raid = ui.pick, plan = builder.plan;
-    sourceNow();
+    keyOf(raid, plan);
     untrack(() => select(raid, plan));
   });
   $effect(() => {

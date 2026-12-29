@@ -2,6 +2,8 @@
 
 SIERO uses the Python pipeline, the schema in `crates/siero-core/schema/game.sql`, and compiled composition facts in pack metadata. The player database is separate. Build candidates in an isolated checkout or output directory and retain the working pack until validation passes.
 
+For optional summon level evidence and Full Auto skill exclusions, see [Reusing an inventory review](inventory-review.md).
+
 ## Source snapshots
 
 The December 2026 check of [gbf.wiki's robots.txt](https://gbf.wiki/robots.txt) found a five-second crawl delay and disallowed automated requests to `/api.php` and `/rest.php`. Existing snapshots can be processed offline. Obtain documented permission from the wiki operators before using the acquisition API, and observe any stricter conditions they specify. The wiki's [copyright policy](https://gbf.wiki/Granblue_Fantasy_Wiki:Copyrights) covers eligible text and data separately from Cygames artwork.
