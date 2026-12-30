@@ -4,6 +4,7 @@
   import { condition, effect as effectWords, say } from "../../lib/words";
   import ElementMark from "../../lib/components/ElementMark.svelte";
   import { art } from "../../lib/art";
+  import { teamArtwork } from "../../lib/team-artwork";
   import { blade } from "../../lib/fit";
   import { ui, toast } from "../../lib/state.svelte";
   import { MAIN_WEAPON, GRID, GRID_ADDS, SUMMON_GROUPS, weaponArt, summonArt, type Weapon } from "../../lib/sample";
@@ -37,19 +38,24 @@
   const tagOf = (s: DisplaySlot) => (build ? (builder.personal ? "" : "Test") : s.how === "Kept" ? "Kept" : s.how === "Swapped" ? "Swap" : "Open");
   const idOf = (s: DisplaySlot) => (s.how === "Open" ? "" : s.id);
   const nameOf = (s: DisplaySlot) => (s.how === "Open" ? s.wiki : s.name);
-  type W = Weapon & { img?: string; swap?: boolean; assumed?: boolean; vacant?: boolean };
+  type W = Weapon & { swap?: boolean; assumed?: boolean; vacant?: boolean };
+  function equipment(kind: "weapon" | "summon", id: string, slot: number) {
+    const selection = kind === "weapon" ? build?.selections.weapons[slot] : build?.selections.summons[slot];
+    return teamArtwork(kind, id, selection?.id === id && !(kind === "summon" && slot === 1) ? selection.copy_uid : undefined);
+  }
   const main = $derived(real && real.weapons[0] ? {
-    id: idOf(real.weapons[0]), name: nameOf(real.weapons[0]), img: `weapon_b_${idOf(real.weapons[0])}.png`,
+    id: idOf(real.weapons[0]), name: nameOf(real.weapons[0]),
     note: build ? build.class : real.weapons[0].how === "Swapped" ? `for ${real.weapons[0].wiki}` : real.weapons[0].how === "Kept" ? "as recorded" : "nothing fits",
     uncap: 0, maxUncap: 0, sl: 0, element: real.element,
-  } : { ...MAIN_WEAPON, img: undefined as string | undefined });
+  } : MAIN_WEAPON);
+  const mainArt = $derived(real ? equipment("weapon", main.id, 0) : undefined);
   const order = $derived(weaponOrder(real?.weapons.map(idOf) ?? []));
   /** Places nobody fills. They come after the filled ones and aren't pieces, so nothing can be selected there. */
   const vacant = $derived({ weapon: build ? openOf(builder.personal, "weapon") : 0, summon: build ? openOf(builder.personal, "summon") : 0, sub_aura: build ? openOf(builder.personal, "sub_aura") : 0 });
   const grid: W[] = $derived(real ? [...order.slice(1).map(slot => {
     const s = real!.weapons[slot];
     const label = cue("weapon", slot);
-    return { id: idOf(s), name: nameOf(s), tag: label || tagOf(s), assumed: !!label, img: `weapon_b_${idOf(s)}.png`,
+    return { id: idOf(s), name: nameOf(s), tag: label || tagOf(s), assumed: !!label,
       open: s.how === "Open", swap: s.how === "Swapped" };
   }), ...Array.from({ length: vacant.weapon }, (): W => ({ name: "Open", open: true, vacant: true }) as W)] : GRID);
   /** Where the summons start among the pieces. */
@@ -100,9 +106,9 @@
   const items = $derived(build ? [
     ...order.map((slot, position) => {
       const w = build!.selections.weapons[slot];
-      return { ...w, slot, kind: "weapon", role: position ? "Grid " + position : "Main hand", img: `weapon_b_${w.id}.png` };
+      return { ...w, slot, kind: "weapon" as const, role: position ? "Grid " + position : "Main hand" };
     }),
-    ...build.selections.summons.map((s, slot) => ({ ...s, slot, kind: "summon", role: ["Main", "Support", "Sub 1", "Sub 2", "Sub 3", "Sub 4", "Extra 1", "Extra 2"][slot], img: summonArt(s.id) })),
+    ...build.selections.summons.map((s, slot) => ({ ...s, slot, kind: "summon" as const, role: ["Main", "Support", "Sub 1", "Sub 2", "Sub 3", "Sub 4", "Extra 1", "Extra 2"][slot] })),
   ] : []);
   const chosen = $derived(items[selection]);
 
@@ -211,6 +217,12 @@
   const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 </script>
 
+{#snippet equipmentImage(file: string, classes: string)}
+  {#key file}
+    <img class={classes} src={art(file)} alt="" onerror={(event) => (event.currentTarget.setAttribute("hidden", ""))} />
+  {/key}
+{/snippet}
+
 {#snippet inspect(i: number)}
   {#if build && items[i]}
     <button class="inspect" data-slot={items[i].slot} aria-label={items[i].role + " · " + items[i].name} aria-pressed={selection === i} onclick={() => { selection = i; pop = null; }}></button>
@@ -226,7 +238,7 @@
     <div class="gbody">
       <div class="tl wt main" class:chosen={isChosen(0)} class:marked={!!(real ? elementOf(main.id) : main.element)} data-tip={main.id ? `weapon:${main.id}` : undefined}><div class="fc"><div class="in">
         {@render inspect(0)}
-        {#if main.id && main.img}<img class="wflat main" src={art(main.img)} alt="" />{:else if main.id}<img class="wf" src={art(weaponArt(main.id))} alt="" use:blade={{ angle: 64, inset: 22 }} />{/if}
+        {#if mainArt?.file}{@render equipmentImage(mainArt.file, "wflat main")}{:else if !real && main.id}<img class="wf" src={art(weaponArt(main.id))} alt="" use:blade={{ angle: 64, inset: 22 }} />{/if}
         <span class="tg">MAIN</span><b class="nm">{main.name}<small>{main.note}{cue("weapon", 0) ? " · " + cue("weapon", 0).toLowerCase() : ""}</small></b>
         {#if main.maxUncap}<span class="stars">{#each Array(main.maxUncap) as _, k}<i class:on={k < main.uncap}>★</i>{/each}</span>{/if}
         <span class="el"><ElementMark el={real ? elementOf(main.id) : main.element} size={18} /></span>
@@ -234,10 +246,11 @@
       </div></div></div>
       <div class="ggrid">
         {#each grid as w, i}
+          {@const picture = real && w.id ? equipment("weapon", w.id, order[i + 1]) : undefined}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
           <div class="tl wt" class:chosen={!w.vacant && isChosen(i + 1)} class:vacant={w.vacant} class:marked={!!elementOf(w.id)} data-tip={w.id ? `weapon:${w.id}` : undefined} class:om={w.omega} class:open={w.open} onclick={() => !real && w.open && toast("Added Heat of the Sun to slot 9")}><div class="fc"><div class="in">
             {#if !w.vacant}{@render inspect(i + 1)}{/if}
-            {#if w.id && w.img}<img class="wflat" src={art(w.img)} alt="" />{:else if w.id}<img class="wf" src={art(weaponArt(w.id))} alt="" use:blade={{ blob: w.blob, inset: 14 }} />{/if}
+            {#if picture?.file}{@render equipmentImage(picture.file, "wflat")}{:else if !real && w.id}<img class="wf" src={art(weaponArt(w.id))} alt="" use:blade={{ blob: w.blob, inset: 14 }} />{/if}
             {#if w.tag}<span class="tg" class:add={w.open && !real} class:swap={w.swap} class:guess={w.assumed}>{w.tag}</span>{/if}
             {#if !w.open && elementOf(w.id)}<span class="el"><ElementMark el={elementOf(w.id)} size={15} /></span>{/if}
             {#if !w.open && w.maxUncap}<span class="stars">{#each Array(w.maxUncap) as _, k}<i class:on={k < (w.uncap ?? 0)}>★</i>{/each}</span>
@@ -314,9 +327,10 @@
         <div class="grp"><span class="eye">{g.label}</span><div>
           {#each g.items as s, i}
             {@const index = first + [0, 2, 6][group] + i}
+            {@const picture = real && s.id ? equipment("summon", s.id, index - first) : undefined}
             <div class="tl sm {g.size}" class:chosen={!!s.id && isChosen(index)} class:vacant={build && !s.id} class:main={s.role === "MAIN"} data-tip={s.id ? `summon:${s.id}` : undefined}><div class="fc"><div class="in">
               {#if s.id || !build}{@render inspect(index)}{/if}
-              {#if s.id}<img src={art(summonArt(s.id))} alt="" />{/if}<span class="shd"></span><span class="sheen"></span>
+              {#if picture?.file}{@render equipmentImage(picture.file, "")}{:else if !real && s.id}<img src={art(summonArt(s.id))} alt="" />{/if}<span class="shd"></span><span class="sheen"></span>
               <span class="sel" hidden={!s.id || !!real && !elementOf(s.id)}><ElementMark el={real ? elementOf(s.id) : "fire"} size={g.size === "ex" ? 15 : 17} /></span>
               <span class="lab"><small>{s.role}</small><b>{s.name}</b><span class:guess={s.note === "assumed" || s.note === "counts upgrade"}>{s.note}</span></span>
             </div></div></div>
@@ -330,6 +344,10 @@
     <div id="equip-pop" class="epop" class:above={popAt.above} role="dialog" tabindex="-1" aria-label="{chosen.name}: contribution" bind:this={popEl}
       style:left="{popAt.x}px" style:top="{popAt.y}px" style:max-height="{Math.min(430, popAt.above ? popAt.y : room - popAt.y)}px" onclick={(e) => e.stopPropagation()}>
       <strong>{chosen.name}{chosenGroup.length > 1 ? ` ×${chosenGroup.length}` : ""}<span>{chosen.kind === "weapon" ? positions(chosenGroup) : chosen.role === "Support" ? "Friend support" : chosen.role}</span></strong>
+      {#each chosenGroup as piece (piece.slot)}
+        {@const stage = equipment(chosen.kind, piece.id, piece.slot).stage}
+        {#if stage}<p class="copy"><b>{piece.role === "Support" ? "Friend support" : piece.role}</b><span> · Registered {stage}</span></p>{/if}
+      {/each}
       {#each used as copy (copy.uid)}
         {#each copy.lines as line}<p class="quiet">{#if chosenGroup.length > 1}<b>{copy.role}.</b>{" "}{/if}{line}</p>{/each}
       {/each}

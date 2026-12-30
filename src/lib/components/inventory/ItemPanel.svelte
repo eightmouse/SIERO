@@ -21,9 +21,6 @@
   const selectedCopy = $derived(copies[selectedIndex]);
   const selectedStage = $derived(selectedCopy ? stateOf(item, possible(item, selectedCopy.progression)) : "");
   const stageUnverified = $derived(selectedCopy?.unverified.some((field) => field === "uncap" || field === "transcendence"));
-  // The shipped art has no verified stage renditions. Ultima and Atma files can
-  // also repeat across elements, so a neutral plate is safer for those copies.
-  const pictureMode = $derived(item.series === "ultima" ? "neutral" : selectedCopy ? "generic" : "catalog");
   let working = $state(false);
   let grouping = $state(false);
   let batchNotice = $state("");
@@ -81,7 +78,7 @@
 </script>
 
 <div class="top" style:--c={item.element && item.element !== "any" ? `var(--${item.element})` : "var(--gold)"}>
-  <span class="pic {item.kind}"><Picture {item} mode={pictureMode} /></span>
+  <span class="pic {item.kind}"><Picture {item} copy={selectedCopy} describe /></span>
   <div class="who">
     <h3>{item.name}</h3>
     {#if item.title}<p>{item.title}</p>{/if}

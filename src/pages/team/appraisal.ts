@@ -173,6 +173,6 @@ export function appraisal(build: Generated) {
   return {
     rows: [...rows, equipment("grid", "Grid", build.selections.weapons[0].name),
       equipment("sum", "Summons", build.selections.summons[0].name)],
-    needs: [...timed, ...others], timed: known, warnings: warningSummary(warnings), plan: messages.filter(e => e.kind === "strategy" || e.kind === "synergy").map(e => ({ kind: e.kind, message: say(e.message) })),
+    needs: [...timed, ...others], timed: known, chargeOff: known.flatMap((n, i) => off(n) ? [i] : []), warnings: warningSummary(warnings), plan: messages.filter(e => e.kind === "strategy" || e.kind === "synergy").map(e => ({ kind: e.kind, message: say(e.message) })),
   };
 }

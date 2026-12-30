@@ -4,22 +4,24 @@
    * whether the item is owned is shown by the tile around it.
    */
   import { art } from "../../art";
+  import { equipmentArtwork } from "../../equipment-artwork";
+  import type { Copy } from "../../inventory";
   import type { Item } from "../../owned.svelte";
-  let { item, mode = "catalog" }: { item: Item; mode?: "catalog" | "generic" | "neutral" } = $props();
-  const FILE = { character: (id: string) => `npc_t_${id}.png`, weapon: (id: string) => `weapon_b_${id}.png`, summon: (id: string) => `summon_b_${id}.png` };
-  const src = $derived(art(FILE[item.kind](item.id)));
+  let { item, copy, describe = false }: { item: Item; copy?: Copy; describe?: boolean } = $props();
+  const picture = $derived(item.kind === "character" ? { file: `npc_t_${item.id}.png`, basis: "catalog" } : equipmentArtwork(item, copy));
+  const src = $derived(picture.file ? art(picture.file) : "");
   let missing = $state("");
 </script>
 
-{#if mode !== "neutral" && missing !== src && !item.gone}
-  {#key src}<img class={item.kind} {src} alt="" loading="lazy" decoding="async" draggable="false" onerror={() => (missing = src)} />{/key}
-  {#if mode === "generic"}<small class="generic" title="Catalog artwork. The exact progression appearance is unavailable.">Generic artwork</small>{/if}
+{#if src && missing !== src && !item.gone}
+  {#key src}<img class={item.kind} {src} alt="" loading="lazy" decoding="async" draggable="false" onerror={(event) => (missing = event.currentTarget.getAttribute("src") ?? "")} />{/key}
+  {#if describe && copy && picture.basis === "catalog"}<small class="generic" title="Catalog artwork. The exact progression appearance is unavailable.">Generic artwork</small>{/if}
 {:else}
   <span class="plate"><svg viewBox="0 0 24 24" aria-hidden="true">
     {#if item.kind === "character"}<circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4.5 4.5-6.5 8-6.5s6.5 2 8 6.5" />
     {:else if item.kind === "weapon"}<path d="M14.5 3.5 20.5 3.5 20.5 9.5 9 21 3 15z" /><path d="M7 13l4 4" />
     {:else}<path d="M12 2.5 20 8l-3 11H7L4 8z" /><path d="M12 2.5 9 8h6zM4 8h16" />{/if}
-  </svg><small>{mode === "neutral" ? "No verified art" : "No picture"}</small></span>
+  </svg><small>{picture.basis === "catalog" ? "No picture" : "No verified art"}</small></span>
 {/if}
 
 <style>

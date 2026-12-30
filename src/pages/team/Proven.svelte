@@ -13,6 +13,7 @@
   import { raidById } from "../../lib/raids.svelte";
   import { needName } from "../../lib/needs";
   import { registered } from "../../lib/owned.svelte";
+  import { teamArtwork } from "../../lib/team-artwork";
   import ElementMark from "../../lib/components/ElementMark.svelte";
   import { ofProven, words } from "../../lib/drawbacks";
 
@@ -55,6 +56,10 @@
   const setupLabels = (tags: string[]) => [...new Set(tags.map((t) => SETUP[t.split("=")[0]] ?? null).filter(Boolean))] as string[];
   const kept = (l: ProvenSlot[]) => l.filter((s) => s.how === "Kept").length;
   const nameOf = (s: ProvenSlot) => (s.how === "Open" ? s.wiki : s.name);
+  function recordedArtwork(kind: "weapon" | "summon", slot: ProvenSlot) {
+    if (slot.how === "Open") return null;
+    return teamArtwork(kind, slot.id).file;
+  }
   const turns = (r: string) => r.split("\n--\n").map((t) => t.split("\n"));
 </script>
 
@@ -105,8 +110,9 @@
       <div class="sect"><span class="lbl">Grid</span>
         <div class="grid">
           {#each team.weapons as s, i}
+            {@const file = recordedArtwork("weapon", s)}
             <button class="wt {s.how}" class:main={i === 0} class:sel={isSel("weapons", i)} onclick={() => (focus = { kind: "weapons", i })} title={nameOf(s)}>
-              {#if s.how !== "Open"}<img src={art(`weapon_b_${s.id}.png`)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = "hidden")} />{/if}
+              {#if file}{#key file}<img src={art(file)} alt="" onerror={(e) => (e.currentTarget.setAttribute("hidden", ""))} />{/key}{/if}
               <i class="dot"></i>
             </button>
           {/each}
@@ -116,8 +122,9 @@
       <div class="sect"><span class="lbl">Summons</span>
         <div class="sums">
           {#each team.summons as s, i}
+            {@const file = recordedArtwork("summon", s)}
             <button class="sm {s.how}" class:sel={isSel("summons", i)} onclick={() => (focus = { kind: "summons", i })} title={nameOf(s)}>
-              {#if s.how !== "Open"}<img src={art(`summon_b_${s.id}.png`)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = "hidden")} />{/if}
+              {#if file}{#key file}<img src={art(file)} alt="" onerror={(e) => (e.currentTarget.setAttribute("hidden", ""))} />{/key}{/if}
               <i class="dot"></i>{#if i === 1}<span class="fs">Friend</span>{/if}
             </button>
           {/each}

@@ -293,7 +293,7 @@
           {@const p = copies[0] && (i.gone ? copies[0].progression : possible(i, copies[0].progression))}
           <button class="tile {i.kind}" class:mine={copies.length > 0} class:sel={picked === key} data-at={from + n} tabindex={stop === key ? 0 : -1} aria-label={label(i)} data-tip={i.gone ? undefined : `${i.kind}:${i.id}`} data-tip-id={twins(i) ? i.id : undefined}
             style:--c={i.element && i.element !== "any" ? `var(--${i.element})` : "var(--gold)"} onclick={() => press(i)}>
-            <span class="pic"><Picture item={i} />
+            <span class="pic"><Picture item={i} copy={copies.length === 1 ? copies[0] : undefined} />
               {#if i.element && i.element !== "any"}<span class="em"><ElementMark el={i.element} size={16} /></span>{/if}
               {#if !i.gone}<em class="rar">{i.rarity}</em>{/if}
               {#if copies.length > 1}<em class="many">×{copies.length}</em>{/if}

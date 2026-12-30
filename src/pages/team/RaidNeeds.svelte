@@ -3,7 +3,9 @@
   import { art } from "../../lib/art";
   import { portrait } from "../../lib/fit";
   import { asks, backup, comes, facts, fits, general, gives, lacking, listed, phases, skill, unknowns, window, type Answer, type Need, type NeedsCoverage } from "../../lib/encounter";
-  let { needs, coverage, entry = 0 }: { needs: Need[]; coverage?: NeedsCoverage; /** The one to show open. */ entry?: number } = $props();
+  let { needs, coverage, entry = 0, chargeOff = [] }: {
+    needs: Need[]; coverage?: NeedsCoverage; entry?: number; chargeOff?: readonly number[];
+  } = $props();
   const picture = (a: Answer) => (a.source.kind === "class" ? `class_${(a.source.name ?? "").toLowerCase().replace(/ /g, "_")}.png` : `npc_t_${a.source.id}.png`);
   /** The heading has the occasion already. Only the phases, or that SIERO doesn't know it, add something. */
   const when = (n: Need) => {
@@ -20,11 +22,13 @@
 {/snippet}
 
 {#each needs as n, i (n.key)}
+  {@const off = chargeOff.includes(i)}
   <details open={i === entry}>
-    <summary><b>{asks(n)}</b> {comes(n) ?? ""}<em class:lacking={lacking(n)}>{fits(n)}</em></summary>
+    <summary><b>{asks(n)}</b> {comes(n) ?? ""}<em class:lacking={off || lacking(n)}>{off ? "Charge attacks off" : fits(n)}</em></summary>
     <div class="need">
       <p>{when(n)}</p>
-      {#if n.fit === "not_calculated"}<p>SIERO doesn't calculate this, so it can't say whether the team reaches it.</p>
+      {#if off}<p>This strategy has charge attacks turned off.</p>
+      {:else if n.fit === "not_calculated"}<p>SIERO doesn't calculate this, so it can't say whether the team reaches it.</p>
       {:else if n.fit === "not_read"}<p>SIERO can't check this condition.</p>
       {:else}
         {#each listed(n) as text}<p>{text}.</p>{/each}
