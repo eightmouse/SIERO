@@ -115,6 +115,7 @@ export default {
       "ex_enmity",
       "odious_enmity",
       "hp",
+      "added_hp",
       "double_attack_rate",
       "triple_attack_rate",
       "critical_rate",
@@ -559,6 +560,7 @@ export default {
     "Equipment ATK",
     "Equipment HP",
     "Expected critical bonus",
+    "Flat max HP per ally",
     "Hit target",
     "Listed skill hits",
     "Max HP modifier",
@@ -583,6 +585,7 @@ export default {
     "Support · Name · normal ATK",
     "Main · Name · normal HP",
     "Main · Name · other damage cap",
+    "Main · Name · flat max HP per ally",
     "Sub · Name · hp",
     "Sub · Name · damage cap",
     "Sub · Name · advantage",
@@ -642,7 +645,8 @@ export default {
       "plan_depth",
       "plan_resource",
       "attack",
-      "hp"
+      "hp",
+      "flat_hp"
     ],
     "Drawback": [
       "copy_drawback_not_stated",

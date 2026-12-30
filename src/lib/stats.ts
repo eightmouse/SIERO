@@ -41,6 +41,7 @@ export const STAT_KINDS: StatKind[] = [
   { id: "da", short: "DA rate", family: "hits", labels: ["Double attack rate incl. base", "Double attack"], base: 6.5 },
   { id: "ta", short: "TA rate", family: "hits", labels: ["Triple attack rate incl. base", "Triple attack"], base: 3 },
   { id: "hp", short: "HP", family: "hp", labels: ["Max HP modifier", "HP"] },
+  { id: "maxhp", short: "Flat max HP per ally", family: "hp", labels: ["Flat max HP per ally"] },
   { id: "defign", short: "DEF ignored", family: "def", labels: ["DEF ignored"] },
   { id: "cap", short: "DMG cap", family: "cap", labels: ["Damage cap (estimate)", "DMG cap"], qualifier: "≈",
     incomplete: { generated: capNote(""), proven: capNote("sub summons, ") } },

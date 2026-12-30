@@ -85,7 +85,7 @@
   <div class="hero">
     <div class="hl"><StatIcon id="dmg" family="atk" size={18} /><span>Estimated DMG</span><b class="na" title="Not calculated yet">—</b></div>
     <div class="hl"><StatIcon id="foe" family="atk" size={18} /><span>Estimated DMG to {#if foe}<em style:color="var(--{foe})">{cap(foe)}</em>{:else}weak-element{/if} foes</span><b class="na" title="Not calculated yet">—</b></div>
-    <div class="hl"><StatIcon id="maxhp" family="hp" size={18} /><span>Max HP</span><b class="na" title="Not calculated yet. The HP boost below is only a modifier.">—</b></div>
+    <div class="hl"><StatIcon id="maxhp" family="hp" size={18} /><span>Max HP</span><b class="na" title="Character max HP is not calculated. Percentage and flat HP contributions are shown separately below.">—</b></div>
   </div>
 
   {#if enhancements.length}

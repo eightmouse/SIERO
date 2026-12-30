@@ -300,6 +300,7 @@ export const DIFFERS: Record<Exclude<Decider, "attack" | "hp">, { better: string
   protection_and_healing: { better: "the team has both protection and healing", worse: "the team no longer has both protection and healing" },
   plan_depth: { better: "the team has more tools for this strategy", worse: "the team has fewer tools for this strategy" },
   plan_resource: { better: "the team has more of what drives this strategy", worse: "the team has less of what drives this strategy" },
+  flat_hp: { better: "each ally gains more flat max HP", worse: "each ally gains less flat max HP" },
 };
 /** `plan_resource` is something else in each strategy. */
 export const RESOURCE: Record<string, { better: string; worse: string }> = {

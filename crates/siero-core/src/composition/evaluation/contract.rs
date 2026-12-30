@@ -96,7 +96,8 @@ fn labels() -> BTreeSet<String> {
         })).expect("a complete encounter")
     };
     let gear = Gear {
-        hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2], grid: Default::default(), ca_weapon: false, no_bar: false,
+        hand_and_subs: vec![], summons: vec![], reserve: [""; 2], reserve_names: [""; 2],
+        grid: engine::Breakdown { added_hp: 25_000., ..Default::default() }, ca_weapon: false, no_bar: false,
         family_count: 1, starting_bar: 0, passives: [1; 2], front: [""; 3], sub_cap: 0., sub_hp: 0., advantage: 0., sub_boosts: [0.; 2], amplified: false, dominion: None,
     };
     let mut rows = Vec::new();
@@ -130,7 +131,7 @@ pub fn contract() -> String {
         "labels": labels(),
         "named_labels": [
             "Main · Name · omega weapon skill boost", "Support · Name · normal weapon skill boost", "Main · Name · elemental ATK",
-            "Support · Name · normal ATK", "Main · Name · normal HP", "Main · Name · other damage cap",
+            "Support · Name · normal ATK", "Main · Name · normal HP", "Main · Name · other damage cap", "Main · Name · flat max HP per ally",
             "Sub · Name · hp", "Sub · Name · damage cap", "Sub · Name · advantage",
             "Sub · Name · normal weapon skills", "Sub · Name · omega weapon skills",
             "Name #1 SL15 · atk", "Name #1 SL15 · hp", "Name #1 SL15 · double attack rate", "Name #1 SL15 · triple attack rate",

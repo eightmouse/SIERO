@@ -2011,6 +2011,61 @@ fn summons_of_another_element_fill_sub_places_and_lead_only_with_an_aura_for_all
     assert!(led.build.priority > r.build.priority);
 }
 
+#[test]
+fn wedges_flat_hp_breaks_an_attack_and_percent_hp_tie() {
+    use evaluation::{Domain, Influence, RecipientKind, SourceKind, Status, Unit};
+    let db = game(0);
+    db.execute_batch(r#"
+        UPDATE summons SET aura = '140% boost to all Elemental ATK.' WHERE id = 's7';
+        UPDATE effects SET value_json = '{"value":140}', condition = NULL WHERE source_id = 's7:main';
+        INSERT INTO summons(id,name,rarity,element,max_uncap,atk_max,aura,sub_aura)
+        SELECT 'wedges','Wedges of the Sky',rarity,element,4,atk_max,
+            '140% boost to all Elemental ATK and 25,000 boost to all allies'' max HP.',
+            '30% boost to Ironflame''s, Oceansoul''s, Lifetree''s, Stormwyrm''s, Knightcode''s, and Mistfall''s weapon skills.'
+        FROM summons WHERE id = 's7';
+        INSERT INTO effects(source_kind,source_id,stat,modifier_group,value_json,certainty) VALUES
+            ('summon_aura','wedges:main','atk','elemental','{"value":140}','documented'),
+            ('summon_aura','wedges:sub','aura_boost','omega','{"value":30}','documented');
+    "#).unwrap();
+    let (mut store, rules) = (Store::temporary(Items::load(&db).unwrap()).unwrap(), Rules::load(&db).unwrap());
+    enough(&mut store);
+    let before = run(&rules, &store, &ask(0)).unwrap();
+    assert_eq!(before.build.selections.summons[0].id, "s7");
+    let previous = store.snapshot().unwrap().copies.into_iter().find(|c| c.item_id == "s7").unwrap();
+    store.remove(Kind::Summon, previous.uid, previous.revision).unwrap();
+    own(&mut store, Kind::Summon, "wedges", json!({"uncap":4}));
+    let after = run(&rules, &store, &ask(0)).unwrap();
+    let b = &after.build;
+    assert_eq!(b.selections.summons[0].id, "wedges");
+    assert_eq!(b.selections.summons[1..], before.build.selections.summons[1..]);
+    assert_eq!(b.selections.weapons, before.build.selections.weapons);
+    assert_eq!(b.selections.characters, before.build.selections.characters);
+    assert_eq!(b.priority[..11], before.build.priority[..11]);
+    assert_eq!(before.build.priority[11], 0);
+    assert!(!before.build.details.iter().any(|r| r.label == "Flat max HP per ally"));
+    assert_eq!(b.priority[11], 25_000);
+    assert!(b.details.iter().any(|r| r.label == "Flat max HP per ally" && r.value == Some(25_000.) && r.unit == "HP"));
+    let e = b.evaluation.as_ref().unwrap();
+    let main = |domain| e.effects.iter().find(|e| e.source.kind == SourceKind::MainSummon && e.domain == Some(domain)).unwrap();
+    let atk = main(Domain::ElementalAtk);
+    assert_eq!(atk.source.id, "wedges");
+    assert_eq!(atk.status, Status::Active);
+    assert_eq!(atk.stated.unwrap().unit, Unit::Percent);
+    assert_eq!(atk.counted, Some(140.));
+    assert_eq!(atk.influence, Influence::Ranking);
+    assert!(b.details.iter().any(|r| r.label == "Main · Wedges of the Sky · elemental ATK" && r.value == Some(140.) && r.unit == "%"));
+    let hp = main(Domain::AddedHp);
+    assert_eq!(hp.source.kind, SourceKind::MainSummon);
+    assert_eq!(hp.source.id, "wedges");
+    assert_eq!(hp.status, Status::Active);
+    assert_eq!(hp.influence, Influence::Ranking);
+    assert_eq!(hp.stated.unwrap().unit, Unit::Hp);
+    assert_eq!(hp.counted, Some(25_000.));
+    assert_eq!(hp.recipients.kind, RecipientKind::Party);
+    assert_eq!(hp.recipients.members.len(), 4);
+    assert!(!e.effects.iter().any(|e| e.source.id == "wedges" && e.domain == Some(Domain::OmegaSkillBoost)));
+}
+
 /// Seraphic weapons and Fulgor Impetus of an Ultima amplify damage. Only the strongest of them counts.
 #[test]
 fn amplified_damage_counts_once_and_raises_the_rank() {

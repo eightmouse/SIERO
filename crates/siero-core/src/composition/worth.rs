@@ -106,13 +106,15 @@ pub enum Criterion {
     Attack,
     /// Only if ATK is equal.
     Hp,
+    /// Only if ATK and the HP modifier are equal.
+    FlatHp,
 }
 
 impl Criterion {
     /// By place in `Summary::evaluate_for`.
     fn of(place: usize) -> Self {
         [Self::RaidRoutes, Self::RaidHits, Self::RaidChecks, Self::PlanAssist, Self::Contributors, Self::PlanSupport,
-            Self::ProtectionAndHealing, Self::PlanDepth, Self::PlanResource, Self::Attack, Self::Hp][place]
+            Self::ProtectionAndHealing, Self::PlanDepth, Self::PlanResource, Self::Attack, Self::Hp, Self::FlatHp][place]
     }
 }
 
@@ -203,7 +205,7 @@ struct Fixed<'a> {
     ca: bool,
     plan: Plan,
     strategy: Strategy,
-    rank: [i64; 11],
+    rank: Priority,
     totals: Vec<(Domain, f64)>,
 }
 
@@ -270,7 +272,7 @@ impl Catalog {
         let (class, mc) = self.package(&job, raid)?;
         let ranked = &build.ranked;
         let mut front = self.front(inv, raid, build)?;
-        let rank: [i64; 11] = build.priority.clone().try_into().ok()?;
+        let rank: Priority = build.priority.clone().try_into().ok()?;
         let copies: BTreeMap<u32, &CopyState> = inv.weapons.iter().chain(&self.variants).map(|c| (c.uid, c)).collect();
         let grid: Vec<Piece> = ranked.weapons.iter().map(|uid| self.piece(copies.get(uid)?)).collect::<Option<_>>()?;
         let mut gear = self.assembled(inv, raid, class, build, ranked.asked.each_ref().map(String::as_str), front.map(|p| p.id), grid)?;
@@ -473,7 +475,7 @@ impl Catalog {
         self.with_weapons(inv, raid, class, &Gear { summons, sub_cap, sub_hp, advantage, sub_boosts, ..gear.clone() }, grid)
     }
 
-    fn ranked(&self, f: &Fixed, gear: &Gear) -> Option<(Strategy, [i64; 11])> {
+    fn ranked(&self, f: &Fixed, gear: &Gear) -> Option<(Strategy, Priority)> {
         self.rank(f.raid, f.class, &f.front, &f.summary, f.paired, gear, f.ca, f.plan)
     }
 
@@ -505,7 +507,7 @@ impl Catalog {
     }
 }
 
-type Order = (bool, [i64; 11]);
+type Order = (bool, Priority);
 
 fn tool_change(old: &Tools, new: &Tools) -> ToolChange {
     let more = |a: &Tools, b: &Tools| -> Vec<Domain> {

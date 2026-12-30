@@ -44,6 +44,9 @@ pub(super) fn setup(gear: &Gear, raid: &Encounter) -> Vec<Stat> {
     row("Setup", "Equipment ATK", Some(g.base_atk), "", None);
     let setup = Some("Selected grid, auras and encounter");
     row("Setup", "Max HP modifier", Some(g.hp), "%", setup);
+    if g.added_hp != 0. {
+        row("Setup", "Flat max HP per ally", Some(g.added_hp), "HP", Some("Selected main and support auras"));
+    }
     for (label, value) in [
         ("Normal ATK", g.normal), ("Omega ATK", g.omega), ("EX ATK", g.ex),
         ("Odious ATK", g.odious), ("Elemental ATK", g.elemental),
@@ -81,7 +84,8 @@ pub(super) fn setup(gear: &Gear, raid: &Encounter) -> Vec<Stat> {
 }
 
 pub(super) fn aura(label: String, b: &Bonus, condition: Option<String>) -> Stat {
-    Stat { group: "Summon auras", label, value: Some(b.value), unit: "%", condition }
+    let unit = if b.stat == "added_hp" { "HP" } else { "%" };
+    Stat { group: "Summon auras", label, value: Some(b.value), unit, condition }
 }
 
 const ATK_FACTORS: [&str; 7] = ["Normal ATK", "Omega ATK", "EX ATK", "Odious ATK", "Elemental ATK", "Stamina", "Enmity (estimate)"];

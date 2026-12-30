@@ -8,6 +8,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Result<T> = std::result::Result<T, String>;
+/// Preserve the percent HP tie-break before comparing flat HP, which has no common base here.
+pub type Priority = [i64; 12];
 
 pub mod assumptions;
 pub mod aura;
@@ -821,7 +823,7 @@ struct Gear<'a> {
 impl Gear<'_> {
     fn figures(&self) -> Figures { Figures::of(&self.grid, self.ca_weapon, self.no_bar, self.starting_bar, self.amplified) }
 
-    fn priority(&self, strategy: Strategy) -> [i64; 4] { self.figures().priority(strategy) }
+    fn priority(&self, strategy: Strategy) -> [i64; 5] { self.figures().priority(strategy) }
 }
 
 /// What the ranking reads from a setup before it looks at who is in the team.
@@ -841,12 +843,13 @@ struct Figures {
     amplify: f64,
     normal_amplify: f64,
     hp: f64,
+    added_hp: f64,
 }
 impl Figures {
     fn of(g: &engine::Breakdown, ca_weapon: bool, no_bar: bool, starting_bar: u16, amplified: bool) -> Self {
         Self {
             ca_weapon, no_bar, starting_bar, amplified, double_attack: g.double_attack, triple_attack: g.triple_attack, echo: g.echo, damage_cap: g.damage_cap,
-            raw_per_hit: g.raw_per_hit, expected_hits: g.expected_hits, amplify: g.amplify, normal_amplify: g.normal_amplify, hp: g.hp,
+            raw_per_hit: g.raw_per_hit, expected_hits: g.expected_hits, amplify: g.amplify, normal_amplify: g.normal_amplify, hp: g.hp, added_hp: g.added_hp,
         }
     }
 
@@ -854,16 +857,17 @@ impl Figures {
     fn double(&self) -> bool { self.double_attack > BASE_DOUBLE_ATTACK }
 
     /// Adds the coordinates that depend on the equipment to those of `Summary::route`.
-    fn fill(&self, strategy: Strategy, rank: &mut [i64; 11]) {
-        let [channel, start, equipment, hp] = self.priority(strategy);
+    fn fill(&self, strategy: Strategy, rank: &mut Priority) {
+        let [channel, start, equipment, hp, added_hp] = self.priority(strategy);
         rank[5] = channel;
         rank[8] += start;
         rank[9] = equipment;
         rank[10] = hp;
+        rank[11] = added_hp;
     }
 
     // The equipment-dependent coordinates of Summary::evaluate_for, in rank order.
-    fn priority(&self, strategy: Strategy) -> [i64; 4] {
+    fn priority(&self, strategy: Strategy) -> [i64; 5] {
         let g = self;
         let channel = match strategy {
             Strategy::Charge => self.ca_weapon,
@@ -886,6 +890,7 @@ impl Figures {
             if strategy == Strategy::Charge { self.starting_bar as i64 } else { 0 },
             (equipment * 100.).round() as i64,
             (g.hp * 100.).round() as i64,
+            g.added_hp.round() as i64,
         ]
     }
 }
@@ -914,11 +919,11 @@ impl Loadout<'_> {
             let (first, shares): (_, Vec<_>) = (gear.share(&mc), kinds.iter().map(|who| gear.share(who)).collect());
             let adjusts: Vec<_> = teams.iter().map(|[a, b, c]| gear.adjustment(&[first, shares[*a], shares[*b], shares[*c]])).collect();
             for (n, strategy) in [Strategy::Charge, Strategy::Normal, Strategy::Mixed].into_iter().enumerate() {
-                let [channel, start, atk, hp] = gear.priority(strategy);
+                let [channel, start, atk, hp, added_hp] = gear.priority(strategy);
                 for (winner, adjust) in winners[n * teams.len()..].iter_mut().zip(&adjusts) {
                     // Most fall short by far, so they need no exact number.
-                    if winner.is_some_and(|((c, s, (best, _)), _)| (c, s) == (channel, start) && (atk as f64 * adjust.factor) < best as f64 - 1.) { continue; }
-                    let score = (channel, start, adjust.apply(atk, hp));
+                    if winner.is_some_and(|((c, s, (best, _), _), _)| (c, s) == (channel, start) && (atk as f64 * adjust.factor) < best as f64 - 1.) { continue; }
+                    let score = (channel, start, adjust.apply(atk, hp), added_hp);
                     let best = winner.get_or_insert((score, index));
                     if score > best.0 { *best = (score, index); }
                 }
@@ -1561,7 +1566,7 @@ impl Catalog {
     /// the front, so it only counts those of sub allies. They work from the front too.
     #[allow(clippy::too_many_arguments)]
     fn with_front<'a>(&'a self, inv: &'a Inventory, raid: &Encounter, job: &Loadout<'a>, front: &[Pick<'a>; 3], summary: &Summary,
-        found: ([i64; 11], Strategy, Gear<'a>), ca: bool, plan: Plan) -> ([i64; 11], Strategy, Gear<'a>)
+        found: (Priority, Strategy, Gear<'a>), ca: bool, plan: Plan) -> (Priority, Strategy, Gear<'a>)
     {
         if !self.personal { return found; }
         let gear = Gear { front: front.map(|p| p.id), ..found.2.clone() };
@@ -1578,7 +1583,7 @@ impl Catalog {
     /// weapons and own summons, of which the search only compared some.
     #[allow(clippy::too_many_arguments)]
     fn swap_weapons<'a>(&'a self, inv: &'a Inventory, raid: &Encounter, job: &Loadout<'a>, front: &[Pick; 3], summary: &Summary,
-        found: ([i64; 11], Strategy, Gear<'a>), ca: bool, plan: Plan, all: bool) -> ([i64; 11], Strategy, Gear<'a>)
+        found: (Priority, Strategy, Gear<'a>), ca: bool, plan: Plan, all: bool) -> (Priority, Strategy, Gear<'a>)
     {
         let mut routes = Routes::new(summary, self.paired(front, job.mc, ca), self.facts.interactions, ca, plan);
         let team = self.team(job.class, front);
@@ -1986,6 +1991,7 @@ impl Catalog {
                     std::cmp::Reverse((
                         (g.grid.raw_per_hit * g.grid.expected_hits * 100.).round() as i64,
                         (g.grid.hp * 100.).round() as i64,
+                        g.grid.added_hp.round() as i64,
                     ))
                 });
                 gear.truncate(1);
@@ -2125,11 +2131,11 @@ impl Summary {
     }
 
     #[cfg(test)]
-    fn evaluate(&self, raid: &Encounter, gear: &Gear, ca: bool) -> Option<(Strategy, [i64; 11])> {
+    fn evaluate(&self, raid: &Encounter, gear: &Gear, ca: bool) -> Option<(Strategy, Priority)> {
         self.evaluate_for(raid, gear, ca, Plan::Auto)
     }
 
-    fn evaluate_for(&self, raid: &Encounter, gear: &Gear, ca: bool, plan: Plan) -> Option<(Strategy, [i64; 11])> {
+    fn evaluate_for(&self, raid: &Encounter, gear: &Gear, ca: bool, plan: Plan) -> Option<(Strategy, Priority)> {
         let figures = gear.figures();
         let (strategy, mut rank) = self.route(raid, &figures, ca, plan)?;
         figures.fill(strategy, &mut rank);
@@ -2138,7 +2144,7 @@ impl Summary {
 
     /// The strategy, and the rank without what `Figures::fill` adds. About the equipment this may only ask whether it
     /// supports charge attacks, stops the charge bar or has double attack, because `grids::Routes` keeps the answers.
-    fn route(&self, raid: &Encounter, gear: &Figures, ca: bool, plan: Plan) -> Option<(Strategy, [i64; 11])> {
+    fn route(&self, raid: &Encounter, gear: &Figures, ca: bool, plan: Plan) -> Option<(Strategy, Priority)> {
         if raid.party_pressure && !self.protection && !self.heal {
             return None;
         }
@@ -2216,6 +2222,7 @@ impl Summary {
                 },
                 0,
                 0,
+                0,
             ],
         ))
     }
@@ -2252,7 +2259,7 @@ impl Catalog {
     /// The strategy and rank of one team, or `None` if it isn't supported.
     #[allow(clippy::too_many_arguments)]
     fn rank(&self, raid: &Encounter, class: &Class, front: &[Pick; 3], summary: &Summary, paired: [bool; 2], gear: &Gear, ca: bool, plan: Plan)
-        -> Option<(Strategy, [i64; 11])>
+        -> Option<(Strategy, Priority)>
     {
         let (strategy, mut rank) = summary.evaluate_for(raid, gear, ca, plan)?;
         if self.facts.interactions {
@@ -2582,7 +2589,7 @@ impl Catalog {
                             }
                             if best
                                 .as_ref()
-                                .map_or(true, |(old, ..): &([i64; 11], _, _, _, _, _)| rank > *old)
+                                .map_or(true, |(old, ..): &(Priority, _, _, _, _, _)| rank > *old)
                             {
                                 floor.copy_from_slice(&rank[..7]);
                                 deepest = rank[7];
@@ -2902,6 +2909,14 @@ impl Catalog {
                 .iter()
                 .filter(|b| engine::applies_to_element(b, self.element))
             {
+                if b.stat == "added_hp" {
+                    let description = "flat max HP per ally";
+                    details.push(report::aura(format!("{slot} · {} · {description}", summon.name), b, b.condition.clone()));
+                    decisions.push(Evidence::Summon { id: gear.summons[i].into(), slot: i, message: format!(
+                        "{slot} {} supplies +{:.0} {description}.", summon.name, b.value
+                    ) });
+                    continue;
+                }
                 let effect = match (b.stat.as_str(), b.group.as_str()) {
                     ("aura_boost", "normal" | "omega") => "weapon skill boost",
                     ("atk", "normal" | "elemental") => "ATK",

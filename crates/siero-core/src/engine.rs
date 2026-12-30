@@ -304,6 +304,8 @@ pub struct Breakdown {
     pub weapon_boost_omega: f64,
     /// Max HP boost from the grid, %.
     pub hp: f64,
+    /// Flat max HP added by applicable summon auras, per ally.
+    pub added_hp: f64,
     /// Boosts for some members only (counted in the buckets at `share`; members adjust).
     pub limited: Vec<LimitedBonus>,
     /// What the optimizer maximises: damage, weighted by survival when it matters.
@@ -803,6 +805,7 @@ pub enum Total {
     ExEnmity,
     Elemental,
     Hp,
+    AddedHp,
     DoubleAttack,
     TripleAttack,
     CriticalRate,
@@ -1192,6 +1195,7 @@ impl ReadyAura {
             ("atk", "normal") => What::Add(Total::NormalAtk),
             ("atk", "elemental") => What::Add(Total::Elemental),
             ("damage_cap", _) => What::Add(Total::DamageCap),
+            ("added_hp", "other") => What::Add(Total::AddedHp),
             _ => What::NoRule,
         }, What::Boost);
         Self { what, value: a.value, needs: Needs::read(a, ctx) }
@@ -1484,6 +1488,7 @@ impl Sums {
                 What::Add(Total::NormalAtk) => (Total::NormalAtk, &mut normal),
                 What::Add(Total::Elemental) => (Total::Elemental, &mut b.elemental),
                 What::Add(Total::DamageCap) => (Total::DamageCap, &mut b.damage_cap),
+                What::Add(Total::AddedHp) => (Total::AddedHp, &mut b.added_hp),
                 _ => {
                     t.aura(i, Applied::NoRule);
                     continue;
@@ -1546,6 +1551,9 @@ impl Sums {
             (Total::DefIgnore, 0.0, all_ignore, b.def_ignore),
         ] {
             t.total(total, base, sum, value);
+        }
+        if b.added_hp != 0. {
+            t.total(Total::AddedHp, 0., b.added_hp, b.added_hp);
         }
         for (total, v) in [
             (Total::NormalStamina, b.stamina.normal), (Total::OmegaStamina, b.stamina.omega), (Total::ExStamina, b.stamina.ex),

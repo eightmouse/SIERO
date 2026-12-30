@@ -369,6 +369,7 @@ pub fn codes() -> BTreeMap<&'static str, Vec<String>> {
             Criterion::PlanAssist => Criterion::PlanAssist, Criterion::Contributors => Criterion::Contributors, Criterion::PlanSupport => Criterion::PlanSupport,
             Criterion::ProtectionAndHealing => Criterion::ProtectionAndHealing, Criterion::PlanDepth => Criterion::PlanDepth,
             Criterion::PlanResource => Criterion::PlanResource, Criterion::Attack => Criterion::Attack, Criterion::Hp => Criterion::Hp,
+            Criterion::FlatHp => Criterion::FlatHp,
         })),
         ("Limit", every!(Limit {
             Limit::TranscendenceNotSupported => Limit::TranscendenceNotSupported, Limit::TranscendenceUnknown => Limit::TranscendenceUnknown,

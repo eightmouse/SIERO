@@ -10,7 +10,7 @@ import type { Drawback } from "./drawbacks";
 type Domain = keyof typeof CODES.Domain;
 export type Result = "no_team" | "other_strategy" | "weaker" | "same" | "stronger";
 /** What settled the result: the first thing in the ranking that differs. */
-export type Decider = "raid_routes" | "raid_hits" | "raid_checks" | "plan_assist" | "contributors" | "plan_support" | "protection_and_healing" | "plan_depth" | "plan_resource" | "attack" | "hp";
+export type Decider = "raid_routes" | "raid_hits" | "raid_checks" | "plan_assist" | "contributors" | "plan_support" | "protection_and_healing" | "plan_depth" | "plan_resource" | "attack" | "hp" | "flat_hp";
 export interface Change {
   /** Percent. Null if it can't be compared with the team's, as with another strategy. */
   attack: number | null;

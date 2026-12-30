@@ -35,7 +35,7 @@ pub(crate) fn load_stages(game: &Connection) -> crate::Result<BTreeMap<(String, 
     let rows: Vec<(String, u32, String, String)> = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect::<std::result::Result<_, _>>()?;
     rows.into_iter().map(|(id, uncap, main, sub)| {
-        let main = Aura::read(&main, engine::summon_auras_at(game, &id, "main", uncap)?);
+        let main = Aura::read_main(&main, engine::summon_auras_at(game, &id, "main", uncap)?);
         let sub = Aura::read_sub(&sub, engine::summon_auras_at(game, &id, "sub", uncap)?);
         Ok(((id, uncap), (main, sub)))
     }).collect()
@@ -46,7 +46,7 @@ pub(crate) fn load_stages(game: &Connection) -> crate::Result<BTreeMap<(String, 
 pub(crate) fn load(game: &Connection, summon: &str, role: &str) -> crate::Result<Aura> {
     let column = if role == "sub" { "sub_aura" } else { "aura" };
     let text: Option<String> = game.query_row(&format!("SELECT {column} FROM summons WHERE id=?1"), [summon], |r| r.get(0))?;
-    Ok((if role == "sub" { Aura::read_sub } else { Aura::read })(&text.unwrap_or_default(), engine::summon_auras(game, summon, role)?))
+    Ok((if role == "sub" { Aura::read_sub } else { Aura::read_main })(&text.unwrap_or_default(), engine::summon_auras(game, summon, role)?))
 }
 
 #[derive(Debug, PartialEq)]
@@ -63,6 +63,23 @@ const NAMES: [(&str, Element); 6] = [
 ];
 
 impl Aura {
+    /// Recognize two independently stated, unconditional main effects as one verified pair.
+    pub(super) fn read_main(text: &str, read: Vec<Bonus>) -> Self {
+        let Some((elemental, hp)) = compound_main(text) else { return Self::read(text, read); };
+        let amount = hp.value;
+        let mut aura = Self::from_statements(text, read, &[elemental, hp]);
+        let has_attack = aura.effects.iter().any(|b| b.stat == "atk" && b.group == "elemental");
+        if !has_attack || aura.withheld.iter().any(|b| b.stat == "added_hp") {
+            aura.withheld.append(&mut aura.effects);
+            return aura;
+        }
+        if !aura.effects.iter().any(|b| b.stat == "added_hp") {
+            // The approved pack has the elemental effect. The flat amount is stated in full.
+            aura.effects.push(bonus("added_hp", "other", amount));
+        }
+        aura
+    }
+
     /// Like `read`, for a sub aura. The pack leaves out "10% boost to Fire allies' damage dealt
     /// against Wind foes.", so that one comes from the text.
     pub(super) fn read_sub(text: &str, read: Vec<Bonus>) -> Self {
@@ -76,7 +93,10 @@ impl Aura {
     }
 
     pub(super) fn read(text: &str, read: Vec<Bonus>) -> Self {
-        let stated = statements(text);
+        Self::from_statements(text, read, &statements(text))
+    }
+
+    fn from_statements(text: &str, read: Vec<Bonus>, stated: &[Stated]) -> Self {
         let status = match (text.trim().is_empty(), read.is_empty()) {
             (true, true) => AuraText::NotListed,
             (_, true) => AuraText::Unread,
@@ -151,6 +171,23 @@ fn sentences(line: &str) -> Vec<&str> {
     parts
 }
 
+/// The whole main aura must state both effects, without trailing conditions or narrower recipients.
+fn compound_main(text: &str) -> Option<(Stated, Stated)> {
+    let text = text.trim().to_ascii_lowercase();
+    let (atk, hp) = text.strip_suffix('.')?.split_once("% boost to all elemental atk and ")?;
+    let atk = clause(&format!("{atk}% boost to all elemental atk"))?;
+    let hp = hp.strip_suffix(" boost to all allies' max hp")?;
+    let parts: Vec<_> = hp.split(',').collect();
+    if !parts.iter().all(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))
+        || (parts.len() > 1 && (parts[0].len() > 3 || parts[1..].iter().any(|p| p.len() != 3)))
+    {
+        return None;
+    }
+    let value = f64::from(parts.concat().parse::<u32>().ok()?);
+    let flat = Stated { value, stat: "added_hp", group: "other", elements: atk.elements.clone() };
+    Some((atk, flat))
+}
+
 /// The whole clause has to fit: "<n>% boost to <recipients> <stats>".
 fn clause(text: &str) -> Option<Stated> {
     let text = text.to_lowercase();
@@ -211,6 +248,35 @@ mod tests {
         let a = Aura::read(text, vec![b]);
         assert_eq!(a.effects.len() + a.withheld.len(), 1);
         !a.effects.is_empty()
+    }
+
+    #[test]
+    fn wedges_main_accepts_only_a_verified_whole_party_pair() {
+        let text = "140% boost to all Elemental ATK and 25,000 boost to all allies' max HP.";
+        let atk = bonus("atk", "elemental", 140.);
+        let main = Aura::read_main(text, vec![atk.clone()]);
+        assert_eq!(main.effects.len(), 2);
+        assert_eq!(main.effects[1].stat, "added_hp");
+        assert_eq!(main.effects[1].value, 25_000.);
+        assert!(main.effects.iter().all(|b| b.condition.is_none()));
+        assert!(main.withheld.is_empty());
+        for invalid in [
+            text.replace("all allies", "Water allies"),
+            text.replace("25,000", "2,50,00"),
+            text.replace("max HP.", "max HP if MC is at full HP."),
+            format!("{text} (Only on turn one.)"),
+        ] {
+            assert!(Aura::read_main(&invalid, vec![atk.clone()]).effects.is_empty());
+        }
+        assert!(Aura::read_main(text, vec![]).effects.is_empty());
+        assert!(Aura::read_main(text, vec![atk.clone(), bonus("added_hp", "other", 24_000.)]).effects.is_empty());
+        assert_eq!(Aura::read_main(text, vec![atk.clone(), bonus("added_hp", "other", 25_000.)]).effects.len(), 2);
+        assert!(Aura::read_sub(text, vec![atk]).effects.is_empty());
+        let sub = Aura::read_sub("30% boost to Ironflame's, Oceansoul's, Lifetree's, Stormwyrm's, Knightcode's, and Mistfall's weapon skills.",
+            vec![bonus("aura_boost", "omega", 30.)]);
+        assert_eq!(sub.effects.len(), 1);
+        assert_eq!(sub.effects[0].value, 30.);
+        assert_eq!(sub.effects[0].stat, "aura_boost");
     }
 
     #[test]

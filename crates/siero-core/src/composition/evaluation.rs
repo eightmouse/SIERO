@@ -105,7 +105,7 @@ codes! {
     Domain {
         NormalAtk, OmegaAtk, ExAtk, OdiousAtk, ElementalAtk,
         /// Stamina and Enmity multiply with ATK of their type. The Details rows multiply the types.
-        NormalStamina, OmegaStamina, ExStamina, OdiousStamina, NormalEnmity, OmegaEnmity, ExEnmity, OdiousEnmity, Hp, DoubleAttackRate, TripleAttackRate,
+        NormalStamina, OmegaStamina, ExStamina, OdiousStamina, NormalEnmity, OmegaEnmity, ExEnmity, OdiousEnmity, Hp, AddedHp, DoubleAttackRate, TripleAttackRate,
         CriticalRate, CriticalDamage, DamageCap, BonusDamage, SupplementalDamage, DamageAmplified, DefIgnored,
         NormalSkillBoost, OmegaSkillBoost,
         /// A stronger elemental advantage, from a sub aura.
@@ -554,6 +554,7 @@ fn domain(total: Total) -> Domain {
         Total::ExEnmity => Domain::ExEnmity,
         Total::Elemental => Domain::ElementalAtk,
         Total::Hp => Domain::Hp,
+        Total::AddedHp => Domain::AddedHp,
         Total::DoubleAttack => Domain::DoubleAttackRate,
         Total::TripleAttack => Domain::TripleAttackRate,
         Total::CriticalRate => Domain::CriticalRate,
@@ -626,6 +627,7 @@ fn label(domain: Domain) -> Option<&'static str> {
         Domain::OdiousAtk => "Odious ATK",
         Domain::ElementalAtk => "Elemental ATK",
         Domain::Hp => "Max HP modifier",
+        Domain::AddedHp => "Flat max HP per ally",
         Domain::DoubleAttackRate => "Double attack rate incl. base",
         Domain::TripleAttackRate => "Triple attack rate incl. base",
         Domain::DamageCap => "Damage cap (estimate)",
@@ -659,6 +661,7 @@ pub(super) fn unit(domain: Domain) -> Unit {
         Domain::SkillHits | Domain::MultiHitAttacks => Unit::Hits,
         Domain::Dispel => Unit::Skills,
         Domain::Debuffs => Unit::Statuses,
+        Domain::AddedHp => Unit::Hp,
         _ => Unit::Percent,
     }
 }
@@ -813,6 +816,8 @@ fn passive(source: Source, b: &Bonus, element: Element, gate: Option<&Gate>, wha
     let has = |part: &str| b.condition.as_deref().is_some_and(|c| c.split(';').any(|p| p == part));
     e.recipients = if has("mc_only") {
         Recipients { kind: RecipientKind::Own, members: vec![Subject { kind: SourceKind::Class, position: None }] }
+    } else if d == Domain::AddedHp {
+        recipients(RecipientKind::Party)
     } else { recipients(if has("unclear") { RecipientKind::Unknown } else { RecipientKind::ElementAllies }) };
     if off == Some(Off::Recipients) { e.recipients = recipients(RecipientKind::Unknown); }
     e.conditions = conditions(b, element, gate, off);
@@ -877,7 +882,7 @@ pub(super) struct Chosen<'a> {
     pub plan: Plan,
     pub strategy: Strategy,
     /// As the search ranked it.
-    pub rank: [i64; 11],
+    pub rank: Priority,
     pub notices: Vec<Notice>,
 }
 

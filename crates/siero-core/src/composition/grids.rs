@@ -149,7 +149,7 @@ impl<'a, 'r> Grids<'a, 'r> {
     }
 
     /// The rank of the grid that `offer` just read, for one team.
-    pub(super) fn rank(&self, grid: &[&Known<'a>], offer: &Offer, routes: &mut Routes, team: &[Who; 4]) -> Option<(Strategy, [i64; 11])> {
+    pub(super) fn rank(&self, grid: &[&Known<'a>], offer: &Offer, routes: &mut Routes, team: &[Who; 4]) -> Option<(Strategy, Priority)> {
         rank(self.raid, grid, offer, &self.work.limited, routes, team)
     }
 
@@ -168,7 +168,7 @@ impl<'a, 'r> Grids<'a, 'r> {
     /// Whether the grid with this weapon in the open place could rank above `top`. `false` is certain. After `true`,
     /// `offer` and `rank` give the exact answer.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn may_beat(&self, grid: &[&Known<'a>], place: &mut Place, setting: &Setting, passives: &mut Passives<'a>, routes: &mut Routes, team: &[Who; 4], top: &[i64; 11]) -> bool {
+    pub(super) fn may_beat(&self, grid: &[&Known<'a>], place: &mut Place, setting: &Setting, passives: &mut Passives<'a>, routes: &mut Routes, team: &[Who; 4], top: &Priority) -> bool {
         let new = grid[place.slot];
         if new.limits & place.limits != 0 { return false; }
         let families = place.families | new.families;
@@ -212,7 +212,7 @@ pub(super) struct Place {
     known: [Option<(Vec<ReadyAura>, Open)>; 16],
 }
 
-fn rank(raid: &Encounter, grid: &[&Known], offer: &Offer, limited: &[LimitedAt], routes: &mut Routes, team: &[Who; 4]) -> Option<(Strategy, [i64; 11])> {
+fn rank(raid: &Encounter, grid: &[&Known], offer: &Offer, limited: &[LimitedAt], routes: &mut Routes, team: &[Who; 4]) -> Option<(Strategy, Priority)> {
     let (strategy, mut rank) = routes.rank(raid, &offer.figures)?;
     if offer.dominion.is_some() || offer.advantage > 0. || !limited.is_empty() {
         let shares = team.each_ref().map(|who| {
@@ -237,7 +237,7 @@ pub(super) struct Routes<'t> {
     pub interactions: bool,
     pub ca: bool,
     pub plan: Plan,
-    known: [Option<Option<(Strategy, [i64; 11])>>; 8],
+    known: [Option<Option<(Strategy, Priority)>>; 8],
 }
 
 impl<'t> Routes<'t> {
@@ -246,7 +246,7 @@ impl<'t> Routes<'t> {
     }
 
     /// The rank before what `Adjustment` changes.
-    pub(super) fn rank(&mut self, raid: &Encounter, f: &Figures) -> Option<(Strategy, [i64; 11])> {
+    pub(super) fn rank(&mut self, raid: &Encounter, f: &Figures) -> Option<(Strategy, Priority)> {
         let at = usize::from(f.ca_weapon) | usize::from(f.no_bar) << 1 | usize::from(f.double()) << 2;
         let (strategy, mut rank) = (*self.known[at].get_or_insert_with(|| {
             let (strategy, mut rank) = self.summary.route(raid, f, self.ca, self.plan)?;
