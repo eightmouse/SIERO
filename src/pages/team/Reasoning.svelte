@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { builder, asRecorded, available, because, generated, gridGap, piecesOf, referenceTeam, team } from "../../lib/current.svelte";
-  import { appraisal, brief, limitations, preview } from "./appraisal";
+  import { appraisal, brief, limitations, preview, type Tile } from "./appraisal";
   import { raidById } from "../../lib/raids.svelte";
   import { needName } from "../../lib/needs";
   import { general } from "../../lib/encounter";
@@ -9,6 +9,7 @@
   import { condition, effect as effectWords, say } from "../../lib/words";
   import { registered } from "../../lib/owned.svelte";
   import { art } from "../../lib/art";
+  import { teamArtwork } from "../../lib/team-artwork";
   import { portrait, blade } from "../../lib/fit";
   import { ui } from "../../lib/state.svelte";
   import { VERDICT } from "../../lib/personal";
@@ -27,10 +28,16 @@
     hint = null;
     section = page;
     await tick();
-    if (!modal) return;
-    modal.showModal();
-    modal.querySelector(".paper")?.scrollTo(0, 0);
-    if (page === "effects" || page === "others" || page === "needs") modal.querySelector<HTMLElement>("details[open] summary")?.focus();
+    if (!modal || !active) return;
+    if (!modal.open) modal.showModal();
+    const paper = modal.querySelector<HTMLElement>(".paper");
+    paper?.scrollTo(0, 0);
+    if (page === "needs") {
+      const target = paper?.querySelector<HTMLElement>("details[open] > summary");
+      (target ?? paper?.querySelector<HTMLElement>("summary") ?? paper)?.focus();
+    } else if (page === "effects" || page === "others") {
+      paper?.querySelector<HTMLElement>("details[open] summary")?.focus();
+    }
   }
 
   const build = $derived(generated());
@@ -90,6 +97,17 @@
   const keeps = (delta: string) => Math.max(0, 100 - (parseFloat(delta.replace("−", "")) || 0));
   // The design is fed by the picked raid's real team when there is one, else the sample.
   const report = $derived(build && appraisal(build));
+  const untimed = $derived(report?.needs.filter((need) => need.need === undefined && !need.rest) ?? []);
+  const requirementCount = $derived((report?.timed.length ?? 0) + untimed.length);
+  const missing = (need: Tile) => need.mark === "missing" || need.status === "Not enough in the team" || need.status === "Charge attacks off";
+  const unverified = (need: Tile) => need.mark === "warn" || need.status === "Not checked";
+  const compactNeeds = $derived.by(() => {
+    const tiles = report?.needs.filter((need) => !need.rest) ?? [];
+    const priorities = [...tiles.filter(missing), ...tiles.filter((need) => !missing(need) && unverified(need)),
+      ...tiles.filter((need) => !missing(need) && !unverified(need))];
+    return tiles.filter((need) => priorities.slice(0, 3).includes(need));
+  });
+  const openRequirement = (need: Tile) => openReport("needs", need.need ?? (report?.timed.length ?? 0) + untimed.indexOf(need));
   const selected = $derived(report?.rows.find(r => r.id === ui.whyLine) ?? report?.rows[1]);
   /** The player's other characters for the selected front place. */
   const others = $derived(build && /^c\d$/.test(selected?.id ?? "") ? othersFor(builder.personal, +selected!.id.slice(1)) : undefined);
@@ -99,6 +117,14 @@
   const without = $derived(selected?.id === "grid" || selected?.id === "sum" ? "Each piece has its own under Grid & summons" : others ? (others.compared ? "No working team with your others" : "You have nobody else for this place") : "Alternatives not evaluated");
   const loadout = $derived(team());
   const real = $derived(build ? undefined : referenceTeam());
+  const spotlight = (kind: "weapon" | "summon") => {
+    const slot = (kind === "weapon" ? loadout?.weapons : loadout?.summons)?.[0];
+    if (!slot || slot.how === "Open") return null;
+    const selection = (kind === "weapon" ? build?.selections.weapons : build?.selections.summons)?.[0];
+    return teamArtwork(kind, slot.id, selection?.id === slot.id ? selection.copy_uid : undefined).file;
+  };
+  const gridArt = $derived(spotlight("weapon"));
+  const mainSummonArt = $derived(loadout ? spotlight("summon") : summonArt("2040034000"));
   const recorded = $derived(real && asRecorded(real));
   const inventory = $derived(real && registered(piecesOf(real)));
   const clean = (l: string[] | undefined) => (l ?? []).filter((x) => !/[{}|]/.test(x));
@@ -176,21 +202,24 @@
     <div class="stamp" class:hidden={stamp === "waiting"} class:down={stamp === "down"}><div>{#if real}<small>RECORDED</small>TEAM<small>◆</small>{:else if build}<small>APPRAISED</small>SIERO<small>◆</small>{:else}<small>APPRAISED</small>FULL<br />AUTO<small>OK</small>{/if}</div></div>
   </div>
 
-  <div class="panel rn"><div class="pnh"><b>What this raid needs</b><span>{build ? (report?.timed.length ? "Each skill counted once" : "All skills together, not one turn") : real ? "From its recorded teams" : "Tiamat Omega"}</span></div>
+  <div class="panel rn"><div class="pnh"><b>What this raid needs</b>
+    {#if report && requirementCount}
+      <button class="all-needs" aria-haspopup="dialog" onclick={() => openReport("needs", -1)}>All requirements ({requirementCount}) ›</button>
+    {:else}<span>{build ? "Coverage unverified" : real ? "From its recorded teams" : "Tiamat Omega"}</span>{/if}
+  </div>
     {#if report}
       <div class="needs checks">
-        {#each report.needs as need, i}
-          {@const missing = need.mark === "missing" || need.status === "Not enough in the team" || need.status === "Charge attacks off"}
-          <button class="nd" class:warn={need.mark === "warn" || need.status === "Not checked"} class:missing data-kind="encounter"
+        {#each compactNeeds as need, i}
+          <button class="nd" class:warn={unverified(need)} class:missing={missing(need)} data-kind="encounter"
             aria-describedby={"need-" + i} aria-haspopup="dialog"
             onmouseenter={() => hint = i} onmouseleave={() => hint = null}
-            onfocus={() => hint = i} onblur={() => hint = null} onclick={() => need.need === undefined ? openReport("plan") : openReport("needs", need.need)}>
-            <i aria-hidden="true">{missing ? "!" : need.mark === "warn" || need.status === "Not checked" ? "?" : "◆"}</i>
-            <span><b>{need.label}</b>{need.status}</span>
+            onfocus={() => hint = i} onblur={() => hint = null} onclick={() => openRequirement(need)}>
+            <i aria-hidden="true">{missing(need) ? "!" : unverified(need) ? "?" : "◆"}</i>
+            <span><b>{need.label}</b><small>{need.status}</small></span>
           </button>
         {:else}No raid conditions reported.{/each}
       </div>
-      {#each report.needs as need, i}
+      {#each compactNeeds as need, i}
         <div role="tooltip" id={"need-" + i} hidden={hint !== i}>{need.message}</div>
       {/each}
     {:else}
@@ -212,11 +241,11 @@
       {/each}
 
       <button class="tl pc wide wpn" class:lit={active && target === "grid"} bind:this={pieces.grid} onclick={() => pick("grid")} aria-pressed={target === "grid"} title="Grid"><div class="fc"><div class="in">
-        {#if loadout}<img onerror={e => e.currentTarget.setAttribute("hidden","")} class="wflat" src={art(`weapon_b_${sidOf(loadout.weapons[0])}.png`)} alt="" />{:else}<img onerror={e => e.currentTarget.setAttribute("hidden","")} class="wf" src={art(weaponArt("1040902700"))} alt="" use:blade={{ inset: 12 }} />{/if}<span>Grid<small class="gist">{gist("grid")}</small></span>
+        {#if gridArt}{#key gridArt}<img onerror={e => e.currentTarget.setAttribute("hidden","")} class="wflat" src={art(gridArt)} alt="" />{/key}{:else if !loadout}<img onerror={e => e.currentTarget.setAttribute("hidden","")} class="wf" src={art(weaponArt("1040902700"))} alt="" use:blade={{ inset: 12 }} />{/if}<span>Grid<small class="gist">{gist("grid")}</small></span>
       </div></div></button>
 
       <button class="tl pc wide" class:lit={active && target === "sum"} bind:this={pieces.sum} onclick={() => pick("sum")} aria-pressed={target === "sum"} title="Summons"><div class="fc"><div class="in">
-        <img onerror={e => e.currentTarget.setAttribute("hidden","")} class="cov" src={art(summonArt(loadout ? sidOf(loadout.summons[0]) : "2040034000"))} alt="" /><span>Summons<small class="gist">{gist("sum")}</small></span>
+        {#if mainSummonArt}{#key mainSummonArt}<img onerror={e => e.currentTarget.setAttribute("hidden","")} class="cov" src={art(mainSummonArt)} alt="" />{/key}{/if}<span>Summons<small class="gist">{gist("sum")}</small></span>
       </div></div></button>
     </div>
   </div>
@@ -262,11 +291,12 @@
       <span class="stack"><i class="a">{build.strategy}</i><i class="b">Raid conditions</i><i class="c">Team fit</i></span>
       <strong>What SIERO looked at ›</strong>
     </button>
-    <dialog bind:this={modal} aria-labelledby="appraisal-heading" closedby="any" onclose={() => section = "limits"}
+    <dialog bind:this={modal} class:requirements={section === "needs"} aria-labelledby="appraisal-heading" closedby="any" onclose={() => section = "limits"}
       onkeydown={e => e.stopPropagation()}>
       <header><h2 id="appraisal-heading">{section === "effects" ? selected.heading : section === "others" ? selected.alternatives : section === "needs" ? "What this raid needs" : section === "limits" ? "Appraisal limitations" : "How SIERO judged it"}</h2>
         <button aria-label="Close" onclick={() => modal?.close()}>×</button></header>
-      <div class="paper" role="region" aria-label="Appraisal notes">
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div class="paper" role="region" aria-label={section === "needs" ? "Raid requirements" : "Appraisal notes"} tabindex={section === "needs" ? 0 : undefined}>
         {#if section === "effects"}
           {#each selected.evidence as item, i}
             {@const [badge, label] = preview(item)}
@@ -280,7 +310,14 @@
         {:else if section === "others"}
           {#if others}<Others {others} name={selected.name} strategy={build.strategy} {entry} />{/if}
         {:else if section === "needs"}
-          <RaidNeeds needs={report.timed} coverage={build.evaluation?.needs_coverage} {entry} />
+          <p class="requirements-note">{report.timed.length ? "SIERO counts each listed skill once. Timing and readiness in battle are unverified." : "These are checks across the whole team. Timing in battle is unverified."}</p>
+          <RaidNeeds needs={report.timed} coverage={build.evaluation?.needs_coverage} chargeOff={report.chargeOff} {entry} />
+          {#each untimed as need, i}
+            <details class="untimed" open={report.timed.length + i === entry}>
+              <summary><b>{need.label}</b> {need.status}</summary>
+              <p>{need.message}</p>
+            </details>
+          {/each}
         {:else}
           <b>{raidById(build.raid_id)?.name} · {build.strategy}</b>
           {#if section === "limits"}
@@ -362,7 +399,11 @@
   .rn:has([role=tooltip]:not([hidden])) { z-index: 36; overflow: visible; }
   [role=tooltip] { position: absolute; top: 100%; left: 18px; right: 18px; padding: 12px 16px; background: var(--overlay); border: 1px solid var(--gold); border-radius: 12px; box-shadow: 0 6px 14px var(--shadow); font-size: 13px; pointer-events: none; }
   .needs.listed { height: 57px; overflow-y: auto; } .listed .none { grid-column: 1 / -1; }
-  .needs.checks { height: 57px; overflow-y: auto; padding-block: 6px; grid-auto-rows: 45px; }
+  .needs.checks { height: 57px; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); padding-block: 6px; }
+  .all-needs { color: var(--accent-text); font-size: 11px; font-weight: 800; padding: 3px 7px; border-radius: 6px; }
+  .all-needs:hover, .all-needs:focus-visible { background: var(--hi); }
+  .checks .nd span { min-width: 0; }
+  .checks small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: inherit; }
   .checks .nd { align-items: center; text-align: left; padding: 3px; border-radius: 6px; }
   .checks .nd:hover, .checks .nd:focus-visible { background: var(--hi); }
   .checks .nd b { color: var(--ink); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
@@ -400,6 +441,11 @@
   dialog header button { font-size: 22px; width: 32px; border-radius: 50%; }
   dialog header button:hover { background: #ffffff20; }
   .paper { max-height: min(62vh,460px); overflow: auto; padding: 20px 26px; font-size: 14px; line-height: 1.5; user-select: text; overflow-wrap: anywhere; outline-offset: -4px; }
+  dialog.requirements { width: min(740px,90vw); }
+  .requirements .paper { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
+  .requirements-note { margin: 0 0 12px; color: var(--ink-2); }
+  .untimed { border-top: 1px dashed var(--edge); }
+  .untimed p { padding: 0 8px 10px 22px; }
   .paper h3 { margin: 16px 0 6px; border-top: 1px dashed var(--edge); padding-top: 10px; font-size: 14px; color: var(--accent-text); }
   .paper p, .paper li { margin-top: 7px; }
   .limits { padding-left: 18px; }
