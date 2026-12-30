@@ -13,7 +13,37 @@ pub struct Aura {
     pub effects: Vec<Bonus>,
     /// Read by the pack, and not credited. Not zero, and not proven wrong either.
     pub withheld: Vec<Bonus>,
+    /// Source-backed conditions the evaluator cannot decide for a planned fight.
+    #[serde(skip)]
+    pub(super) wings: Option<Wings>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Wings { Main, Sub }
+
+impl Wings {
+    // The terms below identify the reviewed 4-star text. A partial or changed aura stays unread.
+    fn read(id: &str, uncap: u32, role: Self, text: &str) -> Option<Self> {
+        if id != "2040425000" || uncap != 4 { return None; }
+        let (stacks, grant) = match role {
+            Self::Main => ("12 ", "Duration: Indefinite to MC at battle start."),
+            Self::Sub => ("2 ", "Duration: Indefinite to MC upon MC using a skill or charge attack (Max: 12)."),
+        };
+        let lines = || text.lines().map(str::trim);
+        let amount = lines().any(|l| l.strip_prefix(stacks).is_some_and(|l| l.starts_with("25px|link=Status EffectsWings of Promise")));
+        let trigger = lines().any(|l| l == grant);
+        let payoff = lines().any(|l| l == "AmplifyMultiplier: Seraphic all allies' damage dealt by 10% when at 12.)");
+        (amount && trigger && payoff).then_some(role)
+    }
+
+    pub(super) fn trigger(self) -> &'static str {
+        match self {
+            Self::Main => "MC starts with 12 Wings of Promise.",
+            Self::Sub => "MC needs six qualifying skills or charge attacks to gain 12 Wings of Promise. Auto-activated and zero-turn skills do not count.",
+        }
+    }
+}
+
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -35,18 +65,28 @@ pub(crate) fn load_stages(game: &Connection) -> crate::Result<BTreeMap<(String, 
     let rows: Vec<(String, u32, String, String)> = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect::<std::result::Result<_, _>>()?;
     rows.into_iter().map(|(id, uncap, main, sub)| {
-        let main = Aura::read(&main, engine::summon_auras_at(game, &id, "main", uncap)?);
-        let sub = Aura::read_sub(&sub, engine::summon_auras_at(game, &id, "sub", uncap)?);
-        Ok(((id, uncap), (main, sub)))
+        let mut main_aura = Aura::read(&main, engine::summon_auras_at(game, &id, "main", uncap)?);
+        let mut sub_aura = Aura::read_sub(&sub, engine::summon_auras_at(game, &id, "sub", uncap)?);
+        main_aura.wings = Wings::read(&id, uncap, Wings::Main, &main);
+        sub_aura.wings = Wings::read(&id, uncap, Wings::Sub, &sub);
+        Ok(((id, uncap), (main_aura, sub_aura)))
     }).collect()
 }
 
 /// One aura of a summon (`main` or `sub`) with only what its text states. Generated and Proven
 /// teams both evaluate this.
 pub(crate) fn load(game: &Connection, summon: &str, role: &str) -> crate::Result<Aura> {
-    let column = if role == "sub" { "sub_aura" } else { "aura" };
-    let text: Option<String> = game.query_row(&format!("SELECT {column} FROM summons WHERE id=?1"), [summon], |r| r.get(0))?;
-    Ok((if role == "sub" { Aura::read_sub } else { Aura::read })(&text.unwrap_or_default(), engine::summon_auras(game, summon, role)?))
+    let (column, read, wings_role): (&str, fn(&str, Vec<Bonus>) -> Aura, Wings) = if role == "sub" {
+        ("sub_aura", Aura::read_sub, Wings::Sub)
+    } else {
+        ("aura", Aura::read, Wings::Main)
+    };
+    let (text, uncap): (Option<String>, i64) = game.query_row(
+        &format!("SELECT {column},max_uncap FROM summons WHERE id=?1"), [summon], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let text = text.unwrap_or_default();
+    let mut aura = read(&text, engine::summon_auras(game, summon, role)?);
+    aura.wings = u32::try_from(uncap).ok().and_then(|uncap| Wings::read(summon, uncap, wings_role, &text));
+    Ok(aura)
 }
 
 #[derive(Debug, PartialEq)]
@@ -103,7 +143,7 @@ impl Aura {
                 None => withheld.push(b),
             }
         }
-        Self { text: status, effects, withheld }
+        Self { text: status, effects, withheld, wings: None }
     }
 }
 
@@ -211,6 +251,28 @@ mod tests {
         let a = Aura::read(text, vec![b]);
         assert_eq!(a.effects.len() + a.withheld.len(), 1);
         !a.effects.is_empty()
+    }
+
+    #[test]
+    fn wings_evidence_requires_reviewed_stage_role_and_gate() {
+        let id = "2040425000";
+        let main = "120% boost to all Elemental ATK.\r\n12 25px|link=Status EffectsWings of PromiseBoost to MC's ATK.\r\nDuration: Indefinite to MC at battle start.\r\nAmplifyMultiplier: Seraphic all allies' damage dealt by 10% when at 12.)";
+        let sub = main.replace("12 25px", "2 25px").replace("at battle start.", "upon MC using a skill or charge attack (Max: 12).");
+        assert_eq!(Wings::read(id, 4, Wings::Main, main), Some(Wings::Main));
+        assert_eq!(Wings::read(id, 4, Wings::Sub, &sub), Some(Wings::Sub));
+        assert_eq!(Wings::read(id, 3, Wings::Main, main), None);
+        assert_eq!(Wings::read(id, 4, Wings::Main, &sub), None);
+        assert_eq!(Wings::read(id, 4, Wings::Sub, main), None);
+        assert_eq!(Wings::read(id, 4, Wings::Sub, &sub.replace("when at 12", "at once")), None);
+        let game = crate::Database::open_in_memory().unwrap();
+        let db = game.game();
+        db.execute("INSERT INTO summons(id,name,rarity,element,max_uncap,aura,sub_aura) VALUES (?1,'Triple Zero','SSR','light',4,?2,?3)",
+            rusqlite::params![id, main, sub]).unwrap();
+        assert_eq!(load(db, id, "main").unwrap().wings, Some(Wings::Main));
+        assert_eq!(load(db, id, "sub").unwrap().wings, Some(Wings::Sub));
+        db.execute("UPDATE summons SET max_uncap=3 WHERE id=?1", [id]).unwrap();
+        assert_eq!(load(db, id, "main").unwrap().wings, None);
+        assert_eq!(load(db, id, "sub").unwrap().wings, None);
     }
 
     #[test]

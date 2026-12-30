@@ -1208,7 +1208,7 @@ impl Rules {
                         atk: s.stats(uncap.value, level).expect("the caller checked these values").0,
                         main: s.aura(uncap.value).expect("the caller checked this uncap"),
                         // Whether there is one below a transcendence isn't published.
-                        sub: Aura { text: AuraText::NotListed, effects: vec![], withheld: vec![] },
+                        sub: Aura { text: AuraText::NotListed, effects: vec![], withheld: vec![], wings: None },
                     }
                 }
                 (None, Ok(s)) if uncap.value != s.top => {
