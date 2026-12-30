@@ -4,7 +4,7 @@
 //! the same `Tools`, `Summary` and rank functions as the search. Nothing here has its own
 //! version of a rule. Missing knowledge is always `null`, never zero. See docs/p5-contract.md.
 use super::assumptions::{AbilityGap, Limit};
-use super::aura::{Aura, AuraText};
+use super::aura::{Aura, AuraText, Wings};
 use super::personal::Standing;
 use super::*;
 use crate::engine::{Applied, Gate, Off, Total};
@@ -1672,6 +1672,18 @@ impl Evaluation {
             e.conditions.clear();
             self.effects.push(e);
         }
+        if let Some(wings) = aura.wings {
+            let at_start = wings == Wings::Main;
+            let source = Source { ability: Some("Wings of Promise".into()), ..source.clone() };
+            let mut e = effect(source, Some(Domain::DamageAmplified), "wings_of_promise");
+            e.stated = Some(Amount { value: 10., unit: Unit::Percent });
+            e.recipients = recipients(RecipientKind::Party);
+            e.certainty = Certainty::Stated;
+            e.timing = if at_start { Timing::BattleStart } else { Timing::Unknown };
+            e.conditions.push(condition(ConditionKind::Text, wings.trigger(), if at_start { ConditionState::Met } else { ConditionState::Unverified }));
+            e.conditions.push(condition(ConditionKind::Text, "Applies at 12 Wings. Wings are lost if MC is knocked out.", ConditionState::Unverified));
+            self.effects.push(e.set(Status::Conditional, Some(Reason::DependsOnBattle)));
+        }
         match aura.text {
             AuraText::Unread => self.effects.push(effect(source, None, "").set(Status::Unevaluated, Some(Reason::NothingRead))),
             AuraText::NotListed => piece.gaps.push(if slot < 2 { AssetGap::AuraNotListed } else { AssetGap::SubAuraNotListed }),
@@ -1689,7 +1701,7 @@ impl Evaluation {
                 e.reason = e.reason.or(Some(Reason::UnclearText));
             }
         }
-        self.add_aura(slot, &Aura { text: aura.text, effects: vec![], withheld: vec![] }, Element::Any);
+        self.add_aura(slot, &Aura { text: aura.text, effects: vec![], withheld: vec![], wings: None }, Element::Any);
     }
 
     /// Adds which copy it is, how its state is known, and what its profile leaves out.

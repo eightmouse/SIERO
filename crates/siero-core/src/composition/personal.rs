@@ -1026,6 +1026,12 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
                     let aura = if position == 0 { main } else { sub };
                     if !aura.withheld.is_empty() { unclear.insert((picks.summons[position].name.as_str(), position)); }
                     if let Some(e) = &mut evaluation { e.add_aura(position, aura, element); }
+                    if let Some(wings) = aura.wings {
+                        build.evidence.push(Evidence::Summon {
+                            id: c.item_id.clone(), slot: position,
+                            message: format!("{} {} amplifies all allies' damage by 10% at 12 Wings. Wings are lost if MC is knocked out. SIERO leaves this bonus out of the ranking.", wings.trigger(), picks.summons[position].name),
+                        });
+                    }
                 }
                 Mechanics::Character { withheld: gaps, .. } => {
                     withheld.insert(c.item_id.clone(), gaps.clone());
