@@ -16,6 +16,8 @@ pub struct Aura {
     /// Source-backed conditions the evaluator cannot decide for a planned fight.
     #[serde(skip)]
     pub(super) wings: Option<Wings>,
+    #[serde(skip)]
+    pub(super) trance: Option<Trance>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +47,63 @@ impl Wings {
 }
 
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Trance {
+    Main,
+    Sub { has_level_three_stats: bool },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TranceGate { BattleStart, ChargeAttacksOff, AfterChargeAttacks }
+
+impl Trance {
+    fn read(id: &str, uncap: u32, main: bool, text: &str) -> Option<Self> {
+        if id != "2040408000" || !text.contains("link=Status EffectsTrance") { return None; }
+        match (main, uncap) {
+            (true, 4) if text.lines().any(|l| l.trim() == "Duration: Indefinite lvl by 3 at battle start (Max: 3).") => Some(Self::Main),
+            (false, 0 | 4) if text.lines().any(|l| l.trim() == "When MC uses a charge attack:") => {
+                let has_level_three_stats = uncap == 4;
+                let clause = if has_level_three_stats {
+                    "Duration: Indefinite lvl by 1 (Max: 3). (Boost to multiattack rate based on lvl. Sharp boost to stats at lvl 3.)"
+                } else {
+                    "Duration: Indefinite lvl by 1 (Max: 3). (Boost to multiattack rate based on lvl.)"
+                };
+                text.lines().any(|l| l.trim() == clause).then_some(Self::Sub { has_level_three_stats })
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn gate(self, plan: Plan) -> TranceGate {
+        match (self, plan) {
+            (Self::Main, _) => TranceGate::BattleStart,
+            (_, Plan::Normal) => TranceGate::ChargeAttacksOff,
+            _ => TranceGate::AfterChargeAttacks,
+        }
+    }
+
+    pub(super) fn reasoning(self, plan: Plan) -> String {
+        let trigger = self.gate(plan).description();
+        match self {
+            Self::Sub { .. } if plan == Plan::Normal => trigger.into(),
+            Self::Main | Self::Sub { has_level_three_stats: true } => format!(
+                "{trigger} At Trance 3, the MC has 50% Perpetuity ATK, 20% damage cap and stronger multiattacks. SIERO leaves these effects out of the ranking."
+            ),
+            _ => format!("{trigger} Trance raises the MC's multiattack rates. SIERO leaves this effect out of the ranking."),
+        }
+    }
+}
+
+impl TranceGate {
+    pub(super) fn description(self) -> &'static str {
+        match self {
+            Self::BattleStart => "Beelzebub main grants the MC Trance 3 at battle start.",
+            Self::ChargeAttacksOff => "Beelzebub sub needs the MC to charge attack to gain Trance. Charge attacks are off for this strategy.",
+            Self::AfterChargeAttacks => "Beelzebub sub grants one Trance after each MC charge attack, up to three. This strategy does not establish how many will happen.",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AuraText {
@@ -69,6 +128,8 @@ pub(crate) fn load_stages(game: &Connection) -> crate::Result<BTreeMap<(String, 
         let mut sub_aura = Aura::read_sub(&sub, engine::summon_auras_at(game, &id, "sub", uncap)?);
         main_aura.wings = Wings::read(&id, uncap, Wings::Main, &main);
         sub_aura.wings = Wings::read(&id, uncap, Wings::Sub, &sub);
+        main_aura.trance = Trance::read(&id, uncap, true, &main);
+        sub_aura.trance = Trance::read(&id, uncap, false, &sub);
         Ok(((id, uncap), (main_aura, sub_aura)))
     }).collect()
 }
@@ -85,7 +146,10 @@ pub(crate) fn load(game: &Connection, summon: &str, role: &str) -> crate::Result
         &format!("SELECT {column},max_uncap FROM summons WHERE id=?1"), [summon], |r| Ok((r.get(0)?, r.get(1)?)))?;
     let text = text.unwrap_or_default();
     let mut aura = read(&text, engine::summon_auras(game, summon, role)?);
-    aura.wings = u32::try_from(uncap).ok().and_then(|uncap| Wings::read(summon, uncap, wings_role, &text));
+    if let Ok(uncap) = u32::try_from(uncap) {
+        aura.wings = Wings::read(summon, uncap, wings_role, &text);
+        aura.trance = Trance::read(summon, uncap, role == "main", &text);
+    }
     Ok(aura)
 }
 
@@ -163,7 +227,7 @@ impl Aura {
                 None => withheld.push(b),
             }
         }
-        Self { text: status, effects, withheld, wings: None }
+        Self { text: status, effects, withheld, wings: None, trance: None }
     }
 }
 
@@ -339,6 +403,42 @@ mod tests {
         db.execute("UPDATE summons SET max_uncap=3 WHERE id=?1", [id]).unwrap();
         assert_eq!(load(db, id, "main").unwrap().wings, None);
         assert_eq!(load(db, id, "sub").unwrap().wings, None);
+    }
+
+    #[test]
+    fn trance_requires_reviewed_stage_identity_role_and_charge_strategy() {
+        let id = "2040408000";
+        let main = "100% boost to all Elemental ATK.\r\nSharp boost to MC's stats.\r\nRaise MC's 25px|link=Status EffectsTranceAdditional effects based on lvl (Max: 3 / Can't be removed)\r\nDuration: Indefinite lvl by 3 at battle start (Max: 3).";
+        let sub = "When MC uses a charge attack:\r\nRaise MC's 25px|link=Status EffectsTranceAdditional effects based on lvl (Max: 3 / Can't be removed)\r\nDuration: Indefinite lvl by 1 (Max: 3). (Boost to multiattack rate based on lvl. Sharp boost to stats at lvl 3.)";
+        assert_eq!(Trance::read(id, 3, true, main), None);
+        assert_eq!(Trance::read(id, 4, false, main), None);
+        assert_eq!(Trance::read("2040429000", 4, true, main), None);
+        assert_eq!(Trance::read(id, 4, true, sub), None);
+        assert_eq!(Trance::read(id, 4, false, &sub.replace("charge attack", "skill")), None);
+        assert_eq!(Trance::read(id, 4, false, &sub.replace("lvl by 1", "lvl by 2")), None);
+
+        let basic = sub.replace(" Sharp boost to stats at lvl 3.", "");
+        assert_eq!(Trance::read(id, 0, false, &basic), Some(Trance::Sub { has_level_three_stats: false }));
+        assert_eq!(Trance::read(id, 4, false, &basic), None);
+        let game = crate::Database::open_in_memory().unwrap();
+        let db = game.game();
+        db.execute("INSERT INTO summons(id,name,rarity,element,max_uncap,aura,sub_aura) VALUES (?1,'Beelzebub','SSR','dark',4,?2,?3)",
+            rusqlite::params![id, main, sub]).unwrap();
+        db.execute("INSERT INTO summon_auras(id,uncap,role,text) VALUES (?1,0,'main','80% boost to all Elemental ATK.'),(?1,0,'sub',?2)",
+            rusqlite::params![id, basic]).unwrap();
+        let opening = load(db, id, "main").unwrap().trance.unwrap();
+        let earned = load(db, id, "sub").unwrap().trance.unwrap();
+        assert_eq!(opening.gate(Plan::Normal), TranceGate::BattleStart);
+        assert_eq!(opening.gate(Plan::Charge), TranceGate::BattleStart);
+        assert_eq!(earned.gate(Plan::Normal), TranceGate::ChargeAttacksOff);
+        assert_eq!(earned.gate(Plan::Auto), TranceGate::AfterChargeAttacks);
+        assert_eq!(earned.gate(Plan::Charge), TranceGate::AfterChargeAttacks);
+        let stages = load_stages(db).unwrap();
+        let (main0, sub0) = &stages[&(id.into(),0)];
+        assert!(main0.trance.is_none());
+        assert!(!sub0.trance.unwrap().reasoning(Plan::Charge).contains("Perpetuity"));
+        assert!(!earned.reasoning(Plan::Normal).contains("Perpetuity"));
+        assert!(earned.reasoning(Plan::Charge).contains("50% Perpetuity ATK"));
     }
 
     #[test]

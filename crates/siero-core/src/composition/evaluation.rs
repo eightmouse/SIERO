@@ -4,7 +4,7 @@
 //! the same `Tools`, `Summary` and rank functions as the search. Nothing here has its own
 //! version of a rule. Missing knowledge is always `null`, never zero. See docs/p5-contract.md.
 use super::assumptions::{AbilityGap, Limit};
-use super::aura::{Aura, AuraText, Wings};
+use super::aura::{Aura, AuraText, TranceGate, Wings};
 use super::personal::Standing;
 use super::*;
 use crate::engine::{Applied, Gate, Off, Total};
@@ -1660,7 +1660,7 @@ impl Evaluation {
     }
 
     /// Adds what the aura text of a summon has beyond the credited effects.
-    pub(super) fn add_aura(&mut self, slot: usize, aura: &Aura, element: Element) {
+    pub(super) fn add_aura(&mut self, slot: usize, aura: &Aura, element: Element, plan: Option<Plan>) {
         let Some(piece) = self.assets.iter_mut().find(|a| a.position == Some(slot)
             && matches!(a.kind, SourceKind::MainSummon | SourceKind::SupportSummon | SourceKind::SubSummon)) else { return };
         let source = Source { kind: piece.kind, position: piece.position, id: piece.id.clone(), name: piece.name.clone(), ability: None };
@@ -1684,7 +1684,24 @@ impl Evaluation {
             e.conditions.push(condition(ConditionKind::Text, "Applies at 12 Wings. Wings are lost if MC is knocked out.", ConditionState::Unverified));
             self.effects.push(e.set(Status::Conditional, Some(Reason::DependsOnBattle)));
         }
+        let trance = aura.trance.zip(plan).filter(|_| slot != 1);
+        if let Some((trance, plan)) = trance {
+            let gate = trance.gate(plan);
+            let (state, status, reason, timing) = match gate {
+                TranceGate::BattleStart => (ConditionState::Met, Status::Unsupported, Reason::MainCharacterOnly, Timing::BattleStart),
+                TranceGate::ChargeAttacksOff => (ConditionState::NotMet, Status::Inactive, Reason::ChargeAttacksOff, Timing::Unknown),
+                TranceGate::AfterChargeAttacks => (ConditionState::Unverified, Status::Conditional, Reason::DependsOnBattle, Timing::Unknown),
+            };
+            let source = Source { ability: Some("Trance".into()), ..source.clone() };
+            let mut e = effect(source, Some(Domain::Other), "trance");
+            e.recipients = Recipients { kind: RecipientKind::Own, members: vec![Subject { kind: SourceKind::Class, position: None }] };
+            e.timing = timing;
+            e.certainty = Certainty::Stated;
+            e.conditions.push(condition(ConditionKind::Text, gate.description(), state));
+            self.effects.push(e.set(status, Some(reason)));
+        }
         match aura.text {
+            AuraText::Unread if trance.is_some() => {},
             AuraText::Unread => self.effects.push(effect(source, None, "").set(Status::Unevaluated, Some(Reason::NothingRead))),
             AuraText::NotListed => piece.gaps.push(if slot < 2 { AssetGap::AuraNotListed } else { AssetGap::SubAuraNotListed }),
             AuraText::Read => {}
@@ -1701,7 +1718,7 @@ impl Evaluation {
                 e.reason = e.reason.or(Some(Reason::UnclearText));
             }
         }
-        self.add_aura(slot, &Aura { text: aura.text, effects: vec![], withheld: vec![], wings: None }, Element::Any);
+        self.add_aura(slot, &Aura { text: aura.text, effects: vec![], withheld: vec![], wings: None, trance: None }, Element::Any, None);
     }
 
     /// Adds which copy it is, how its state is known, and what its profile leaves out.

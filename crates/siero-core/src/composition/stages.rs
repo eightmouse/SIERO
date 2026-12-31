@@ -48,7 +48,7 @@ impl Stages {
             condition: Some(format!("element:{}", format!("{:?}", self.element).to_lowercase())),
             ..bonus("aura_boost", &self.group, *self.aura.get(&stars)?)
         };
-        Some(Aura { text: AuraText::Read, effects: vec![boost], withheld: vec![], wings: None })
+        Some(Aura { text: AuraText::Read, effects: vec![boost], withheld: vec![], wings: None, trance: None })
     }
 
     /// ATK and HP of an owned copy. No source says which level a star ends at, so the usual cap

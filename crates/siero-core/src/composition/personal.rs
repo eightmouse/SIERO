@@ -991,7 +991,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
     let mut withheld: BTreeMap<String, Vec<(String, AbilityGap)>> = BTreeMap::new();
     let mut lower = BTreeMap::new();
     let mut front = Vec::new();
-    if let Some(e) = &mut evaluation { e.add_aura(1, &support.aura, element); }
+    if let Some(e) = &mut evaluation { e.add_aura(1, &support.aura, element, Some(request.plan)); }
     if !support.aura.withheld.is_empty() { unclear.insert((support.name.as_str(), 1)); }
     for (a, outcome) in assets.assets.iter().zip(&mut pool.outcomes) {
         if *outcome != Outcome::NotChosen { continue; }
@@ -1025,7 +1025,10 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, request: &Request)
                 Mechanics::Summon { main, sub, .. } => {
                     let aura = if position == 0 { main } else { sub };
                     if !aura.withheld.is_empty() { unclear.insert((picks.summons[position].name.as_str(), position)); }
-                    if let Some(e) = &mut evaluation { e.add_aura(position, aura, element); }
+                    if let Some(e) = &mut evaluation { e.add_aura(position, aura, element, Some(request.plan)); }
+                    if let Some(trance) = aura.trance {
+                        build.evidence.push(Evidence::Summon { id: c.item_id.clone(), slot: position, message: trance.reasoning(request.plan) });
+                    }
                     if let Some(wings) = aura.wings {
                         build.evidence.push(Evidence::Summon {
                             id: c.item_id.clone(), slot: position,
