@@ -186,15 +186,23 @@ type Counted = Pick<Used, "standing" | "uncap" | "level" | "skill_level" | "limi
 /** What a copy has that its team doesn't count. */
 export const uncounted = (copy: Counted): string =>
   (["skill_left_out", "anklet_skill_left_out", "plus_marks_not_modelled", "awakening_not_modelled", "extras_not_modelled"] as const).filter((l) => copy.limits.includes(l)).map((l) => LIMITS[l]).join(", ");
-const assumed = (s: Setting | null) => !!s && s.basis !== "confirmed" && !(typeof s.basis === "object" && "lowered" in s.basis);
-/** The state a copy was evaluated in, as the player would write it. Only the assumed values. */
+const assumed = (s: Setting | null) => !!s && typeof s.basis === "object" && "assumed" in s.basis;
+/** Only values the engine assumed in the evaluated answer. */
 export function assumption(copy: Counted): string {
-  return [assumed(copy.uncap) && `${copy.uncap.value}★`, assumed(copy.level) && `Lv ${copy.level!.value}`, assumed(copy.skill_level) && `SL ${copy.skill_level!.value}`,
-    copy.limits.includes("transcendence_unknown") && LIMITS.transcendence_unknown].filter(Boolean).join(" · ");
+  return [assumed(copy.uncap) && `${copy.uncap.value}★`, assumed(copy.level) && `Lv ${copy.level!.value}`, assumed(copy.skill_level) && `SL ${copy.skill_level!.value}`]
+    .filter(Boolean).join(" · ");
 }
 
-/** Whether the piece rests on progression the player hasn't confirmed. Assumed weapon skills are said on their own. */
-export const restsOnProgress = (c: Counted) => c.standing !== "confirmed" && c.standing !== "lowered" && (!c.limits.includes("skills_assumed") || assumption(c) !== "");
+/** Upgrades retain the observed starting value supplied by the engine. */
+export function progressionUpgrade(copy: Counted): string {
+  const label = (setting: Setting | null, format: (value: number) => string) =>
+    setting && typeof setting.basis === "object" && "upgrade" in setting.basis
+      ? `${format(setting.basis.upgrade.from)} → ${format(setting.value)}` : "";
+  return [label(copy.uncap, (n) => `${n}★`), label(copy.level, (n) => `Lv ${n}`), label(copy.skill_level, (n) => `SL ${n}`)]
+    .filter(Boolean).join(" · ");
+}
+
+export const restsOnProgress = (c: Counted) => assumption(c) !== "";
 /** What a copy counts at when that is less than it has, or "". SIERO only has values for some states. */
 export function below(c: Counted): string {
   const from = (s: Setting | null) => (s && typeof s.basis === "object" && "lowered" in s.basis ? s.basis.lowered.from : null);

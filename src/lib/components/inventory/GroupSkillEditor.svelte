@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sharedSkillLevelPolicy, skillLevelAllowed } from "../../skill-level-policy";
   import { untrack } from "svelte";
   import type { Copy, Progression } from "../../inventory";
   import { possible, saveWeaponSkillLevels, state as stateOf, type Failure, type Item } from "../../owned.svelte";
@@ -11,7 +12,7 @@
     const unverified = copy.unverified.includes("skill_level");
     const level = copy.progression.skill_level;
     return {
-      uid: copy.uid, revision: copy.revision, index, level, unverified,
+      uid: copy.uid, revision: copy.revision, index, level, unverified, policy: copy.skill_level_policy,
       stage: stateOf(item, possible(item, copy.progression)),
       selected: level === null || unverified,
     };
@@ -23,13 +24,16 @@
   const selected = $derived(choices.filter((choice) => choice.selected));
   const revisions = $derived(new Map(copies.map((copy) => [copy.uid, copy.revision])));
   const stale = $derived(selected.some(({ uid, revision }) => revisions.get(uid) !== revision));
-  const valid = $derived(mode !== "" && (mode !== "number" ||
-    (typeof number === "number" && Number.isInteger(number) && number >= 1 && number <= 50)));
+  const policy = $derived(sharedSkillLevelPolicy(selected.map((choice) => choice.policy)));
+  const value = $derived<Progression["skill_level"] | undefined>(
+    mode === "number" ? number : mode === "sp" ? "sp" : mode === "clear" ? null : undefined,
+  );
+  const valid = $derived(value !== undefined && skillLevelAllowed(policy, value));
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    if (saving || stale || !valid || !selected.length) return;
-    const skillLevel: Progression["skill_level"] = mode === "number" ? number! : mode === "sp" ? "sp" : null;
+    if (saving || stale || !selected.length || value === undefined || !skillLevelAllowed(policy, value)) return;
+    const skillLevel = value;
     const targets = selected.map(({ uid, revision }) => ({ uid, revision }));
     saving = true;
     failed = null;
@@ -60,12 +64,13 @@
     <div class="value">
       <select aria-label="New skill level state" bind:value={mode}>
         <option value="" disabled>Choose a change</option>
-        <option value="number">Set a number</option>
-        <option value="sp">Set SP</option>
+        {#if policy?.kind === "numeric"}<option value="number">Set a number</option>{/if}
+        {#if policy?.kind === "sp"}<option value="sp">Set SP</option>{/if}
         <option value="clear">Clear skill level</option>
       </select>
-      {#if mode === "number"}<input type="number" aria-label="New skill level number" bind:value={number} min="1" max="50" step="1" required />{/if}
+      {#if mode === "number" && policy?.kind === "numeric"}<input type="number" aria-label="New skill level number" bind:value={number} min={policy.min} max={policy.max} step="1" required />{/if}
     </div>
+    {#if selected.length && !policy}<p>These copies have no common verified skill level. You can clear their levels together.</p>{/if}
   </fieldset>
   {#if failed || stale}
     <p class="failure" role="alert">{stale ? "The selection changed. Cancel and review the current copies before applying." : failed?.text}</p>

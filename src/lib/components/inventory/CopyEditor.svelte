@@ -5,7 +5,8 @@
    * for it is the engine's business and is never saved. Skill level is saved when confirmed.
    */
   import { tick } from "svelte";
-  import type { Copy, Progression, Transcendence } from "../../inventory";
+  import SkillLevelEditor from "./SkillLevelEditor.svelte";
+  import type { Copy, Transcendence } from "../../inventory";
   import { possible, saveCopy, state as stateOf, type Failure, type Item } from "../../owned.svelte";
 
   let { item, copy, onremove, removing = false }: { item: Item; copy: Copy; onremove: () => void; removing?: boolean } = $props();
@@ -22,52 +23,6 @@
   let root = $state<HTMLDivElement>();
   let running = false, again = false;
   let skillOpen = $state(false);
-  let skillMode = $state<"unknown" | "number" | "sp">("unknown");
-  let skillNumber = $state<number | undefined>();
-  let skillSaving = $state(false);
-  let skillFailure = $state<Failure | null>(null);
-  let skillButton = $state<HTMLButtonElement>();
-  let skillField = $state<HTMLSelectElement>();
-  const skillValue = $derived(copy.progression.skill_level);
-  const skillLabel = $derived(skillValue === "sp" ? "SP" : (skillValue ?? "Not specified"));
-  const skillValid = $derived(skillMode !== "number" ||
-    (typeof skillNumber === "number" && Number.isInteger(skillNumber) && skillNumber >= 1 && skillNumber <= 50));
-
-  async function editSkill() {
-    skillMode = skillValue === null ? "unknown" : skillValue === "sp" ? "sp" : "number";
-    skillNumber = typeof skillValue === "number" ? skillValue : undefined;
-    skillFailure = null;
-    skillOpen = true;
-    await tick();
-    skillField?.focus();
-  }
-
-  async function closeSkill() {
-    skillOpen = false;
-    await tick();
-    skillButton?.focus();
-  }
-
-  async function saveSkill(event: SubmitEvent) {
-    event.preventDefault();
-    if (running || skillSaving || removing || !skillValid) return;
-    let value: Progression["skill_level"] = null;
-    if (skillMode === "sp") value = "sp";
-    else if (skillMode === "number" && skillNumber !== undefined) value = skillNumber;
-    skillSaving = true;
-    skillFailure = null;
-    try {
-      const result = await saveCopy(item, copy, { skill_level: value });
-      skillFailure = result.failure ?? null;
-    } finally {
-      skillSaving = false;
-    }
-    if (!skillFailure) {
-      phase = "saved";
-      await closeSkill();
-    }
-  }
-
   const top = $derived(Math.min(5, item.max_uncap)), stages = $derived(item.max_uncap >= 6);
   const is = (c: Choice) => now.uncap === c.uncap && (now.transcendence === c.transcendence || (now.transcendence === "none" && c.transcendence === null));
   // Five stars on an item that can go further is a statement about both.
@@ -75,7 +30,7 @@
 
   /** One save at a time per copy. The latest choice made meanwhile goes out afterwards. */
   async function save(choice: Choice) {
-    if (skillSaving || removing) return;
+    if (skillOpen || removing) return;
     asked = choice;
     if (running) { again = true; return; }
     running = true;
@@ -96,14 +51,14 @@
 </script>
 
 {#snippet option(choice: Choice, text: string, long: string, star = false)}
-  <button class="opt" class:on={is(choice)} aria-pressed={is(choice)} aria-label={long} title={long} disabled={skillSaving || removing} onclick={() => save(choice)}>{text}{#if star}<i>★</i>{/if}</button>
+  <button class="opt" class:on={is(choice)} aria-pressed={is(choice)} aria-label={long} title={long} disabled={skillOpen || removing} onclick={() => save(choice)}>{text}{#if star}<i>★</i>{/if}</button>
 {/snippet}
 
 <div class="edit" bind:this={root}>
   {#if item.gone}
     <p class="msg">This item isn't in the current game data. Your copy is kept, but it can't be edited.</p>
   {:else}
-    <button class="open" class:on={now.uncap === null} aria-pressed={now.uncap === null} disabled={skillSaving || removing} onclick={() => save({ uncap: null, transcendence: null })}>Not specified</button>
+    <button class="open" class:on={now.uncap === null} aria-pressed={now.uncap === null} disabled={skillOpen || removing} onclick={() => save({ uncap: null, transcendence: null })}>Not specified</button>
     <div class="row" role="group" aria-label="Uncap">
       <span class="lb">Uncap</span>
       <div class="opts">{#each Array(top + 1) as _, n}{@render option(stars(n), `${n}`, `${n === 1 ? "1 star" : `${n} stars`}${n === 5 && stages ? ", not transcended" : ""}`, true)}{/each}</div>
@@ -116,38 +71,18 @@
     {/if}
     {#if lost}<p class="msg">What was recorded isn't possible for this item. Pick a state above to replace it.</p>
     {:else if old && !asked}
-      <div class="msg old"><b>{stateOf(item, stored)}</b> isn't confirmed. Is it right?<button class="again" onclick={() => save({ ...stored })}>Yes, confirm</button></div>
+      <div class="msg old"><b>{stateOf(item, stored)}</b> isn't confirmed. Is it right?<button class="again" disabled={skillOpen || removing} onclick={() => save({ ...stored })}>Yes, confirm</button></div>
     {/if}
   {/if}
   {#if item.kind === "weapon" && !item.gone}
-    <div class="skill">
-      <div class="skill-summary">
-        <span><b>Skill level</b> · {skillLabel}{#if skillValue !== null && copy.unverified.includes("skill_level")} (not confirmed){/if}</span>
-        <button class="again" aria-expanded={skillOpen} bind:this={skillButton} disabled={skillSaving || removing}
-          onclick={skillOpen ? closeSkill : editSkill}>{skillOpen ? "Cancel" : "Edit"}</button>
-      </div>
-      {#if skillOpen}
-        <form class="skill-form" onsubmit={saveSkill}>
-          <select aria-label="Skill level state" bind:this={skillField} bind:value={skillMode} disabled={skillSaving}>
-            <option value="unknown">Not specified</option>
-            <option value="number">Number</option>
-            <option value="sp">SP</option>
-          </select>
-          {#if skillMode === "number"}
-            <input type="number" min="1" max="50" step="1" required aria-label="Skill level number" bind:value={skillNumber} disabled={skillSaving} />
-          {/if}
-          <button class="again" disabled={phase === "saving" || skillSaving || removing || !skillValid}>Save</button>
-        </form>
-        {#if skillFailure}<p class="msg bad" role="alert">{skillFailure.text}</p>{/if}
-      {/if}
-    </div>
+    <SkillLevelEditor {item} {copy} locked={removing || phase === "saving" || !!asked} bind:open={skillOpen} />
   {/if}
   {#if failed}
     <div class="msg bad" role="alert" {@attach (el) => el.scrollIntoView({ block: "nearest" })}>{failed.text}{#if failed.retry && asked}<button class="again" onclick={() => save(asked!)}>Try again</button>{/if}</div>
   {/if}
   <div class="foot">
-    <span class="state" aria-live="polite">{phase === "saving" || skillSaving ? "Saving…" : phase === "saved" ? "✓ Saved" : ""}</span>
-    <button class="remove" disabled={removing || skillSaving || phase === "saving"} onclick={onremove}>Remove this copy</button>
+    <span class="state" aria-live="polite">{phase === "saving" ? "Saving…" : phase === "saved" ? "✓ Saved" : ""}</span>
+    <button class="remove" disabled={removing || skillOpen || phase === "saving"} onclick={onremove}>Remove this copy</button>
   </div>
 </div>
 
@@ -167,12 +102,6 @@
   .msg.old { padding: 7px 9px; border-radius: 9px; background: color-mix(in srgb, var(--gold) 15%, transparent); }
   .msg.bad { padding: 7px 9px; border-radius: 9px; color: var(--ink); background: color-mix(in srgb, var(--warn) 18%, transparent); box-shadow: inset 3px 0 0 var(--warn); }
   .again { margin-left: 6px; font-weight: 800; text-decoration: underline; color: var(--accent-text); }
-  .skill { display: grid; gap: 6px; padding: 7px 0; border-top: 1px solid var(--edge-2); }
-  .skill-summary, .skill-form { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-2); }
-  .skill-summary .again { margin-left: auto; }
-  .skill-form select, .skill-form input { padding: 4px 6px; border: 1px solid var(--edge-2); border-radius: 6px; background: var(--card-2); color: var(--ink); font: inherit; }
-  .skill-form input { width: 52px; }
-  .skill button:disabled { opacity: .55; }
   .foot { display: flex; align-items: center; min-height: 26px; }
   .state { font-size: 11px; font-weight: 700; color: var(--ink-2); }
   .remove { margin-left: auto; padding: 5px 10px; border-radius: 8px; font-size: 11px; font-weight: 700; color: var(--ink-2); border: 1px solid var(--edge-2); }

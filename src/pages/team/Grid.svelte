@@ -14,27 +14,33 @@
   const build = $derived(generated());
   import { tick, untrack } from "svelte";
   import { itemInfo, type DisplaySlot } from "../../lib/api";
-  import { assumption, below, restsOnProgress, SKILL_BASIS, type Registered } from "../../lib/personal";
+  import { assumption, below, progressionUpgrade, SKILL_BASIS, type Registered } from "../../lib/personal";
 
+  import { allItems, canEdit, copiesOf } from "../../lib/owned.svelte";
+  import SkillLevelEditor from "../../lib/components/inventory/SkillLevelEditor.svelte";
   import Worth from "./Worth.svelte";
   import { ofBuild } from "../../lib/drawbacks";
 
   const real = $derived(team());
-  import { isAssumed, openOf } from "./basis";
+  import { openOf } from "./basis";
   let { more }: { /** Opens what the team rests on. */ more: () => void } = $props();
-  // Keep the engine's selected slot identity even when identical weapons are grouped visually.
-  const assumed = (kind: "weapon" | "summon", at: number) => !!build && isAssumed(builder.personal, kind, at);
-  /** Weapons whose skills SIERO picked and the player hasn't confirmed. */
+  type Selected = Extract<Registered, { outcome: "selected" }>;
+  // The selected answer owns the evidence even after registered Inventory changes.
+  function evaluated(kind: "weapon" | "summon", position: number): Selected | undefined {
+    const slot = kind === "weapon" ? build?.selections.weapons[position] : build?.selections.summons[position];
+    if (slot?.copy_uid == null) return;
+    return builder.personal?.copies.find((copy): copy is Selected =>
+      copy.outcome === "selected" && copy.kind === kind && copy.position === position &&
+      copy.uid === String(slot.copy_uid) && copy.item_id === slot.id);
+  }
   const picks = $derived(build ? openSkills() : []);
-  const toCheck = (at: number) => picks.some((w) => w.position === at);
-  const countedUpgrade = (copy: Extract<Registered, { outcome: "selected" }>) =>
-    copy.standing === "upgrade" || copy.worth?.upgrade?.counted === true;
-  const countsUpgrade = (kind: "weapon" | "summon", position: number) => !!build &&
-    !!builder.personal?.copies.some((copy) => copy.outcome === "selected" && copy.kind === kind &&
-      copy.position === position && countedUpgrade(copy));
-  const cue = (kind: "weapon" | "summon", position: number) =>
-    kind === "weapon" && toCheck(position) ? "Check skills" :
-      countsUpgrade(kind, position) ? "Counts upgrade" : assumed(kind, position) ? "Assumed" : "";
+  function cue(kind: "weapon" | "summon", position: number) {
+    const copy = evaluated(kind, position);
+    if (!copy) return "";
+    if (copy.weapon_skills?.some((skill) => skill.basis === "assumed")) return "Check skills";
+    if (copy.standing === "upgrade" || copy.worth?.upgrade?.counted || progressionUpgrade(copy)) return "Counts upgrade";
+    return assumption(copy) ? "Assumed" : "";
+  }
   const tagOf = (s: DisplaySlot) => (build ? (builder.personal ? "" : "Test") : s.how === "Kept" ? "Kept" : s.how === "Swapped" ? "Swap" : "Open");
   const idOf = (s: DisplaySlot) => (s.how === "Open" ? "" : s.id);
   const nameOf = (s: DisplaySlot) => (s.how === "Open" ? s.wiki : s.name);
@@ -173,28 +179,25 @@
   });
   /** A summon in one of the four ordinary sub places without a sub aura that counts. The engine lists each one that does. */
   const statsOnly = $derived(!!build && chosen?.kind === "summon" && chosen.slot >= 2 && chosen.slot <= 5 && !explanation.shared.length);
-  /** Which of the player's copies fill the chosen entry, and what was assumed about them. */
-  const used = $derived((builder.personal?.copies ?? []).flatMap((copy) => {
-    if (!build || copy.outcome !== "selected" || copy.kind !== chosen?.kind) return [];
-    const member = chosenGroup.find((piece) => piece.slot === copy.position);
-    if (!member) return [];
-    const lower = below(copy);
+  const editableItem = $derived(chosen?.kind === "weapon" && canEdit()
+    ? allItems().find((item) => item.kind === "weapon" && item.id === chosen?.id && !item.gone) : undefined);
+  const used = $derived(chosenGroup.flatMap((piece) => {
+    const copy = evaluated(piece.kind, piece.slot);
+    if (!copy) return [];
+    const lower = below(copy), assumed = assumption(copy), upgrade = progressionUpgrade(copy);
+    const skill = copy.skill_level;
     const lines = [
       lower && `Counts at ${lower}.${copy.limits.includes("transcendence_left_out") ? " What transcendence adds isn't included." : ""}`,
-      restsOnProgress(copy) && !countedUpgrade(copy) &&
-        `Assumed: ${assumption(copy) || "progression not confirmed"}. You haven't confirmed this copy.`,
-      copy.standing === "upgrade" && !copy.worth?.upgrade?.counted &&
-        `The team counts this copy with an upgrade${assumption(copy) ? ` to ${assumption(copy)}` : ""}.`,
+      assumed && `Assumed progression: ${assumed}.`,
+      upgrade && `Counts upgrade: ${upgrade}.`,
+      !upgrade && copy.standing === "upgrade" && "The team counts an upgrade for this copy.",
+      skill?.basis === "confirmed" && `Evaluated at confirmed SL ${skill.value}.`,
+      copy.limits.includes("transcendence_unknown") && "Transcendence was unspecified for this result.",
     ].filter((line): line is string => typeof line === "string" && line.length > 0);
-    return lines.length ? [{ uid: copy.uid, role: member.role, lines }] : [];
-  }));
-  /** The skills the player chooses in the game, for each copy of the chosen entry: theirs, or picked by SIERO. */
-  const chosenSkills = $derived((builder.personal?.copies ?? []).flatMap((c) => {
-    if (!build || c.outcome !== "selected" || c.kind !== "weapon" || chosen?.kind !== "weapon" || !c.weapon_skills?.length || !chosenGroup.some((m) => m.slot === c.position)) return [];
-    const open = picks.find((w) => w.position === c.position)?.skills ?? [];
-    return [{ uid: c.uid, open: open.length > 0, skills: c.weapon_skills.map((s) => ({ slot: s.slot, name: s.name ?? "Not specified",
-      // One the player confirmed since the team was built is theirs now.
-      is: SKILL_BASIS[s.basis === "assumed" && !open.some((o) => o.slot === s.slot) ? "confirmed" : s.basis] })) }];
+    const registered = editableItem && piece.kind === "weapon"
+      ? copiesOf({ kind: "weapon", id: piece.id }).find((row) => row.uid === copy.uid && row.item_id === piece.id && row.in_catalog)
+      : undefined;
+    return [{ copy, role: piece.role, lines, registered, canCheck: picks.some((entry) => entry.position === piece.slot && entry.copy.uid === copy.uid) }];
   }));
   /** What SIERO found about the copies of the chosen entry. Copies with the same answer share one. */
   const worths = $derived.by(() => {
@@ -348,13 +351,19 @@
         {@const stage = equipment(chosen.kind, piece.id, piece.slot).stage}
         {#if stage}<p class="copy"><b>{piece.role === "Support" ? "Friend support" : piece.role}</b><span> · Registered {stage}</span></p>{/if}
       {/each}
-      {#each used as copy (copy.uid)}
-        {#each copy.lines as line}<p class="quiet">{#if chosenGroup.length > 1}<b>{copy.role}.</b>{" "}{/if}{line}</p>{/each}
-      {/each}
-      {#each chosenSkills as c (c.uid)}
-        <b class="lbl">Its skills</b>
-        {#each c.skills as s (s.slot)}<p class="copy"><b>Skill {s.slot}</b> {s.name}<span>{" · " + s.is}</span></p>{/each}
-        {#if c.open}<p class="quiet">Your weapon may have other skills. <button class="check" onclick={more}>Check them</button></p>{/if}
+      {#each used as entry (entry.copy.uid)}
+        {#each entry.lines as line}<p class="quiet">{#if chosenGroup.length > 1}<b>{entry.role}.</b>{" "}{/if}{line}</p>{/each}
+        {#if entry.copy.weapon_skills?.length}
+          <b class="lbl">{entry.role} skills in this result</b>
+          {#each entry.copy.weapon_skills as skill (skill.slot)}
+            <p class="copy"><b>Skill {skill.slot}</b> {skill.name ?? "Not specified"}<span>{" · " + SKILL_BASIS[skill.basis]}</span></p>
+          {/each}
+          {#if entry.canCheck}<p class="quiet">Your weapon may have other skills. <button class="check" onclick={more}>Check them</button></p>{/if}
+        {/if}
+        {#if entry.registered && editableItem}
+          <b class="lbl">{entry.role} · Inventory now</b>
+          <SkillLevelEditor item={editableItem} copy={entry.registered} />
+        {/if}
       {/each}
       {#if boostChecks.length}
         <b class="lbl">Weapon skill boost thresholds</b>
