@@ -335,9 +335,16 @@ fn three_answers_stay_apart_and_only_the_named_ones_change() {
 fn grouped_weapon_skill_levels_are_atomic_and_leave_configurations_alone() {
     let dir = Folder::new();
     let mut store = ready(&dir);
-    let first = store.snapshot().unwrap().copies.into_iter().find(|c| c.item_id == "w1").unwrap();
-    let second = store.add(Kind::Weapon, "w1", 1).unwrap().row;
-    let excluded = store.add(Kind::Weapon, "w1", 2).unwrap().row;
+    let id = "1040401500";
+    add_reviewed_item(&mut store, id, "omega", 5);
+    let at = |store: &mut Store, count, stars, sl| {
+        let row = store.add(Kind::Weapon, id, count).unwrap().row;
+        store.edit(Kind::Weapon, row.uid, row.revision,
+            Change::from_json(&json!({"uncap": stars, "skill_level": sl})).unwrap()).unwrap()
+    };
+    let first = at(&mut store, 0, 4, 15);
+    let second = at(&mut store, 1, 3, 8);
+    let excluded = store.add(Kind::Weapon, id, 2).unwrap().row;
     let excluded = store.update(Kind::Weapon, excluded.uid, excluded.revision,
         Change::from_json(&json!({"skill_level": 9, "plus": 7})).unwrap()).unwrap();
     let other = store.snapshot().unwrap().copies.into_iter().find(|c| c.item_id == "w2").unwrap();
@@ -347,34 +354,37 @@ fn grouped_weapon_skill_levels_are_atomic_and_leave_configurations_alone() {
     let a = (first.uid, first.revision);
     let b = (second.uid, second.revision);
     for targets in [vec![], vec![a, a], vec![a, (other.uid, other.revision)]] {
-        assert_eq!(store.update_weapon_skill_levels("w1", &targets, Some(SkillLevel::Level(10))).unwrap_err(),
+        assert_eq!(store.update_weapon_skill_levels(id, &targets, Some(SkillLevel::Level(10))).unwrap_err(),
             Error::Invalid { field: "targets" });
     }
-    assert!(matches!(store.update_weapon_skill_levels("w1", &[a, (b.0, b.1 + 1)], None), Err(Error::Changed { .. })));
-    assert_eq!(store.update_weapon_skill_levels("w1", &[a, b], Some(SkillLevel::Level(0))).unwrap_err(),
+    assert!(matches!(store.update_weapon_skill_levels(id, &[a, (b.0, b.1 + 1)], None), Err(Error::Changed { .. })));
+    assert_eq!(store.update_weapon_skill_levels(id, &[a, b], Some(SkillLevel::Level(0))).unwrap_err(),
+        Error::Invalid { field: "skill_level" });
+    // SL15 is legal for the first copy, but outside the batch intersection because the second is 3-star.
+    assert_eq!(store.update_weapon_skill_levels(id, &[a, b], Some(SkillLevel::Level(15))).unwrap_err(),
         Error::Invalid { field: "skill_level" });
     assert_eq!(store.snapshot().unwrap(), before);
 
     // A failure while saving the second copy rolls back the first update as well.
     dir.raw().execute_batch(&format!("CREATE TRIGGER reject_group_save BEFORE UPDATE OF skill_level ON owned_weapons
         WHEN old.uid = {} BEGIN SELECT RAISE(ABORT, 'test write failure'); END;", a.0)).unwrap();
-    assert!(matches!(store.update_weapon_skill_levels("w1", &[b, a], Some(SkillLevel::Level(10))), Err(Error::NotSaved { .. })));
+    assert!(matches!(store.update_weapon_skill_levels(id, &[b, a], Some(SkillLevel::Level(10))), Err(Error::NotSaved { .. })));
     assert_eq!(store.snapshot().unwrap(), before);
     dir.raw().execute_batch("DROP TRIGGER reject_group_save;").unwrap();
 
-    let saved = store.update_weapon_skill_levels("w1", &[b, a], Some(SkillLevel::Level(10))).unwrap();
+    let saved = store.update_weapon_skill_levels(id, &[b, a], Some(SkillLevel::Level(10))).unwrap();
     assert_eq!(saved.iter().map(|c| (c.uid, c.revision, c.progression.uncap, c.progression.skill_level)).collect::<Vec<_>>(),
-        [(b.0, b.1 + 1, None, Some(SkillLevel::Level(10))), (a.0, a.1 + 1, Some(4), Some(SkillLevel::Level(10)))]);
+        [(b.0, b.1 + 1, Some(3), Some(SkillLevel::Level(10))), (a.0, a.1 + 1, Some(4), Some(SkillLevel::Level(10)))]);
     let after = store.snapshot().unwrap();
     assert_eq!(after.revision, before.revision + 1);
     assert!(after.copies.contains(&excluded));
     assert_eq!(record(&store), config);
 
-    let cleared = store.update_weapon_skill_levels("w1", &[(a.0, a.1 + 1)], None).unwrap();
+    let cleared = store.update_weapon_skill_levels(id, &[(a.0, a.1 + 1)], None).unwrap();
     assert_eq!(cleared[0].progression.skill_level, None);
     store.remove(Kind::Weapon, b.0, b.1 + 1).unwrap();
     let after_removal = store.snapshot().unwrap();
-    assert!(matches!(store.update_weapon_skill_levels("w1", &[(a.0, a.1 + 2), (b.0, b.1 + 2)], None), Err(Error::Changed { .. })));
+    assert!(matches!(store.update_weapon_skill_levels(id, &[(a.0, a.1 + 2), (b.0, b.1 + 2)], None), Err(Error::Changed { .. })));
     assert_eq!(store.snapshot().unwrap(), after_removal);
 }
 

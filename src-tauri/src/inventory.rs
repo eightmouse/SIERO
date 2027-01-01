@@ -38,7 +38,7 @@ pub async fn inventory_add(state: App<'_>, kind: String, item_id: String, expect
 pub async fn inventory_update(state: App<'_>, kind: String, uid: Value, revision: Value, changes: Value) -> Result<Copy> {
     let (kind, change) = (Kind::parse(&kind)?, Change::from_json(&changes)?);
     let (uid, revision) = (number_from(&uid, "uid")?, number_from(&revision, "revision")?);
-    with(&state, |store| store.update(kind, uid, revision, change))
+    with(&state, |store| store.edit(kind, uid, revision, change))
 }
 
 #[derive(Deserialize)]

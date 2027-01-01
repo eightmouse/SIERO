@@ -53,6 +53,11 @@ export type Field = keyof Progression;
 
 export interface WeaponSkillLevelTarget { uid: string; revision: string }
 
+export type SkillLevelPolicy =
+  | { kind: "numeric"; min: number; max: number }
+  | { kind: "sp" }
+  | { kind: "unknown"; reason: "item_not_reviewed" | "stage_not_confirmed" | "stage_not_reviewed" };
+
 export interface Copy {
   kind: Kind;
   /** Unique within its kind. Text, like every revision: a JavaScript number would round a large one. */
@@ -64,6 +69,8 @@ export interface Copy {
   /** How the row came to be. Whether a value is confirmed is in `unverified`. */
   source: "manual" | "import" | "v1";
   progression: Progression;
+  /** Null for characters and summons. Policy for editing the current weapon stage. */
+  skill_level_policy: SkillLevelPolicy | null;
   /** Values nobody confirmed for the copy as it is now: from version 1, or a level from before its uncap changed. */
   unverified: Field[];
 }

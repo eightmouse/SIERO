@@ -78,6 +78,16 @@ Types and wrappers are in `src/lib/inventory.ts`. All commands run off the main 
 | `inventory_remove(kind, uid, revision)` | Removes that one copy |
 | `inventory_restore(kind, uid)` | Undoes a removal: same `uid`, same values, new revision. Works after a restart |
 
+Each valid copy response also carries `skill_level_policy`. Characters and summons return null. Weapons return one of these native policies for the copy's recorded stage.
+
+| Policy | Manual observation |
+| --- | --- |
+| `numeric { min, max }` | An integer in the inclusive range |
+| `sp` | The documented intrinsic SP marker |
+| `unknown { reason }` | Clear the field or leave its observation as recorded. Entering a different value or confirming an unverified value needs a reviewed policy |
+
+The current policy covers reviewed Original Omega, Omega Rebirth and Dark Opus identities and the two documented intrinsic SP cases. The read policy is independent of what the evaluator supports. A manual edit uses the final requested stage and confirmed fields. A batch succeeds only if each selected UID and revision permits its requested observation. Import and legacy migration preserve the observation and its existing provenance rules.
+
 Each weapon in the catalog also carries `modifiers`, for filtering only. It is worked out from the game catalog when the catalog is loaded and stored nowhere:
 
 - `has` lists the groups of the weapon's own skills: `normal`, `omega`, `ex` and `odious`. `can_have` lists groups that only a selectable skill would give.

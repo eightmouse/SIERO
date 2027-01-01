@@ -6,6 +6,7 @@
 mod account;
 mod import;
 mod modifiers;
+mod skill_level;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -20,6 +21,7 @@ use serde_json::Value;
 pub use account::{slot_from, Account, LeftOut, Locked, Origin, Record, Taken, WeaponSkills, Which};
 pub use import::{reading, Entry, Imported, Reading};
 pub use modifiers::Modifiers;
+pub use skill_level::{SkillLevelPolicy, SkillLevelUnknown};
 pub use storage::USER_FILE;
 
 /// Typing checks, not documented game maximums.
@@ -372,6 +374,8 @@ pub struct Copy {
     /// confirmed is in `unverified`.
     pub source: String,
     pub progression: Progression,
+    /// Manual edit policy for this copy and stage, independent from evaluation support.
+    pub skill_level_policy: Option<SkillLevelPolicy>,
     /// Values nobody confirmed for the copy as it is now: carried over from version 1, or a
     /// level or transcendence from before its uncap changed.
     pub unverified: Vec<Field>,
@@ -578,6 +582,16 @@ impl Store {
         })
     }
 
+    /// Edits a copy through the manual Inventory controls.
+    pub fn edit(&mut self, kind: Kind, uid: i64, revision: i64, change: Change) -> Result<Copy> {
+        self.write(|store, tx| {
+            let now = store.expect(tx, kind, uid, revision)?;
+            let item = store.items.find(kind, &now.item_id)?;
+            check_skill_level_edit(item, &now, change)?;
+            store.save(tx, &now, change)
+        })
+    }
+
     /// Updates selected copies of one weapon in a single Inventory revision.
     pub fn update_weapon_skill_levels(
         &mut self, item_id: &str, targets: &[(i64, i64)], level: Option<SkillLevel>,
@@ -598,7 +612,7 @@ impl Store {
                 if copy.item_id != item_id {
                     return Err(Error::Invalid { field: "targets" });
                 }
-                change.apply(copy.progression).check(item)?;
+                check_skill_level_edit(item, &copy, change)?;
                 Ok(copy)
             }).collect::<Result<Vec<_>>>()?;
             copies.iter().map(|copy| store.save(tx, copy, change)).collect()
@@ -610,16 +624,7 @@ impl Store {
         let (kind, uid) = (now.kind, now.uid);
         let to = change.apply(now.progression);
         to.check(self.items.find(kind, &now.item_id)?)?;
-        // A level seen at another uncap may no longer fit this one. It is kept, but not as confirmed.
-        let moved = (to.uncap, to.transcendence) != (now.progression.uncap, now.progression.transcendence);
-        let unverified: Vec<_> = Field::ALL.into_iter().filter(|f| match f {
-            _ if change.has(*f) => false,
-            // "None" at 4 stars says nothing about the same copy at 5.
-            Field::Transcendence if to.uncap == Some(5) && now.progression.uncap != Some(5) && to.transcendence.is_some() => true,
-            Field::Level if moved && to.level.is_some() => true,
-            Field::SkillLevel if moved && to.skill_level.is_some() => true,
-            _ => now.unverified.contains(f),
-        }).map(Field::name).collect();
+        let unverified: Vec<_> = unverified_after(now, to, change).into_iter().map(Field::name).collect();
         let table = kind.table().0;
         tx.execute(
             &format!("UPDATE {table} SET uncap = ?2, transcendence = ?3, level = ?4, plus = ?5, unverified = ?6,
@@ -752,6 +757,17 @@ impl Store {
     fn copy(&self, kind: Kind, r: &Row) -> rusqlite::Result<Copy> {
         let item_id: String = r.get(1)?;
         let skill_level = if r.get(13)? { Some(SkillLevel::Sp) } else { r.get::<_, Option<i64>>(12)?.map(SkillLevel::Level) };
+        let progression = Progression {
+            uncap: r.get(5)?,
+            transcendence: r.get::<_, Option<String>>(6)?.as_deref().and_then(Transcendence::from_text),
+            level: r.get(7)?,
+            skill_level,
+            plus: r.get(8)?,
+        };
+        let names: String = r.get(14)?;
+        let unverified: Vec<_> = Field::ALL.into_iter().filter(|f| names.split(',').any(|n| n == f.name())).collect();
+        let skill_level_policy = (kind == Kind::Weapon)
+            .then(|| SkillLevelPolicy::read(self.items.find(kind, &item_id).ok(), progression, &unverified));
         Ok(Copy {
             kind,
             uid: r.get(0)?,
@@ -760,20 +776,38 @@ impl Store {
             item_name: r.get(2)?,
             revision: r.get(3)?,
             source: r.get(4)?,
-            progression: Progression {
-                uncap: r.get(5)?,
-                transcendence: r.get::<_, Option<String>>(6)?.as_deref().and_then(Transcendence::from_text),
-                level: r.get(7)?,
-                skill_level,
-                plus: r.get(8)?,
-            },
-            unverified: {
-                let names: String = r.get(14)?;
-                Field::ALL.into_iter().filter(|f| names.split(',').any(|n| n == f.name())).collect()
-            },
+            progression,
+            skill_level_policy,
+            unverified,
             awakening: r.get(9)?,
             awakening_level: r.get(10)?,
             extras_json: r.get(11)?,
         })
     }
+}
+
+// The same flags feed the displayed policy and validation at the proposed final stage.
+fn unverified_after(now: &Copy, to: Progression, change: Change) -> Vec<Field> {
+    let moved = (to.uncap, to.transcendence) != (now.progression.uncap, now.progression.transcendence);
+    Field::ALL.into_iter().filter(|f| match f {
+        _ if change.has(*f) => false,
+        // A field carried over from another stage is preserved, but its confirmation can be stale.
+        Field::Transcendence if to.uncap == Some(5) && now.progression.uncap != Some(5) && to.transcendence.is_some() => true,
+        Field::Level if moved && to.level.is_some() => true,
+        Field::SkillLevel if moved && to.skill_level.is_some() => true,
+        _ => now.unverified.contains(f),
+    }).collect()
+}
+
+fn check_skill_level_edit(item: &CatalogItem, now: &Copy, change: Change) -> Result<()> {
+    let to = change.apply(now.progression);
+    to.check(item)?;
+    let Some(Some(value)) = change.skill_level else { return Ok(()); };
+    let unchanged_observation = (to.uncap, to.transcendence, to.skill_level)
+        == (now.progression.uncap, now.progression.transcendence, now.progression.skill_level)
+        && !now.unverified.contains(&Field::SkillLevel);
+    if unchanged_observation || SkillLevelPolicy::read(Some(item), to, &unverified_after(now, to, change)).permits(value) {
+        return Ok(());
+    }
+    Err(Error::Invalid { field: "skill_level" })
 }

@@ -40,7 +40,7 @@ const SAMPLE: CatalogItem[] = [
 
 let catalog: CatalogItem[] | null = null;
 let revision = 1, next = 100;
-type Row = Copy & { removed?: string };
+type Row = Omit<Copy, "skill_level_policy"> & { removed?: string };
 const rows: Row[] = [];
 const seed = (kind: Kind, item_id: string, progression: Partial<Progression>, more: Partial<Copy> = {}) =>
   rows.push({ kind, uid: String(next++), item_id, item_name: SAMPLE.find((i) => i.id === item_id)?.name ?? null, in_catalog: true, revision: "1", source: "manual", unverified: [], progression: { ...UNKNOWN, ...progression }, ...more });
@@ -62,7 +62,12 @@ if (mode !== "empty") {
 
 const fail = (error: InventoryError): never => { throw error; };
 const wait = () => new Promise((r) => setTimeout(r, 60));
-const out = ({ removed: _, ...row }: Row): Copy => ({ ...row, unverified: [...row.unverified], progression: { ...row.progression } });
+const out = ({ removed: _, ...row }: Row): Copy => ({
+  ...row,
+  unverified: [...row.unverified],
+  progression: { ...row.progression },
+  skill_level_policy: row.kind === "weapon" ? { kind: "unknown", reason: "item_not_reviewed" } : null,
+});
 const active = (kind: Kind, id: string) => rows.filter((r) => r.kind === kind && r.item_id === id && !r.removed);
 const known = (p: Progression) => Object.values(p).some((v) => v !== null);
 

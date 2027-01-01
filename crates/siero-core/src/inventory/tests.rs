@@ -416,6 +416,84 @@ fn a_level_from_another_uncap_is_kept_but_not_confirmed() {
     assert_eq!((five.progression.transcendence, five.unverified), (Some(Transcendence::None), vec![Field::Transcendence]));
 }
 
+fn add_reviewed_item(store: &mut Store, id: &str, series: &str, max_uncap: i64) {
+    let kind = Kind::Weapon;
+    let mut item = store.items.find(kind, "w1").unwrap().clone();
+    item.id = id.into();
+    item.series = Some(series.into());
+    item.max_uncap = max_uncap;
+    store.items.index.insert((kind, id.into()), store.items.list.len());
+    store.items.list.push(item);
+}
+
+#[test]
+fn manual_skill_level_policy_uses_the_final_observed_stage() {
+    let mut store = Store::temporary(items()).unwrap();
+    let kind = Kind::Weapon;
+    let ordinary = "1040401500";
+    let opus = "1040310700";
+    let sp = "1040206900";
+    let lyre = "1040802300";
+    let celestial = "1040517100";
+    for (id, series, max) in [(ordinary, "omega", 5), (opus, "dark opus", 6), (sp, "beast", 3),
+                             (lyre, "beast", 3), (celestial, "celestial", 5)] {
+        add_reviewed_item(&mut store, id, series, max);
+    }
+    let edit = |store: &mut Store, copy: &Copy, value: Value| {
+        store.edit(kind, copy.uid, copy.revision, Change::from_json(&value).unwrap())
+    };
+    let rejected = |store: &mut Store, copy: &Copy, value: Value| {
+        let before = store.snapshot().unwrap();
+        assert_eq!(edit(store, copy, value), Err(Error::Invalid { field: "skill_level" }));
+        assert_eq!(store.snapshot().unwrap(), before);
+    };
+    let blank = store.add(kind, ordinary, 0).unwrap().row;
+    assert_eq!(blank.skill_level_policy, Some(SkillLevelPolicy::Unknown { reason: SkillLevelUnknown::StageNotConfirmed }));
+    rejected(&mut store, &blank, json!({"skill_level": 10}));
+    rejected(&mut store, &blank, json!({"uncap": 3, "skill_level": 11}));
+    let three = edit(&mut store, &blank, json!({"uncap": 3, "skill_level": 10})).unwrap();
+    rejected(&mut store, &three, json!({"skill_level": 16}));
+    rejected(&mut store, &three, json!({"uncap": 4, "skill_level": 16}));
+    rejected(&mut store, &three, json!({"skill_level": "sp"}));
+    let four = edit(&mut store, &three, json!({"uncap": 4, "skill_level": 15})).unwrap();
+    assert_eq!(serde_json::to_value(&four).unwrap()["skill_level_policy"], json!({"kind":"numeric","min":1,"max":15}));
+    let carried = edit(&mut store, &four, json!({"uncap": 3})).unwrap();
+    assert_eq!(carried.progression.skill_level, Some(SkillLevel::Level(15)));
+    assert!(carried.unverified.contains(&Field::SkillLevel));
+    rejected(&mut store, &carried, json!({"skill_level": 15}));
+
+    let blank = store.add(kind, opus, 0).unwrap().row;
+    rejected(&mut store, &blank, json!({"uncap": 5, "skill_level": 20}));
+    rejected(&mut store, &blank, json!({"uncap": 5, "transcendence": "none", "skill_level": 21}));
+    let five = edit(&mut store, &blank, json!({"uncap": 5, "transcendence": "none", "skill_level": 20})).unwrap();
+    let mid = edit(&mut store, &five, json!({"uncap": 5, "transcendence": 3})).unwrap();
+    assert_eq!(mid.skill_level_policy, Some(SkillLevelPolicy::Unknown { reason: SkillLevelUnknown::StageNotReviewed }));
+    rejected(&mut store, &mid, json!({"uncap": 5, "transcendence": 5, "skill_level": 26}));
+    let final_stage = edit(&mut store, &mid, json!({"uncap": 5, "transcendence": 5, "skill_level": 25})).unwrap();
+    assert_eq!(final_stage.skill_level_policy, Some(SkillLevelPolicy::Numeric { min: 1, max: 25 }));
+    assert_eq!(final_stage.progression.skill_level, Some(SkillLevel::Level(25)));
+    assert!(!final_stage.unverified.contains(&Field::SkillLevel));
+
+    for id in [sp, lyre] {
+        let blank = store.add(kind, id, 0).unwrap().row;
+        assert_eq!(blank.skill_level_policy, Some(SkillLevelPolicy::Sp));
+        rejected(&mut store, &blank, json!({"skill_level": 1}));
+        let observed = edit(&mut store, &blank, json!({"skill_level": "sp"})).unwrap();
+        assert_eq!(observed.progression.skill_level, Some(SkillLevel::Sp));
+    }
+
+    let blank = store.add(kind, celestial, 0).unwrap().row;
+    assert_eq!(blank.skill_level_policy, Some(SkillLevelPolicy::Unknown { reason: SkillLevelUnknown::ItemNotReviewed }));
+    rejected(&mut store, &blank, json!({"uncap": 5, "skill_level": 20}));
+    // The trusted observation path can still preserve a recorded value outside the manual policy.
+    let old = store.update(kind, blank.uid, blank.revision, Change::from_json(&json!({"skill_level": "sp"})).unwrap()).unwrap();
+    rejected(&mut store, &old, json!({"skill_level": 20}));
+    let saved = edit(&mut store, &old, json!({"skill_level": "sp", "plus": 7})).unwrap();
+    assert_eq!((saved.progression.skill_level, saved.progression.plus), (Some(SkillLevel::Sp), Some(7)));
+    let clear = edit(&mut store, &saved, json!({"skill_level": null})).unwrap();
+    assert_eq!(clear.progression.skill_level, None);
+}
+
 /// The first review build wrote version 2, where one edit marked every value of the row as manual.
 #[test]
 fn a_version_2_file_is_upgraded_too() {
