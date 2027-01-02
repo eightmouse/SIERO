@@ -1,4 +1,4 @@
-use super::super::tests::{armory, ask, enough, own, pack, real, run, setup, ELEMENTS};
+use super::super::tests::{armory, ask, enough, own, pack, real, run, setup, setup_with, ELEMENTS};
 use super::*;
 use crate::composition::personal::reply::Reply;
 use crate::inventory::{Items, Store};
@@ -450,7 +450,10 @@ const MANADIVER: &str = "130401_wa";
 const ORIGIN: &str = "130501_wa";
 
 fn manatura_fixture(element: usize) -> (Store, Rules, Wish) {
-    let (mut store, mut rules) = setup(element);
+    manatura_account(setup(element), element)
+}
+
+fn manatura_account((mut store, mut rules): (Store, Rules), element: usize) -> (Store, Rules, Wish) {
     enough(&mut store);
     let class = rules.facts.classes["j"].clone();
     rules.facts.classes.insert(MANADIVER.into(), class.clone());
@@ -501,7 +504,7 @@ fn class_equipment_constrains_legal_packages_in_all_six_elements_without_scoring
         let (snapshot, ownership) = store.snapshot_with_class_equipment().unwrap();
         wish.class = Some(if element % 2 == 0 { MANADIVER } else { ORIGIN }.into());
         let legacy = recommend(&rules, &snapshot, &wish).unwrap().result.unwrap();
-        wish.class_equipment = Some(Selection::Specific { id: LEVIATHAN.into() });
+        wish.class_equipment = Some(Selection::Specific { id: LEVIATHAN.into(), opening: None });
         let found = recommend_with_ownership(&rules, &snapshot, &wish, &ownership).unwrap();
         let decision = serde_json::to_value(found.class_equipment.as_ref().unwrap()).unwrap();
         assert_eq!(decision["equipped"]["id"], LEVIATHAN);
@@ -525,7 +528,7 @@ fn class_equipment_constrains_legal_packages_in_all_six_elements_without_scoring
 fn class_equipment_refuses_illegal_or_unresolved_requests_before_search() {
     let (mut store, mut rules, mut wish) = manatura_fixture(0);
     wish.class = Some(MANADIVER.into());
-    wish.class_equipment = Some(Selection::Specific { id: LEVIATHAN.into() });
+    wish.class_equipment = Some(Selection::Specific { id: LEVIATHAN.into(), opening: None });
     let refusal = |store: &Store, rules: &Rules, wish: &Wish, problem| {
         let (snapshot, ownership) = store.snapshot_with_class_equipment().unwrap();
         let found = recommend_with_ownership(rules, &snapshot, wish, &ownership).unwrap();
@@ -545,7 +548,7 @@ fn class_equipment_refuses_illegal_or_unresolved_requests_before_search() {
     let locked = Wish { available, ..wish.clone() };
     refusal(&store, &rules, &locked, Problem::ClassLocked);
     refusal(&store, &rules, &Wish { class: None, ..locked }, Problem::NoCompatibleClass);
-    let unknown = Wish { class_equipment: Some(Selection::Specific { id: "unreviewed".into() }), ..wish.clone() };
+    let unknown = Wish { class_equipment: Some(Selection::Specific { id: "unreviewed".into(), opening: None }), ..wish.clone() };
     refusal(&store, &rules, &unknown, Problem::UnknownOption);
 
     // An owned familiar and an unlocked class cannot make a mainhand usable.
@@ -562,4 +565,83 @@ fn class_equipment_refuses_illegal_or_unresolved_requests_before_search() {
         assert!(serde_json::from_value::<Selection>(invalid).is_err());
     }
     assert_eq!(choices(&rules).class_equipment, class_equipment::OPTIONS);
+}
+
+const OUROBOROS: &str = "manatura:ouroboros-mino";
+
+fn opening_fixture(raid: usize, element: Element) -> (Store, Rules, Wish) {
+    let supports_normal = ["c1", "c2", "c3"].map(|id| (id, json!({"triple": true, "echo": true, "debuffs": ["atk down"]})));
+    let (mut store, rules, mut wish) = manatura_account(setup_with(raid, &supports_normal, ""), raid);
+    store.set_class_equipment(OUROBOROS, Some(true)).unwrap();
+    wish.class = Some(ORIGIN.into());
+    wish.plan = Plan::Normal;
+    wish.class_equipment = Some(serde_json::from_value(json!({
+        "mode": "specific", "id": OUROBOROS,
+        "opening": { "action": "mc_normal_attack", "target": "single_raid_foe", "crest": { "element": element, "count": 1 } },
+    })).unwrap());
+    (store, rules, wish)
+}
+
+#[test]
+fn class_equipment_opening_counts_one_verified_packet_in_fire_and_water() {
+    for (raid, element) in [(0, Element::Fire), (1, Element::Water)] {
+        let (store, rules, mut wish) = opening_fixture(raid, element);
+        let (snapshot, ownership) = store.snapshot_with_class_equipment().unwrap();
+        let reply = |wish: &Wish| {
+            let answer = recommend_with_ownership(&rules, &snapshot, wish, &ownership).unwrap();
+            serde_json::to_value(Reply::new(&rules, answer)).unwrap()
+        };
+        let mut scoped = reply(&wish);
+        assert!(scoped["team"].is_object(), "{}", scoped["refusal"]);
+        let decision = scoped["personal"].as_object_mut().unwrap().remove("class_equipment").unwrap();
+        assert_eq!(decision["equipped"]["effects"], "partial");
+        assert_eq!(decision["opening"], json!({
+            "status": "counted", "hits": 6, "element": element,
+            "recipient": "single_raid_foe", "charge_bar_cost": 0,
+        }));
+        wish.class_equipment = None;
+        assert_eq!(scoped, reply(&wish), "only scoped decision evidence differs");
+    }
+}
+
+#[test]
+fn class_equipment_opening_withholds_unproven_action_target_and_crest() {
+    use crate::class_equipment::{Crest, Opening, OpeningAction, OpeningAssessment, OpeningGap, OpeningTarget};
+    let (store, rules, mut wish) = opening_fixture(0, Element::Fire);
+    let (snapshot, ownership) = store.snapshot_with_class_equipment().unwrap();
+    let assess = |wish: &Wish| {
+        let answer = recommend_with_ownership(&rules, &snapshot, wish, &ownership).unwrap();
+        assert!(answer.result.is_ok(), "{:?}", answer.result.err().map(|refusal| refusal.reason));
+        answer.class_equipment.unwrap().opening
+    };
+    let check = |wish: &Wish, reason| assert_eq!(assess(wish), Some(OpeningAssessment::Withheld { reason }));
+    let set_opening = |wish: &mut Wish, change: fn(&mut Opening)| {
+        let Some(Selection::Specific { opening: Some(facts), .. }) = &mut wish.class_equipment else { panic!("fixture lacks an opening"); };
+        change(facts);
+    };
+    for (change, reason) in [
+        ((|facts: &mut Opening| facts.action = None) as fn(&mut Opening), OpeningGap::ActionUnknown),
+        (|facts| facts.action = Some(OpeningAction::NoMcNormalAttack), OpeningGap::NoNormalAttack),
+        (|facts| facts.target = Some(OpeningTarget::Other), OpeningGap::TargetUnverified),
+        (|facts| facts.target = None, OpeningGap::TargetUnverified),
+        (|facts| facts.crest = None, OpeningGap::CrestUnknown),
+        (|facts| facts.crest = Some(Crest { element: Element::Fire, count: 0 }), OpeningGap::BelowCrestThreshold),
+        (|facts| facts.crest = Some(Crest { element: Element::Water, count: 1 }), OpeningGap::CrestElementMismatch),
+        (|facts| facts.crest = Some(Crest { element: Element::Fire, count: 6 }), OpeningGap::InvalidCrestCount),
+    ] {
+        let mut variant = wish.clone();
+        set_opening(&mut variant, change);
+        check(&variant, reason);
+    }
+    check(&Wish { plan: Plan::Auto, ..wish.clone() }, OpeningGap::NeedsNormalPlan);
+    let manadiver = Wish { class: Some(MANADIVER.into()), ..wish.clone() };
+    let answer = recommend_with_ownership(&rules, &snapshot, &manadiver, &ownership).unwrap();
+    assert!(answer.result.is_ok());
+    let decision = serde_json::to_value(answer.class_equipment.unwrap()).unwrap();
+    assert!(decision.get("opening").is_none());
+    assert_eq!(decision["equipped"]["effects"], "unsupported");
+    let missing = Wish { class_equipment: Some(Selection::Specific { id: OUROBOROS.into(), opening: None }), ..wish.clone() };
+    check(&missing, OpeningGap::ActionUnknown);
+    wish.available.classes.unlocked.remove(ORIGIN);
+    check(&wish, OpeningGap::ClassNotConfirmed);
 }

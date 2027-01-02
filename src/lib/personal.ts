@@ -20,15 +20,27 @@ export interface ClassEquipmentOption {
   slot: "manatura";
   classes: string[];
   source: string;
-  effects: "unsupported";
+  effects: "unsupported" | "partial";
 }
-export type ClassEquipmentChoice = { mode: "empty" } | { mode: "automatic" } | { mode: "specific"; id: string };
+type OpeningElement = "fire" | "water" | "earth" | "wind" | "light" | "dark";
+export interface ClassEquipmentOpening {
+  action?: "mc_normal_attack" | "no_mc_normal_attack";
+  target?: "single_raid_foe" | "other";
+  crest?: { element: OpeningElement; count: number };
+}
+export type ClassEquipmentOpeningAssessment =
+  | { status: "counted"; hits: number; element: OpeningElement; recipient: "single_raid_foe"; charge_bar_cost: 0 }
+  | { status: "withheld"; reason: "class_not_confirmed" | "needs_normal_plan" | "action_unknown" | "no_normal_attack"
+      | "target_unverified" | "crest_unknown" | "crest_element_mismatch" | "invalid_crest_count" | "below_crest_threshold" };
+export type ClassEquipmentChoice = { mode: "empty" } | { mode: "automatic" } | { mode: "specific"; id: string; opening?: ClassEquipmentOpening };
 export type ClassEquipmentOwnership = "owned" | "absent" | "unknown";
 export type ClassEquipmentProblem = "unknown_option" | "incompatible_class" | "class_locked" | "no_compatible_class" | "ownership_unknown" | "not_owned";
 export interface ClassEquipmentDecision {
   choice: ClassEquipmentChoice;
   equipped: (ClassEquipmentOption & { ownership: "owned" }) | null;
   compatible: { id: string; ownership: ClassEquipmentOwnership }[];
+  /** Packet evidence for a stated opening only. It is outside raid checks and ranking. */
+  opening?: ClassEquipmentOpeningAssessment;
 }
 export interface Choices { class_equipment: ClassEquipmentOption[]; classes: ClassChoice[]; skills: SkillChoice[]; supports: SupportChoice[]; weapon_skills: Record<string, WeaponSkill[]> }
 

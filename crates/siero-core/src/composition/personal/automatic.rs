@@ -305,7 +305,7 @@ fn aura_kinds(s: &Summon) -> BTreeSet<(&str, &str)> {
 
 /// Validates a specific equipment request before class package equivalence and pruning.
 fn specific(wish: &Wish, considered: &Considered, ownership: &Ownership) -> std::result::Result<Option<&'static OptionProfile>, Problem> {
-    let Some(Selection::Specific { id }) = &wish.class_equipment else { return Ok(None) };
+    let Some(Selection::Specific { id, .. }) = &wish.class_equipment else { return Ok(None) };
     let profile = class_equipment::option(id).ok_or(Problem::UnknownOption)?;
     if let Some(class) = &wish.class {
         if !profile.classes.contains(&class.as_str()) { return Err(Problem::IncompatibleClass); }
@@ -366,14 +366,22 @@ pub fn recommend_with_ownership(rules: &Rules, snapshot: &Snapshot, wish: &Wish,
         };
         let class_equipment = wish.class_equipment.as_ref().map(|choice| {
             let class = package.as_ref().map(|p| p.class.id.as_str());
-            let equipped = class.and(equipment.ok().flatten()).map(|profile| Equipped { profile, ownership: Known::Owned });
+            let equipped = class.zip(equipment.ok().flatten()).map(|(class, profile)| Equipped {
+                profile: profile.for_class(class), ownership: Known::Owned,
+            });
             // Every compatible option currently has the same evaluator inputs as an empty slot.
             // Automatic selection keeps the empty slot and exposes the unresolved/owned alternatives.
             let compatible = if matches!(choice, Selection::Automatic {}) {
                 class_equipment::OPTIONS.iter().filter(|row| class.is_some_and(|id| row.classes.contains(&id)))
                     .map(|row| EquipmentCandidate { id: row.id, ownership: Known::read(ownership, row.id) }).collect()
             } else { vec![] };
-            Decision { choice: choice.clone(), equipped, compatible }
+            let opening = match (choice, package.as_ref(), equipped.as_ref(), &result) {
+                (Selection::Specific { opening, .. }, Some(package), Some(equipped), Ok(found)) => equipped.profile.assess_opening(
+                    package.class.unlock == Unlock::Confirmed, wish.plan == Plan::Normal, found.element, opening.as_ref(),
+                ),
+                _ => None,
+            };
+            Decision { choice: choice.clone(), equipped, compatible, opening }
         });
         let mut same_classes: Vec<_> = same.iter().map(class).collect();
         same_classes.sort_by_key(|c| c.unlock == Unlock::NotConfirmed);
