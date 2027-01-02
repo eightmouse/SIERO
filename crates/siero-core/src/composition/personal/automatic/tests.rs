@@ -9,6 +9,7 @@ fn locked(ids: &[&str]) -> Stated { Stated { locked: ids.iter().map(|i| i.to_str
 fn wish(n: usize) -> Wish {
     let lend = |id: &str| Support { id: id.into(), uncap: 4 };
     Wish {
+        class_equipment: None,
         raid: ELEMENTS[n].2.into(), plan: Plan::Auto, progression: Progression::Obtainable,
         available: Available {
             classes: unlocked(&["j", "bow"]), skills: unlocked(&["j:1"]),
@@ -257,7 +258,7 @@ fn an_unlocked_twin_wins_and_a_locked_class_takes_its_skills_along() {
     let offer = |available| {
         let w = Wish { available, ..wish(0) };
         let considered = Considered::new(&rules, &w);
-        let mut list = offers(&rules, &w, &rules.facts.raids[&w.raid], &considered);
+        let mut list = offers(&rules, &w, &rules.facts.raids[&w.raid], &considered, None);
         list.retain(|p| !p.job.skills.is_empty());
         (list[0].job.id.clone(), list[0].others.clone(), considered.unlocked)
     };
@@ -416,7 +417,7 @@ fn no_class_gives_a_better_rank_than_the_automatic_one() {
         let store = real(&db, element, &characters.iter().map(String::as_str).collect::<Vec<_>>(), &weapons.iter().map(String::as_str).collect::<Vec<_>>());
         let ask = |class: Option<String>| answer(&rules, &store, &Wish {
             raid: raid.into(), plan: Plan::Auto, progression: Progression::Current, available: Available::default(), sub_aura_slots: None,
-            class, skills: None, support: None, required_weapons: vec![], weapon_skills: BTreeMap::new(),
+            class, class_equipment: None, skills: None, support: None, required_weapons: vec![], weapon_skills: BTreeMap::new(),
         }).result.ok().map(|r| r.build.priority[..9].to_vec());
         let picked = ask(None).unwrap();
         for (id, _) in rules.facts.classes.iter().filter(|(_, c)| !c.own.is_empty()) {
@@ -437,9 +438,128 @@ fn another_weapon_skill_is_tried_before_a_class_has_no_team() {
     for class in [None, Some("130501_wa".to_string())] {
         let a = answer(&rules, &store, &Wish {
             raid: "luminiera-credo-omega-impossible".into(), plan: Plan::Charge, progression: Progression::Current, available: Available::default(),
-            sub_aura_slots: None, class: class.clone(), skills: None, support: None, required_weapons: vec![], weapon_skills: BTreeMap::new(),
+            sub_aura_slots: None, class: class.clone(), class_equipment: None, skills: None, support: None, required_weapons: vec![], weapon_skills: BTreeMap::new(),
         });
         let build = a.result.unwrap_or_else(|r| panic!("{class:?} {:?}", r.reason)).build;
         assert!(build.selections.weapons.iter().any(|w| w.id == "1040911000"));
     }
+}
+
+const LEVIATHAN: &str = "manatura:leviathan-mino";
+const MANADIVER: &str = "130401_wa";
+const ORIGIN: &str = "130501_wa";
+
+fn manatura_fixture(element: usize) -> (Store, Rules, Wish) {
+    let (mut store, mut rules) = setup(element);
+    enough(&mut store);
+    let class = rules.facts.classes["j"].clone();
+    rules.facts.classes.insert(MANADIVER.into(), class.clone());
+    rules.facts.classes.insert(ORIGIN.into(), class);
+    let mut wish = wish(element);
+    wish.available.classes = unlocked(&["j", MANADIVER, ORIGIN]);
+    wish.support = Some(Support { id: "s8".into(), uncap: 4 });
+    (store, rules, wish)
+}
+
+#[test]
+fn class_equipment_explicit_empty_and_automatic_preserve_the_legacy_team_and_evidence() {
+    let (mut store, rules, mut wish) = manatura_fixture(0);
+    wish.class = Some(MANADIVER.into());
+    store.set_class_equipment(LEVIATHAN, Some(true)).unwrap();
+    store.set_class_equipment("manatura:ouroboros-mino", Some(false)).unwrap();
+    let (snapshot, ownership) = store.snapshot_with_class_equipment().unwrap();
+    let ask = |w: &Wish| {
+        let result = recommend_with_ownership(&rules, &snapshot, w, &ownership).unwrap();
+        serde_json::to_value(Reply::new(&rules, result)).unwrap()
+    };
+    let legacy = ask(&wish);
+    assert!(legacy.get("team").is_some_and(Value::is_object));
+    assert!(legacy["personal"].get("class_equipment").is_none());
+    for choice in [Selection::Empty {}, Selection::Automatic {}] {
+        wish.class_equipment = Some(choice.clone());
+        let mut new = ask(&wish);
+        let decision = new["personal"].as_object_mut().unwrap().remove("class_equipment").unwrap();
+        assert_eq!(new, legacy);
+        assert_eq!(decision["choice"], json!(choice));
+        assert!(decision["equipped"].is_null());
+        if matches!(choice, Selection::Automatic {}) {
+            assert_eq!(decision["compatible"], json!([
+                {"id":"manatura:agastia-simulacrum","ownership":"unknown"},
+                {"id":"manatura:hexachromatic-simulacrum","ownership":"unknown"},
+                {"id":LEVIATHAN,"ownership":"owned"},
+                {"id":"manatura:ouroboros-mino","ownership":"absent"},
+            ]));
+        }
+    }
+}
+
+#[test]
+fn class_equipment_constrains_legal_packages_in_all_six_elements_without_scoring() {
+    for element in 0..ELEMENTS.len() {
+        let (mut store, rules, mut wish) = manatura_fixture(element);
+        store.set_class_equipment(LEVIATHAN, Some(true)).unwrap();
+        let (snapshot, ownership) = store.snapshot_with_class_equipment().unwrap();
+        wish.class = Some(if element % 2 == 0 { MANADIVER } else { ORIGIN }.into());
+        let legacy = recommend(&rules, &snapshot, &wish).unwrap().result.unwrap();
+        wish.class_equipment = Some(Selection::Specific { id: LEVIATHAN.into() });
+        let found = recommend_with_ownership(&rules, &snapshot, &wish, &ownership).unwrap();
+        let decision = serde_json::to_value(found.class_equipment.as_ref().unwrap()).unwrap();
+        assert_eq!(decision["equipped"]["id"], LEVIATHAN);
+        assert_eq!(decision["equipped"]["ownership"], "owned");
+        assert_eq!(decision["equipped"]["effects"], "unsupported");
+        let found = found.result.unwrap();
+        assert_eq!((found.build, found.identity), (legacy.build, legacy.identity));
+        // The other compatible class is now locked. An unconstrained class request still cannot
+        // use the otherwise identical "j" package, or its equivalence list.
+        let usable = wish.class.take().unwrap();
+        let locked = if usable == MANADIVER { ORIGIN } else { MANADIVER };
+        wish.available.classes = Stated { unlocked: [usable.clone(), "j".into()].into(), locked: [locked.into()].into() };
+        let found = recommend_with_ownership(&rules, &snapshot, &wish, &ownership).unwrap();
+        assert_eq!(found.package.unwrap().class.id, usable);
+        assert!(found.same_classes.is_empty());
+        assert!(found.result.is_ok());
+    }
+}
+
+#[test]
+fn class_equipment_refuses_illegal_or_unresolved_requests_before_search() {
+    let (mut store, mut rules, mut wish) = manatura_fixture(0);
+    wish.class = Some(MANADIVER.into());
+    wish.class_equipment = Some(Selection::Specific { id: LEVIATHAN.into() });
+    let refusal = |store: &Store, rules: &Rules, wish: &Wish, problem| {
+        let (snapshot, ownership) = store.snapshot_with_class_equipment().unwrap();
+        let found = recommend_with_ownership(rules, &snapshot, wish, &ownership).unwrap();
+        assert_eq!(found.result.unwrap_err().reason, Reason::ClassEquipment(problem));
+        assert_eq!(found.compared, Compared::default());
+        assert!(found.class_equipment.unwrap().equipped.is_none());
+    };
+    refusal(&store, &rules, &wish, Problem::OwnershipUnknown);
+    store.set_class_equipment(LEVIATHAN, Some(false)).unwrap();
+    refusal(&store, &rules, &wish, Problem::NotOwned);
+    store.set_class_equipment(LEVIATHAN, Some(true)).unwrap();
+    for class in ["110401_sw", "170401_bw"] {
+        let incompatible = Wish { class: Some(class.into()), ..wish.clone() };
+        refusal(&store, &rules, &incompatible, Problem::IncompatibleClass);
+    }
+    let available = Available { classes: locked(&[MANADIVER, ORIGIN]), ..wish.available.clone() };
+    let locked = Wish { available, ..wish.clone() };
+    refusal(&store, &rules, &locked, Problem::ClassLocked);
+    refusal(&store, &rules, &Wish { class: None, ..locked }, Problem::NoCompatibleClass);
+    let unknown = Wish { class_equipment: Some(Selection::Specific { id: "unreviewed".into() }), ..wish.clone() };
+    refusal(&store, &rules, &unknown, Problem::UnknownOption);
+
+    // An owned familiar and an unlocked class cannot make a mainhand usable.
+    rules.facts.classes.get_mut(MANADIVER).unwrap().weapons = vec!["staff".into()];
+    let (snapshot, ownership) = store.snapshot_with_class_equipment().unwrap();
+    let found = recommend_with_ownership(&rules, &snapshot, &wish, &ownership).unwrap();
+    assert!(matches!(found.result.unwrap_err().reason, Reason::NoTeam(_)));
+    assert!(found.class_equipment.unwrap().equipped.is_none());
+    for invalid in [
+        json!([{"mode":"specific","id":LEVIATHAN}]),
+        json!({"mode":"specific","ids":[LEVIATHAN]}),
+        json!({"mode":"empty","id":LEVIATHAN}),
+    ] {
+        assert!(serde_json::from_value::<Selection>(invalid).is_err());
+    }
+    assert_eq!(choices(&rules).class_equipment, class_equipment::OPTIONS);
 }

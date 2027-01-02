@@ -17,6 +17,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../schema/user_v2.sql"),
     include_str!("../../schema/user_v3.sql"),
     include_str!("../../schema/user_v4.sql"),
+    include_str!("../../schema/user_v5.sql"),
 ];
 const CURRENT: i64 = MIGRATIONS.len() as i64;
 /// The version that only lacks the account answers. Its copies are stored as in version 4.

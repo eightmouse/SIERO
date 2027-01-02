@@ -9,7 +9,9 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{storage, Error, Kind, Result, Store};
+use crate::class_equipment::{self, Ownership};
+
+use super::{storage, Error, Kind, Result, Snapshot, Store};
 
 /// The record's own version, as the app window kept it before the answers were in the file.
 const RECORD: i64 = 1;
@@ -78,6 +80,8 @@ pub struct Record {
 pub struct Account {
     pub origin: Origin,
     pub record: Record,
+    #[serde(skip_serializing_if = "Ownership::is_empty")]
+    pub class_equipment: Ownership,
 }
 
 /// Skills in the old record whose copy isn't in the file, or is another item there.
@@ -160,6 +164,16 @@ impl Store {
         read().map_err(|e| Error::StorageUnavailable { reason: storage::plain(&e) })
     }
 
+    /// A composition reads copy and equipment answers from the same database state.
+    pub fn snapshot_with_class_equipment(&self) -> Result<(Snapshot, Ownership)> {
+        let conn = self.account_conn()?;
+        let read = || -> rusqlite::Result<_> {
+            let tx = conn.unchecked_transaction()?;
+            Ok((self.snapshot_in(&tx)?, stored_equipment(&tx)?))
+        };
+        read().map_err(|e| Error::StorageUnavailable { reason: storage::plain(&e) })
+    }
+
     /// Stores the answers the app window kept before file version 4. It happens once, also when
     /// there were none (`null`). The file has no answers yet and keeps its copies as they are, so
     /// this needs no routine backup, and the session's first edit still makes one.
@@ -223,6 +237,23 @@ impl Store {
         })
     }
 
+    /// Records owned, absent, or unknown without changing any class unlock or copy.
+    pub fn set_class_equipment(&mut self, id: &str, owned: Option<bool>) -> Result<Account> {
+        if class_equipment::option(id).is_none() {
+            return Err(Error::Invalid { field: "id" });
+        }
+        self.answer(|_, tx| {
+            match owned {
+                Some(owned) => tx.execute(
+                    "INSERT INTO account_class_equipment VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET owned = excluded.owned",
+                    (id, owned),
+                )?,
+                None => tx.execute("DELETE FROM account_class_equipment WHERE id = ?1", [id])?,
+            };
+            Ok(())
+        })
+    }
+
     /// The skill in one slot of a registered weapon copy. `None` is not said.
     pub fn set_weapon_skill(&mut self, uid: i64, slot: i64, skill: Option<&str>) -> Result<Account> {
         if skill == Some("") {
@@ -269,6 +300,12 @@ fn taken_over(conn: &Connection) -> Result<()> {
     }
 }
 
+fn stored_equipment(conn: &Connection) -> rusqlite::Result<Ownership> {
+    let mut equipment = conn.prepare_cached("SELECT id, owned FROM account_class_equipment ORDER BY id")?;
+    let rows = equipment.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    rows.collect()
+}
+
 fn stored(conn: &Connection) -> rusqlite::Result<Account> {
     let (sub_aura_slots, set) = conn.query_row("SELECT sub_aura_slots, origin = 'set' FROM account_state", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
     let mut unlocks = conn.prepare_cached("SELECT id FROM account_unlocks WHERE kind = ?1 AND unlocked = ?2 ORDER BY id")?;
@@ -289,6 +326,7 @@ fn stored(conn: &Connection) -> rusqlite::Result<Account> {
         last.skills.insert(r.get(3)?, r.get(4)?);
     }
     Ok(Account {
+        class_equipment: stored_equipment(conn)?,
         origin: if set { Origin::Set } else { Origin::Empty },
         record: Record { version: RECORD, classes, skills, locked, sub_aura_slots, weapon_skills },
     })

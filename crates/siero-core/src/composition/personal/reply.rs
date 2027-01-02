@@ -35,6 +35,8 @@ pub struct Personal {
     pub same_classes: Vec<UsedClass>,
     /// The class and skills of the team, and whether the player said that they are unlocked.
     pub package: Option<Used>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub class_equipment: Option<crate::class_equipment::Decision>,
     pub sub_aura_slots_stated: bool,
     /// Other summons a friend could lend for this team, the best one first.
     pub other_supports: Vec<Lent<Named>>,
@@ -234,7 +236,7 @@ pub struct Named {
 
 impl Reply {
     pub fn new(rules: &Rules, answer: Answer) -> Self {
-        let Answer { request, compared, same_classes, package, sub_aura_slots_stated, other_supports, ignored_weapon_skills, result } = answer;
+        let Answer { request, compared, same_classes, package, class_equipment, sub_aura_slots_stated, other_supports, ignored_weapon_skills, result } = answer;
         let other_supports = other_supports.into_iter().map(|support| Lent { origin: Origin::Borrowed, summon: Named { name: rules.summon(&support.id).unwrap_or_default().into(), support } }).collect();
         let ignored_weapon_skills = ignored_weapon_skills.iter().map(u32::to_string).collect();
         let progression = request.progression;
@@ -260,7 +262,7 @@ impl Reply {
                     team: Some(Team { element, build }),
                     refusal: None,
                     personal: Personal {
-                        inventory_revision: identity.inventory_revision.to_string(), request, support: Some(Lent { origin: Origin::Borrowed, summon: support }), compared, same_classes, package, sub_aura_slots_stated, other_supports, ignored_weapon_skills, open_places,
+                        inventory_revision: identity.inventory_revision.to_string(), request, support: Some(Lent { origin: Origin::Borrowed, summon: support }), compared, same_classes, package, class_equipment, sub_aura_slots_stated, other_supports, ignored_weapon_skills, open_places,
                         pruned: Some(pruned), copies,
                         refused_classes: refused_jobs.into_iter().map(|(class, why)| RefusedClass { class, why }).collect(),
                     },
@@ -272,7 +274,7 @@ impl Reply {
                     team: None,
                     refusal: Some(reason),
                     personal: Personal {
-                        inventory_revision: identity.inventory_revision.to_string(), request, support: None, compared, same_classes, package, sub_aura_slots_stated, other_supports, ignored_weapon_skills, open_places: vec![],
+                        inventory_revision: identity.inventory_revision.to_string(), request, support: None, compared, same_classes, package, class_equipment, sub_aura_slots_stated, other_supports, ignored_weapon_skills, open_places: vec![],
                         pruned: None, copies: copies(assets), refused_classes: vec![],
                     },
                 }
@@ -307,6 +309,7 @@ pub fn codes() -> BTreeMap<&'static str, Vec<String>> {
         ("Refusal", every!(Reason {
             Reason::UnsupportedEncounter => Reason::UnsupportedEncounter, Reason::NoClassGiven => Reason::NoClassGiven,
             Reason::TooManyClasses => Reason::TooManyClasses, Reason::Classes(_) => Reason::Classes(vec![]),
+            Reason::ClassEquipment(_) => Reason::ClassEquipment(crate::class_equipment::Problem::UnknownOption),
             Reason::NoSupportGiven => Reason::NoSupportGiven, Reason::UnknownSupport => Reason::UnknownSupport,
             Reason::SupportUnsupported(_) => Reason::SupportUnsupported(vec![]), Reason::SupportUncap(_) => Reason::SupportUncap(vec![]),
             Reason::SupportElement => Reason::SupportElement, Reason::SupportAura => Reason::SupportAura,

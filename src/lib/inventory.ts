@@ -134,7 +134,10 @@ export type InventoryError =
   | { code: "not_saved" | "storage_unavailable"; reason: string };
 
 /** What the player said about their account. `empty`: the answers from before file version 4 weren't taken over yet. */
-export interface AccountAnswers { origin: "empty" | "set"; record: AccountRecord }
+export interface AccountAnswers { origin: "empty" | "set"; record: AccountRecord; class_equipment?: Record<string, boolean> }
+export function accountSetClassEquipment(id: string, owned: boolean | null): Promise<AccountAnswers> {
+  return inApp ? invoke("account_set_class_equipment", { id, owned }) : Promise.reject(unavailable);
+}
 /** `taken` is false when another window was first. `left_out`: skills of weapons that aren't in the file. */
 export interface TakenOver { account: AccountAnswers; taken: boolean; left_out: { uid: string; item_id: string; skills: Record<string, string> }[] }
 

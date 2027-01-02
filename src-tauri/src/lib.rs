@@ -71,8 +71,15 @@ async fn team_choices(state: State<'_, AppState>) -> Result<automatic::Choices, 
 async fn inventory_team(state: State<'_, AppState>, wish: automatic::Wish) -> Result<Reply, String> {
     let rules = rules(&state)?;
     // Edits stay possible while the team is being built.
-    let snapshot = state.inventory.lock().map_err(|e| e.to_string())?.snapshot().map_err(|e| e.to_string())?;
-    automatic::recommend(rules, &snapshot, &wish).map(|answer| Reply::new(rules, answer)).map_err(|e| e.to_string())
+    let (snapshot, ownership) = inventory::with(&state, |store| {
+        match &wish.class_equipment {
+            Some(siero_core::class_equipment::Selection::Automatic {} | siero_core::class_equipment::Selection::Specific { .. }) =>
+                store.snapshot_with_class_equipment(),
+            _ => Ok((store.snapshot()?, Default::default())),
+        }
+    }).map_err(|e| e.to_string())?;
+    automatic::recommend_with_ownership(rules, &snapshot, &wish, &ownership)
+        .map(|answer| Reply::new(rules, answer)).map_err(|e| e.to_string())
 }
 
 /// Whether this build may answer from the sample collection: private review builds, the pinned
@@ -580,7 +587,7 @@ pub fn run() {
             inventory::inventory_catalog, inventory::inventory_list, inventory::inventory_add,
             inventory::inventory_update, inventory::inventory_update_weapon_skill_levels, inventory::inventory_remove, inventory::inventory_restore,
             inventory::account_read, inventory::account_take_over, inventory::account_set_unlocks,
-            inventory::account_set_sub_aura_slots, inventory::account_set_weapon_skill,
+            inventory::account_set_sub_aura_slots, inventory::account_set_weapon_skill, inventory::account_set_class_equipment,
             import::import_available, import::import_read, import::import_fields, import::import_close, import::inventory_import,
             feedback::import_feedback])
         .run(tauri::generate_context!())

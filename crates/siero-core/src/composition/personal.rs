@@ -283,6 +283,7 @@ pub enum Reason {
     NoClassGiven,
     TooManyClasses,
     Classes(Vec<(String, Vec<JobGap>)>),
+    ClassEquipment(crate::class_equipment::Problem),
     NoSupportGiven,
     UnknownSupport,
     SupportUnsupported(Vec<Unsupported>),

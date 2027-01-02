@@ -14,7 +14,23 @@ export interface SkillChoice { key: string; name: string; /** false: it can neve
 export interface SupportChoice { id: string; name: string; element: string; uncaps: number[]; lending: Lending }
 /** `from_uncap`: the stars from which a copy has this slot. 0 when no limit is known. `optional`: a copy counts without it. */
 export interface WeaponSkill { slot: number; from_uncap: number; key: string; upgrade: number; unlock_level: number; name: string; optional: boolean }
-export interface Choices { classes: ClassChoice[]; skills: SkillChoice[]; supports: SupportChoice[]; weapon_skills: Record<string, WeaponSkill[]> }
+export interface ClassEquipmentOption {
+  id: string;
+  name: string;
+  slot: "manatura";
+  classes: string[];
+  source: string;
+  effects: "unsupported";
+}
+export type ClassEquipmentChoice = { mode: "empty" } | { mode: "automatic" } | { mode: "specific"; id: string };
+export type ClassEquipmentOwnership = "owned" | "absent" | "unknown";
+export type ClassEquipmentProblem = "unknown_option" | "incompatible_class" | "class_locked" | "no_compatible_class" | "ownership_unknown" | "not_owned";
+export interface ClassEquipmentDecision {
+  choice: ClassEquipmentChoice;
+  equipped: (ClassEquipmentOption & { ownership: "owned" }) | null;
+  compatible: { id: string; ownership: ClassEquipmentOwnership }[];
+}
+export interface Choices { class_equipment: ClassEquipmentOption[]; classes: ClassChoice[]; skills: SkillChoice[]; supports: SupportChoice[]; weapon_skills: Record<string, WeaponSkill[]> }
 
 export interface Known { unlocked: string[]; locked: string[] }
 export type Standing = "confirmed" | "not_confirmed";
@@ -36,6 +52,7 @@ export interface Wish {
   /** Left out: not stated. */
   sub_aura_slots?: boolean;
   class?: string;
+  class_equipment?: ClassEquipmentChoice;
   /** By name. They need a class. */
   skills?: string[];
   support?: Support;
@@ -59,6 +76,7 @@ type Blocker = "uid_out_of_range" | "duplicate_copy" | "missing_from_inventory_c
   | { conflict: Field } | "incomplete_transcendence" | "unsupported_skill_sp" | { unresolved_weapon_options: number[] };
 export type Refusal = "unsupported_encounter" | "no_class_given" | "too_many_classes" | { classes: [string, JobGap[]][] } | "no_support_given" | "unknown_support"
   | { support_unsupported: Unsupported[] } | { support_uncap: number[] } | "support_element" | "support_aura" | "support_not_allowed" | { required_weapon: number } | { weapon_skills: number }
+  | { class_equipment: ClassEquipmentProblem }
   | { too_few: { kind: Kind; usable: number; needed: number } } | "no_main_summon" | { no_team: Attempt[] } | { search_limited: Attempt[] };
 
 export interface Setting { value: number; basis: "confirmed" | { assumed: { unverified: number | null } } | { upgrade: { from: number } } | { lowered: { from: number } } }
@@ -75,6 +93,7 @@ export type Fate =
 export type Registered = { kind: Kind; uid: string; item_id: string } & Fate;
 
 export interface Personal {
+  class_equipment?: ClassEquipmentDecision;
   inventory_revision: string;
   request: { jobs: { id: string; skills: string[] }[]; support: Support | null; sub_aura_slots: boolean };
   /** The summon to borrow. The player doesn't own it, and it may not be in their support list. */
@@ -270,6 +289,7 @@ const MANY: Record<Kind, string> = { character: "characters", weapon: "weapons",
 export function refusalWords(code: Refusal, raid: string, empty = false): Answer {
   const data = dataOf(code), reasons = () => [...new Set((data as Attempt[]).map((a) => SHORT[a.why] ?? SHORT.request))];
   switch (codeOf(code) as Code<Refusal>) {
+    case "class_equipment": return { title: "Class equipment unavailable", text: "SIERO could not use the requested class equipment with this account and class selection.", remedy: "classes" };
     case "no_class_given": return { title: "No class left to use", text: "Every class SIERO could use here is marked as one you don't have.", remedy: "classes" };
     case "no_support_given": return { title: "No friend's summon to recommend", text: `SIERO can't evaluate any friend's summon for ${raid} yet.`, remedy: "raids" };
     case "support_element": return { title: "No matching friend's summon", text: `This friend's summon doesn't have the element SIERO needs for ${raid}.`, remedy: null };

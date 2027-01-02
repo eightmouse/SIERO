@@ -66,14 +66,14 @@ fn every_older_version_gains_empty_tables_and_keeps_its_copies() {
         let before = dump(&dir.file());
         let store = dir.open();
         assert_eq!(store.storage().state, State::Ready, "{:?}", store.storage());
-        assert_eq!((version_of(&dir.file()), store.counts().unwrap().weapons), (4, weapons));
+        assert_eq!((version_of(&dir.file()), store.counts().unwrap().weapons), (5, weapons));
         let account = store.account().unwrap();
         assert_eq!((account.origin, account.record.classes.len(), account.record.sub_aura_slots), (Origin::Empty, 0, None));
-        let backup = &dir.backups("user-before-v4-")[0];
+        let backup = &dir.backups("user-before-v5-")[0];
         assert_eq!((version_of(backup), &dump(backup)), (from, &before));
         if from == 3 {
             let mut after = dump(&dir.file());
-            for name in ["account_unlocks", "account_weapon_skills", "account_state"] { after.remove(name).unwrap(); }
+            for name in ["account_unlocks", "account_weapon_skills", "account_state", "account_class_equipment"] { after.remove(name).unwrap(); }
             assert_eq!(after, before);
         }
         // The references are watched again once the upgrade is done.
@@ -102,7 +102,7 @@ fn an_upgrade_from_version_3_killed_at_any_step_leaves_version_3() {
         assert_eq!((version_of(&dir.file()), dump(&dir.file())), (3, before.clone()), "at {n}");
         assert_eq!(dir.open().storage().state, State::Ready, "at {n}");
     }
-    assert_eq!(stopped, 5);
+    assert_eq!(stopped, 6);
 }
 
 /// Copies don't depend on the account answers, so they work until the next start upgrades the file.
@@ -138,10 +138,10 @@ fn a_failed_upgrade_from_version_3_keeps_the_copies_usable() {
     drop(store);
 
     let mut store = dir.open();
-    assert_eq!((version_of(&dir.file()), store.snapshot().unwrap()), (4, edited));
+    assert_eq!((version_of(&dir.file()), store.snapshot().unwrap()), (5, edited));
     assert!(store.take_over(&old()).unwrap().taken);
     assert_eq!(record(&store), kept());
-    assert_eq!(dir.backups("user-before-v4-").len(), 1);
+    assert_eq!(dir.backups("user-before-v5-").len(), 1);
 }
 
 /// A window that could not upgrade stays right when another one does it later.
@@ -205,7 +205,7 @@ fn a_rebuild_keeps_references_and_a_broken_one_stops_the_upgrade_and_the_backup(
     assert!(matches!(&refused, Error::NotSaved { reason } if reason == "The backup failed. The backup differs from the original."), "{refused:?}");
     assert!(dir.backups("user-edit-").is_empty());
     drop(store);
-    dir.raw().execute_batch("PRAGMA user_version = 3; DROP TABLE account_unlocks; DROP TABLE account_state; ALTER TABLE account_weapon_skills RENAME TO other;").unwrap();
+    dir.raw().execute_batch("PRAGMA user_version = 3; DROP TABLE account_unlocks; DROP TABLE account_state; DROP TABLE account_class_equipment; ALTER TABLE account_weapon_skills RENAME TO other;").unwrap();
     let store = dir.open();
     assert_eq!(store.storage(), &Storage { state: State::Unavailable, reason: Some("The backup differs from the original.".into()) });
     assert_eq!(version_of(&dir.file()), 3);
@@ -511,7 +511,7 @@ fn a_backup_from_before_takes_the_answers_of_this_computer_again() {
     let window = record(&store);
     assert_eq!(window["weapon_skills"][0]["removed"], json!(true));
     drop(store);
-    put_back(&dir, &dir.backups("user-before-v4-")[0]);
+    put_back(&dir, &dir.backups("user-before-v5-")[0]);
     assert_eq!(version_of(&dir.file()), 3);
     let mut store = dir.open();
     let taken = store.take_over(&window).unwrap();
@@ -519,7 +519,7 @@ fn a_backup_from_before_takes_the_answers_of_this_computer_again() {
     assert_eq!(taken.left_out.iter().map(|l| l.uid.clone()).collect::<Vec<_>>(), [added.to_string()]);
     // Weapon 1 is there again, so its skills are too.
     assert_eq!(serde_json::to_value(taken.account.record).unwrap(), kept());
-    assert_eq!(dir.backups("user-before-v4-").len(), 2);
+    assert_eq!(dir.backups("user-before-v5-").len(), 2);
 }
 
 #[test]
@@ -550,7 +550,7 @@ fn a_temporary_inventory_answers_from_the_start() {
 #[test]
 fn an_unusable_file_refuses_answers_with_its_reason() {
     let newer = Folder::new();
-    newer.raw().execute_batch("CREATE TABLE future (x); PRAGMA user_version = 5;").unwrap();
+    newer.raw().execute_batch("CREATE TABLE future (x); PRAGMA user_version = 6;").unwrap();
     let garbage = Folder::new();
     std::fs::write(garbage.file(), "not a database".repeat(100)).unwrap();
     for (dir, is_newer) in [(newer, true), (garbage, false)] {
@@ -563,4 +563,44 @@ fn an_unusable_file_refuses_answers_with_its_reason() {
         assert_eq!(std::fs::read(dir.file()).unwrap(), before);
     }
     assert_eq!(serde_json::to_value(Error::AccountNotTakenOver).unwrap(), json!({ "code": "account_not_taken_over" }));
+}
+
+#[test]
+fn class_equipment_migrates_v4_and_roundtrips_independently_of_copies_and_unlocks() {
+    const ITEM: &str = "manatura:leviathan-mino";
+    let dir = Folder::new();
+    version_3(&dir);
+    let conn = dir.raw();
+    conn.execute_batch(include_str!("../../../schema/user_v4.sql")).unwrap();
+    conn.execute_batch("PRAGMA user_version = 4;
+        UPDATE account_state SET origin = 'set', sub_aura_slots = 1;
+        INSERT INTO account_unlocks VALUES ('class', '130401_wa', 0);
+        INSERT INTO account_weapon_skills VALUES (1, 1, 'atk');
+        UPDATE owned_weapons SET revision = 3 WHERE uid = 1;").unwrap();
+    drop(conn);
+    let before = dump(&dir.file());
+    let mut store = dir.open();
+    assert_eq!(version_of(&dir.file()), 5);
+    let mut upgraded = dump(&dir.file());
+    assert!(upgraded.remove("account_class_equipment").unwrap().is_empty());
+    assert_eq!(upgraded, before);
+    let backup = &dir.backups("user-before-v5-")[0];
+    assert_eq!((version_of(backup), dump(backup)), (4, before));
+
+    let (initial, answers) = store.snapshot_with_class_equipment().unwrap();
+    assert!(answers.is_empty());
+    let stored_record = store.account().unwrap().record;
+    assert!(matches!(store.set_class_equipment("unknown-id", Some(true)), Err(Error::Invalid { field: "id" })));
+    for value in [Some(true), Some(false), None] {
+        let account = store.set_class_equipment(ITEM, value).unwrap();
+        assert_eq!(account.record, stored_record);
+        assert_eq!(account.class_equipment.get(ITEM).copied(), value);
+        let wire = serde_json::to_value(account).unwrap();
+        assert_eq!(wire.get("class_equipment").and_then(|items| items.get(ITEM)).and_then(Value::as_bool), value);
+        drop(store);
+        store = dir.open();
+        let (snapshot, answers) = store.snapshot_with_class_equipment().unwrap();
+        assert_eq!(snapshot, initial);
+        assert_eq!(answers.get(ITEM).copied(), value);
+    }
 }

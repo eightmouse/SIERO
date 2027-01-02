@@ -116,17 +116,19 @@ A write either happens completely or not at all. It returns the new row, or fail
 
 ## Account answers
 
-What the player says about their account is in the same file, so every backup holds it: classes and class skills they have or don't have, the sub aura slots, and the chosen skills of single weapon copies. Why it is built this way is in [Account answers in Inventory backups](account-backup-design.md).
+What the player says about their account is in the same file, so every backup holds it: classes and class skills they have or don't have, the sub aura slots, the chosen skills of single weapon copies, and ownership of reviewed class equipment. Why it is built this way is in [Account answers in Inventory backups](account-backup-design.md).
 
 | Command | Does |
 | --- | --- |
 | `account_read()` | Every answer, and `origin` |
 | `account_take_over(record)` | Stores the answers the window kept in local storage before file version 4, or `null` when there were none. Only while `origin` is `empty` |
 | `account_set_unlocks(kind, ids, unlocked)` | Says for all `ids` at once: `true` have it, `false` don't have it, `null` not said. `kind` is `class` or `skill` |
+| `account_set_class_equipment(id, owned)` | `true` owned, `false` absent, `null` unknown. Takes a reviewed SIERO option ID |
 | `account_set_sub_aura_slots(open)` | `true`, `false` or `null` |
 | `account_set_weapon_skill(uid, slot, skill)` | The skill in one slot of a registered weapon copy. `null` is not said |
 
-- The three `set` commands change only what they name and give back every answer as stored. That is what the window shows and writes to local storage. Two windows then can't undo each other's answers.
+- Each `set` command changes only the answer it names and returns the stored answers. Physical copy UIDs and revisions are unaffected.
+- Class equipment ownership is returned outside the legacy `record`, as the optional `class_equipment` map. It is included in Inventory backups. Missing keys are unknown. Neither an unlocked class nor a selected familiar establishes ownership.
 - `origin` is `empty` until the old answers were taken over, then `set`, also when there were none. While it is `empty` every answer is refused, because it would lock the old ones out. Copies can be edited.
 - `account_take_over` returns `taken` and `left_out`: weapon skills whose copy isn't in the file or is another item there. A second window gets `taken: false` and the stored answers. A class or skill said to be both is stored as not said. A record of a newer version is refused with `invalid` (`version`).
 - `record` has the shape of the old local storage object. A weapon's skills also say whether the copy is `removed`. They stay for an undo, and are not sent to the team engine.
@@ -157,21 +159,21 @@ In the last two states the app still starts, the file is left as it is and is ne
 3. A backup is written to `backups/` beside the player file, reopened, checked and compared.
 4. The upgrade runs in one transaction. If it is interrupted, the file is as it was. Foreign keys are off during it, because a table that another one refers to can't be rebuilt otherwise, and every reference is checked before the commit.
 
-Upgrade backups (`user-before-v4-…sqlite`) are never deleted by SIERO. Before the first edit of each session it also keeps a routine backup (`user-edit-…sqlite`), the newest five. If that backup fails, the edit is refused with `not_saved` and the next edit tries again.
+Upgrade backups (`user-before-v5-…sqlite`) are never deleted by SIERO. Before the first edit of each session it also keeps a routine backup (`user-edit-…sqlite`), the newest five. If that backup fails, the edit is refused with `not_saved` and the next edit tries again.
 
 ### Going back to an older SIERO
 
-A player file only goes forward. A SIERO that knows version 3 can't open version 4: it reports `newer_database`, leaves the file as it is, and shows no Inventory. The desktop check tests this refusal with a made-up later version, not yet with a real version 4 file. Nothing converts a file back.
+A player file only goes forward. A SIERO that knows version 4 refuses version 5 with `newer_database` and leaves the file as it is. Version 5 adds class equipment answers and retains existing account answers and copies. Nothing converts a file back.
 
 - **Before an upgrade:** keep the last executable for the old version. My own player file is upgraded only after I approve it, and not by a build I just want to look at.
-- **Going back:** close SIERO, keep the current `user.sqlite` with its `-wal` and `-shm` files somewhere else, and put a copy of `user-before-v4-…sqlite` in its place as `user.sqlite`. Everything changed in the Inventory since the upgrade is missing then.
+- **Going back:** close SIERO, keep the current `user.sqlite` with its `-wal` and `-shm` files somewhere else, and put a copy of `user-before-v5-…sqlite` in its place as `user.sqlite`. Everything changed in the Inventory since the upgrade is missing then.
 - **Account answers:** the window's second copy in local storage keeps the shape older versions read. It holds the latest answers, not those from the time of the backup. I haven't tested an older SIERO with it.
-- **Builds that share a data folder** have to know the same file version. All review builds share one folder, so after a build with version 4 the earlier ones can't open that Inventory.
+- **Builds that share a data folder** have to know the same file version. All review builds share one folder, so after a build upgrades the file to version 5, earlier builds require their own version-compatible backup.
 - **Future versions** need the same: a checked backup before the upgrade, a refusal by older versions that leaves the file alone, and these steps in the release notes.
 
 **Going back:** close SIERO, move `user.sqlite`, `user.sqlite-wal` and `user.sqlite-shm` aside, and copy the backup in as `user.sqlite`. Edits made since the backup are not in it.
 
-The build accepted for 0.4.0 can still open an upgraded file. Its counts include removed copies.
+A version 4 review build can reopen its version 4 backup.
 
 ## Reading it from the engine
 

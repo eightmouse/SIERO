@@ -720,6 +720,7 @@ export default {
       "no_class_given",
       "too_many_classes",
       "classes",
+      "class_equipment",
       "no_support_given",
       "unknown_support",
       "support_unsupported",

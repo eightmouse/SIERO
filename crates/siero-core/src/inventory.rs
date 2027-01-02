@@ -515,14 +515,18 @@ impl Store {
         let conn = self.conn()?;
         let read = || -> rusqlite::Result<Snapshot> {
             let tx = conn.unchecked_transaction()?;
-            let revision = tx.query_row("SELECT revision FROM inventory_state", [], |r| r.get(0))?;
-            let mut copies = Vec::new();
-            for kind in Kind::ALL {
-                copies.extend(self.copies(&tx, kind, "removed_at IS NULL ORDER BY uid", [])?);
-            }
-            Ok(Snapshot { revision, copies })
+            self.snapshot_in(&tx)
         };
         read().map_err(|e| Error::StorageUnavailable { reason: storage::plain(&e) })
+    }
+
+    fn snapshot_in(&self, conn: &Connection) -> rusqlite::Result<Snapshot> {
+        let revision = conn.query_row("SELECT revision FROM inventory_state", [], |r| r.get(0))?;
+        let mut copies = Vec::new();
+        for kind in Kind::ALL {
+            copies.extend(self.copies(conn, kind, "removed_at IS NULL ORDER BY uid", [])?);
+        }
+        Ok(Snapshot { revision, copies })
     }
 
     pub fn list(&self) -> Listing {

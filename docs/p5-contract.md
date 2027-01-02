@@ -1726,3 +1726,11 @@ Recorded on 2026-12-26 for the coverage work. None of them is evaluated, and an 
 Retain all approved legality, search, recommendation quality, performance and regression gates, including the [P4.4.1 controls](p441-search.md). Preserve the historical 43/48 separately from the evidence-dependent P5 target of 48/48.
 
 Keep the 72 assumption-aware Inventory scenarios and 120 additional independent search comparisons. Include ownership-only cases for all three asset kinds, explicit lower observations, unsupported or conflicting states, a stronger upgrade-dependent result versus a current alternative, redundant alternative suppression and independently verified upgrade classifications. Require complete assumption disclosure, no false confirmations or Inventory writes, and no unsupported credit or false readiness claims.
+
+## Class equipment legality
+
+Automatic Inventory requests may include one `class_equipment` selection, tagged by `mode` as `empty`, `automatic` or `specific` (with `id`). Omission preserves the legacy request and reply. `team_choices` exposes the reviewed Manatura identities, compatible class IDs and effect support. The IDs are stable SIERO keys anchored to reviewed sources.
+
+`inventory_team` reads copy and familiar ownership answers in one Inventory transaction. A specific choice requires an owned familiar and constrains class packages before equivalence and search, with regular class and mainhand rules still in force. A typed `class_equipment` refusal identifies an unknown option, incompatible or locked class, unavailable compatible class, unknown ownership or confirmed absence.
+
+An explicit legal choice appears in `personal.class_equipment.equipped` with its ownership and unsupported effect status. For automatic choice, the result lists compatible identities and ownership for the chosen class. The slot stays empty while their evaluator inputs tie. Effects carry zero credit in this slice. The fixed evaluation request in `personal.request` still reflects the unchanged combat evaluator inputs. To replay legality, send the original choice with the Inventory request.

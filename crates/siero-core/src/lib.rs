@@ -3,6 +3,7 @@
 //! Owns the game data model, storage and the team engine, so all of it stays
 //! testable without the UI.
 
+pub mod class_equipment;
 pub mod compare;
 pub mod composition;
 pub mod db;

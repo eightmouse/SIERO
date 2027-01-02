@@ -5,6 +5,7 @@
 
 use super::super::lending::{lending, Lending};
 use super::*;
+use crate::class_equipment::{self, Candidate as EquipmentCandidate, Decision, Equipped, Known, OptionProfile, Ownership, Problem, Selection};
 use crate::composition::assumptions::Choice;
 
 /// Searches for class packages, and support summons compared. More would only take longer.
@@ -141,6 +142,9 @@ pub struct Wish {
     /// Only this class.
     #[serde(default)]
     pub class: Option<String>,
+    /// One optional class equipment selection. Legacy requests omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class_equipment: Option<Selection>,
     /// Only these skills, by name. They need a class.
     #[serde(default)]
     pub skills: Option<Vec<String>>,
@@ -175,6 +179,8 @@ pub struct Answer {
     pub same_classes: Vec<UsedClass>,
     /// Only with a team.
     pub package: Option<Used>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub class_equipment: Option<Decision>,
     pub sub_aura_slots_stated: bool,
     /// Other support summons that give a team with the same class package, the best one first.
     pub other_supports: Vec<Support>,
@@ -197,9 +203,12 @@ struct Package {
 fn row(id: &str) -> Reverse<u32> { Reverse(id.get(2..4).and_then(|n| n.parse().ok()).unwrap_or(0)) }
 
 /// Every available package that no other one covers.
-fn offers(rules: &Rules, wish: &Wish, raid: &Encounter, considered: &Considered) -> Vec<Package> {
+fn offers(rules: &Rules, wish: &Wish, raid: &Encounter, considered: &Considered, specific: Option<&OptionProfile>) -> Vec<Package> {
     let unlocked = &considered.unlocked;
     let mut ids: Vec<_> = considered.classes.iter().filter(|id| wish.class.as_ref().is_none_or(|c| c == *id)).collect();
+    if let Some(profile) = specific {
+        ids.retain(|id| profile.classes.contains(&id.as_str()));
+    }
     ids.sort_by_key(|id| (considered.confirmed.class(id) == Unlock::NotConfirmed, row(id), *id));
     let mut found: BTreeMap<(BTreeSet<String>, Tools), Package> = BTreeMap::new();
     for id in ids {
@@ -294,9 +303,35 @@ fn aura_kinds(s: &Summon) -> BTreeSet<(&str, &str)> {
     s.main.iter().map(|b| (b.stat.as_str(), b.group.as_str())).collect()
 }
 
+/// Validates a specific equipment request before class package equivalence and pruning.
+fn specific(wish: &Wish, considered: &Considered, ownership: &Ownership) -> std::result::Result<Option<&'static OptionProfile>, Problem> {
+    let Some(Selection::Specific { id }) = &wish.class_equipment else { return Ok(None) };
+    let profile = class_equipment::option(id).ok_or(Problem::UnknownOption)?;
+    if let Some(class) = &wish.class {
+        if !profile.classes.contains(&class.as_str()) { return Err(Problem::IncompatibleClass); }
+        if wish.available.classes.locked.contains(class) { return Err(Problem::ClassLocked); }
+    }
+    if !profile.classes.iter().any(|class| {
+        wish.class.as_deref().is_none_or(|id| id == *class) && considered.classes.contains(*class)
+    }) {
+        return Err(Problem::NoCompatibleClass);
+    }
+    match Known::read(ownership, id) {
+        Known::Owned => Ok(Some(profile)),
+        Known::Absent => Err(Problem::NotOwned),
+        Known::Unknown => Err(Problem::OwnershipUnknown),
+    }
+}
+
 /// `Err` outside is a pack mismatch. A refusal is a normal answer.
 pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answer> {
+    recommend_with_ownership(rules, snapshot, wish, &Ownership::new())
+}
+
+/// Uses the ownership answers read with this Inventory snapshot.
+pub fn recommend_with_ownership(rules: &Rules, snapshot: &Snapshot, wish: &Wish, ownership: &Ownership) -> Result<Answer> {
     let considered = Considered::new(rules, wish);
+    let equipment = specific(wish, &considered, ownership);
     let is_registered = |uid: u32, id: &str| snapshot.copies.iter().any(|c| c.kind == Kind::Weapon && c.uid == i64::from(uid) && c.item_id == id);
     let (stated, ignored): (Vec<_>, Vec<_>) = wish.weapon_skills.iter().partition(|(uid, s)| is_registered(**uid, &s.item_id));
     let weapon_skills: BTreeMap<u32, Skills> = stated.into_iter().map(|(uid, s)| (*uid, s.skills.clone())).collect();
@@ -307,7 +342,14 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
         required_weapons: wish.required_weapons.clone(), weapon_skills: weapon_skills.clone(),
     };
     let answer = |request: Request, compared, same: Vec<String>, other_supports| -> Result<Answer> {
-        let mut result = super::recommend(rules, snapshot, &request)?;
+        let mut result = match equipment {
+            Ok(_) => super::recommend(rules, snapshot, &request)?,
+            Err(problem) => Err(Box::new(Refusal {
+                identity: identity(rules, snapshot, &request)?,
+                reason: Reason::ClassEquipment(problem),
+                assets: vec![],
+            })),
+        };
         let confirmed = &considered.confirmed;
         let needs = result.as_mut().ok().and_then(|r| r.build.evaluation.as_mut()).map(|e| &mut e.needs);
         for a in needs.into_iter().flatten().flat_map(|n| &mut n.answers).filter(|a| a.source.kind == SourceKind::Class) {
@@ -322,22 +364,38 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
             }
             _ => None,
         };
+        let class_equipment = wish.class_equipment.as_ref().map(|choice| {
+            let class = package.as_ref().map(|p| p.class.id.as_str());
+            let equipped = class.and(equipment.ok().flatten()).map(|profile| Equipped { profile, ownership: Known::Owned });
+            // Every compatible option currently has the same evaluator inputs as an empty slot.
+            // Automatic selection keeps the empty slot and exposes the unresolved/owned alternatives.
+            let compatible = if matches!(choice, Selection::Automatic {}) {
+                class_equipment::OPTIONS.iter().filter(|row| class.is_some_and(|id| row.classes.contains(&id)))
+                    .map(|row| EquipmentCandidate { id: row.id, ownership: Known::read(ownership, row.id) }).collect()
+            } else { vec![] };
+            Decision { choice: choice.clone(), equipped, compatible }
+        });
         let mut same_classes: Vec<_> = same.iter().map(class).collect();
         same_classes.sort_by_key(|c| c.unlock == Unlock::NotConfirmed);
         Ok(Answer {
-            request, compared, same_classes, package, other_supports, result,
+            request, compared, same_classes, package, class_equipment, other_supports, result,
             sub_aura_slots_stated: wish.sub_aura_slots.is_some(), ignored_weapon_skills: ignored.clone(),
         })
     };
     // What to ask if nothing can be compared: the refusal then names what is wrong.
     let named = || -> Vec<Job> {
-        let ids: Vec<_> = match &wish.class { Some(id) => vec![id], None => considered.classes.iter().take(4).collect() };
+        let ids: Vec<_> = match (&wish.class, equipment) {
+            (Some(id), _) => vec![id],
+            (None, Ok(Some(profile))) => considered.classes.iter().filter(|id| profile.classes.contains(&id.as_str())).take(4).collect(),
+            (None, _) => considered.classes.iter().take(4).collect(),
+        };
         ids.into_iter().map(|id| Job { id: id.clone(), skills: wish.skills.clone().unwrap_or_default() }).collect()
     };
     let first_support = || wish.support.clone().or_else(|| considered.supports.first().cloned());
+    let Ok(equipment) = equipment else { return answer(ask(vec![], first_support()), Compared::default(), vec![], vec![]) };
     let Some(element) = rules.encounter(&wish.raid) else { return answer(ask(named(), first_support()), Compared::default(), vec![], vec![]) };
     let raid = &rules.facts.raids[&wish.raid];
-    let packages = offers(rules, wish, raid, &considered);
+    let packages = offers(rules, wish, raid, &considered, equipment);
     let supports = match lenders(rules, wish, &considered.supports, element) {
         Ok(list) => list,
         Err(refused) => return answer(ask(named(), Some(refused)), Compared::default(), vec![], vec![]),
@@ -539,6 +597,7 @@ pub fn recommend(rules: &Rules, snapshot: &Snapshot, wish: &Wish) -> Result<Answ
 pub struct Choices {
     pub classes: Vec<ClassChoice>,
     pub skills: Vec<SkillChoice>,
+    pub class_equipment: &'static [OptionProfile],
     pub supports: Vec<SupportChoice>,
     /// The skills that can be stated, by weapon.
     pub weapon_skills: BTreeMap<String, Vec<Choice>>,
@@ -595,6 +654,7 @@ pub fn choices(rules: &Rules) -> Choices {
     supports.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
     Choices {
         classes, skills: skills.into_values().collect(), supports,
+        class_equipment: class_equipment::OPTIONS,
         weapon_skills: rules.stated_skills().map(|(id, list)| (id.into(), list.into_iter().cloned().collect())).collect(),
     }
 }

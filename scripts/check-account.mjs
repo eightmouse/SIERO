@@ -170,14 +170,14 @@ await onEmptyData(async () => { try {
   now = await app.answers();
   assert.deepEqual([now.origin, now.record.classes, now.record.sub_aura_slots, now.record.weapon_skills[0].skills], ["set", [one], true, { 1: "a1" }]);
   assert.equal((await app.call("list")).copies.length, 1);
-  const kept = readdirSync(join(data, "backups")).filter((n) => n.startsWith("user-before-v4-"));
+  const kept = readdirSync(join(data, "backups")).filter((n) => n.startsWith("user-before-v5-"));
   assert.equal(kept.length, 1);
   await app.stop();
   passed("a backup without answers keeps the current ones, and the file from before the upgrade is kept");
 
   // 9. Taking over fails, and the Inventory still works
   clear();
-  older(4);
+  older(5);
   held.exec("BEGIN IMMEDIATE");
   app = await open(9641, 9639);
   await wait(7000);

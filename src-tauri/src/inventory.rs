@@ -99,6 +99,12 @@ pub async fn account_set_unlocks(state: App<'_>, kind: String, ids: Vec<String>,
 }
 
 #[tauri::command]
+pub async fn account_set_class_equipment(state: App<'_>, id: String, owned: Value) -> Result<Account> {
+    let owned = said(&owned, "owned")?;
+    with(&state, |store| store.set_class_equipment(&id, owned))
+}
+
+#[tauri::command]
 pub async fn account_set_sub_aura_slots(state: App<'_>, open: Value) -> Result<Account> {
     let open = said(&open, "open")?;
     with(&state, |store| store.set_sub_aura_slots(open))

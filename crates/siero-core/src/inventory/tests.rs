@@ -227,7 +227,7 @@ fn upgrade_keeps_every_copy_and_makes_defaults_unknown() {
     assert_eq!(rows(&conn, "SELECT * FROM saved_teams ORDER BY 1"), old["saved_teams"]);
 
     // The only values that differ are the listed ones.
-    let backup = &dir.backups("user-before-v4-")[0];
+    let backup = &dir.backups("user-before-v5-")[0];
     conn.execute("ATTACH ?1 AS old", [backup.to_string_lossy()]).unwrap();
     for (table, id) in [("owned_weapons", "uid"), ("owned_summons", "uid"), ("owned_characters", "character_id")] {
         let skill = if table == "owned_weapons" { "OR n.skill_level IS NOT nullif(o.skill_level, 1)" } else { "" };
@@ -279,7 +279,7 @@ fn upgrade_killed_at_any_step_leaves_version_1() {
         assert_eq!(version_of(&dir.file()), 1, "at {n}");
         assert_eq!(dump(&dir.file()), before, "at {n}");
         assert_eq!(dir.open().storage().state, State::Ready, "at {n}");
-        assert_eq!(version_of(&dir.file()), 4);
+        assert_eq!(version_of(&dir.file()), 5);
     }
     assert!(stopped > 20, "{stopped}");
 }
@@ -510,7 +510,7 @@ fn a_version_2_file_is_upgraded_too() {
     assert_eq!(seen.copies.iter().map(|c| (c.source.as_str(), c.unverified.clone())).collect::<Vec<_>>(),
         [("v1", vec![Field::Uncap, Field::SkillLevel]), ("manual", vec![])]);
     assert_eq!(store.restore(Kind::Weapon, 2).unwrap().unverified, [Field::Uncap, Field::SkillLevel]);
-    let backup = &dir.backups("user-before-v4-")[0];
+    let backup = &dir.backups("user-before-v5-")[0];
     assert_eq!((version_of(backup), dump(backup)), (2, before));
 }
 
@@ -523,7 +523,7 @@ fn windows_starting_together_upgrade_once() {
         for mut c in starts {
             assert!(c.wait().unwrap().success());
         }
-        assert_eq!(dir.backups("user-before-v4-").len(), 1);
+        assert_eq!(dir.backups("user-before-v5-").len(), 1);
         assert_eq!(dir.open().counts().unwrap().weapons, 1500);
     }
 }
@@ -536,7 +536,7 @@ fn going_back_to_the_backup_works() {
     let mut store = dir.open();
     store.add(Kind::Character, "c1", 0).unwrap();
     drop(store);
-    let backup = dir.backups("user-before-v4-").remove(0);
+    let backup = dir.backups("user-before-v5-").remove(0);
     for end in ["", "-wal", "-shm"] {
         let _ = std::fs::remove_file(dir.0.join(format!("{USER_FILE}{end}")));
     }
@@ -550,7 +550,7 @@ fn going_back_to_the_backup_works() {
 #[test]
 fn unusable_files_are_left_alone() {
     let newer = Folder::new();
-    newer.raw().execute_batch("CREATE TABLE future (x); INSERT INTO future VALUES (1); PRAGMA user_version = 5;").unwrap();
+    newer.raw().execute_batch("CREATE TABLE future (x); INSERT INTO future VALUES (1); PRAGMA user_version = 6;").unwrap();
     let other = Folder::new();
     other.raw().execute_batch("CREATE TABLE notes (x);").unwrap();
     let garbage = Folder::new();
