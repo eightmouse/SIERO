@@ -5,7 +5,7 @@
  *
  * Whatever isn't stated is unknown. SIERO may still use it, and then says that it isn't confirmed.
  */
-import { accountRead, accountSetSubAuraSlots, accountSetUnlocks, accountSetWeaponSkill, accountTakeOver, type AccountAnswers, type Copy, type InventoryError, type InventoryStorage } from "./inventory";
+import { accountRead, accountSetClassEquipment, accountSetSubAuraSlots, accountSetUnlocks, accountSetWeaponSkill, accountTakeOver, type AccountAnswers, type Copy, type InventoryError, type InventoryStorage } from "./inventory";
 import { find, mirror, nothingSaid, type AccountRecord, type SwordSkills } from "./account-record";
 import { untrack } from "svelte";
 import { teamChoices, type Choices, type Personal, type Wish } from "./personal";
@@ -36,6 +36,9 @@ export const answers = $state({
   failed: "",
   notice: readNotice(),
 });
+/** Class equipment is SQLite-only. The legacy browser mirror has no such answers. */
+export const classEquipment = $state({ ownership: {} as Record<string, boolean> });
+export const equipmentOwned = (id: string): boolean | null => classEquipment.ownership[id] ?? null;
 export const canAnswer = () => answers.state === "ready" || answers.state === "temporary";
 
 const copy = (r: AccountRecord): AccountRecord => JSON.parse(JSON.stringify(r));
@@ -53,13 +56,14 @@ const reasonOf = (e: unknown) => { const error = asError(e), text = error && "re
  */
 export async function readAccount(storage: InventoryStorage) {
   answers.failed = "";
+  classEquipment.ownership = {};
   const old = find();
   if (storage.state === "unavailable" || storage.state === "newer_database") {
     if (old.is === "record") show(old.record);
     return lock("storage");
   }
   try {
-    let { origin, record } = await accountRead();
+    let { origin, record, class_equipment } = await accountRead();
     // A test session is gone when SIERO closes, and leaves the real answers alone.
     if (storage.state !== "temporary") {
       let other: "keep" | "drop" = "keep";
@@ -68,6 +72,7 @@ export async function readAccount(storage: InventoryStorage) {
         if (old.is === "unreadable") throw null;
         const taken = await accountTakeOver(old.is === "record" ? old.record : null);
         record = taken.account.record;
+        class_equipment = taken.account.class_equipment;
         if (taken.taken) {
           // What was left out is nowhere else, so the old record is kept beside the new one.
           other = taken.left_out.length ? "keep" : "drop";
@@ -77,6 +82,7 @@ export async function readAccount(storage: InventoryStorage) {
       mirror(record, other);
     }
     stored = record;
+    classEquipment.ownership = class_equipment ?? {};
     show(stored);
     answers.state = storage.state === "temporary" ? "temporary" : "ready";
     answers.lock = null;
@@ -94,8 +100,9 @@ function answer(change: () => void, send: () => Promise<AccountAnswers>): Promis
   answers.failed = "";
   change();
   waiting++;
-  const done = queue.then(send).then(({ record }) => {
+  const done = queue.then(send).then(({ record, class_equipment }) => {
     stored = record;
+    classEquipment.ownership = class_equipment ?? {};
     if (answers.state === "ready") mirror(stored, "drop");
     return true;
   }, (e) => {
@@ -169,6 +176,9 @@ export function unconfirmed(personal: Personal | null): Unconfirmed[] {
     ...used.skills.map((s) => ({ which: "skills" as const, id: s.key, name: s.name, unlock: s.unlock })),
   ].filter((u) => u.unlock === "not_confirmed" && unlockOf(u.which, u.id) !== "unlocked");
 }
+
+export const setEquipmentOwned = (id: string, owned: boolean | null) =>
+  answer(() => {}, () => accountSetClassEquipment(id, owned));
 
 export const setSlots = (open: boolean | null) => answer(() => { account.sub_aura_slots = open; }, () => accountSetSubAuraSlots(open));
 

@@ -47,7 +47,7 @@
   type W = Weapon & { swap?: boolean; assumed?: boolean; vacant?: boolean };
   function equipment(kind: "weapon" | "summon", id: string, slot: number) {
     const selection = kind === "weapon" ? build?.selections.weapons[slot] : build?.selections.summons[slot];
-    return teamArtwork(kind, id, selection?.id === id && !(kind === "summon" && slot === 1) ? selection.copy_uid : undefined);
+    return teamArtwork(kind, id, selection?.id === id && !(kind === "summon" && slot === 1) ? selection.copy_uid : undefined, kind === "weapon");
   }
   const main = $derived(real && real.weapons[0] ? {
     id: idOf(real.weapons[0]), name: nameOf(real.weapons[0]),
@@ -242,7 +242,7 @@
       <div class="tl wt main" class:chosen={isChosen(0)} class:marked={!!(real ? elementOf(main.id) : main.element)} data-tip={main.id ? `weapon:${main.id}` : undefined}><div class="fc"><div class="in">
         {@render inspect(0)}
         {#if mainArt?.file}{@render equipmentImage(mainArt.file, "wflat main")}{:else if !real && main.id}<img class="wf" src={art(weaponArt(main.id))} alt="" use:blade={{ angle: 64, inset: 22 }} />{/if}
-        <span class="tg">MAIN</span><b class="nm">{main.name}<small>{main.note}{cue("weapon", 0) ? " · " + cue("weapon", 0).toLowerCase() : ""}</small></b>
+        <span class="tg">MAIN</span><b class="nm">{main.name}<small>{main.note}{mainArt?.basis === "square" ? " · Catalog art" : ""}{cue("weapon", 0) ? " · " + cue("weapon", 0).toLowerCase() : ""}</small></b>
         {#if main.maxUncap}<span class="stars">{#each Array(main.maxUncap) as _, k}<i class:on={k < main.uncap}>★</i>{/each}</span>{/if}
         <span class="el"><ElementMark el={real ? elementOf(main.id) : main.element} size={18} /></span>
         {#if main.sl}<span class="sl">SL {main.sl}</span>{/if}
@@ -258,7 +258,7 @@
             {#if !w.open && elementOf(w.id)}<span class="el"><ElementMark el={elementOf(w.id)} size={15} /></span>{/if}
             {#if !w.open && w.maxUncap}<span class="stars">{#each Array(w.maxUncap) as _, k}<i class:on={k < (w.uncap ?? 0)}>★</i>{/each}</span>
               <span class="sl">SL {w.sl}</span>{/if}
-            <b class="nm">{w.name}{#if w.open && !real}<em> +6%</em>{/if}</b>
+            <b class="nm">{w.name}{#if w.open && !real}<em> +6%</em>{/if}{#if picture?.basis === "square"}<small>Catalog artwork</small>{/if}</b>
           </div></div></div>
         {/each}
       </div>

@@ -55,7 +55,21 @@
   /** Why there is no team: the engine's answer. */
   const answer = $derived.by((): Answer | null => {
     const name = picked?.name ?? "this raid";
-    if (refused && builder.refusal) return refusalWords(builder.refusal, name, !builder.personal?.copies.length);
+    if (refused && builder.refusal) {
+      const refusal = builder.refusal;
+      if (typeof refusal === "object" && "class_equipment" in refusal) {
+        const messages = {
+          unknown_option: "This familiar is unavailable in the current catalog.",
+          incompatible_class: "The requested class cannot equip this familiar.",
+          class_locked: "The compatible class is marked as locked.",
+          no_compatible_class: "SIERO could not find an eligible class and main hand for this familiar.",
+          ownership_unknown: "Ownership of this familiar is unknown. Mark it as owned to equip it.",
+          not_owned: "This familiar is marked absent.",
+        };
+        return { title: "Class equipment unavailable", text: messages[refusal.class_equipment], remedy: "classes" };
+      }
+      return refusalWords(refusal, name, !builder.personal?.copies.length);
+    }
     return null;
   });
   const REMEDY: Record<Exclude<Remedy, null>, [string, () => void]> = {
@@ -122,7 +136,10 @@
           <p>{answer.text}</p>
           {#if answer.list?.length}<ul>{#each answer.list as line}<li>{line}</li>{/each}</ul>{/if}
           {#if outdated}<p class="changed">You've changed something since. SIERO can try again.</p><button class="btn dark" onclick={buildHere}>Build again →</button>{/if}
-          {#if remedy}<button class="btn" class:dark={!outdated} onclick={remedy[1]}>{remedy[0]}</button>{/if}
+          {#if builder.refusal && typeof builder.refusal === "object" && "class_equipment" in builder.refusal}
+            <button class="btn" class:dark={!outdated} onclick={() => openAccount("equipment")}>Check class equipment</button>
+            <button class="btn" onclick={() => go("raids")}>Change class equipment choice</button>
+          {:else if remedy}<button class="btn" class:dark={!outdated} onclick={remedy[1]}>{remedy[0]}</button>{/if}
           {#if refused && builder.personal?.copies.length}<button class="btn" aria-haspopup="dialog" onclick={() => basisDialog?.open()}>What SIERO looked at</button>{/if}
           {#if current.teams.length}<button class="btn" onclick={() => ui.teamTab = 3}>Proven teams</button>{/if}
         {:else if !encounters.loaded || supported}

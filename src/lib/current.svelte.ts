@@ -13,8 +13,8 @@ import { ui, go } from "./state.svelte";
 import { encounters, review } from "./raids.svelte";
 import { allItems, copiesOf, loadInventory, owned } from "./owned.svelte";
 import type { Copy } from "./inventory";
-import { choices, loadChoices, setUnlock, setWeaponSkill, skillsOf, unconfirmed, wishFor, type Unconfirmed } from "./account.svelte";
-import { inventoryTeam, type Personal, type Refusal, type Support } from "./personal";
+import { choices, classEquipment, loadChoices, setUnlock, setWeaponSkill, skillsOf, unconfirmed, wishFor, type Unconfirmed } from "./account.svelte";
+import { inventoryTeam, type ClassEquipmentChoice, type Personal, type Refusal, type Support } from "./personal";
 
 export type Source = "inventory" | "sample";
 /** Identity of a generated result: the encounter, the strategy and the pieces it was built from. */
@@ -66,8 +66,23 @@ export function borrow(support: Support | null) {
   else delete borrowed[ui.pick];
   return generate(ui.pick);
 }
-const wish = (raid: string, plan: Plan) => ({ ...wishFor(raid, plan), support: borrowed[raid] && { ...borrowed[raid] } });
-const question = (raid: string, plan: Plan) => `${owned.edits} ${JSON.stringify(wish(raid, plan))}`;
+const equipmentByRaid = $state<Record<string, ClassEquipmentChoice>>({});
+export const equipmentChoiceFor = (raid: string) => equipmentByRaid[raid];
+export function chooseEquipment(raid: string, choice: ClassEquipmentChoice) {
+  if (!builder.pending && !ui.reveal) equipmentByRaid[raid] = choice;
+}
+const wish = (raid: string, plan: Plan) => ({
+  ...wishFor(raid, plan), support: borrowed[raid] && { ...borrowed[raid] },
+  class_equipment: equipmentChoiceFor(raid),
+});
+const question = (raid: string, plan: Plan) => {
+  const request = wish(raid, plan);
+  const ownership = request.class_equipment?.mode === "specific"
+    ? classEquipment.ownership[request.class_equipment.id] ?? null
+    : request.class_equipment?.mode === "automatic"
+      ? Object.entries(classEquipment.ownership).sort(([a], [b]) => a.localeCompare(b)) : null;
+  return JSON.stringify([owned.edits, request, ownership]);
+};
 /** The Inventory, the account or the choices changed after this answer. */
 export const isOutdated = () => !!builder.asked && isCurrent() && builder.asked !== question(ui.pick, builder.plan);
 

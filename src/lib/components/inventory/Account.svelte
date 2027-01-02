@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import { art } from "../../art";
   import { go, ui } from "../../state.svelte";
-  import { account, answers, canAnswer, choices, loadChoices, lockedText, nextUnlock, readAccount, setSlots, setUnlock, unlockOf } from "../../account.svelte";
+  import { account, answers, canAnswer, choices, classEquipment, equipmentOwned, setEquipmentOwned, loadChoices, lockedText, nextUnlock, readAccount, setSlots, setUnlock, unlockOf } from "../../account.svelte";
   import { owned } from "../../owned.svelte";
   import AccountNotice from "./AccountNotice.svelte";
   import ScrollRail from "../ScrollRail.svelte";
@@ -21,7 +21,15 @@
   const useful = $derived((data?.skills ?? []).filter((s) => s.counts).sort((a, b) => a.name.localeCompare(b.name)));
 
   const said = (which: "classes" | "skills") => account[which].length + account.locked[which].length;
-  const PAGES = $derived([["classes", "Classes", said("classes")], ["skills", "Class skills", said("skills")]] as const);
+  const PAGES = $derived([["classes", "Classes", said("classes")], ["skills", "Class skills", said("skills")],
+    ["equipment", "Class equipment", Object.keys(classEquipment.ownership).length]] as const);
+  const OWNERSHIP = [[true, "Owned"], [false, "Absent"], [null, "Unknown"]] as const;
+  let pendingEquipment = $state<string | null>(null);
+  async function markEquipment(id: string, value: boolean | null) {
+    pendingEquipment = id;
+    try { await setEquipmentOwned(id, value); }
+    finally { pendingEquipment = null; }
+  }
   const has = (list: string[], ids: string[]) => ids.length > 0 && ids.every((id) => list.includes(id));
   const SAID = { unlocked: "unlocked", locked: "not unlocked", none: "not said" };
 
@@ -64,6 +72,21 @@
         <section><h4>Skills you can equip on another class{@render all("class skills", "skills", useful.map((s) => s.key))}</h4>
           <p class="lead">Only the skills that can change a team are listed. Click once if you have it, twice if you don't, and a third time to clear it.</p>
           <div class="chips">{#each useful as s (s.key)}{@const is = unlockOf("skills", s.key)}<button disabled={!canAnswer()} class:on={is === "unlocked"} class:off={is === "locked"} aria-label="{s.name}: {SAID[is ?? 'none']}" onclick={() => nextUnlock("skills", s.key)}>{is === "locked" ? "✕ " : ""}{s.name}</button>{/each}</div></section>
+      {:else}
+        <section><h4>Manatura</h4>
+          <p class="lead">Record the familiars you own. SIERO does not infer ownership from class unlocks.</p>
+          {#each data.class_equipment as option (option.id)}
+            <div class="equipment" role="group" aria-label={option.name}>
+              <div><b>{option.name}</b><small>{option.classes.map(id => data.classes.find(row => row.id === id)?.name ?? id).join(", ")}</small></div>
+              <div class="set">
+                {#each OWNERSHIP as [value, label]}
+                  <button class:on={equipmentOwned(option.id) === value} aria-pressed={equipmentOwned(option.id) === value}
+                    disabled={!canAnswer() || pendingEquipment !== null} onclick={() => markEquipment(option.id, value)}>{label}</button>
+                {/each}
+              </div>
+            </div>
+          {:else}<p>No class equipment options are available.</p>{/each}
+        </section>
       {/if}
     </div>
     <ScrollRail target={scroller} right={3} />
@@ -89,6 +112,8 @@
 </aside>
 
 <style>
+  .equipment { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--edge); }
+  .equipment small { display: block; color: var(--ink-2); margin-top: 3px; }
   .shelf { left: 40px; top: 92px; width: 884px; bottom: 24px; display: flex; flex-direction: column; }
   .side { left: 944px; right: 40px; top: 92px; bottom: 24px; padding: 20px; display: flex; flex-direction: column; gap: 14px; line-height: 1.5; }
   .side h3 { font-size: 18px; font-weight: 850; } .side p { color: var(--ink-2); font-weight: 550; }

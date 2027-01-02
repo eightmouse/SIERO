@@ -7,15 +7,15 @@
   import { equipmentArtwork } from "../../equipment-artwork";
   import type { Copy } from "../../inventory";
   import type { Item } from "../../owned.svelte";
-  let { item, copy, describe = false }: { item: Item; copy?: Copy; describe?: boolean } = $props();
-  const picture = $derived(item.kind === "character" ? { file: `npc_t_${item.id}.png`, basis: "catalog" } : equipmentArtwork(item, copy));
+  let { item, copy, describe = false, catalogCard = false }: { item: Item; copy?: Copy; describe?: boolean; catalogCard?: boolean } = $props();
+  const picture = $derived(item.kind === "character" ? { file: `npc_t_${item.id}.png`, basis: "catalog" } : equipmentArtwork(item, copy, catalogCard));
   const src = $derived(picture.file ? art(picture.file) : "");
   let missing = $state("");
 </script>
 
 {#if src && missing !== src && !item.gone}
   {#key src}<img class={item.kind} {src} alt="" loading="lazy" decoding="async" draggable="false" onerror={(event) => (missing = event.currentTarget.getAttribute("src") ?? "")} />{/key}
-  {#if describe && copy && picture.basis === "catalog"}<small class="generic" title="Catalog artwork. The exact progression appearance is unavailable.">Generic artwork</small>{/if}
+  {#if picture.basis === "square" || (describe && copy && picture.basis === "catalog")}<small class="generic" title="Catalog artwork. The exact progression appearance is unavailable.">Generic artwork</small>{/if}
 {:else}
   <span class="plate"><svg viewBox="0 0 24 24" aria-hidden="true">
     {#if item.kind === "character"}<circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4.5 4.5-6.5 8-6.5s6.5 2 8 6.5" />

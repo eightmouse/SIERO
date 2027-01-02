@@ -16,12 +16,13 @@
   import { othersFor } from "../../lib/worth";
   import Others from "./Others.svelte";
   import RaidNeeds from "./RaidNeeds.svelte";
+  import ClassEquipmentEvidence from "./ClassEquipmentEvidence.svelte";
   import { NEEDS, SLIP, WHY, ALT_ART, PARTY, weaponArt, summonArt } from "../../lib/sample";
   import type { DisplaySlot } from "../../lib/api";
 
   let modal = $state<HTMLDialogElement>();
   let entry = $state(0);
-  let section = $state<"limits" | "plan" | "effects" | "others" | "needs">("limits");
+  let section = $state<"limits" | "plan" | "effects" | "others" | "needs" | "class-equipment">("limits");
   let hint = $state<number | null>(null);
   async function openReport(page: typeof section, index = 0) {
     entry = index;
@@ -97,6 +98,7 @@
   const keeps = (delta: string) => Math.max(0, 100 - (parseFloat(delta.replace("−", "")) || 0));
   // The design is fed by the picked raid's real team when there is one, else the sample.
   const report = $derived(build && appraisal(build));
+  const equipment = $derived(build && builder.personal?.class_equipment);
   const untimed = $derived(report?.needs.filter((need) => need.need === undefined && !need.rest) ?? []);
   const requirementCount = $derived((report?.timed.length ?? 0) + untimed.length);
   const missing = (need: Tile) => need.mark === "missing" || need.status === "Not enough in the team" || need.status === "Charge attacks off";
@@ -255,15 +257,23 @@
       <div class="pnh"><b title={selected.name}>{selected.heading}</b></div>
       {#key selected.id}
         {@const entries = selected.evidence}
+        {@const showEquipment = selected.id === "mc" && !!equipment?.equipped}
+        {@const availableRows = showEquipment ? 2 : 3}
+        {@const shown = entries.length > availableRows ? availableRows - 1 : availableRows}
         <div class="reasons">
-          {#each entries.slice(0, entries.length > 3 ? 2 : 3) as item, i}
+          {#if showEquipment && equipment?.equipped}
+            <button class="br" aria-haspopup="dialog" onclick={() => openReport("class-equipment")}>
+              <b>Manatura</b><span>{equipment.equipped.name} · {equipment.opening?.status === "counted" ? "Stated opening" : "Effect not counted"}</span>
+            </button>
+          {/if}
+          {#each entries.slice(0, shown) as item, i}
             {@const [badge, label] = brief(item)}
             <button class="br" aria-haspopup="dialog" onclick={() => openReport("effects", i)}>
               <b>{badge}</b><span>{label}</span>
             </button>
-          {:else}<p>Nothing counted for this piece yet.</p>{/each}
-          {#if entries.length > 3}
-            <button class="more" aria-haspopup="dialog" onclick={() => openReport("effects", 2)}>+{entries.length - 2} more contributions ›</button>
+          {:else}{#if !showEquipment}<p>Nothing counted for this piece yet.</p>{/if}{/each}
+          {#if entries.length > shown}
+            <button class="more" aria-haspopup="dialog" onclick={() => openReport("effects", shown)}>+{entries.length - shown} more contributions ›</button>
           {/if}
         </div>
       {/key}
@@ -293,11 +303,13 @@
     </button>
     <dialog bind:this={modal} class:requirements={section === "needs"} aria-labelledby="appraisal-heading" closedby="any" onclose={() => section = "limits"}
       onkeydown={e => e.stopPropagation()}>
-      <header><h2 id="appraisal-heading">{section === "effects" ? selected.heading : section === "others" ? selected.alternatives : section === "needs" ? "What this raid needs" : section === "limits" ? "Appraisal limitations" : "How SIERO judged it"}</h2>
+      <header><h2 id="appraisal-heading">{section === "class-equipment" ? "Class equipment" : section === "effects" ? selected.heading : section === "others" ? selected.alternatives : section === "needs" ? "What this raid needs" : section === "limits" ? "Appraisal limitations" : "How SIERO judged it"}</h2>
         <button aria-label="Close" onclick={() => modal?.close()}>×</button></header>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="paper" role="region" aria-label={section === "needs" ? "Raid requirements" : "Appraisal notes"} tabindex={section === "needs" ? 0 : undefined}>
-        {#if section === "effects"}
+        {#if section === "class-equipment"}
+          {#if equipment?.equipped}<ClassEquipmentEvidence decision={equipment} />{/if}
+        {:else if section === "effects"}
           {#each selected.evidence as item, i}
             {@const [badge, label] = preview(item)}
             <details data-kind={item.kind} open={i === entry}>

@@ -12,6 +12,7 @@
   import { ui } from "../lib/state.svelte";
   import { inApp, type Raid, type RaidStates } from "../lib/api";
   import ScrollRail from "../lib/components/ScrollRail.svelte";
+  import ClassEquipmentChoice from "../lib/components/ClassEquipmentChoice.svelte";
   import { builder, generate, sampleAllowed, sourceNow, type Source } from "../lib/current.svelte";
   onMount(loadProfiles);
   const profiles = $derived(encounters.profiles);
@@ -158,6 +159,7 @@
                 {#each profile.plans as plan}<option value={plan}>{planLabel[plan]}</option>{/each}
               </select></label>
             {/if}
+            {#if profile && sourceNow() === "inventory"}<ClassEquipmentChoice raid={boss.id} />{/if}
           </div>
         {:else}
           <div class="ready"><b><span class="rd {ready}"></span>{READY_TEXT[ready][0]}</b><p>{READY_TEXT[ready][1]}</p></div>

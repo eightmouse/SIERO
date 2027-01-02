@@ -42,7 +42,7 @@ export const ui = $state({
   /** The Inventory shows the account setup instead of the items. */
   account: false,
   /** Its page. */
-  accountPage: "classes" as "classes" | "skills",
+  accountPage: "classes" as "classes" | "skills" | "equipment",
   /** The Inventory shows only the weapons whose skills the player still has to choose. */
   lacking: false,
   /** Current stage scale, for converting screen pixels to stage pixels. */

@@ -7,6 +7,7 @@
   import { asRecorded, builder, team, current, generated, haveUnlocks, lackUnlock, openUnlocks } from "../../lib/current.svelte";
   import { answers, canAnswer, lockedText } from "../../lib/account.svelte";
   const build = $derived(generated());
+  const classEquipment = $derived(build ? builder.personal?.class_equipment : undefined);
 
   import { isAssumed, openOf } from "./basis";
 
@@ -91,7 +92,10 @@
   {#if !real && !current.loading && current.raid && current.raid !== "tiamat-impossible"}
     <p class="nosample">{#if current.error}<b>Couldn't build this raid's team:</b> {current.error}. Showing the sample.{:else}<b>No recorded clears for this raid yet.</b> Showing the sample team; building from damage maths comes next.{/if}</p>
   {/if}
-  <div class="verdict"><h2 class="ptitle">{headline.title}</h2><p>{headline.text}<button onclick={() => (ui.teamTab = real && !build ? 3 : 2)}>{real && !build ? "See what changed" : "Read the reasoning"}</button></p></div>
+  <div class="verdict"><h2 class="ptitle">{headline.title}</h2><p>{headline.text}<button onclick={() => (ui.teamTab = real && !build ? 3 : 2)}>{real && !build ? "See what changed" : "Read the reasoning"}</button></p>
+    {#if classEquipment?.equipped}<p>Manatura · <b>{classEquipment.equipped.name}</b></p>
+    {:else if classEquipment?.choice.mode === "automatic"}<p>Manatura slot empty · SIERO found no evaluated advantage.</p>{/if}
+  </div>
   <div class="acts">
     {#if build}
     <button class="btn dark" onclick={() => go("raids")}>Change strategy</button>
